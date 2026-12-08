@@ -303,7 +303,7 @@ describe("AI", () => {
     const { ai, fetch } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = await openTab(store, "developer/decision-model");
+    const el = await openTab(store, "models-and-tools/decision-model");
     fireEvent.click(button(el, "Set up decision model"));
     const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
     fireEvent.change(form.querySelector('[aria-label="API format"]')!, { target: { value: "cloudflare" } });
@@ -361,13 +361,13 @@ describe("AI", () => {
     expect(await aiSuggestionsOn(store)).toEqual({ on: true, sealed: true });
 
     el.remove();
-    const developer = await openTab(store, "developer/decision-model");
-    fireEvent.click(button(developer, "Set up decision model"));
-    const form = developer.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
+    const decision = await openTab(store, "models-and-tools/decision-model");
+    fireEvent.click(button(decision, "Set up decision model"));
+    const form = decision.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
     fireEvent.input(form.querySelector('[aria-label="Decision API key"]')!, { target: { value: "jev-secret" } });
     fireEvent.submit(form);
     await wait();
-    developer.remove();
+    decision.remove();
     el = await openTab(store, "behaviour");
     expect(toggle().checked).toBe(false);
     expect(await aiSuggestionsOn(store)).toEqual({ on: false, sealed: true });

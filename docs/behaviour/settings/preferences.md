@@ -53,8 +53,8 @@ Some tabs show rows that each open a subpage, a page of its own inside the Setti
 |---|---|
 | "Appearance" | "Colours and shape" (`colours`), "Saved themes" (`saved-themes`), "Custom CSS" (`custom-css`) |
 | "Behaviour" | "History" (`history`) |
-| "Models and tools" | "Models" (`models`), "Workflows" (`workflows`), "Web search" (`web-search`), "MCP servers" (`mcp-servers`), "Search answers" (`search-answers`) |
-| "Developer" | "Webhooks" (`webhooks`), "MCP clients" (`mcp-clients`), "Decision model" (`decision-model`), "Extension sources" (`extension-sources`), "Diagnostics" (`diagnostics`) |
+| "Models and tools" | "Models" (`models`), "Decision model" (`decision-model`), "Workflows" (`workflows`), "Web search" (`web-search`), "MCP servers" (`mcp-servers`), "Search answers" (`search-answers`) |
+| "Developer" | "Webhooks" (`webhooks`), "MCP clients" (`mcp-clients`), "Diagnostics" (`diagnostics`) |
 
 The route `settings/<tab>/<subpage id>`, for example `settings/developer/webhooks`, opens the subpage directly. An id that is not one of the tab's subpages opens the tab. `settings/models-and-tools?workflow=<id>` opens the "Workflows" subpage with that workflow's runs open.
 
@@ -137,13 +137,13 @@ The two "Email" rows sit in their own group headed "Email", below the rows above
 
 **"Behaviour" tab.** In order: the AI switch, layout and instructions ([models and servers](../ai/models-and-servers.md)); the group "While writing" (line "Set per device.") with three switch rows, "Underline names and dates", "Check with AI" and "Point out mistakes"; the group "Suggestion kinds" (line "Auto applies a kind you rarely undo without asking.") with one row for each of Links, Tasks, Events, Notes and People, each a segmented control of Off, Suggest and Auto ([note suggestions](../ai/note-suggestions.md)); a group of its own with the row "Tasks from the journal"; and a "History" row that opens the "History" subpage, the past AI conversations ([AI history](../ai/ai-history.md)). The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") is not part of "While writing" or "Suggestion kinds". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
 
-**"Models and tools" tab.** The tab holds only rows that open subpages: "Models", "Workflows", "Web search", "MCP servers" and "Search answers". Each list is on its own subpage ([models and servers](../ai/models-and-servers.md), [workflows](../workflows.md)).
+**"Models and tools" tab.** The tab holds only rows that open subpages: "Models", "Decision model", "Workflows", "Web search", "MCP servers" and "Search answers". Each list is on its own subpage ([models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [workflows](../workflows.md)).
 
 **"Models and tools" tab, "Search answers" subpage.** The line "These use their own Anthropic key, apart from your models." comes first. Then "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
 
 **"About" tab.** It changes no preference. It shows the "Client" and "Server" versions ("Loading" until the server answers, "Unreachable" if it does not). On the web app, when the server's version differs from the page's, a row "The server has a different version" offers "Reload". On the desktop app, a server newer than the app shows "The server is newer than this app". Under "Sync" a row named after the server's address shows the sync state as its hint ("Offline", "Syncing", or "Synced <time>", with ", N waiting to send" when writes are queued) and a "Sync now" button that reads "Syncing" and is disabled while a sync runs. "Copy diagnostics" and "Recent failures" are on the "Diagnostics" subpage of the "Developer" tab.
 
-**"Developer" tab.** The tab holds only rows that open subpages: "Webhooks" ([webhooks](webhooks.md)), "MCP clients" ([MCP server](../external/mcp-server.md)), "Decision model" ([note suggestions](../ai/note-suggestions.md)), "Extension sources" ([manage extensions](../extensions/manage-extensions.md)) and "Diagnostics".
+**"Developer" tab.** The tab holds only rows that open subpages: "Webhooks" ([webhooks](webhooks.md)), "MCP clients" ([MCP server](../external/mcp-server.md)) and "Diagnostics". The decision model is on the "Models and tools" tab, and the extension sources are in the "Sources" group at the end of the "Extensions" tab ([manage extensions](../extensions/manage-extensions.md)).
 
 ## Modifiers
 

@@ -50,13 +50,10 @@ export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label:
   Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
   Behaviour: [{ id: "history", label: "History" }],
   "Models and tools": [
-    { id: "models", label: "Models" }, { id: "workflows", label: "Workflows" }, { id: "web-search", label: "Web search" },
-    { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
+    { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" }, { id: "workflows", label: "Workflows" },
+    { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
   ],
-  Developer: [
-    { id: "webhooks", label: "Webhooks" }, { id: "mcp-clients", label: "MCP clients" }, { id: "decision-model", label: "Decision model" },
-    { id: "extension-sources", label: "Extension sources" }, { id: "diagnostics", label: "Diagnostics" }
-  ]
+  Developer: [{ id: "webhooks", label: "Webhooks" }, { id: "mcp-clients", label: "MCP clients" }, { id: "diagnostics", label: "Diagnostics" }]
 };
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
@@ -449,7 +446,6 @@ function SubpageBody(props: { store: Store; workflow?: string }) {
         <Match when={sub() === "webhooks"}><ManagersOnly store={props.store}><Webhooks store={props.store} /></ManagersOnly></Match>
         <Match when={sub() === "mcp-clients"}><McpAccess store={props.store} /></Match>
         <Match when={sub() === "decision-model"}><DecisionModelPanel store={props.store} /></Match>
-        <Match when={sub() === "extension-sources"}><ExtensionSources store={props.store} /></Match>
         <Match when={sub() === "diagnostics"}><Diagnostics store={props.store} /></Match>
       </Switch>
     </div>
@@ -498,7 +494,10 @@ function SectionBody(props: { store: Store; extension?: string }) {
           </ManagersOnly>
         </div>
       </Match>
-      <Match when={tab() === "Extensions"}><Extensions store={props.store} focus={props.extension} /></Match>
+      <Match when={tab() === "Extensions"}>
+        <Extensions store={props.store} focus={props.extension} />
+        <ExtensionSources store={props.store} />
+      </Match>
       <Match when={tab() === "Data"}>
         <div class="group">
           <Export store={props.store} />
