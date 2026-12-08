@@ -118,6 +118,14 @@
         },
         {
           "verbs": [
+            "PUT"
+          ],
+          "path": "/session/capabilities",
+          "scope": "none",
+          "description": "Records what the device signed in with this token can do: `runs_workflows` and `background` (true or false) and `platform` (`desktop`, `browser` or `runner`), all three required. Answers 204."
+        },
+        {
+          "verbs": [
             "POST"
           ],
           "path": "/session",
@@ -1552,6 +1560,14 @@
           "path": "/ai/runs/:id/cancel",
           "scope": "full",
           "description": "Stops a running run, with status `cancelled`. The run stops between pieces of the model's reply or before its next tool call. Changes it already proposed or saved stay. A run that has ended is answered as it is."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/runs/:id/forget_reply",
+          "scope": "full",
+          "description": "Clears the reply of an \"Ask about this\" run that has ended, with the record lists and buttons beside it, once the app has saved the answer elsewhere. Answers 204; 422 for another kind of run or one still running."
         }
       ]
     },

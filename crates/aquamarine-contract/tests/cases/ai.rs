@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("ai/server-oauth-sign-in", server_oauth_sign_in),
     case("ai/server-oauth-refresh", server_oauth_refresh),
     case("ai/runs", runs),
+    case("ai/runs-forget-reply", runs_forget_reply),
     case("ai/actions", actions),
     case("ai/events-applied-in-a-row", events_in_a_row),
     case("ai/repeating-event-delete-and-undo", repeating_event_delete),
@@ -101,6 +102,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-key-bound", workflow_key_bound),
     case("ai/workflows-key-text", workflow_key_text),
     case("ai/workflows-key-after-read", workflow_key_after_read),
+    case("ai/workflows-device-first", workflow_device_first),
     case("ai/workflows-fixed-step", workflow_fixed_step),
     case("ai/workflows-agent-origin", workflow_agent_origin),
     case("ai/workflows-sync-echo", workflow_sync_echo),
@@ -7038,6 +7040,199 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         let _ = model.join();
     }
     result
+}
+
+/// Runs the workflows job once and waits until it has finished.
+fn run_workflows_job(env: &Env) -> Outcome {
+    let job: i64 = env.scalar(sqlx::query_scalar(
+        "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+         VALUES ('WorkflowsDueJob', '{}'::jsonb, now() AT TIME ZONE 'UTC', 1, \
+         now() AT TIME ZONE 'UTC') RETURNING id",
+    ))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let state: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE((SELECT CASE WHEN failed_at IS NULL THEN 'waiting' \
+                 ELSE 'failed: ' || COALESCE(last_error, '') END FROM queue_jobs WHERE id = $1), 'done')",
+            )
+            .bind(job),
+        )?;
+        match state.as_str() {
+            "done" => return Ok(()),
+            "waiting" if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            _ => return Err(format!("the workflows job did not finish: {state}")),
+        }
+    }
+}
+
+/// A device workflow with a key copy goes to a device first. While one of
+/// its owner's devices that runs workflows was used in the last 30 minutes,
+/// the job leaves it for 10 minutes and the device claims it. Left longer,
+/// or with no such device seen, the server runs it with the copy, and a
+/// device that claims it after that is refused.
+fn workflow_device_first(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model = listen_in_turn(3966, requests, stop.clone(), REPLY)?;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 3966, false)?;
+        let ws = &keyed.ws;
+        let workflow = &keyed.workflow;
+        let id = Uuid::parse_str(workflow).map_err(|e| e.to_string())?;
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "trigger": "interval", "every_hours": 1, "runs_on": "device" }),
+        )?
+        .ok()?;
+        keyed.give(&keyed.given(false))?;
+        let laptop = env.session(ws.identity_id, None, None)?;
+        let as_laptop = |method: &str, path: &str, body: Value| {
+            env.call(
+                method,
+                path,
+                Some(&laptop),
+                Some(&ws.account()),
+                Body::Json(&body),
+            )
+        };
+        let capabilities = "/session/capabilities";
+        as_laptop(
+            "PUT",
+            capabilities,
+            json!({ "runs_workflows": true, "background": true, "platform": "phone" }),
+        )?
+        .status(422)?;
+        as_laptop(
+            "PUT",
+            capabilities,
+            json!({ "runs_workflows": true, "background": true, "platform": "desktop", "os": "linux" }),
+        )?
+        .status(422)?;
+        as_laptop(
+            "PUT",
+            capabilities,
+            json!({ "runs_workflows": true, "background": true, "platform": "desktop" }),
+        )?
+        .status(204)?;
+        let overdue = |minutes: i32| {
+            env.exec(
+                sqlx::query(
+                    "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - \
+                     make_interval(mins => $2), claimed_until = NULL, claimed_by = NULL \
+                     WHERE id = $1",
+                )
+                .bind(id)
+                .bind(minutes),
+            )
+        };
+        let claim = format!("/workflows/{workflow}/claim");
+
+        // Due 5 minutes ago, with the laptop just used: the job leaves it.
+        overdue(5)?;
+        run_workflows_job(env)?;
+        if !workflow_runs(ws, workflow)?.is_empty() {
+            return Err("the server ran it while a device could still claim it".into());
+        }
+        as_laptop("POST", &claim, json!({}))?.status(200)?;
+
+        // Unclaimed for 10 minutes: the server runs it with the copy.
+        overdue(11)?;
+        run_workflows_job(env)?;
+        let ran_keyed = |count: usize| -> Outcome {
+            let run = step_run(ws, workflow, count)?;
+            if run["status"] != json!("done") || run["keyed"] != json!(true) {
+                return Err(format!(
+                    "the server's run is not a finished keyed one: {run}"
+                ));
+            }
+            Ok(())
+        };
+        ran_keyed(1)?;
+        as_laptop("POST", &claim, json!({}))?.status(409)?;
+
+        // No device that runs workflows used in 30 minutes: the server runs
+        // it at once. The laptop is not used again, which would mark it used.
+        env.exec(
+            sqlx::query(
+                "UPDATE sessions SET last_used_at = now() AT TIME ZONE 'UTC' - interval '31 minutes' \
+                 WHERE token = $1",
+            )
+            .bind(aquamarine_contract::token_digest(&laptop)),
+        )?;
+        overdue(1)?;
+        run_workflows_job(env)?;
+        ran_keyed(2)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// Once the app has saved the answer of "Ask about this" in a sealed
+/// comment, the server forgets the reply and what was shown beside it. Only
+/// the asker's own light run that has ended may be cleared.
+fn runs_forget_reply(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let seed = |context: Value, status: &str| -> Result<Uuid, String> {
+        let run = Uuid::new_v4();
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, \
+                 reply, blocks, status, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $1, 'What does this mean?', $4, 'SECRET-ANSWER', $5, $6, now(), now())",
+            )
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(context)
+            .bind(json!([{ "type": "suggest_actions", "actions": [{ "label": "SECRET-LABEL" }] }]))
+            .bind(status.to_string()),
+        )?;
+        Ok(run)
+    };
+    let light = || json!({ "light": true, "page_id": Uuid::new_v4().to_string() });
+    let kept = |run: Uuid| -> Result<String, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT concat_ws(' ', reply, blocks::text) FROM ai_runs WHERE id = $1",
+            )
+            .bind(run),
+        )
+    };
+    let forget = |run: Uuid| ws.post(&format!("/ai/runs/{run}/forget_reply"), json!({}));
+
+    let asked = seed(light(), "done")?;
+    let lee = other_member(&ws)?;
+    env.call(
+        "POST",
+        &format!("/ai/runs/{asked}/forget_reply"),
+        Some(&lee),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(404)?;
+    forget(asked)?.status(204)?;
+    let left = kept(asked)?;
+    if left != "[]" {
+        return Err(format!("the reply was kept: {left}"));
+    }
+
+    let running = seed(light(), "running")?;
+    forget(running)?.refused(422, "This run is still going")?;
+    let captured = seed(json!({ "capture": true }), "done")?;
+    forget(captured)?.refused(422, "Only an Ask about this run's reply can be forgotten")?;
+    for run in [running, captured] {
+        if !kept(run)?.contains("SECRET-ANSWER") {
+            return Err("a refused run lost its reply".into());
+        }
+    }
+    Ok(())
 }
 
 /// Kim's workspace with sealed notes, a note "SECRET-NOTE" sealed with the

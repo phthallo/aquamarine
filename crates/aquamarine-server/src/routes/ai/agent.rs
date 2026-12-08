@@ -107,6 +107,11 @@ fn mode(context: &Map<String, Value>) -> Mode {
     }
 }
 
+/// Whether a run's context makes it an "Ask about this" run.
+pub(crate) fn is_light(context: &Value) -> bool {
+    context.as_object().is_some_and(|c| mode(c).light)
+}
+
 /// A finished capture or "ask about this" run in a workspace whose notes are
 /// encrypted keeps no prompt or quote: that text is in a sealed note. It is
 /// cleared when the run ends, not when it is made, because the run reads
@@ -1345,11 +1350,10 @@ async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Erro
         if !prompt.is_empty() {
             lines.push(format!("User: {prompt}"));
         }
-        lines.push(format!(
-            "You: {}",
-            row.try_get::<Option<String>, _>("reply")?
-                .unwrap_or_default()
-        ));
+        // A reply cleared by `forget_reply` is in a sealed comment.
+        if let Some(reply) = row.try_get::<Option<String>, _>("reply")? {
+            lines.push(format!("You: {reply}"));
+        }
     }
     let text = lines.join("\n");
     let count = text.chars().count();

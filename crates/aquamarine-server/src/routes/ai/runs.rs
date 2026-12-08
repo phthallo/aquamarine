@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs/{id}", get(show).delete(destroy))
         .route("/ai/runs/{id}/conversation", get(conversation))
         .route("/ai/runs/{id}/cancel", post(cancel))
+        .route("/ai/runs/{id}/forget_reply", post(forget_reply))
 }
 
 const MAX_PER_CONVERSATION: i64 = 30;
@@ -410,6 +411,35 @@ async fn cancel(
     let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
     tx.commit().await?;
     Ok(Json(out.pop().unwrap_or_default()))
+}
+
+/// `POST /ai/runs/:id/forget_reply`: clears the reply and the lists and
+/// buttons beside it of an "Ask about this" run that has ended, once the app
+/// saved the answer in a sealed comment.
+async fn forget_reply(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    if !agent::is_light(&run.context) {
+        return Err(params::invalid(&[
+            "Only an Ask about this run's reply can be forgotten".to_string(),
+        ]));
+    }
+    let cleared = sqlx::query(
+        "UPDATE ai_runs SET reply = NULL, blocks = '[]'::jsonb \
+         WHERE id = $1 AND status <> 'running'",
+    )
+    .bind(run.id)
+    .execute(&mut *tx)
+    .await?;
+    if cleared.rows_affected() == 0 {
+        return Err(params::invalid(&["This run is still going".to_string()]));
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `GET /ai/runs/:id/conversation`: every run of the conversation, oldest
