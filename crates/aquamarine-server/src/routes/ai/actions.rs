@@ -776,16 +776,21 @@ pub(crate) async fn reject_old_sealed_notes(conn: &mut PgConnection) -> Result<(
     Ok(())
 }
 
-/// Skips every change a keyed workflow run left that has waited
+/// Whether the run `r` read decrypted text: a keyed run, or a device run
+/// whose device sent it records (`device_read`).
+const READ_SEALED: &str = "(r.context @> '{\"keyed\": true}'::jsonb \
+     OR r.context @> '{\"device_read\": true}'::jsonb)";
+
+/// Skips every change a keyed or device workflow run left that has waited
 /// `SEALED_NOTE_WAITS`: its arguments may hold text the run read from an
 /// encrypted collection. It keeps the id it named, and a summary that
 /// quotes nothing.
 pub(crate) async fn reject_old_keyed(conn: &mut PgConnection) -> Result<(), ApiError> {
-    let old: Vec<Uuid> = sqlx::query_scalar(
+    let old: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT a.id FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE a.status = 'proposed' AND a.created_at <= $1 \
-         AND r.context @> '{\"keyed\": true}'::jsonb FOR UPDATE OF a",
-    )
+         AND {READ_SEALED} FOR UPDATE OF a"
+    ))
     .bind(time::now() - SEALED_NOTE_WAITS)
     .fetch_all(&mut *conn)
     .await?;
@@ -796,7 +801,7 @@ pub(crate) async fn reject_old_keyed(conn: &mut PgConnection) -> Result<(), ApiE
     Ok(())
 }
 
-/// A change of a keyed workflow run that was skipped, replaced, failed or
+/// A change of a keyed or device workflow run that was skipped, replaced, failed or
 /// undone keeps nothing the run may have read from an encrypted collection:
 /// its arguments only the ids they name (`id`, `…_id` or `…_ids` holding a
 /// UUID or a list of them), its summary only the tool, and no result, error
@@ -825,8 +830,7 @@ pub(super) async fn forget_keyed(
          summary = upper(left(replace(a.tool, '_', ' '), 1)) || substr(replace(a.tool, '_', ' '), 2), \
          result = NULL, error = NULL, undo = NULL, updated_at = $2 \
          WHERE a.id = ANY($1) AND a.status IN ('rejected', 'replaced', 'failed', 'undone') \
-         AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
-                     AND r.context @> '{{\"keyed\": true}}'::jsonb)"
+         AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id AND {READ_SEALED})"
     ))
     .bind(actions)
     .bind(time::now())

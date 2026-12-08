@@ -4118,6 +4118,10 @@ fn workflow_device_people(env: &Env) -> Outcome {
                 call("call_unsent", "people_update", json!({ "id": unsent, "close": { "kind": "MARK-UNSENT" } })),
             ] } }] }),
             json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Updated Anna." } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                call("call_old", "people_update", json!({ "id": anna, "close": { "kind": "MARK-OLD" } })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Updated Anna again." } }] }),
         ]
         .into_iter()
         .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
@@ -4154,22 +4158,25 @@ fn workflow_device_people(env: &Env) -> Outcome {
             json!({ "extension": "journal", "notes": false, "people": true }),
         )?;
 
-        let started = ws.post(
-            &format!("/workflows/{id}/run"),
-            json!({
-                "notes": [], "since": null, "through": null, "more": false,
-                "context": {
-                    "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Life", "body": "NOTE-TEXT", "cut": false }],
-                    "people": [{ "id": anna, "name": "Anna PERSON-TEXT", "close": { "kind": "friend" } }],
-                },
-            }),
-        )?;
-        started.status(201)?;
-        let run = started
-            .at("/run_id")
-            .as_str()
-            .ok_or("the answer has no run_id")?
-            .to_string();
+        let run_on_device = || -> Result<String, String> {
+            let started = ws.post(
+                &format!("/workflows/{id}/run"),
+                json!({
+                    "notes": [], "since": null, "through": null, "more": false,
+                    "context": {
+                        "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Life", "body": "NOTE-TEXT", "cut": false }],
+                        "people": [{ "id": anna, "name": "Anna PERSON-TEXT", "close": { "kind": "friend" } }],
+                    },
+                }),
+            )?;
+            started.status(201)?;
+            Ok(started
+                .at("/run_id")
+                .as_str()
+                .ok_or("the answer has no run_id")?
+                .to_string())
+        };
+        let run = run_on_device()?;
         let done = finished(&ws, &run)?;
         done.same("/status", json!("done"))?;
         done.same("/actions/0/tool", json!("people_update"))?;
@@ -4240,6 +4247,24 @@ fn workflow_device_people(env: &Env) -> Outcome {
         ws.get(&format!("{people}/{anna}"))?
             .same("/data", Value::Null)?;
         ws.get("/workflows")?.same("/0/waiting", json!(0))?;
+
+        // An update nobody decided in 30 days is skipped, and only its id is
+        // left, though the run's row no longer holds what the device sent.
+        let later = run_on_device()?;
+        let old = finished(&ws, &later)?;
+        old.same("/actions/0/arguments/close/kind", json!("MARK-OLD"))?;
+        let old = old.at("/actions/0/id").as_str().ok_or("no change")?;
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_actions SET created_at = created_at - interval '31 days' WHERE id = $1",
+            )
+            .bind(Uuid::parse_str(old).map_err(|e| e.to_string())?),
+        )?;
+        workflows_job(env)?;
+        let skipped = ws.get(&format!("/ai/runs/{later}"))?;
+        skipped.same("/actions/0/status", json!("rejected"))?;
+        skipped.same("/actions/0/arguments", json!({ "id": anna }))?;
+        skipped.same("/actions/0/summary", json!("People update"))?;
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
