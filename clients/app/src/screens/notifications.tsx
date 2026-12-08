@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, type JSX, Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -37,13 +37,12 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     read(n);
     follow(props.nav, n.path);
   }
-  const text = (n: Notification) => (
+  // Title, body and time on lines of their own, the full width of the popover.
+  const text = (n: Notification, action?: JSX.Element) => (
     <>
-      <span class="body">
-        <span class="title">{n.title}</span>
-        <Show when={n.body}><span class="muted"> {n.body}</span></Show>
-      </span>
-      <span class="when">{fmtRelative(n.created_at)}</span>
+      <span class="title">{n.title}</span>
+      <Show when={n.body}><span class="text"> {n.body}</span></Show>
+      <span class="meta"><span class="when">{fmtRelative(n.created_at)}</span>{action}</span>
     </>
   );
   return (
@@ -61,8 +60,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           when={target(n.path)}
           fallback={
             <div class={n.read_at ? "notif plain" : "notif plain unread"}>
-              {text(n)}
-              <Show when={!n.read_at}><Button size="sm" variant="ghost" onClick={() => read(n)}>Mark read</Button></Show>
+              {text(n, <Show when={!n.read_at}><Button size="sm" variant="ghost" class="h-auto px-1 py-0" onClick={() => read(n)}>Mark read</Button></Show>)}
             </div>
           }
         >
