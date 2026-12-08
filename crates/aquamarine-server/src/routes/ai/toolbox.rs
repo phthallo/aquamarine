@@ -807,6 +807,11 @@ impl Toolbox {
         Ok(())
     }
 
+    /// Whether the run is an extension's workflow, limited to its scopes.
+    pub(super) fn for_extension(&self) -> bool {
+        self.limited.is_some()
+    }
+
     /// For a run nobody watches: without `ask_user` and the display blocks,
     /// and with other services' tools only from `servers`. A remote tool its
     /// server's allow list allows runs without a proposal, so the rest are
