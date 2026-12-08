@@ -143,6 +143,25 @@ describe("start without the server", () => {
   });
 });
 
+describe("workspace never opened online", () => {
+  it("holds a note written past the editor in memory, with a warning, instead of keeping it plain on this device", async () => {
+    const server = fakeServer();
+    server.state.down = true;
+    const storage = memoryStorage(signedIn);
+    const store = Store.load(storage, { fetch: server.fetch });
+    let warned = 0;
+    store.addEventListener("outbox-at-risk", () => warned++);
+    // As an extension, a capture or an accepted AI proposal writes it.
+    store.createPage("Plans", "Dinner with Bob");
+    await store.saveNow();
+    expect(JSON.stringify(Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i)!)))).not.toContain("Dinner");
+    expect(store.pending).toBe(1);
+    expect(store.unsaved).toBe(true);
+    expect(warned).toBe(1);
+    store.stop();
+  });
+});
+
 describe("full local storage", () => {
   it("still sends a plain workspace's notes when the encrypted collections cannot be saved on this device", async () => {
     const server = fakeServer();
@@ -158,6 +177,33 @@ describe("full local storage", () => {
     await store.flush();
     expect(server.state.pages.map((p: { title: string }) => p.title)).toContain("Plans");
     expect(store.pending).toBe(0);
+    store.stop();
+  });
+});
+
+describe("two tabs", () => {
+  it("never records one workspace's encryption under another, or sends an edit plain, when another tab opens another workspace", async () => {
+    const { sealed, plain, storage, store, id } = await twoWorkspaces();
+    await keysFor(store).ready();
+    // The other tab opens the plain workspace; this tab hears of it a moment later.
+    storage.setItem("account", "a2");
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    await store.flush();
+    await keysFor(store).ready(true).catch(() => {});
+    await store.saveNow();
+    const pinned = JSON.parse(storage.getItem("encrypted_collections") ?? "{}");
+    expect(pinned.a2?.["aquamarine|pages"]).toBeUndefined();
+    const sent = [...sentTo(sealed, "PATCH"), ...sentTo(plain, "PATCH"), ...sentTo(plain, "POST")];
+    expect(JSON.stringify(sent.map((r) => r.body))).not.toContain("Dinner");
+    expect(JSON.stringify(Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i)!)))).not.toContain("Dinner");
+
+    store.otherTabChanged({ key: "account", newValue: "a2", storageArea: storage } as unknown as StorageEvent);
+    await vi.waitFor(() => expect(store.api.account).toBe("a2"));
+    await store.switchWorkspace("a1");
+    const patched = () => sentTo(sealed, "PATCH").filter((r) => r.path === `/pages/${id}`);
+    await vi.waitFor(() => expect(patched().length).toBeGreaterThan(0));
+    expect(JSON.stringify(patched().map((r) => r.body))).not.toContain("Dinner");
+    expect(patched().at(-1)!.body.ciphertext).toEqual(expect.any(String));
     store.stop();
   });
 });

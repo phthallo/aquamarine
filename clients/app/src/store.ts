@@ -410,6 +410,11 @@ export class Store extends EventTarget {
     }
   }
 
+  // The shared "account" key names another workspace than the one this
+  // tab's requests go to: another tab opened it. Until this tab follows
+  // (followOtherTabs), the keys loaded are not this tab's workspace's.
+  private get otherTab() { return this._api != null && this._api.account !== this.accountId; }
+
   // See KeyOwner.deviceCopy.
   deviceCopy(): "sealed" | "plain" | null {
     if (!this._snapshot || !this.read("refreshed_at") || !this.accountId || this.me?.account?.id !== this.accountId) return null;
@@ -582,7 +587,16 @@ export class Store extends EventTarget {
     const store = new Store(storage, options);
     if (inTauri()) await store.takeKeychainToken();
     store.begin();
+    if (typeof window !== "undefined") window.addEventListener("storage", (e) => store.otherTabChanged(e));
     return store;
+  }
+
+  // The open workspace is kept in storage every tab shares. When another
+  // tab opens another one, this tab switches to it as well, keeping its own
+  // unsent writes for the workspace they belong to.
+  otherTabChanged(e: StorageEvent) {
+    if (e.storageArea !== this.storage || e.key !== "account" || !e.newValue || !this._api || e.newValue === this._api.account) return;
+    void this.switchWorkspace(e.newValue);
   }
 
   private begin() {
@@ -1629,6 +1643,8 @@ export class Store extends EventTarget {
       } catch (e) {
         this._sending = null;
         if (this.stale(generation)) return;
+        // Another tab opened another workspace: the write waits, queued, until this tab follows.
+        if (e instanceof Superseded) return;
         if (!(e instanceof ApiError)) throw e;
         // Another device turned on end-to-end encryption since this one
         // last looked: read the keys again and seal the write this time.
@@ -3281,7 +3297,7 @@ export class Store extends EventTarget {
     // Until they load, the collections this device pinned as encrypted for
     // this workspace say what has to be sealed.
     const keys = keysFor(this);
-    let sealer = keys.loaded && this.accountId ? keys.sealer() : null;
+    let sealer = keys.loaded && this.accountId && !this.otherTab ? keys.sealer() : null;
     const encrypts = (s: Sealer | null) => ({ pages: (s ?? keys).encrypted(CORE, "pages"), calendar_events: (s ?? keys).encrypted(CORE, "calendar_events") });
     // A full localStorage must not stop the queued write from being sent.
     const store = (text: string) => {
@@ -3292,9 +3308,24 @@ export class Store extends EventTarget {
         console.warn("The offline copy could not be saved", e);
       }
     };
+    // Which text to seal is not known: a workspace this device has never
+    // seen online, or one another tab opened in place of this tab's. The
+    // last snapshot stays as it was, and queued writes that carry note or
+    // event text are held in memory (see keepOutbox), never kept plain.
+    const unknown = () => !!this.accountId && (this.otherTab || keys.stateUnknown);
+    const holdText = () => {
+      const swaps = new Map<object, unknown>(outbox.flatMap((e) => (!e.sealed && splitEntry(e) ? [[e, WITHHELD] as const] : [])));
+      this.keepOutbox(key, outbox, swaps, savedAt);
+    };
+    if (!sealer && this.otherTab) {
+      holdText();
+      this._savedSeq = seq;
+      return this._outboxWrites;
+    }
     // Until the workspace's keys load it is not known which text to seal;
-    // a snapshot that held sealed text, or one pinned encrypted, waits for them.
-    const waiting = !sealer && (this._sealedAtRest || encrypts(null).pages || encrypts(null).calendar_events);
+    // a snapshot that held sealed text, one pinned encrypted, or one of an
+    // unknown workspace, waits for them.
+    const waiting = !sealer && (this._sealedAtRest || unknown() || encrypts(null).pages || encrypts(null).calendar_events);
     if (!waiting && !encrypts(sealer).pages && !encrypts(sealer).calendar_events) {
       store(this.savedText(data, new Map()));
       this.keepOutbox(key, outbox, new Map(), savedAt);
@@ -3308,6 +3339,7 @@ export class Store extends EventTarget {
         if (!this.stale(generation) && loaded?.loaded) sealer = loaded.sealer();
       }
       if (!this.stale(generation) && seq !== this._saveSeq) return;
+      if (!sealer && !this.stale(generation) && unknown()) return holdText();
       // Keys that never loaded: text the snapshot held sealed is not written plain.
       const sealing = sealer ? encrypts(sealer) : { pages: true, calendar_events: true };
       // After a switch or sign-out only the outbox is still kept.
@@ -3332,18 +3364,20 @@ export class Store extends EventTarget {
   // write that had to be sealed and could not be stays in memory with every
   // write after it, so the kept ones still go in order.
   private keepOutbox(key: string | null, outbox: Entry[], swaps: Map<object, unknown>, savedAt?: number) {
-    if (key == null || [...this._forgotten].some((prefix) => key.startsWith(prefix))) return;
     const cut = outbox.findIndex((e) => swaps.get(e) === WITHHELD);
+    // Nowhere to keep the outbox yet: the writes stay in memory, and only
+    // the ones that could not be sealed need saying.
+    if (key == null) {
+      if (cut >= 0) this.atRisk();
+      return;
+    }
+    if ([...this._forgotten].some((prefix) => key.startsWith(prefix))) return;
     if (cut >= 0) {
       this._unkept.set(key, outbox.slice(cut));
       outbox = outbox.slice(0, cut);
       const held = this.held;
       if (held?.key === key) this.write("held_writes", outbox.length ? JSON.stringify({ ...held, count: outbox.length }) : null);
-      if (!this.outboxAtRisk) {
-        this.outboxAtRisk = true;
-        this.dispatchEvent(new Event("outbox-at-risk"));
-        this.changed();
-      }
+      this.atRisk();
     } else if (this._unkept.delete(key)) {
       if (this._unkept.size === 0 && !this._outboxUnread) this.outboxAtRisk = false;
       this.changed();
@@ -3365,11 +3399,16 @@ export class Store extends EventTarget {
         console.warn("The unsent changes could not be saved", e);
         // Written again by the next save.
         if (this._outboxKey === key) this._outboxText = undefined;
-        if (this.outboxAtRisk) return;
-        this.outboxAtRisk = true;
-        this.dispatchEvent(new Event("outbox-at-risk"));
-        this.changed();
+        this.atRisk();
       });
+  }
+
+  // Says once that unsent changes exist only in memory.
+  private atRisk() {
+    if (this.outboxAtRisk) return;
+    this.outboxAtRisk = true;
+    this.dispatchEvent(new Event("outbox-at-risk"));
+    this.changed();
   }
 
   // Reads the outbox kept for this workspace and person into memory, in

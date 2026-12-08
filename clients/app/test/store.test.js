@@ -458,6 +458,8 @@ describe("sync", () => {
   it("restores the snapshot before the first sync", async () => {
     const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
+    // The first save waits for the sync to learn that nothing is encrypted.
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: async () => { throw new TypeError("offline"); } });
     again.restore();
     expect(again.inbox.map((t) => t.title)).toEqual(["Buy milk"]);
@@ -467,6 +469,7 @@ describe("sync", () => {
   it("starts from the change feed after a recent refresh and refetches everything after an old one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
+    await store.saveNow();
     server.change("Task", { id: "t9", title: "New", status: "inbox", position: 0, tags: [] });
     const paths = () => server.state.requests.map((r) => r.path);
     const relaunch = async () => {

@@ -2,7 +2,7 @@
 // the person's account key (or, from before account keys, to a device);
 // the account key and the keys it opens stay with the backend in
 // account_keys.ts: in Rust on the desktop, in WebCrypto in a browser.
-import type { Api } from "./api";
+import { Superseded, type Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
 import { deviceKeys, type DeviceKey } from "./device_key";
@@ -162,6 +162,9 @@ export class CollectionKeys {
   // it runs; ready() then discards the result.
   private async load(needDevice: boolean, account: string | null): Promise<Loaded> {
     const api = this.api;
+    // Another tab opened `account` while this one's requests still go to
+    // its own workspace: what they answer must not be recorded as its.
+    if (api.account !== account) throw new Superseded();
     const list = await api.get<Install[]>("/extensions");
     const installs = new Map(list.map((i) => [i.extension_id, i]));
     const none = { installs, status: null, identity: null, lostDeviceKey: false, toRekey: [] };

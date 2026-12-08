@@ -71,6 +71,8 @@ describe("saving on close", () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
+    // The first save waits for the sync to learn that nothing is encrypted.
+    await store.saveNow();
     server.state.down = true;
     stop = await saveOnClose(store);
     await store.createPage("Plain", "Typed offline", null);
