@@ -110,6 +110,26 @@ pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
 /// `Session::WEB_APP_NAME`: the device session `/:account_id/app` hands the
 /// web app.
 pub(crate) const WEB_APP_NAME: &str = "Web app";
+
+/// A token's name as a device or an MCP client sent it: without control
+/// characters, trimmed and cut to 60 characters. Refused when nothing is
+/// left, or when it starts with "Workflow:", which marks the tasks a
+/// workflow made ([`Session::agent_name`]).
+pub(crate) fn token_name(raw: &str) -> Result<String, &'static str> {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let name: String = cleaned.trim().chars().take(60).collect();
+    let name = name.trim_end().to_string();
+    if name.is_empty() {
+        return Err("Name can't be blank");
+    }
+    if name
+        .get(..9)
+        .is_some_and(|start| start.eq_ignore_ascii_case("workflow:"))
+    {
+        return Err("A token's name can't start with \"Workflow:\"");
+    }
+    Ok(name)
+}
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
 /// What a scoped token needs for one verb of a controller (`ApiScope::RULES`).
@@ -950,6 +970,28 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_names_are_cleaned_and_cannot_pass_for_a_workflow() {
+        let long = "x".repeat(70);
+        for (raw, name) in [
+            ("  Phone\u{7} ", Ok("Phone".to_string())),
+            (long.as_str(), Ok("x".repeat(60))),
+            ("\u{1}\u{2}", Err("Name can't be blank")),
+            (
+                "  workflow: Tidy",
+                Err("A token's name can't start with \"Workflow:\""),
+            ),
+            (
+                "WORKFLOW:x",
+                Err("A token's name can't start with \"Workflow:\""),
+            ),
+            ("Workflows", Ok("Workflows".to_string())),
+            ("My workflow: x", Ok("My workflow: x".to_string())),
+        ] {
+            assert_eq!(token_name(raw), name, "{raw:?}");
+        }
+    }
 
     fn from(peer: &str, forwarded: &str) -> Option<IpAddr> {
         let request = axum::http::Request::builder()

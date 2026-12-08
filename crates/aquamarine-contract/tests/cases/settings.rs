@@ -1037,6 +1037,14 @@ fn device_refusals(env: &Env) -> Outcome {
         403,
         "only the app's own sessions can make a token that carries keys",
     )?;
+    // A name is cut to 60 characters, and a name that would make its
+    // tasks look like a workflow's is refused.
+    ws.post("/settings/devices", json!({ "name": "x".repeat(70) }))?
+        .same("/name", json!("x".repeat(60)))?;
+    ws.post("/settings/devices", json!({ "name": "Workflow: Tidy" }))?
+        .refused(422, "A token's name can't start with \"Workflow:\"")?;
+    ws.post("/settings/devices", json!({ "name": "\u{1}" }))?
+        .refused(422, "Name can't be blank")?;
     // Without scopes an extension's token would reach everything.
     let unscoped = "An extension's token needs its scopes and extension_id";
     ws.post(

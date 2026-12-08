@@ -1155,7 +1155,8 @@ resource_metadata=...`.
   /.well-known/oauth-protected-resource/mcp
 - [x] GET /.well-known/oauth-authorization-server
 - [x] POST /oauth/register (RFC 7591; the client id is the signed
-  registration, nothing is stored)
+  registration, nothing is stored; a `client_name` starting with
+  `Workflow:` answers 400 `invalid_client_metadata`)
 - [x] GET /oauth/authorize (consent page, after sign-in)
 - [x] POST /oauth/authorize (allow or cancel; codes live in memory for 10
   minutes)

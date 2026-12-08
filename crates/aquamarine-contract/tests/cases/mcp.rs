@@ -813,6 +813,15 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     register(json!({ "redirect_uris": ["http://client.example/cb"] }))?
         .same("/error", json!("invalid_redirect_uri"))?;
     let redirect_uri = "https://client.example/cb";
+    // Its tasks would look like a workflow's.
+    let posing =
+        register(json!({ "client_name": " workflow: Tidy", "redirect_uris": [redirect_uri] }))?;
+    posing.status(400)?;
+    posing.same("/error", json!("invalid_client_metadata"))?;
+    posing.same(
+        "/error_description",
+        json!("A token's name can't start with \"Workflow:\""),
+    )?;
     let registered =
         register(json!({ "client_name": "Contract client", "redirect_uris": [redirect_uri] }))?;
     registered.status(201)?;
