@@ -209,6 +209,67 @@ describe("two tabs", () => {
     expect(patched().at(-1)!.body.ciphertext).toEqual(expect.any(String));
     store.stop();
   });
+
+  // Another tab writes the shared "account" key; this tab hears of it.
+  type Shared = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  const otherTab = (storage: Shared, store: Store, account: string | null) => {
+    if (account) storage.setItem("account", account);
+    else for (const key of ["token", "account"]) storage.removeItem(key);
+    store.otherTabChanged({ key: "account", newValue: account, storageArea: storage } as unknown as StorageEvent);
+  };
+  const kept = (storage: Shared, key: string) => JSON.parse(storage.getItem(key) ?? "null")?.outbox;
+
+  it("keeps a plain workspace's unsent note on this device, plain, when another tab opens another workspace", async () => {
+    const { sealed, plain, storage, store } = await twoWorkspaces();
+    await store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    plain.state.down = sealed.state.down = true;
+    store.createPage("Plans", "Dinner with Bob");
+    otherTab(storage, store, "a1");
+    await vi.waitFor(() => expect(store.api.account).toBe("a1"));
+    expect(kept(storage, "outbox:https://s|a2|u1")).toEqual([expect.objectContaining({ kind: "page.create", title: "Plans", body: "Dinner with Bob" })]);
+    expect(store.withheld).toBe(false);
+    expect(storage.getItem("account")).toBe("a1");
+    store.stop();
+  });
+
+  it("keeps an encrypted workspace's unsent note sealed on this device when another tab opens another workspace", async () => {
+    const { sealed, storage, store, id } = await twoWorkspaces();
+    await keysFor(store).ready();
+    sealed.state.down = true;
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    otherTab(storage, store, "a2");
+    await vi.waitFor(() => expect(store.api.account).toBe("a2"));
+    const outbox = kept(storage, "outbox:https://s|a1|u1");
+    expect(JSON.stringify(outbox)).not.toContain("Dinner");
+    expect(outbox).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
+    store.stop();
+  });
+
+  it("holds the unsent writes for the next sign-in and leaves the workspace when another tab signs out", async () => {
+    const { sealed, plain, storage, store } = await twoWorkspaces();
+    await store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    plain.state.down = sealed.state.down = true;
+    store.createPage("Plans", "Dinner with Bob");
+    otherTab(storage, store, null);
+    await vi.waitFor(() => expect(store.me).toBeNull());
+    expect(kept(storage, "outbox:https://s|a2|u1")).toEqual([expect.objectContaining({ title: "Plans" })]);
+    expect(JSON.parse(storage.getItem("held_writes")!)).toMatchObject({ count: 1, key: "https://s|a2|u1" });
+    expect(store.pending).toBe(0);
+    store.stop();
+  });
+
+  it("opens the workspace another tab chose last, without writing it back, when tabs switch twice in a row", async () => {
+    const { storage, store } = await twoWorkspaces();
+    store.createPage("Plans", "Dinner with Bob");
+    otherTab(storage, store, "a2");
+    // The second switch lands before this tab has heard of it.
+    storage.setItem("account", "a3");
+    await vi.waitFor(() => expect(store.api.account).toBe("a3"));
+    expect(storage.getItem("account")).toBe("a3");
+    store.stop();
+  });
 });
 
 describe("sealed note edits", () => {

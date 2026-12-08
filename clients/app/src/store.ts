@@ -426,7 +426,11 @@ export class Store extends EventTarget {
 
   get server() { return this.read("server"); }
   get token() { return this._keychainToken !== undefined ? this._keychainToken : this.read("token"); }
-  get accountId() { return this.read("account"); }
+  get accountId() { return this._following ? this._following.account : this.read("account"); }
+  // Set while this tab keeps its writes for its own workspace after another
+  // tab changed the shared "account" key (followOtherTab): until then this
+  // tab still names, seals for and keeps writes under its own workspace.
+  private _following: { account: string | null } | null = null;
   get cursor() { return Number(this.read("cursor") || 0); }
 
   get connected() { return this.server != null; }
@@ -616,11 +620,35 @@ export class Store extends EventTarget {
   }
 
   // The open workspace is kept in storage every tab shares. When another
-  // tab opens another one, this tab switches to it as well, keeping its own
-  // unsent writes for the workspace they belong to.
+  // tab opens another one, or signs out, this tab does the same, keeping
+  // its own unsent writes for the workspace they belong to.
   otherTabChanged(e: StorageEvent) {
-    if (e.storageArea !== this.storage || e.key !== "account" || !e.newValue || !this._api || e.newValue === this._api.account) return;
-    void this.switchWorkspace(e.newValue);
+    if (e.storageArea !== this.storage || e.key !== "account" || !this._api || this._following) return;
+    if (e.newValue === this._api.account) return;
+    this._following = { account: this._api.account };
+    void this.followOtherTab();
+  }
+
+  // Keeps this tab's writes exactly as its own switch or sign-out would,
+  // under its own workspace, then opens whatever the other tabs left open
+  // by then, without writing the shared keys they set.
+  private async followOtherTab() {
+    try {
+      this.stop();
+      this.dispatchEvent(new Event("save-drafts"));
+      this.commitHolds();
+      if (this.captureChat.keepsPending) await this.settleCapture();
+      if (this.outbox.length) await (this.read("account") ? this.keepWrites() : this.holdWrites());
+    } finally {
+      this._following = null;
+    }
+    const now = this.read("account");
+    if (now) {
+      this.chooseWorkspace(now, false);
+    } else {
+      this.dropSession(false);
+      this.changed();
+    }
   }
 
   private begin() {
@@ -909,9 +937,12 @@ export class Store extends EventTarget {
 
   // The workspace left keeps its unsent writes on this device; they go once
   // the same person opens it again.
-  chooseWorkspace(id: string) {
-    this.write("account", id);
-    this.write("cursor", 0);
+  // `shared` false: another tab opened it and already set the shared keys.
+  chooseWorkspace(id: string, shared = true) {
+    if (shared) {
+      this.write("account", id);
+      this.write("cursor", 0);
+    }
     this._api = null;
     this.nextGeneration();
     this.syncedAt = null;
@@ -966,10 +997,14 @@ export class Store extends EventTarget {
   }
 
   // Forgets the token and the workspace data on this device. The outbox
-  // stays, for the same person's next sign-in.
-  dropSession() {
-    for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile", "link_index"]) this.write(key, null);
-    if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
+  // stays, for the same person's next sign-in. `shared` false: another tab
+  // signed out, and may have signed in again since, so the keys every tab
+  // shares are left to it.
+  dropSession(shared = true) {
+    if (shared) {
+      for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile", "link_index"]) this.write(key, null);
+      if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
+    }
     this.keychainLocked = false;
     this._api = null;
     this.nextGeneration();
@@ -3326,9 +3361,12 @@ export class Store extends EventTarget {
     const keys = keysFor(this);
     let sealer = keys.loaded && this.accountId && !this.otherTab ? keys.sealer() : null;
     const encrypts = (s: Sealer | null) => ({ pages: (s ?? keys).encrypted(CORE, "pages"), calendar_events: (s ?? keys).encrypted(CORE, "calendar_events") });
+    // Following another tab: the shared snapshot is already the other
+    // workspace's, so only the outbox is kept.
+    const following = this._following != null;
     // A full localStorage must not stop the queued write from being sent.
     const store = (text: string) => {
-      if (text === this._snapshot) return;
+      if (following || text === this._snapshot) return;
       try {
         this.write("snapshot", text);
       } catch (e) {
