@@ -45,7 +45,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
     const names = new Set<string>();
     for (const t of store().tasks.values()) for (const name of t.tags || []) names.add(name);
     for (const p of store().pageList) for (const name of p.tags || []) names.add(name);
-    return [...names].sort((a, b) => a.localeCompare(b));
+    return [...names].filter((name) => !store().heldTags.has(name)).sort((a, b) => a.localeCompare(b));
   };
   const set = (patch: SearchFilters) => setFilters((f) => ({ ...f, ...patch }));
   const drop = (key: FilterKey) => setFilters((f) => { const next = { ...f }; delete next[key]; return next; });

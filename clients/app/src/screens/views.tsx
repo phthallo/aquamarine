@@ -159,7 +159,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         </button>
       </Show>
       <Show when={showFilter()}>
-        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
+        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} />
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
       <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>

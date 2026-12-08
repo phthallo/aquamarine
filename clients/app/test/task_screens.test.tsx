@@ -6,6 +6,7 @@ import { screenFor } from "../src/screens/routes";
 import { tagScreen } from "../src/screens/tag";
 import { projectEditor } from "../src/screens/projects";
 import type { Nav, Screen } from "../src/screens/shell";
+import { knownTags } from "../src/screens/shared_fields";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
@@ -187,12 +188,33 @@ describe("tag screen", () => {
 
       await accept();
       expect(sent(server, "DELETE")).toEqual([]);
+      expect(knownTags(store)).toEqual([]);
       await vi.advanceTimersByTimeAsync(15_000);
       await wait();
       expect(sent(server, "DELETE").length).toBe(1);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sends a held tag delete once when the page closes, and puts the tag back naming it when the delete fails", async () => {
+    const { store, server } = await storeWith({ tasks }, (server) => {
+      const answer = withTags(server);
+      return (async (url: string, init: RequestInit = {}) => {
+        const answered = await answer(url, init);
+        return init.method === "DELETE" ? new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 }) : answered;
+      }) as typeof server.fetch;
+    });
+    const tag = { id: "tg1", name: "home" };
+    const first = store.holdTagDelete(tag, new Promise(() => {}));
+    expect(store.holdTagDelete(tag, new Promise(() => {}))).toBe(first);
+    expect(knownTags(store)).toEqual([]);
+
+    await store.saveNow();
+    await wait();
+    expect(sent(server, "DELETE").length).toBe(1);
+    expect(document.getElementById("note")!.textContent).toContain("#home wasn't deleted: The server had a problem.");
+    expect(knownTags(store)).toEqual(["home"]);
   });
 
   it("shows a failed tag load with a retry, not the hint for an unused tag", async () => {

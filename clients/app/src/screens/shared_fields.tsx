@@ -152,7 +152,7 @@ export function knownTags(store: Store): string[] {
   const names = new Set<string>();
   for (const t of store.tasks.values()) for (const name of t.tags || []) names.add(name);
   for (const p of store.pages.values()) for (const name of p.tags || []) names.add(name);
-  return [...names].sort();
+  return [...names].filter((name) => !store.heldTags.has(name)).sort();
 }
 
 export function knownLocations(store: Store, seen: string[] = []): string[] {

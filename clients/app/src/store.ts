@@ -18,7 +18,7 @@ import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
-import { undoWindow } from "./notify";
+import { errorText, note, undoWindow } from "./notify";
 import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
@@ -1364,6 +1364,58 @@ export class Store extends EventTarget {
     this.holds.set(id, { commit, handle });
     void until.then(commit, commit);
     this.snapshot();
+    this.changed();
+    return handle;
+  }
+
+  // Tags whose delete waits out its Undo window; tag lists leave them out.
+  readonly heldTags = new Set<string>();
+
+  // A tag's delete, held like holdDelete's. The server cannot bring a tag
+  // back (the delete also takes the "#" out of titles and bodies), and it
+  // has no outbox entry, so it is sent when the window ends; a failure puts
+  // the tag back and says which one.
+  holdTagDelete(tag: { id: string; name: string }, until: Promise<unknown> = undoWindow()) {
+    const key = `tag:${tag.id}`;
+    const already = this.holds.get(key);
+    if (already) return already.handle;
+    const generation = this._generation;
+    let settle!: () => void;
+    const settled = new Promise<void>((done) => (settle = done));
+    const current = () => this.holds.get(key)?.commit === commit;
+    const putBack = () => {
+      if (this.stale(generation)) return;
+      this.heldTags.delete(tag.name);
+      this.changed();
+    };
+    const commit = () => {
+      settle();
+      if (!current()) return;
+      this.holds.delete(key);
+      if (this.stale(generation)) return;
+      void this.api.deleteTag(tag.id).then(async () => {
+        if (this.stale(generation)) return;
+        this.setTagColor(tag.name, null);
+        // Items still carry the tag until the refresh brings them back without it.
+        await this.refresh().catch(() => {});
+        putBack();
+      }, (e) => {
+        putBack();
+        note(`#${tag.name} wasn't deleted: ${errorText(e)}`, "error");
+      });
+    };
+    const handle = {
+      undo: () => {
+        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
+        this.holds.delete(key);
+        settle();
+        putBack();
+      },
+      settled
+    };
+    this.holds.set(key, { commit, handle });
+    this.heldTags.add(tag.name);
+    void until.then(commit, commit);
     this.changed();
     return handle;
   }
@@ -3458,6 +3510,7 @@ export class Store extends EventTarget {
     this.attachments.clear();
     this.ai.clear();
     this.captureChat.clear();
+    this.heldTags.clear();
     this.today = null;
     this.outbox = [];
     this._outboxKey = null;

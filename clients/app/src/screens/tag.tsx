@@ -3,7 +3,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { CalendarEvent, TagUse } from "../types";
-import { attempt, deleteNote, undoWindow } from "../notify";
+import { attempt, deleteNote } from "../notify";
 import { CalendarDays, FileText } from "lucide-solid";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
@@ -65,24 +65,11 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     });
     if (!ok) input.value = t.name;
   }
-  // The server cannot bring a deleted tag back (it also takes the "#" out of
-  // titles and bodies), so the delete is sent only once its Undo window ends.
-  // Closing the app before then leaves the tag in place.
+  // The delete is sent once its Undo window ends (Store.holdTagDelete).
   async function remove(t: TagUse) {
     if (!(await confirmTagDelete(t))) return;
-    const store = props.store;
-    const generation = store.generation;
-    let undone = false;
-    const settled = undoWindow();
-    deleteNote(`Deleted #${t.name}`, { undo: () => { undone = true; }, settled });
+    deleteNote(`Deleted #${t.name}`, props.store.holdTagDelete(t));
     props.nav.go("today");
-    await settled;
-    if (undone || store.stale(generation)) return;
-    await attempt(async () => {
-      await store.api.deleteTag(t.id);
-      store.setTagColor(t.name, null);
-      await store.refresh();
-    });
   }
 
   const openEvent = (event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
