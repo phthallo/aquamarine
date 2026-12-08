@@ -374,7 +374,7 @@ A run on a device reads notes the app decrypted, so it can't send them out. Whil
 
 - When such a workflow is due, the server's job does not start it. The row's hint ends "Runs the next time the app is open." (otherwise "Runs when the app is open."), and the workflow is listed by `GET /workflows/due`.
 - An open app that is signed in, has synced, has "Use AI" on and, in an encrypted workspace, holds the notes key, checks on its first sync and every 15 minutes. For each due workflow it claims it (`POST /workflows/<id>/claim`). A claim lasts 10 minutes; a second device gets 409 and skips it.
-- The app sends the notes changed since the last successful run, oldest first: at most 40 notes, each cut to 20,000 characters and 300,000 in all. The first run reads the last 30 days. When notes are left over, the next start stays due and the next run starts after the last note sent.
+- The app sends the notes changed since the last successful run, oldest first: at most 40 notes, each cut to 20,000 characters and 300,000 in all. A run with no successful run to start from, such as the first, reads the last 30 days, and at least the 40 notes changed most recently, however old; so does "Run now" after a run that failed. When notes are left over, the next start stays due and the next run starts after the last note sent.
 - The notes go into that run's prompt only. When the run ends, they are cut from the stored prompt and the transcript is cleared. A change of such a run that is skipped, replaced, failed or undone keeps only the ids it named, as a keyed run's does.
 - After the run, the app seals what it wrote to encrypted notes, as for any agent write.
 - For an extension's workflow, the app also sends that extension's context, when the run's tools reach it:

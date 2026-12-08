@@ -37,6 +37,16 @@ something that needs one. Every scope is shown to the person when they
 enable the extension. To let them pick between more and less access, see
 [Let the person choose what it reaches](#let-the-person-choose-what-it-reaches).
 
+`description` also reaches the AI assistant. When the extension declares
+collections or workflows, the app sends it to the server with them, and the
+assistant's system prompt and an MCP client's server instructions list the
+extension by name and description. An extension without tools, such as
+one that works on notes with a tag, is known to the assistant only through
+that line, so say there what it works on. Keep it to one line of plain text
+of at most 300 characters: the server refuses line breaks and other control
+characters. An extension registered before this was sent is listed by name
+until its next version registers again.
+
 ## 2. Add a widget
 
 Create `main.js` next to the manifest:

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
-import { runDueWorkflows } from "../src/device_workflows";
+import { notesSince, runDueWorkflows } from "../src/device_workflows";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 
@@ -38,5 +38,22 @@ describe("device workflows", () => {
     }]);
     expect(sent("POST", "/workflows/d2/run")).toEqual([]);
     store.stop();
+  });
+
+  it("starts a first run with the most recently changed notes however old they are, and a later run with the notes changed since", async () => {
+    const now = Date.parse("2026-12-08T00:00:00Z");
+    const day = 86_400_000;
+    const at = (daysAgo: number) => new Date(now - daysAgo * day).toISOString();
+    // 45 notes changed between 100 and 144 days ago, then one yesterday.
+    const ages = [...Array.from({ length: 45 }, (_, i) => 100 + i), 1];
+    const pages = new Map(ages.map((age) => [`n${age}`, { id: `n${age}`, title: `Note ${age}`, body: `Body ${age}`, updated_at: at(age) }]));
+    const store = { pages, loadPage: async (id: string) => pages.get(id) } as unknown as Store;
+
+    const first = await notesSince(store, null, now);
+    expect(first.notes.map((n) => n.id)).toEqual([...ages.slice(0, 45).filter((age) => age < 139).reverse(), 1].map((age) => `n${age}`));
+    expect(first).toMatchObject({ since: null, through: at(1), more: false });
+
+    const later = await notesSince(store, at(50), now);
+    expect(later.notes.map((n) => n.id)).toEqual(["n1"]);
   });
 });

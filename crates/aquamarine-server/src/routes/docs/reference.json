@@ -1186,7 +1186,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Registers an extension from `name`, `version`, `collections` and `tools`, or replaces its registration. The app sends this when the extension is enabled."
+          "description": "Registers an extension from `name`, `version`, `collections` and `tools`, or replaces its registration. The app sends this when the extension is enabled. `description`, the manifest's one line of plain text (at most 300 characters, trimmed, no line breaks), lists the extension in the AI assistant's system prompt and in MCP server instructions; a request without it keeps the one stored."
         },
         {
           "verbs": [

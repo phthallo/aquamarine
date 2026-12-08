@@ -805,7 +805,7 @@ export class ExtensionHost extends EventTarget {
       return;
     }
     const choices = manifest.scopeChoices?.options.map((o) => effectiveScopes(manifest, o.id)) ?? [];
-    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices });
+    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, description: manifest.description, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices });
     if (manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(manifest.id, scopes);
     this.store.write(key, manifest.version);
   }

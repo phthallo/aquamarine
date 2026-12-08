@@ -230,7 +230,41 @@ fn initialize(env: &Env) -> Outcome {
             "cacheScope": "private",
             "resultType": "complete",
         }),
-    )
+    )?;
+
+    // A tool-less extension the member turned on is listed to a token that
+    // may read notes, and not to one that may not.
+    ws.put(
+        "/extensions/personal",
+        json!({ "name": "Personal", "version": "2.0.3", "collections": {}, "tools": [],
+            "workflows": [], "scopes": ["read:notes"], "description": "Notes tagged personal" }),
+    )?
+    .status(200)?;
+    ws.patch(
+        "/me",
+        json!({ "extension_approvals": {
+            "personal": { "scopes": ["read:notes"], "source": "official" } } }),
+    )?
+    .status(200)?;
+    let listed =
+        "<installed_extensions>\n- Personal: Notes tagged personal\n</installed_extensions>";
+    let told = |token: &str| -> Result<String, String> {
+        let resp = rpc(&ws, token, "server/discover", Value::Null)?;
+        Ok(resp
+            .at("/result/instructions")
+            .as_str()
+            .unwrap_or_default()
+            .to_string())
+    };
+    let full = told(&ws.token)?;
+    if !full.starts_with(instructions) || !full.ends_with(listed) {
+        return Err(format!("full token instructions: {full}"));
+    }
+    let tasks = told(&ws.scoped(&["read:tasks"])?)?;
+    if tasks.contains("Personal") {
+        return Err(format!("read:tasks token instructions: {tasks}"));
+    }
+    Ok(())
 }
 
 fn json_rpc_errors(env: &Env) -> Outcome {

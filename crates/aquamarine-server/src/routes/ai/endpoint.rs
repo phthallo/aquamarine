@@ -45,7 +45,7 @@ use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
-use crate::routes::{mcp_oauth, workflows};
+use crate::routes::{extensions, mcp_oauth, workflows};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -135,7 +135,7 @@ impl Caller {
             .to_string()
     }
 
-    fn instructions(&self) -> String {
+    async fn instructions(&self) -> Result<String, ApiError> {
         let mut text = format!(
             "Notes, tasks, routines and extension records of the Aquamarine workspace \"{}\". Dates are in {}.",
             self.account.name,
@@ -147,15 +147,55 @@ impl Caller {
                  writing in response to a change you observed.",
             );
         }
-        text
+        let listing = self.extension_listing().await?;
+        if !listing.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(listing.trim_end());
+        }
+        Ok(text)
+    }
+
+    /// The extensions the member turned on that this token may know of, as
+    /// `Toolbox::extension_listing` decides for a run.
+    async fn extension_listing(&self) -> Result<String, ApiError> {
+        let mut conn = self.state.pool.acquire().await?;
+        let member: Option<Value> = sqlx::query_scalar(
+            "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+        )
+        .bind(self.account.id)
+        .bind(self.user.id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let member = member.unwrap_or(Value::Null);
+        let offered: Vec<String> = extension_tools::declared(&mut conn, self.account.id)
+            .await?
+            .into_iter()
+            .filter(|d| self.allowed(&d.extension_scope()))
+            .map(|d| d.install.extension_id)
+            .collect();
+        let installs = extensions::all(&mut conn, self.account.id).await?;
+        let shown: Vec<&extensions::Install> = installs
+            .iter()
+            .filter(|install| {
+                let id = &install.extension_id;
+                extensions::enabled_for(&member, id)
+                    && extensions::visible(
+                        install,
+                        self.session.token_extension_id() == Some(id.as_str()),
+                        offered.contains(id),
+                        |scope| self.session.allows(scope),
+                    )
+            })
+            .collect();
+        Ok(extensions::listing(&shown))
     }
 
     /// The mcp gem's `server/discover` result.
-    fn discovery(&self) -> Value {
-        json!({
+    async fn discovery(&self) -> Result<Value, ApiError> {
+        Ok(json!({
             "supportedVersions": ["2026-07-28"],
             "capabilities": { "tools": {}, "prompts": {}, "resources": {}, "logging": {} },
-            "instructions": self.instructions(),
+            "instructions": self.instructions().await?,
             "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                     "name": "aquamarine",
@@ -166,7 +206,7 @@ impl Caller {
             "ttlMs": 0,
             "cacheScope": "private",
             "resultType": "complete",
-        })
+        }))
     }
 }
 
@@ -234,7 +274,7 @@ async fn create(
         let Some(id) = message.get("id") else {
             return Ok(StatusCode::ACCEPTED.into_response());
         };
-        let result = caller.discovery();
+        let result = caller.discovery().await?;
         return Ok(Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response());
     }
     // The transport wants a client that takes a stream too; this one is
@@ -545,7 +585,7 @@ impl ServerHandler for Handler {
             "serverInfo": server_info,
         });
         if *version != "2024-11-05" {
-            out["instructions"] = json!(caller.instructions());
+            out["instructions"] = json!(caller.instructions().await.map_err(internal)?);
         }
         result(out)
     }
