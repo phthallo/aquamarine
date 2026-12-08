@@ -529,7 +529,7 @@ export class Store extends EventTarget {
       server: this.server!, token: this.token, account: this.accountId, fetch: this.fetchFn,
       onUnauthenticated: (e) => this.fail(e)
     });
-    this._api.sealing ??= new Sealing(this, (id) => this._sealedEvents.add(id));
+    this._api.sealing ??= new Sealing(this, (id) => this._sealedEvents.add(id), this._api.account);
     return this._api;
   }
 
@@ -826,7 +826,7 @@ export class Store extends EventTarget {
   async createWorkspace(name: string) {
     const account = await this.api.createWorkspace(name);
     this.accounts = [...this.accounts, account];
-    this.chooseWorkspace(account.id);
+    await this.switchWorkspace(account.id);
   }
 
   // Deletes the current workspace and moves to another, or to the
@@ -936,6 +936,9 @@ export class Store extends EventTarget {
 
   async switchWorkspace(id: string) {
     this.stop();
+    // Open editors queue what they hold now, into this workspace's outbox,
+    // not the next one's once they close.
+    this.dispatchEvent(new Event("save-drafts"));
     this.commitHolds();
     if (this.captureChat.keepsPending) await this.settleCapture();
     if (this.outbox.length) await this.keepWrites();
@@ -3252,9 +3255,11 @@ export class Store extends EventTarget {
     const key = this._outboxKey;
     const savedAt = this._holdingOutbox ? Date.now() : undefined;
     // The open workspace's keys, which still seal this save after a switch.
-    const keys = loadedKeys(this);
-    let sealer = keys?.loaded && this.accountId ? keys.sealer() : null;
-    const encrypts = (s: Sealer | null) => ({ pages: s?.encrypted(CORE, "pages") ?? false, calendar_events: s?.encrypted(CORE, "calendar_events") ?? false });
+    // Until they load, the collections this device pinned as encrypted for
+    // this workspace say what has to be sealed.
+    const keys = keysFor(this);
+    let sealer = keys.loaded && this.accountId ? keys.sealer() : null;
+    const encrypts = (s: Sealer | null) => ({ pages: (s ?? keys).encrypted(CORE, "pages"), calendar_events: (s ?? keys).encrypted(CORE, "calendar_events") });
     // A full localStorage must not stop the queued write from being sent.
     const store = (text: string) => {
       if (text === this._snapshot) return;
@@ -3265,8 +3270,8 @@ export class Store extends EventTarget {
       }
     };
     // Until the workspace's keys load it is not known which text to seal;
-    // a snapshot that held sealed text waits for them.
-    const waiting = !keys?.loaded && this._sealedAtRest;
+    // a snapshot that held sealed text, or one pinned encrypted, waits for them.
+    const waiting = !sealer && (this._sealedAtRest || encrypts(null).pages || encrypts(null).calendar_events);
     if (!waiting && !encrypts(sealer).pages && !encrypts(sealer).calendar_events) {
       store(this.savedText(data, new Map()));
       this.keepOutbox(key, outbox, new Map(), savedAt);

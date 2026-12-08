@@ -57,7 +57,11 @@ export class CollectionKeys {
   private backend: KeyBackend;
   private held = new Set<string>();
   private installs: Map<string, Install> | null = null;
-  private pins: Record<string, number> = {};
+  // Null while this device has no record of the workspace's encryption.
+  private pins: Record<string, number> | null = null;
+  // The workspace `installs`, `pins`, `held` and `status` describe. They
+  // are dropped the moment another one opens, before its load ends.
+  private stateFor: string | null | undefined = undefined;
   private loading: Promise<void> | null = null;
   private loadedFor: string | null = null;
   private devicePair: Promise<DeviceKey | null> | null = null;
@@ -89,12 +93,19 @@ export class CollectionKeys {
   // workspace; `reload` after another device may have changed them. The
   // device key pair is made and registered only once something needs it.
   ready(reload = false, needDevice = false) {
+    this.current();
     const account = this.owner.accountId;
     if (reload || needDevice || !this.loading || this.loadedFor !== account) {
       this.loadedFor = account;
       const loading: Promise<void> = this.load(needDevice, account).then((state) => {
         // A later call started another load; its result wins.
         if (this.loading !== loading) return this.loading ?? undefined;
+        // Another workspace opened meanwhile: this one's keys are not its.
+        if (this.owner.accountId !== account) {
+          this.loading = null;
+          return;
+        }
+        this.stateFor = account;
         this.installs = state.installs;
         this.pins = this.pin(account, state.installs);
         this.status = state.status;
@@ -110,6 +121,31 @@ export class CollectionKeys {
       this.loading = loading;
     }
     return this.loading;
+  }
+
+  // Drops what was loaded for another workspace the moment the open one
+  // changes, and takes the open one's pinned collections from this device,
+  // so they count as encrypted before its load ends or when it fails.
+  private current() {
+    const account = this.owner.accountId;
+    if (account === this.stateFor) return;
+    this.stateFor = account;
+    this.installs = null;
+    this.held = new Set();
+    this.status = null;
+    this.identity = null;
+    this.lostDeviceKey = false;
+    this.pins = this.storedPins(account);
+  }
+
+  private storedPins(account: string | null): Record<string, number> | null {
+    if (!account) return null;
+    try {
+      const pins = JSON.parse(this.owner.read(PINNED) || "{}")?.[account];
+      return pins && typeof pins === "object" ? { ...pins } : null;
+    } catch {
+      return null;
+    }
   }
 
   // Uses the workspace and API it started with, even if they change while
@@ -212,7 +248,10 @@ export class CollectionKeys {
 
   // Whether the encrypted collections are known yet; until then version()
   // is null for every collection.
-  get loaded() { return this.installs != null; }
+  get loaded() {
+    this.current();
+    return this.installs != null;
+  }
 
   // Encryption cannot be turned off, so a collection this device once saw
   // encrypted stays encrypted here even when the server stops saying so:
@@ -231,17 +270,20 @@ export class CollectionKeys {
         if (!(pins[key] >= version)) { pins[key] = version; changed = true; }
       }
     }
-    if (changed) this.owner.write(PINNED, JSON.stringify({ ...all, [account]: pins }));
+    // Written even with nothing encrypted: the workspace's state is then known here.
+    if (changed || !all[account]) this.owner.write(PINNED, JSON.stringify({ ...all, [account]: pins }));
     return pins;
   }
 
   version(extensionId: string, collection: string): number | null {
+    this.current();
     return versionIn(this.installs, this.pins, extensionId, collection);
   }
 
   encrypted(extensionId: string, collection: string) { return this.version(extensionId, collection) != null; }
 
   holds(extensionId: string, collection: string, version = this.version(extensionId, collection)) {
+    this.current();
     return version != null && this.held.has(this.id(extensionId, collection, version));
   }
 
@@ -281,6 +323,7 @@ export class CollectionKeys {
   // Seals with the open workspace's keys as they are now, also after the
   // device moves to another workspace. Fails once the keys are forgotten.
   sealer(): Sealer {
+    this.current();
     const account = this.accountId();
     const { installs, pins, held, backend } = this;
     const version = (extensionId: string, collection: string) => versionIn(installs, pins, extensionId, collection);
@@ -404,6 +447,7 @@ export class CollectionKeys {
   }
 
   encryptedCollections(): [string, string][] {
+    this.current();
     return [...(this.installs?.values() || [])].flatMap((i) => Object.keys(i.encrypted_collections || {}).map((c) => [i.extension_id, c] as [string, string]));
   }
 
@@ -485,6 +529,8 @@ export class CollectionKeys {
   async forget() {
     this.loading = null;
     this.loadedFor = null;
+    this.stateFor = undefined;
+    this.pins = null;
     this.held = new Set();
     this.installs = null;
     this.status = null;
@@ -536,9 +582,9 @@ export interface Sealer {
 
 // The newest key version of a collection, from the server's list or the
 // version pinned on this device, whichever is higher.
-function versionIn(installs: Map<string, Install> | null, pins: Record<string, number>, extensionId: string, collection: string): number | null {
+function versionIn(installs: Map<string, Install> | null, pins: Record<string, number> | null, extensionId: string, collection: string): number | null {
   const server = installs?.get(extensionId)?.encrypted_collections?.[collection] ?? null;
-  const pinned = pins[`${extensionId}|${collection}`] ?? null;
+  const pinned = pins?.[`${extensionId}|${collection}`] ?? null;
   return server == null ? pinned : pinned == null ? server : Math.max(server, pinned);
 }
 

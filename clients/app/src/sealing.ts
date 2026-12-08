@@ -2,7 +2,7 @@
 // the server). Pages and events arrive with `ciphertext` and `key_version`
 // in place of their text; the Api opens them before anyone else sees them,
 // and seals the text it sends while the workspace encrypts it.
-import { ApiError } from "./api";
+import { ApiError, Superseded } from "./api";
 import { CORE, keysFor, type KeyOwner, type StoredRecord } from "./collection_keys";
 import { derivedFields } from "./markdown";
 import { recordError } from "./diagnostics";
@@ -32,7 +32,8 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   return "Couldn't encrypt this. Reload the app, then try again.";
 }
 
-export const NO_PAGE_KEY = "This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
+const UNREAD_PAGE = "Not saved: this note's current version could not be opened on this device.";
+export const NO_PAGE_KEY ="This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
 
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar
@@ -70,13 +71,23 @@ export class Sealing {
   private owner: KeyOwner;
   // Told the id of each calendar event that arrives with its text sealed.
   private sealedEvent: (id: string) => void;
+  // The workspace whose requests this seals and opens: its Api's.
+  private account: string | null;
 
-  constructor(owner: KeyOwner, sealedEvent: (id: string) => void = () => {}) {
+  constructor(owner: KeyOwner, sealedEvent: (id: string) => void = () => {}, account = owner.accountId) {
     this.owner = owner;
     this.sealedEvent = sealedEvent;
+    this.account = account;
   }
 
-  private get keys() { return keysFor(this.owner); }
+  // The keys follow the open workspace; once another one opens, they are
+  // not this workspace's, and a write still on its way is stopped before it
+  // is sealed or sent, plain or sealed. It stays in its own workspace's
+  // outbox. Read again after every wait.
+  private get keys() {
+    if (this.owner.accountId !== this.account) throw new Superseded();
+    return keysFor(this.owner);
+  }
 
   // Waits for the workspace's encryption state on first use, so a write
   // made right after start-up is not sent as plain text.
@@ -94,6 +105,7 @@ export class Sealing {
     try {
       return await this.keys.seal(CORE, collection, id, data);
     } catch (e) {
+      if (e instanceof Superseded) throw e;
       throw new ApiError(403, `Not saved. ${keyProblem(collection, e)}`, { locked: true });
     }
   }
@@ -183,6 +195,10 @@ export class Sealing {
     const title = "title" in attrs ? newTitle : current.title;
     const body = "body" in attrs ? newBody : current.body;
     if (typeof body !== "string") throw new ApiError(403, NO_PAGE_KEY, { locked: true });
+    // The half this write leaves out could not be opened, and would be
+    // sealed blank. Not marked locked, so a typed body is kept as a
+    // conflict copy.
+    if ((current as Row).locked && !("title" in attrs && "body" in attrs)) throw new ApiError(403, UNREAD_PAGE);
     const sealed = await this.seal("pages", id, { title: typeof title === "string" ? title : "", body });
     const parsed = derivedFields(body);
     const listed = typeof rest.tag_names === "string" ? rest.tag_names.split(",").map((t: string) => t.trim()).filter(Boolean) : tags;

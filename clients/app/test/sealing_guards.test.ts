@@ -1,9 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { CORE, keysFor } from "../src/collection_keys";
 import * as cc from "../src/collection_crypto";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { grant, identityIndex, identityKey, person } from "./account_key_fixture";
+import { encryptPages, grant, identityIndex, identityKey, person } from "./account_key_fixture";
 
 const signedIn = { server: "https://s", token: "tok", account: "a1" };
 
@@ -28,6 +28,92 @@ async function sealedCalendar() {
 
 const patches = (server: ReturnType<typeof fakeServer>, id: string) =>
   server.state.requests.filter((r) => r.method === "PATCH" && r.path === `/calendar_events/${id}`);
+
+// Workspace a1, whose notes are end-to-end encrypted, and workspace a2, a
+// plain one, each on a server of its own.
+async function twoWorkspaces(hold?: (url: string, init: RequestInit) => Promise<void> | undefined) {
+  const sealed = fakeServer();
+  const plain = fakeServer();
+  const fetch: typeof globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    await hold?.(url, init);
+    const account = (init.headers as Record<string, string> | undefined)?.["X-Aquamarine-Account"];
+    return (account === "a2" ? plain : sealed).fetch(url, init);
+  };
+  const storage = memoryStorage(signedIn);
+  const store = new Store(storage, { fetch });
+  await store.refresh();
+  const { id } = await encryptPages(sealed, store, "Lunch with Anna");
+  await store.loadPage(id);
+  await store.saveNow();
+  return { sealed, plain, storage, store, id };
+}
+
+const sentTo = (server: ReturnType<typeof fakeServer>, method: string) => server.state.requests.filter((r) => r.method === method);
+
+describe("workspace switch and encryption keys", () => {
+  it("keeps a note made offline right after switching back to an encrypted workspace sealed on this device", async () => {
+    const { sealed, plain, storage, store } = await twoWorkspaces();
+    await store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    await keysFor(store).ready();
+    sealed.state.down = plain.state.down = true;
+    await store.switchWorkspace("a1");
+    store.createPage("Plans", "Dinner with Bob on Friday");
+    await store.saveNow();
+    const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!)
+      .filter((k) => k === "snapshot" || k.startsWith("outbox:"))
+      .map((k) => storage.getItem(k));
+    expect(JSON.stringify(kept)).not.toContain("Dinner with Bob");
+    store.stop();
+  });
+
+  it("never sends a note edit to its encrypted workspace plain, or sealed with the next workspace's keys, when a switch comes mid-send", async () => {
+    let release: (() => void) | null = null;
+    let holdRead = "";
+    const { sealed, store, id } = await twoWorkspaces((url, init) => {
+      if (!holdRead || (init.method ?? "GET") !== "GET" || new URL(url).pathname !== `/api/v1/pages/${holdRead}`) return undefined;
+      holdRead = "";
+      return new Promise((r) => { release = r; });
+    });
+    // A body-only edit reads the note's title first; that read outlasts the switch.
+    holdRead = id;
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    await vi.waitFor(() => expect(release).not.toBeNull());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const switching = store.switchWorkspace("a2");
+      await vi.advanceTimersByTimeAsync(25000);
+      await switching;
+    } finally {
+      vi.useRealTimers();
+    }
+    release!();
+    await new Promise((r) => setTimeout(r, 50));
+    const patched = () => sentTo(sealed, "PATCH").filter((r) => r.path === `/pages/${id}`);
+    expect(JSON.stringify(patched().map((r) => r.body))).not.toContain("Dinner");
+
+    await store.switchWorkspace("a1");
+    await vi.waitFor(() => expect(patched().length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(JSON.stringify(patched().map((r) => r.body))).not.toContain("Dinner");
+    expect(patched().at(-1)!.body.ciphertext).toEqual(expect.any(String));
+    store.stop();
+  });
+});
+
+describe("sealed note edits", () => {
+  it("keeps a body edit as a conflict copy instead of sealing a blank title when the note's current version cannot be opened", async () => {
+    const { sealed, store, id } = await twoWorkspaces();
+    // Sealed with a key this device does not have.
+    sealed.state.pages.find((p: { id: string }) => p.id === id).ciphertext = await cc.encrypt(cc.randomBytes(32), JSON.stringify({ title: "?", body: "?" }), "other");
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    await store.flush();
+    expect(sentTo(sealed, "PATCH").filter((r) => r.path === `/pages/${id}`)).toEqual([]);
+    expect([...store.pages.values()].find((p) => p.title.endsWith("(conflict copy)"))?.body).toBe("Dinner with Bob");
+    store.stop();
+  });
+});
 
 describe("sealed calendar events", () => {
   // The server can say an event came from a connected calendar, whose text
