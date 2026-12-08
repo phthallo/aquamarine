@@ -12,6 +12,7 @@ import { watchAutoEnable } from "./screens/settings/extensions";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
+import { confirm } from "./screens/confirm";
 import { watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 
@@ -19,7 +20,10 @@ watchErrors();
 fitViewport();
 watchKeyboardInset();
 const store = await Store.open(window.localStorage);
-void saveOnClose(store);
+void saveOnClose(store, () => confirm("Close and lose unsent changes?", {
+  body: "This device couldn't encrypt them to keep them. They sync if the app stays open until you're back online.",
+  action: "Close anyway", cancel: "Keep open", danger: true
+}));
 // The local Markdown mirror follows the store; the settings screen reaches
 // it through the store.
 store.vault = new Vault(store, localFs());

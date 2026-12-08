@@ -33,6 +33,7 @@ import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, par
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
+import { OFFLINE } from "../sealing";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -772,6 +773,12 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
   const [blocked, setBlocked] = createSignal("");
+  const waitingForKeys = () => blocked() === OFFLINE.calendar_events;
+  const showBlocked = (problem: string | null) => setBlocked(!problem || problem === OFFLINE.calendar_events ? problem ?? "" : `Not saved. ${problem}`);
+  // Said before anything is typed, as Save would refuse it.
+  let open = true;
+  onCleanup(() => { open = false; });
+  if (!external) props.store.writeBlocked("calendar_events").then((problem) => { if (open && problem) showBlocked(problem); }, () => {});
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   // An event that repeated when it was opened is one occurrence of it: a
   // save or delete asks which occurrences it applies to.
@@ -874,7 +881,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     setStatus("Saving");
     // Text of events from connected calendars is never sealed.
     const problem = external ? null : await props.store.writeBlocked("calendar_events");
-    setBlocked(problem ? `Not saved. ${problem}` : "");
+    showBlocked(problem);
     if (problem) { setStatus(""); return false; }
     await parseNow();
     const a = attrs();
@@ -1078,8 +1085,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </Show>
       <Show when={blocked()}>
         <p class="form-error" role="alert">
-          {blocked()}{" "}
-          <a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a>
+          {blocked()}
+          <Show when={!waitingForKeys()}>{" "}<a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a></Show>
         </p>
       </Show>
       <div class="form-actions">

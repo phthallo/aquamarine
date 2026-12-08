@@ -253,6 +253,13 @@ export class CollectionKeys {
     return this.installs != null;
   }
 
+  // Neither loaded nor seen before on this device: which collections are
+  // encrypted is not known.
+  get stateUnknown() {
+    this.current();
+    return this.installs == null && this.pins == null;
+  }
+
   // Encryption cannot be turned off, so a collection this device once saw
   // encrypted stays encrypted here even when the server stops saying so:
   // otherwise a compromised server could have the app send plain text.

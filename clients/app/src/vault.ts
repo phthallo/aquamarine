@@ -855,6 +855,10 @@ export class Vault extends EventTarget {
     const index = await this.index();
     await this.adoptTasks(index);
     await this.pullTasks(index);
+    // Note edits this device cannot seal are not read in, and the run stops
+    // before it writes over the files that hold them.
+    const blocked = await store.writeBlocked("pages");
+    if (blocked) throw new Error(blocked);
     const files = await this.notes("");
     // A folder whose disk is not mounted reads as empty; archiving every
     // note then would empty the workspace.

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { CORE, keysFor } from "../src/collection_keys";
+import { OFFLINE } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages, grant, identityIndex, identityKey, person } from "./account_key_fixture";
@@ -99,6 +100,37 @@ describe("workspace switch and encryption keys", () => {
     expect(JSON.stringify(patched().map((r) => r.body))).not.toContain("Dinner");
     expect(patched().at(-1)!.body.ciphertext).toEqual(expect.any(String));
     store.stop();
+  });
+});
+
+describe("start without the server", () => {
+  // Restarted with no network, so the workspace's keys cannot load.
+  async function restartOffline(encrypt: boolean, storage = memoryStorage(signedIn)) {
+    const server = fakeServer();
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    if (encrypt) await encryptPages(server, first, "Lunch with Anna");
+    // The sync records the workspace's encryption state on this device.
+    await vi.waitFor(() => expect(JSON.parse(storage.getItem("encrypted_collections") ?? "{}").a1).toBeDefined());
+    await first.saveNow();
+    first.stop();
+    server.state.down = true;
+    return Store.load(storage, { fetch: server.fetch });
+  }
+
+  it("refuses new note writes up front in a workspace this device saw encrypted, or never saw at all", async () => {
+    const unseen = fakeServer();
+    unseen.state.down = true;
+    const cases = [
+      ["encrypted", await restartOffline(true), OFFLINE.pages],
+      ["never opened online", Store.load(memoryStorage(signedIn), { fetch: unseen.fetch }), OFFLINE.pages],
+      ["seen plain", await restartOffline(false), null]
+    ] as const;
+    for (const [name, store, expected] of cases) {
+      expect(await store.writeBlocked("pages"), name).toBe(expected);
+      expect(store.writeBlockedNow("pages"), name).toBe(expected);
+      store.stop();
+    }
   });
 });
 

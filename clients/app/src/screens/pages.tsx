@@ -27,6 +27,7 @@ import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { forgetDecision, noteDecisions } from "../suggest_decisions";
+import { OFFLINE } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
@@ -465,9 +466,17 @@ function PageEditor(props: PageViewProps) {
   });
   // Said before anything is typed, and loads the keys the save as the window
   // closes relies on.
-  if (!page()?.locked) {
-    props.store.writeBlocked("pages").then((problem) => { if (!disposed) setBlocked(problem ?? ""); });
-  }
+  const check = () => {
+    if (!page()?.locked) props.store.writeBlocked("pages").then((problem) => { if (!disposed) setBlocked(problem ?? ""); }, () => {});
+  };
+  check();
+  // Keys that could not load for want of the server: the note stays
+  // read-only until they do.
+  const waitingForKeys = () => blocked() === OFFLINE.pages;
+  const online = () => { if (waitingForKeys()) check(); };
+  window.addEventListener("online", online);
+  // A server that answered with an error fires no "online"; a sync does.
+  createEffect(on(() => store().syncedAt?.getTime(), online, { defer: true }));
   // Text this device could not save exists only in the editor.
   const warnUnsaved = (e: BeforeUnloadEvent) => {
     if (blocked() && state() !== "Saved" && state() !== "") e.preventDefault();
@@ -487,6 +496,7 @@ function PageEditor(props: PageViewProps) {
   onCleanup(() => {
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("beforeunload", warnUnsaved);
+    window.removeEventListener("online", online);
     props.store.removeEventListener("save-drafts", flush);
     props.store.removeEventListener("editing-note", editing);
     disposed = true;
@@ -508,7 +518,7 @@ function PageEditor(props: PageViewProps) {
         placeholder="Untitled"
         aria-label="Title"
         spellcheck={true}
-        readOnly={mode() === "read" || !!page()?.locked}
+        readOnly={mode() === "read" || !!page()?.locked || waitingForKeys()}
         ref={(el) => {
           titleField = el;
           if (!props.id) queueMicrotask(() => el.focus());
@@ -555,7 +565,7 @@ function PageEditor(props: PageViewProps) {
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption.</div>
       </Show>
       <Show when={blocked() && !page()?.locked}>
-        <p class="form-error" role="alert">{blocked()} <a href="#/settings/encryption">Open settings</a></p>
+        <p class="form-error" role="alert">{blocked()}<Show when={!waitingForKeys()}> <a href="#/settings/encryption">Open settings</a></Show></p>
       </Show>
       <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
         {(copy) => (
@@ -576,7 +586,7 @@ function PageEditor(props: PageViewProps) {
       </Show>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
       <Show when={!proposed()}><Show
-        when={mode() !== "read" && !page()?.locked}
+        when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
         }

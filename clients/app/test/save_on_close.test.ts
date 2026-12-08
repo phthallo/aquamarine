@@ -93,6 +93,42 @@ describe("saving on close", () => {
     expect(keptOutbox(closedWith)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
 
+  it("warns and keeps the desktop window open, unless told to close anyway, while a note it could not encrypt is held only in memory", async () => {
+    for (const closeAnyway of [false, true]) {
+      const server = fakeServer();
+      const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+      const first = new Store(storage, { fetch: server.fetch });
+      await first.refresh();
+      await encryptPages(server, first, "Lunch with Anna");
+      await first.saveNow();
+      first.stop();
+      // Restarted with no network, so the keys cannot load.
+      server.state.down = true;
+      const store = Store.load(storage, { fetch: server.fetch });
+      let warned = 0;
+      store.addEventListener("outbox-at-risk", () => warned++);
+      let closed = false;
+      let asked = 0;
+      mockWindows("main");
+      mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closed = true; }, { shouldMockEvents: true });
+      stop = await saveOnClose(store, async () => { asked++; return closeAnyway; });
+
+      store.createPage("Plans", "Dinner with Bob");
+      await store.saveNow();
+      expect(JSON.stringify([store.read("snapshot"), store.read(OUTBOX)])).not.toContain("Dinner");
+      expect(warned).toBe(1);
+      await emit("tauri://close-requested");
+      await vi.waitFor(() => expect(asked).toBe(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(closed).toBe(closeAnyway);
+      stop();
+      stop = undefined;
+      clearMocks();
+      delete window.__TAURI_INTERNALS__;
+      store.stop();
+    }
+  });
+
   it("closes the desktop window after three seconds when sealing hangs", async () => {
     const { store, id } = await sealedWorkspace();
     let closed = false;

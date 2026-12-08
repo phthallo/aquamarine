@@ -85,6 +85,7 @@ const SEND_WAIT = 10000;
 const KEPT_FOR = 30 * 24 * 60 * 60 * 1000;
 // Marks a queued write that had to be sealed to be kept and could not be.
 const WITHHELD = Symbol("withheld");
+const SWITCHED = "Not saved: the workspace changed.";
 // How many times a locked keychain is asked for the session token at launch.
 const KEYCHAIN_TRIES = 3;
 const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
@@ -1064,6 +1065,9 @@ export class Store extends EventTarget {
       this.offline = false;
       this.syncedAt = new Date();
       this.snapshot();
+      // Records which collections are encrypted on this device, so a later
+      // start with no network knows what it may write. Retried on each sync.
+      void keysFor(this).ready().catch(() => {});
       // Best effort: pages open one at a time without it.
       this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
       // Notes show without their files until this answers.
@@ -3002,12 +3006,24 @@ export class Store extends EventTarget {
 
   // Why a write to `collection` would be refused on this device for want of
   // its key, or null.
+  // A check that outlives a workspace switch refuses, so the write is not
+  // queued into the workspace opened since.
   async writeBlocked(collection: "pages" | "calendar_events") {
-    return (await this.api.sealing?.blocked(collection)) ?? null;
+    try {
+      return (await this.api.sealing?.blocked(collection)) ?? null;
+    } catch (e) {
+      if (e instanceof Superseded) return SWITCHED;
+      throw e;
+    }
   }
 
   writeBlockedNow(collection: "pages" | "calendar_events") {
-    return this.api.sealing?.blockedNow(collection) ?? null;
+    try {
+      return this.api.sealing?.blockedNow(collection) ?? null;
+    } catch (e) {
+      if (e instanceof Superseded) return SWITCHED;
+      throw e;
+    }
   }
 
   private async encryptsPages() {
@@ -3316,7 +3332,13 @@ export class Store extends EventTarget {
       outbox = outbox.slice(0, cut);
       const held = this.held;
       if (held?.key === key) this.write("held_writes", outbox.length ? JSON.stringify({ ...held, count: outbox.length }) : null);
+      if (!this.outboxAtRisk) {
+        this.outboxAtRisk = true;
+        this.dispatchEvent(new Event("outbox-at-risk"));
+        this.changed();
+      }
     } else if (this._unkept.delete(key)) {
+      if (this._unkept.size === 0 && !this._outboxUnread) this.outboxAtRisk = false;
       this.changed();
     }
     const value = outbox.length ? this.savedText({ saved_at: savedAt, outbox }, swaps) : null;
@@ -3327,8 +3349,9 @@ export class Store extends EventTarget {
     this._outboxWrites = this._outboxWrites
       .then(() => db.write(key, value))
       .then(() => {
-        // Kept writes that could not be read stay at risk all session.
-        if (!this.outboxAtRisk || this._outboxUnread) return;
+        // Kept writes that could not be read stay at risk all session, and
+        // writes that could not be sealed until they are sent.
+        if (!this.outboxAtRisk || this._outboxUnread || this._unkept.size > 0) return;
         this.outboxAtRisk = false;
         this.changed();
       }, (e) => {
@@ -3399,6 +3422,10 @@ export class Store extends EventTarget {
     this._outboxLoad = load;
     return load;
   }
+
+  // Writes held only in memory, as this device could not seal them for
+  // keeping: they are lost if the app closes before they are sent.
+  get withheld() { return this._unkept.size > 0; }
 
   // A sealed save is still running, so closing now would lose the latest
   // changes. An outbox write already started finishes after the page goes.

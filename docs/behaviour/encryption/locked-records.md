@@ -30,6 +30,8 @@ A locked page has `locked` set, a null body and an empty title. Where it appears
 - **Settings:** the core collection hint adds ". This device has no key".
 - **Extension collections:** a device with no key cannot read the collection.
 
+**Started without the server.** The keys load from the server, so after the app starts with no network they cannot load. Notes and calendar events this device saw encrypted before, and both collections of a workspace this device has never loaded online, are then refused up front rather than queued: this device could not seal them to keep them. Notes and events stay readable from this device's copy only where they were kept unsealed. The note editor shows "Go online to unlock your notes." with no settings link and stays read-only; it checks again when the system reports the network is back. The event sheet shows "Go online to unlock your calendar events." as soon as it opens, and Save is refused with the same line. Edits made in the workspace folder are not read in, and the folder run stops with the same line before it writes any note file.
+
 ### Ending at once
 
 Opening and leaving a locked note changes nothing.
@@ -64,9 +66,9 @@ Actions that need the text throw "This page is end-to-end encrypted and this dev
 | Escape | No effect. | No effect. |
 | Click outside | No effect. | No effect. |
 | Navigate away | Leaves the message. | Same. |
-| Switch workspace | Other workspace's keys apply. | Same. |
+| Switch workspace | Other workspace's keys apply from the moment it opens; until they load, the collections this device saw encrypted in it count as encrypted. | Same. |
 | Window hidden or closed | Nothing to keep. | Same. |
-| Server unreachable | Placeholder stays; ciphertext on device. | Same. |
+| Server unreachable | Placeholder stays; ciphertext on device. After a start with no network, new writes to encrypted notes and events are refused (see "Started without the server"). | Same. |
 | Signed out | Keys are dropped; every encrypted record is locked until sign-in. | Same. |
 | Key unavailable | This is the state. | Same. |
 | Changed elsewhere | An approval elsewhere unlocks on the next key load. | Same. |
@@ -109,6 +111,6 @@ Actions that need the text throw "This page is end-to-end encrypted and this dev
 ## Open questions and verification
 
 - Whether search matches locked notes by an empty title: Not confirmed (`clients/app/src/store.ts`, search over this device).
-- Kept tests (`clients/app/test/extensions.test.tsx`): "cannot read an encrypted collection on a device that holds no key for it", "keeps a body it has no key for locked, and sends no plain text in its place", "shows a reference whose record cannot be read as not available".
+- Kept tests (`clients/app/test/extensions.test.tsx`): "cannot read an encrypted collection on a device that holds no key for it", "keeps a body it has no key for locked, and sends no plain text in its place", "shows a reference whose record cannot be read as not available". `clients/app/test/sealing_guards.test.ts`: "refuses new note writes up front in a workspace this device saw encrypted, or never saw at all". No kept test covers the editor's or the event sheet's line.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

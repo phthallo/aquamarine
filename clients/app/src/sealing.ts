@@ -32,6 +32,12 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   return "Couldn't encrypt this. Reload the app, then try again.";
 }
 
+// Why a write is refused while the keys cannot load for want of the server.
+export const OFFLINE = {
+  pages: "Go online to unlock your notes.",
+  calendar_events: "Go online to unlock your calendar events."
+} as const;
+
 const UNREAD_PAGE = "Not saved: this note's current version could not be opened on this device.";
 export const NO_PAGE_KEY ="This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
 
@@ -115,19 +121,31 @@ export class Sealing {
   // the person keeps what they typed instead of the write being refused
   // after the fact.
   async blocked(collection: "pages" | "calendar_events"): Promise<string | null> {
-    // Offline the state cannot be read; the write queues and is checked
-    // when it is sent.
-    const encrypted = await this.encrypts(collection).catch(() => false);
     let problem: string | null = null;
-    if (encrypted) {
-      try {
-        await this.keys.seal(CORE, collection, crypto.randomUUID(), {});
-      } catch (e) {
-        problem = keyProblem(collection, e);
+    try {
+      if (await this.encrypts(collection)) {
+        try {
+          await this.keys.seal(CORE, collection, crypto.randomUUID(), {});
+        } catch (e) {
+          if (e instanceof Superseded) throw e;
+          problem = keyProblem(collection, e);
+        }
       }
+    } catch (e) {
+      if (e instanceof Superseded) throw e;
+      problem = this.unloaded(collection, e);
     }
     this.lastBlocked.set(collection, problem);
     return problem;
+  }
+
+  // The keys could not load, as on a start with no network. A collection
+  // this device saw encrypted, or a workspace whose encryption it has never
+  // seen, is refused: a write queued now could be kept only in memory.
+  private unloaded(collection: "pages" | "calendar_events", e: unknown): string | null {
+    const keys = this.keys;
+    if (!keys.encrypted(CORE, collection) && !keys.stateUnknown) return null;
+    return e instanceof ApiError && e.unreachable ? OFFLINE[collection] : keyProblem(collection, e);
   }
 
   private lastBlocked = new Map<string, string | null>();
@@ -137,6 +155,8 @@ export class Sealing {
   // full check, which also catches an old key that only fails when used.
   blockedNow(collection: "pages" | "calendar_events"): string | null {
     const keys = this.keys;
+    // Keys still loading: the write queues, and the snapshot holds it until they load.
+    if (!keys.loaded) return this.lastBlocked.get(collection) ?? null;
     if (keys.encrypted(CORE, collection) && !keys.holds(CORE, collection)) return keyProblem(collection, new Error("no key"));
     return this.lastBlocked.get(collection) ?? null;
   }
