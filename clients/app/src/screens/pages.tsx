@@ -506,6 +506,7 @@ function PageEditor(props: PageViewProps) {
         maxlength={200}
         value={title()}
         placeholder="Untitled"
+        aria-label="Title"
         spellcheck={true}
         readOnly={mode() === "read" || !!page()?.locked}
         ref={(el) => {
