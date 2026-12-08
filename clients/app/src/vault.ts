@@ -73,6 +73,10 @@ interface SectionEntry { id?: string; name?: string; items?: string[] }
 // A task deleted from a list file, with the tasks of the lines around it
 // and the subtasks deleted with it.
 interface Deleted { task: Task; prev: string | null; next: string | null; subtasks: Task[] }
+// A task line as last recorded, and one as read now; `at` is its place
+// among the task lines of list `rel`.
+interface OldLine { id: string; text: string; rel: string; at: number; used?: boolean }
+interface NewLine { line: TaskLine; text: string; rel: string; at: number; id?: string }
 
 const pathKey = (account: string) => `vault_path:${account}`;
 
@@ -405,6 +409,9 @@ export class Vault extends EventTarget {
   // Pull first so an edit in the folder is not overwritten by the mirror.
   // A workspace switch during the run stops it before it writes anything
   // more, so one workspace's records never land in another's folder.
+  // While this device cannot seal notes, edits in note files are not read
+  // in and no note file is written, so the files keep them; task lists,
+  // settings and attachments go on as usual.
   async run() {
     if (!this.enabled) return;
     if (this.busy) { this.queued = true; return; }
@@ -412,26 +419,33 @@ export class Vault extends EventTarget {
     this.error = this.watchError;
     this.root = this.path;
     const generation = this.store.generation;
+    const account = this.account;
+    const switched = () => this.store.stale(generation) || this.store.accountId !== account;
     try {
       await this.adoptIds();
+      const blocked = await this.store.writeBlocked("pages");
+      if (switched()) return;
       // Without a watcher there is no telling when the folder changed.
       const pulled = this.dirty || !this.unwatch || !!this.watchError;
       if (pulled) {
         this.dirty = false;
         try {
-          await this.pull();
+          await this.pull(!blocked);
         } catch (e) {
           this.dirty = true;
           throw e;
         }
       }
-      if (this.store.stale(generation)) return;
-      // A task list's index record changes only in the mirror, so a second
-      // pull before it would add the list's new lines again.
-      await this.mirror(generation, pulled);
+      if (switched()) return;
+      await this.mirror(generation, pulled, !blocked);
+      if (blocked) {
+        this.dirty = true;
+        throw new Error(blocked);
+      }
       this.mirroredAt = new Date();
       this.failing = false;
     } catch (e) {
+      if (switched()) return;
       this.error = (e as Error)?.message || String(e);
       if (!this.failing) {
         this.failing = true;
@@ -537,12 +551,29 @@ export class Vault extends EventTarget {
 
   // Store → folder ----------------------------------------------------------
 
-  // `pulled`: the folder was read back during this mirror already.
-  async mirror(generation = this.store.generation, pulled = false): Promise<void> {
+  // `pulled`: the folder was read back during this mirror already. `notes`
+  // false leaves the note files and sections.json as they are.
+  async mirror(generation = this.store.generation, pulled = false, notes = true): Promise<void> {
     const store = this.store;
     // A create may have flushed since the run started.
     await this.adoptIds();
     const index = await this.index();
+    if (notes && !(await this.mirrorNotes(index, generation, pulled))) return;
+    if (store.stale(generation)) return;
+    await this.mirrorTasks(index);
+    const prefs = store.preferences;
+    await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
+    await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
+    await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
+    await this.mirrorFiles(index, generation);
+    await this.writeIndex(index);
+  }
+
+  // Note files and sections.json. False when the run has to stop: the
+  // workspace switched, or a file edited meanwhile was read back and the
+  // mirror ran again.
+  private async mirrorNotes(index: Index, generation: number, pulled: boolean): Promise<boolean> {
+    const store = this.store;
     const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
     // The page list leaves bodies out; fetch the ones not seen yet. One that
     // can't be fetched (offline) keeps its file until a later run.
@@ -561,7 +592,7 @@ export class Vault extends EventTarget {
       }
     };
     await Promise.all(Array.from({ length: BODY_FETCHES }, fetchNext));
-    if (store.stale(generation)) return;
+    if (store.stale(generation)) return false;
     // A page keeps its file while its title and parent are what they were
     // when the file was written, so adopted notes stay where they are and
     // no new page takes their path.
@@ -619,32 +650,36 @@ export class Vault extends EventTarget {
     const replaced = writes.flatMap((w) => (w.old && w.old.hash !== hash(w.text) ? [w.old] : []));
     if (!pulled && await this.editedOnDisk([...replaced, ...removals])) {
       await this.pull();
-      if (store.stale(generation)) return;
-      return this.mirror(generation, true);
+      if (!store.stale(generation)) await this.mirror(generation, true);
+      return false;
     }
     // A workspace switch stops the run between two files. The index then
     // keeps what was done, so the next run does not take a file it wrote
     // for a new note or one it removed for a deleted note.
     // A file edited since it was written is never removed. Out of the index,
     // the next pull reads it as a new note.
+    const stop = async () => { await this.writeIndex(index); return false; };
     for (const old of removals) {
-      if (store.stale(generation)) return this.writeIndex(index);
+      if (store.stale(generation)) return stop();
       if (await this.editedOnDisk([old])) this.dirty = true;
       else await this.fs!.remove(this.file(old.path));
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
     for (const { id, path, text, old } of writes) {
-      if (store.stale(generation)) return this.writeIndex(index);
+      if (store.stale(generation)) return stop();
       await this.put(path, text, old);
       index.pages[id] = next[id];
     }
-    if (store.stale(generation)) return this.writeIndex(index);
+    if (store.stale(generation)) return stop();
     index.pages = next;
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
     await this.put(`${META}/sections.json`, sections);
     index.sections = hash(sections);
+    return true;
+  }
 
-    const tasks = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  async mirrorTasks(index: Index) {
+    const tasks = [...this.store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     const taskFiles: Record<string, TaskFile> = {};
     for (const [status, rel] of Object.entries(TASK_FILES)) {
       const head = index.taskFiles?.[rel]?.head || [];
@@ -662,12 +697,6 @@ export class Vault extends EventTarget {
     index.tasks = true;
     await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
-    const prefs = store.preferences;
-    await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
-    await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
-    await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
-    await this.mirrorFiles(index, generation);
-    await this.writeIndex(index);
   }
 
   // Attachments at the top of the folder by name, each downloaded once and
@@ -743,11 +772,12 @@ export class Vault extends EventTarget {
       ...(line.scheduled_on ? { scheduled_at: line.scheduled_on, status: "planned" } : {})
     });
     if (line.done) await this.store.completeTask(task.id);
+    return task.id;
   }
 
-  // Task lists that were in the folder before it joined the workspace: their
-  // tasks are added, and the files are copied under .aquamarine/adopted
-  // before the mirror rewrites them.
+  // Task lists that were in the folder before it joined the workspace: the
+  // files are copied under .aquamarine/adopted, and each is recorded as
+  // holding no tasks yet, so pullTasks adds a task for each of its lines.
   async adoptTasks(index: Index) {
     if (index.tasks) return;
     index.taskFiles = {};
@@ -755,12 +785,7 @@ export class Vault extends EventTarget {
       const text = await this.readTaskFile(rel);
       if (text == null) continue;
       await this.put(`${META}/adopted/${rel}`, text);
-      for (const line of text.split("\n")) {
-        const task = parseTaskLine(line);
-        if (task) await this.addTask(task);
-      }
-      index.taskFiles[rel] = { hash: hash(text), lines: [], head: Vault.head(text) };
-      this.editedTasks.add(rel);
+      index.taskFiles[rel] = { hash: "", lines: [], head: Vault.head(text) };
     }
     index.tasks = true;
     await this.writeIndex(index);
@@ -773,12 +798,14 @@ export class Vault extends EventTarget {
   // missing is left for the mirror to write again. A list file left empty
   // reads as cut off: none of its tasks are deleted, and the mirror writes
   // them back. One that keeps a heading or other text was emptied on purpose.
+  // Each list's record is updated with what was applied before this returns
+  // or throws, so no line is applied twice, whether or not the mirror runs.
   async pullTasks(index: Index) {
     const files = index.taskFiles;
     if (!files) return;
-    type Old = { id: string; text: string; rel: string; at: number; used?: boolean };
-    const before: Old[] = [];
-    const now: { line: TaskLine; text: string; rel: string; at: number }[] = [];
+    const before: OldLine[] = [];
+    const now: NewLine[] = [];
+    const read = new Map<string, string>();
     const cutOff: string[] = [];
     for (const rel of Object.values(TASK_FILES)) {
       const record = files[rel];
@@ -791,26 +818,51 @@ export class Vault extends EventTarget {
         return line ? [{ line, text: raw.trim(), rel }] : [];
       });
       if (record.lines.length && !text.trim()) { cutOff.push(rel); continue; }
-      record.head = Vault.head(text);
+      read.set(rel, text);
       now.push(...lines.map((l, at) => ({ ...l, at })));
     }
-    if (!this.editedTasks.size) return;
-    const take = (match: (b: Old) => boolean) => {
+    if (!read.size && !cutOff.length) return;
+    let done = false;
+    try {
+      await this.applyTasks(files, before, now, cutOff);
+      done = true;
+    } finally {
+      // Stopped part way: the lines applied are recorded as they are now and
+      // the rest as they were, and the file is read again.
+      const applied = new Set(now.flatMap((n) => (n.id ? [n.id] : [])));
+      for (const [rel, text] of read) {
+        const lines = now.flatMap((n) => (n.rel === rel && n.id ? [{ id: n.id, text: n.text }] : []));
+        if (!done) lines.push(...before.flatMap((b) => (b.rel === rel && !applied.has(b.id) ? [{ id: b.id, text: b.text }] : [])));
+        files[rel].lines = lines;
+        files[rel].head = Vault.head(text);
+        if (done) files[rel].hash = hash(text);
+      }
+      if (read.size) await this.writeIndex(index);
+    }
+  }
+
+  // Sets the `id` of each line in `now` as it is applied.
+  private async applyTasks(files: Record<string, TaskFile>, before: OldLine[], now: NewLine[], cutOff: string[]) {
+    const take = (match: (b: OldLine) => boolean) => {
       const found = before.find((b) => !b.used && match(b));
       if (found) found.used = true;
       return found;
     };
     // Lines left as written, then lines whose title is unchanged, then a
     // line edited in place: same list, same position.
-    let rest = now.filter((n) => !take((b) => b.text === n.text));
-    const changed: { line: TaskLine; id: string }[] = [];
+    let rest = now.filter((n) => {
+      const found = take((b) => b.text === n.text);
+      if (found) n.id = found.id;
+      return !found;
+    });
+    const changed: [NewLine, string][] = [];
     for (const match of [
-      (n: typeof now[0]) => (b: Old) => parseTaskLine(b.text)?.title === n.line.title,
-      (n: typeof now[0]) => (b: Old) => b.rel === n.rel && b.at === n.at
+      (n: NewLine) => (b: OldLine) => parseTaskLine(b.text)?.title === n.line.title,
+      (n: NewLine) => (b: OldLine) => b.rel === n.rel && b.at === n.at
     ]) {
       rest = rest.filter((n) => {
         const found = take(match(n));
-        if (found) changed.push({ line: n.line, id: found.id });
+        if (found) changed.push([n, found.id]);
         return !found;
       });
     }
@@ -819,9 +871,11 @@ export class Vault extends EventTarget {
     const lost = cutOff.filter((rel) => before.some((b) => !b.used && b.rel === rel));
     this.notice = lost.length ? `${lost.join(", ")} ${lost.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${lost.length > 1 ? "them" : "it"}.` : null;
     if (this.notice) note(this.notice, "warning");
-    const added = rest.map((n) => n.line);
-    for (const { line, id } of changed) await this.updateTask(this.store.serverId(id), line);
-    for (const line of added) await this.addTask(line);
+    for (const [n, id] of changed) {
+      await this.updateTask(this.store.serverId(id), n.line);
+      n.id = id;
+    }
+    for (const n of rest) n.id = await this.addTask(n.line);
     // Every deleted task and its subtasks are read before any is deleted:
     // the server deletes a task's subtasks with it.
     const deleted: Deleted[] = [];
@@ -899,15 +953,13 @@ export class Vault extends EventTarget {
   // renamed renames and moves its note; a deleted file puts its note in the
   // trash; an unknown file becomes a note under the page its directory is
   // named after, made as a folder when there is none.
-  async pull() {
+  // `notes` false reads only the task lists.
+  async pull(notes = true) {
     const store = this.store;
     const index = await this.index();
     await this.adoptTasks(index);
     await this.pullTasks(index);
-    // Note edits this device cannot seal are not read in, and the run stops
-    // before it writes over the files that hold them.
-    const blocked = await store.writeBlocked("pages");
-    if (blocked) throw new Error(blocked);
+    if (!notes) return;
     const files = await this.notes("");
     // A folder whose disk is not mounted reads as empty; archiving every
     // note then would empty the workspace.

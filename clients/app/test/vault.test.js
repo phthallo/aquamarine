@@ -226,6 +226,22 @@ describe("vault", () => {
     expect(store.tasks.size).toBe(count);
   });
 
+  it("adds a new task line once while this device cannot write notes", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    first.stop();
+    // Never opened online on this device: note writes are refused.
+    server.state.down = true;
+    const store = Store.load(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    expect(await store.writeBlocked("pages")).not.toBeNull();
+    fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md") + "- [ ] Call vet\n");
+    const vault = new Vault(store, fs);
+    for (let i = 0; i < 3; i++) await vault.run();
+    expect([...store.tasks.values()].filter((t) => t.title === "Call vet")).toHaveLength(1);
+    expect(vault.error).toBe(await store.writeBlocked("pages"));
+    store.stop();
+  });
+
   it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
