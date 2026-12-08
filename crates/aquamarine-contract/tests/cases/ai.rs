@@ -121,6 +121,7 @@ pub const CASES: &[Case] = &[
         "ai/workflows-clock-at-start-time",
         workflow_clock_at_start_time,
     ),
+    case("ai/workflows-interval-keeps-phase", workflow_interval_phase),
     case("ai/workflows-key-change-starts", workflow_key_change_starts),
     case(
         "ai/workflows-key-extension-scopes",
@@ -7064,6 +7065,37 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
         return Err("the waiting changes started no run a day later".into());
     }
     ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// An interval steps from its scheduled slot: run 90 minutes late, an
+/// hourly start next starts two hours after its slot, not an hour after
+/// the job.
+fn workflow_interval_phase(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let timed = ws.create(
+        "/workflows",
+        json!({
+            "name": "Hourly", "instructions": null, "tool": "tasks_create",
+            "tool_arguments": { "title": "Hourly ran" }, "starts": [interval_start(1)],
+        }),
+    )?;
+    let id = Uuid::parse_str(&timed).map_err(|e| e.to_string())?;
+    let slot: chrono::NaiveDateTime = env.scalar(
+        sqlx::query_scalar(
+            "UPDATE workflow_starts SET next_run_at = date_trunc('minute', now() AT TIME ZONE 'UTC') \
+             - interval '90 minutes' WHERE workflow_id = $1 RETURNING next_run_at",
+        )
+        .bind(id),
+    )?;
+    workflows_job(env)?;
+    let next: chrono::NaiveDateTime = env.scalar(
+        sqlx::query_scalar("SELECT next_run_at FROM workflow_starts WHERE workflow_id = $1")
+            .bind(id),
+    )?;
+    if next != slot + chrono::TimeDelta::hours(2) {
+        return Err(format!("the slot {slot} moved on to {next}"));
+    }
+    ws.delete(&format!("/workflows/{timed}"))?.status(204)
 }
 
 /// The clock conditions are checked at a due start's own time: a job that
