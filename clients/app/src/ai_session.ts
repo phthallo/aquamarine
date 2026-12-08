@@ -73,6 +73,8 @@ export class AiSession {
   active = this.threads[0].id;
   // Every action seen in this session, newest state, oldest first.
   actions = new Map<string, AiAction>();
+  // The context each run of this session was sent with, by run id.
+  private sentWith = new Map<string, AiContext>();
 
   constructor(private store: Store) {}
 
@@ -147,6 +149,19 @@ export class AiSession {
     const thread = this.find(threadId) || this.thread;
     const context = { ...mergeContext(thread.context, screen) };
     for (const part of off) delete context[part];
+    return this.send(thread, prompt, context);
+  }
+
+  // Asks a run's prompt again with the context it was sent with, not the
+  // route and selection of now. `screen` stands in for a run whose context
+  // this session did not send, such as one from history.
+  async retry(run: AiRun, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set()): Promise<boolean> {
+    const sent = this.sentWith.get(run.id);
+    if (!sent) return this.ask(run.prompt, screen, threadId, off);
+    return this.send(this.find(threadId) || this.thread, run.prompt, sent);
+  }
+
+  private async send(thread: Thread, prompt: string, context: AiContext): Promise<boolean> {
     if (!thread.busy && !thread.queued.length) return this.start(thread, prompt, context);
     thread.queued.push({ id: `q${++queuedCount}`, prompt, context });
     this.store.changed();
@@ -215,6 +230,7 @@ export class AiSession {
     const stop = thread.stopAsked;
     thread.starting = thread.stopAsked = false;
     if (this.store.stale(generation)) return false;
+    this.sentWith.set(run.id, context);
     this.put(thread, run);
     if (stop && run.status === "running") run = await this.stopRun(thread, run);
     void this.poll(thread, run, generation);

@@ -113,7 +113,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
           <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief />
-          <RunError run={run()} retry={busy() ? undefined : () => props.send(run().prompt)} />
+          <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), collectContext(props.route(), false), props.thread.id)} />
         </div>
       )}</Show>
       <AnswerAnnouncer run={() => runs().at(-1)} />
@@ -555,7 +555,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
           </div>
         </section>
       </Show>
-      <Show when={!props.open && receipt()} keyed>{(run) => <Receipt store={props.store} run={run} show={() => { setReceipt(null); props.onOpen(); }} dismiss={() => setReceipt(null)} retry={() => { setReceipt(null); void send(run.prompt); }} />}</Show>
+      <Show when={!props.open && receipt()} keyed>{(run) => <Receipt store={props.store} run={run} show={() => { setReceipt(null); props.onOpen(); }} dismiss={() => setReceipt(null)} retry={() => { setReceipt(null); void props.store.ai.retry(run, context(), undefined, parts.off()).then((sent) => sent && parts.reset()); }} />}</Show>
     </>
   );
 }

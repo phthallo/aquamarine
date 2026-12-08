@@ -222,11 +222,12 @@ describe("AI layouts", () => {
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
     const prompts = () => ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST").map((r) => r.body.prompt);
-    return { store, prompts };
+    const contexts = () => ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST").map((r) => r.body.context);
+    return { store, prompts, contexts };
   }
 
-  it("command box: a failed run's notice sends the same message again on Try again", async () => {
-    const { store, prompts } = await failingOnce("command");
+  it("command box: a failed run's notice sends the same message again on Try again, about the screen it was asked on", async () => {
+    const { store, prompts, contexts } = await failingOnce("command");
     const input = document.querySelector<HTMLTextAreaElement>(".ai-command textarea")!;
     type(input, "remind me");
     // A failed run keeps the box open, so the notice shows only once it is closed.
@@ -235,9 +236,15 @@ describe("AI layouts", () => {
 
     const receipt = document.querySelector<HTMLElement>(".ai-receipt")!;
     expect(receipt.textContent).toContain("The model timed out");
+    location.hash = "#/calendar";
+    await wait(100);
     fireEvent.click(button(receipt, "Try again"));
     await wait(400);
     expect(prompts()).toEqual(["remind me", "remind me"]);
+    expect(contexts()[0].screen).toBe("tasks");
+    expect(contexts()[1]).toEqual(contexts()[0]);
+    location.hash = "#/inbox";
+    await wait(100);
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
     store.stop();
   });
@@ -245,16 +252,21 @@ describe("AI layouts", () => {
   it.each([
     ["command box", "command", ".ai-command"],
     ["docked panel", "docked", ".ai-bar"]
-  ])("%s: a failed answer sends the same message again on Try again", async (_name, layout, root) => {
-    const { store, prompts } = await failingOnce(layout);
+  ])("%s: a failed answer sends the same message again on Try again, about the screen it was asked on", async (_name, layout, root) => {
+    const { store, prompts, contexts } = await failingOnce(layout);
     const box = document.querySelector<HTMLElement>(root)!;
     type(box.querySelector("textarea")!, "remind me");
     await wait(400);
     const error = box.querySelector<HTMLElement>(".ai-error")!;
     expect(error.textContent).toContain("The model timed out");
-    fireEvent.click(button(error, "Try again"));
+    (document.activeElement as HTMLElement).blur();
+    location.hash = "#/calendar";
+    await wait(100);
+    fireEvent.click(button(box, "Try again"));
     await wait(400);
     expect(prompts()).toEqual(["remind me", "remind me"]);
+    expect(contexts()[0].screen).toBe("tasks");
+    expect(contexts()[1]).toEqual(contexts()[0]);
     store.stop();
   });
 

@@ -560,6 +560,10 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
     if (sent && typed) setPrompt("");
     if (!typed) input.focus();
   }
+  async function retry(run: AiRun) {
+    if (await props.store.ai.retry(run, context(), ai().id, parts.off())) parts.reset();
+    input.focus();
+  }
   const last = () => runs().at(-1);
   const question = () => (!ai().busy && last()?.status === "done" ? last()!.question : null);
 
@@ -584,7 +588,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
             <div class="ai-run">
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
               <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} other={() => input.focus()} />
-              <RunError run={run} retry={run === last() && !ai().busy ? () => send(run.prompt) : undefined} />
+              <RunError run={run} retry={run === last() && !ai().busy ? () => retry(run) : undefined} />
               <Show when={run.status === "cancelled"}><p class="muted">Stopped</p></Show>
             </div>
           )}</For>
