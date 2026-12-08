@@ -745,6 +745,29 @@ describe("vault", () => {
     expect(server.state.pages.find((p) => p.title === "Lists")?.body).toBe("Socks\n");
   });
 
+  it("finds the note of a file made in the folder when the next start no longer knows the id the server gave it", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    fs.files.set("/v/Lists.md", "Socks\n");
+    await firstVault.run();
+    await first.flush();
+    // The index still names the note by the id it had on this device.
+    const local = Object.keys(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages).find((id) => !server.state.pages.some((p) => p.id === id));
+    expect(local).toBeDefined();
+    first.stop();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    await store.refresh();
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    await store.flush();
+    const lists = server.state.pages.filter((p) => p.title === "Lists");
+    expect(lists).toHaveLength(1);
+    expect(fs.files.get("/v/Lists.md")).toBe(`---\naquamarine-id: ${lists[0].id}\n---\nSocks\n`);
+    store.stop();
+  });
+
   it("removes the file of a note made on this device and discarded, and reads it back once as a new note only when it was edited", async () => {
     for (const edited of [false, true]) {
       const { server, store: first, fs, vault: firstVault } = await setup();

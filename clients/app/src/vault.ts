@@ -580,15 +580,9 @@ export class Vault extends EventTarget {
     const missing = [...pages.values()].filter((p) => p.body == null && isNote(p));
     const fetchNext = async () => {
       for (let page = missing.shift(); page; page = missing.shift()) {
-        let full;
-        try {
-          full = await store.api.page(page.id);
-        } catch {
-          continue;
-        }
+        const full = await this.withBody(page);
         if (store.stale(generation)) return;
-        store.pages.set(page.id, { ...page, ...full });
-        pages.set(page.id, store.pages.get(page.id)!);
+        if (full) pages.set(page.id, full);
       }
     };
     await Promise.all(Array.from({ length: BODY_FETCHES }, fetchNext));
@@ -697,6 +691,19 @@ export class Vault extends EventTarget {
     index.tasks = true;
     await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
+  }
+
+  // The page with its body, fetched when this device has none yet; null
+  // when it can't be fetched (offline, or the workspace switched).
+  private async withBody(page: Page): Promise<Page | null> {
+    if (page.body != null) return page;
+    try {
+      const full = { ...page, ...(await this.store.api.page(page.id)) };
+      this.store.pages.set(page.id, full);
+      return full;
+    } catch {
+      return null;
+    }
   }
 
   // Attachments at the top of the folder by name, each downloaded once and
@@ -1031,10 +1038,25 @@ export class Vault extends EventTarget {
     // A note made on this device and then dropped on purpose (discarded, or
     // refused by the server) is not read back: the mirror removes its file.
     // A file edited since is the person's text, so it becomes a new note.
+    // A local id the store no longer maps to the server's (it was sent, and
+    // the workspace switched or the app restarted before the index followed)
+    // is first looked for among the notes: once the workspace has synced, a
+    // note with the file's title and text and no file of its own is it.
     for (const [id, e] of Object.entries(index.pages)) {
-      if (store.pages.has(id) || !onDisk.has(e.path) || (!isLocal(id) && !store.syncedAt)) continue;
+      if (store.pages.has(id) || !onDisk.has(e.path) || !store.syncedAt) continue;
       const text = await this.fs!.readText(this.file(e.path));
-      if ((!isLocal(id) || store.droppedNote(id)) && unchanged(text, e)) continue;
+      const dropped = isLocal(id) && store.droppedNote(id);
+      if ((!isLocal(id) || dropped) && unchanged(text, e)) continue;
+      if (isLocal(id) && !dropped) {
+        const sent = await this.sentAs(e, text, index);
+        if (sent === undefined) { this.dirty = true; continue; }
+        if (sent) {
+          delete index.pages[id];
+          index.pages[sent.id] = { ...e, parent: sent.parent_id ?? null };
+          touched = true;
+          continue;
+        }
+      }
       delete index.pages[id];
       added.push([e.path, text]);
     }
@@ -1121,6 +1143,20 @@ export class Vault extends EventTarget {
     }
     if (await this.pullSections(index)) touched = true;
     if (touched) await this.writeIndex(index);
+  }
+
+  // The note a file made from the folder became on the server: one with the
+  // entry's title and the file's text that has no file of its own. Null when
+  // there is none; undefined when a candidate's text can't be fetched yet.
+  async sentAs(entry: IndexEntry, text: string, index: Index): Promise<Page | null | undefined> {
+    const title = entry.title ?? titleFromPath(entry.path);
+    const candidates = [...this.store.pages.values()].filter((p) => p.title === title && !p.archived_at && isNote(p) && !isLocal(p.id) && !index.pages[p.id]);
+    for (const candidate of candidates) {
+      const page = await this.withBody(candidate);
+      if (!page) return undefined;
+      if (sameText(text, page)) return page;
+    }
+    return null;
   }
 
   // The position in `missing` of the page whose file `rel` most likely is:
