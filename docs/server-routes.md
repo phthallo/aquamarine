@@ -1391,8 +1391,49 @@ it, and that device's run moves the due starts on. An extension's manifest
 declares a workflow's one start with `trigger` and that kind's fields, and
 its member may change only a schedule start's `run_at`. `GET
 /ai/settings` also answers `workflow_blocks`: `records`, each `{record,
-label, actions, sealed}`, and `conditions`, empty until conditions are
-built.
+label, actions, sealed}`, and `conditions`, each kind of condition as
+`{kind, group, records, reads_text, fields}`, where `group` is `clock`,
+`maker` or `record`, `records` lists the record kinds it is checked for,
+`reads_text` marks a title condition, and each field is `{field, type,
+optional}` with `values` for a `choice` or `days` and `min` and `max` for a
+`number`.
+
+A workflow's `conditions` (`workflows.conditions`, migration
+`20261208220000`, in `routes/workflow_conditions.rs`) are null or `{clock,
+match, items}`. `clock` holds at most one `time_between {from, to}` (`HH:MM`
+on the workspace's clock, both included, past midnight when `to` is earlier)
+and one `day_in {days}` (`mon` to `sun`). `match` is `all` or `any`, and
+each item is a condition or a group `{items}` joined by the other word; a
+group holds no group. At most 8 conditions in at most 4 groups, not counting
+the clock. The kinds are `made_by {by: person|client|sync, client?}`, `tag
+{tag}` (a tag's name, for tasks, events and notes), `task_project
+{project_id}`, `task_priority {priority}`, `task_completed {is}`,
+`task_has_due {is}`, `task_due_within {days}` (from today), `task_title_contains
+{text}`, `event_starts_within {days}`, `event_all_day {is}`, `event_source
+{source: google|aquamarine}`, `event_title_contains {text}`, `note_folder
+{page_id}`, `note_daily {is}`, `note_favorite {is}`, `note_category
+{category}` and `note_title_contains {text}`. A save checks that the tags,
+projects and notes named are in the workspace and refuses a title condition
+for a kind whose collection is end-to-end encrypted; an edit that leaves the
+conditions alone does not check them again. An extension's workflow keeps
+the conditions its manifest gives it, which are none.
+
+Clock conditions hold every start back while they are false. A change start
+leaves its changes unread until they hold. A time start that comes while
+they are false is skipped and moves to its next time, with no run and no
+notification, and a time start's next time skips the times they hold back,
+looking up to eight weeks ahead. A workflow answers `warning: {message,
+starts}` naming the time starts that never fall within them, and null
+otherwise; its `next_run_at` leaves those starts out. Maker and record conditions are checked only for the changes a
+change start reads: a condition for another record kind is left out, as is
+a group with nothing left, and with nothing left the change passes. They
+read the record's state when the job reads the change, not what the change
+did, and a record that no longer exists passes no record condition. A
+change that fails is read past and starts nothing; who started a run and
+the times it names come from the changes that pass. A template or an
+archived note never starts a workflow. `started_by_write` tells an MCP
+client of a workflow only when its write passes that workflow's conditions.
+A time start checks only the clock conditions, and "Run now" checks none.
 
 The job `WorkflowsDueJob` (`run_due` in `routes/workflows.rs`) runs each
 minute in production. It fails every workflow run left running for more than

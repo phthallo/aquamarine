@@ -192,9 +192,9 @@ impl Changes {
             .bind(entry.finished && entry.action == "updated")
             .execute(&mut *conn)
             .await?;
-            events.push_changed(entry.record_type, entry.action);
+            events.push_changed(entry.record_type, entry.action, entry.id);
             if entry.finished && entry.action == "updated" {
-                events.push_changed(entry.record_type, "completed");
+                events.push_changed(entry.record_type, "completed", entry.id);
             }
             if let Some(event) =
                 webhooks::event_name(entry.record_type, entry.action, entry.finished)

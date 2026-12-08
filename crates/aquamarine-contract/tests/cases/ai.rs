@@ -105,6 +105,13 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-daily-limit", workflow_daily_limit),
     case("ai/workflows-starts", workflow_starts),
     case("ai/workflows-key-change-starts", workflow_key_change_starts),
+    case("ai/workflows-conditions", workflow_conditions),
+    case("ai/workflows-conditions-clock", workflow_conditions_clock),
+    case("ai/workflows-conditions-notes", workflow_conditions_notes),
+    case(
+        "ai/workflows-conditions-refused",
+        workflow_conditions_refused,
+    ),
 ];
 
 /// The newest run of a workflow once it has ended, when the workflow has
@@ -3754,7 +3761,7 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
     json!({
         "id": id, "name": name, "instructions": "Summarise the news.",
         "saves": saves, "enabled": enabled, "remote_server_ids": servers, "fetches": false,
-        "starts": [], "tool": null, "tool_arguments": null,
+        "starts": [], "conditions": null, "warning": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
         "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "due": false,
         "extension": null, "device_context": null,
@@ -5504,6 +5511,99 @@ fn next_start(workflow: &Value) -> Result<chrono::DateTime<chrono::Utc>, String>
         .map_err(|e| format!("next_run_at {text:?}: {e}"))
 }
 
+/// `workflow_blocks.conditions` of the settings: each kind of condition, the
+/// record kinds it is checked for and the fields it is sent with.
+fn condition_kinds() -> Value {
+    let field =
+        |field: &str, kind: &str| json!({ "field": field, "type": kind, "optional": false });
+    let is = || json!([field("is", "bool")]);
+    let days =
+        || json!([{ "field": "days", "type": "number", "optional": false, "min": 0, "max": 365 }]);
+    let text = || json!([field("text", "text")]);
+    let all = json!(["Task", "CalendarEvent", "Page"]);
+    let kind = |kind: &str, group: &str, records: Value, reads_text: bool, fields: Value| json!({ "kind": kind, "group": group, "records": records, "reads_text": reads_text, "fields": fields });
+    let (task, event, note) = (json!(["Task"]), json!(["CalendarEvent"]), json!(["Page"]));
+    json!([
+        kind(
+            "time_between",
+            "clock",
+            json!([]),
+            false,
+            json!([field("from", "time"), field("to", "time")])
+        ),
+        kind(
+            "day_in",
+            "clock",
+            json!([]),
+            false,
+            json!([{ "field": "days", "type": "days", "optional": false,
+                     "values": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }]),
+        ),
+        kind(
+            "made_by",
+            "maker",
+            all.clone(),
+            false,
+            json!([
+                { "field": "by", "type": "choice", "optional": false, "values": ["person", "client", "sync"] },
+                { "field": "client", "type": "text", "optional": true },
+            ]),
+        ),
+        kind("tag", "record", all, false, json!([field("tag", "tag")])),
+        kind(
+            "task_project",
+            "record",
+            task.clone(),
+            false,
+            json!([field("project_id", "project")])
+        ),
+        kind(
+            "task_priority",
+            "record",
+            task.clone(),
+            false,
+            json!([{ "field": "priority", "type": "number", "optional": false, "min": 0, "max": 3 }]),
+        ),
+        kind("task_completed", "record", task.clone(), false, is()),
+        kind("task_has_due", "record", task.clone(), false, is()),
+        kind("task_due_within", "record", task.clone(), false, days()),
+        kind("task_title_contains", "record", task, true, text()),
+        kind(
+            "event_starts_within",
+            "record",
+            event.clone(),
+            false,
+            days()
+        ),
+        kind("event_all_day", "record", event.clone(), false, is()),
+        kind(
+            "event_source",
+            "record",
+            event.clone(),
+            false,
+            json!([{ "field": "source", "type": "choice", "optional": false, "values": ["google", "aquamarine"] }]),
+        ),
+        kind("event_title_contains", "record", event, true, text()),
+        kind(
+            "note_folder",
+            "record",
+            note.clone(),
+            false,
+            json!([field("page_id", "note")])
+        ),
+        kind("note_daily", "record", note.clone(), false, is()),
+        kind("note_favorite", "record", note.clone(), false, is()),
+        kind(
+            "note_category",
+            "record",
+            note.clone(),
+            false,
+            json!([field("category", "text")])
+        ),
+        kind("note_title_contains", "record", note, true, text()),
+    ])
+}
+
 /// A workflow started by schedules and intervals answers when the earliest
 /// of them next starts. A paused one has no next start, a change of the
 /// workspace's time zone moves a schedule to its time on the new clock, and
@@ -5525,7 +5625,7 @@ fn workflow_schedule(env: &Env) -> Outcome {
                 { "record": "CalendarEvent", "label": "calendar event", "actions": ["created", "updated", "deleted"], "sealed": false },
                 { "record": "Page", "label": "note", "actions": ["created", "updated", "deleted"], "sealed": false },
             ],
-            "conditions": [],
+            "conditions": condition_kinds(),
         }),
     )?;
     let before = chrono::Utc::now();
@@ -6332,11 +6432,17 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
         logged("the accepted notes_publish", &note, mark, 1)?;
         quiet("the workflow's own accepted notes_publish", 1)?;
 
-        // A person archives the note, which takes its page off the web: one
-        // run for the two rows that logs.
+        // A person archives the note, which takes its page off the web. An
+        // archived note starts nothing; their edit of the other note does.
         ws.post(
             &format!("/pages/{note}/archive"),
             json!({ "confirm_takedown": true }),
+        )?
+        .status(200)?;
+        quiet("an archived note", 1)?;
+        ws.patch(
+            &format!("/pages/{other}"),
+            json!({ "body": "Kale and chard" }),
         )?
         .status(200)?;
         workflows_job(env)?;
@@ -6886,6 +6992,278 @@ fn workflow_starts(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = model.join();
     result
+}
+
+/// Maker and record conditions decide which changes start a workflow. A tag
+/// condition lets one of two new tasks through, and the run names only that
+/// one. Changes that all fail start no run and are read past; the next
+/// change that passes starts one. A condition on the maker passes over a
+/// person's change and takes an outside client's, and that client is told
+/// only of the workflow its write starts.
+fn workflow_conditions(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model = listen_in_turn(3966, requests, stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3966/v1", "model": "llama3" }),
+        )?;
+        ws.create("/tasks", json!({ "title": "Made first", "tags": ["work"] }))?;
+        let tagged = ws.create(
+            "/workflows",
+            json!({
+                "name": "Tagged", "instructions": "Log it.",
+                "starts": [change_start("Task", "created")],
+                "conditions": { "match": "all", "items": [{ "kind": "tag", "tag": "Work" }] },
+            }),
+        )?;
+        let named = |run: &aquamarine_contract::Resp, task: &str| -> Outcome {
+            let prompt = run.at("/prompt").as_str().unwrap_or_default();
+            let block = format!("<changed_records>\nTask {task} created\n</changed_records>");
+            if prompt.ends_with(&block) {
+                Ok(())
+            } else {
+                Err(format!("the run was given {prompt}"))
+            }
+        };
+        let work = ws.create(
+            "/tasks",
+            json!({ "title": "Plan the sprint", "tags": ["work"] }),
+        )?;
+        ws.create("/tasks", json!({ "title": "Buy milk" }))?;
+        workflows_job(env)?;
+        named(&newest_run(&ws, &tagged, 1)?, &work)?;
+
+        age_runs(env, &tagged)?;
+        ws.create("/tasks", json!({ "title": "Water the plants" }))?;
+        workflows_job(env)?;
+        if workflow_runs(&ws, &tagged)?.len() != 1 {
+            return Err("a change that fails the conditions started a run".into());
+        }
+        let review = ws.create(
+            "/tasks",
+            json!({ "title": "Review notes", "tags": ["work"] }),
+        )?;
+        workflows_job(env)?;
+        named(&newest_run(&ws, &tagged, 2)?, &review)?;
+
+        let mut outside = watcher("Outside", "Task", "created");
+        outside["conditions"] = json!({ "items": [{ "kind": "made_by", "by": "client" }] });
+        let outside = ws.create("/workflows", outside)?;
+        ws.create("/tasks", json!({ "title": "By hand" }))?;
+        workflows_job(env)?;
+        if !workflow_runs(&ws, &outside)?.is_empty() {
+            return Err("a person's change passed a condition on outside clients".into());
+        }
+        let agent = ws.scoped(&["read:tasks", "write:tasks"])?;
+        let written = super::mcp::rpc(
+            &ws,
+            &agent,
+            "tools/call",
+            json!({ "name": "tasks_create", "arguments": { "title": "From the client" } }),
+        )?;
+        written.same(
+            "/result/content/1/text",
+            json!("This starts the workflow \"Outside\"."),
+        )?;
+        written.same("/result/content/2", Value::Null)?;
+        workflows_job(env)?;
+        step_run(&ws, &outside, 1)?;
+        ws.delete(&format!("/workflows/{outside}"))?.status(204)?;
+        ws.delete(&format!("/workflows/{tagged}"))?.status(204)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// Clock conditions hold a workflow back. A change made outside the time
+/// window starts nothing and waits; once the workspace's time zone puts its
+/// clock inside the window, the change starts a run. The server's clock
+/// cannot be moved, so the window is set two to four hours ahead of UTC and
+/// the workspace moves from UTC to Moscow (+03:00). A time start the window
+/// holds back is skipped with no run and no notification, the next start
+/// answered skips the times held back, and a time start the window never
+/// lets through comes with a warning.
+fn workflow_conditions_clock(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let zone = |name: &str| -> Outcome {
+        ws.patch("/me", json!({ "preferences": { "timezone": name } }))?
+            .status(200)
+    };
+    zone("UTC")?;
+    let now = chrono::Utc::now();
+    let hours = chrono::TimeDelta::hours;
+    let clock = |at: chrono::DateTime<chrono::Utc>| at.format("%H:%M").to_string();
+    let window = json!({
+        "clock": [{ "kind": "time_between", "from": clock(now + hours(2)), "to": clock(now + hours(4)) }],
+    });
+    let mut body = watcher("Window", "Task", "created");
+    body["conditions"] = window.clone();
+    let id = ws.create("/workflows", body)?;
+    ws.create("/tasks", json!({ "title": "Late" }))?;
+    workflows_job(env)?;
+    if !workflow_runs(&ws, &id)?.is_empty() {
+        return Err("a change outside the time window started a run".into());
+    }
+    zone("Europe/Moscow")?;
+    workflows_job(env)?;
+    step_run(&ws, &id, 1)?;
+    zone("UTC")?;
+    ws.delete(&format!("/workflows/{id}"))?.status(204)?;
+
+    let mut body = watcher("Hourly", "Task", "created");
+    body["starts"] = json!([interval_start(1)]);
+    body["conditions"] = window;
+    let made = ws.post("/workflows", body)?;
+    made.status(201)?;
+    made.same("/warning", Value::Null)?;
+    // An hour on is held back, so the next start is the window's first.
+    let next = next_start(&made.body)?;
+    let opens = now + hours(2);
+    if next < opens - chrono::TimeDelta::seconds(1) || next > opens + chrono::TimeDelta::minutes(2)
+    {
+        return Err(format!(
+            "the window opens at {opens}, and it next starts {next}"
+        ));
+    }
+    let id = aquamarine_contract::id_of(&made.body)?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    workflows_job(env)?;
+    if !workflow_runs(&ws, &id)?.is_empty() {
+        return Err("a time start outside the window started a run".into());
+    }
+    if !notified(&ws, &ws.token, "workflow_failed")?.is_empty() {
+        return Err("a skipped time start told the owner".into());
+    }
+    let skipped = ws.get("/workflows")?;
+    // Counted from the start of the job's minute.
+    if next_start(skipped.at("/0"))? < opens - chrono::TimeDelta::minutes(1) {
+        return Err(format!(
+            "the skipped start did not move on: {}",
+            skipped.body
+        ));
+    }
+
+    let never = ws.patch(
+        &format!("/workflows/{id}"),
+        json!({ "starts": [schedule_start("daily", &clock(now + hours(6)))] }),
+    )?;
+    never.status(200)?;
+    never.same(
+        "/warning",
+        json!({
+            "message": "A start never falls within the clock conditions, so it never starts this workflow.",
+            "starts": [never.at("/starts/0/id")],
+        }),
+    )?;
+    never.same("/next_run_at", Value::Null)?;
+    // Beside a start the window lets through, the held-back one is not
+    // promised either, though its time comes sooner.
+    let mixed = ws.patch(
+        &format!("/workflows/{id}"),
+        json!({ "starts": [schedule_start("daily", &clock(now + hours(1))), interval_start(1)] }),
+    )?;
+    mixed.status(200)?;
+    mixed.same("/warning/starts", json!([mixed.at("/starts/0/id")]))?;
+    let next = next_start(&mixed.body)?;
+    if next < opens - chrono::TimeDelta::minutes(1) || next > now + hours(4) {
+        return Err(format!("beside a held-back start it next starts {next}"));
+    }
+    ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// A template and an archived note never start a workflow, even one with no
+/// conditions; an edit of another note does.
+fn workflow_conditions_notes(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let template = ws.create(
+        "/pages",
+        json!({ "title": "Trip", "body": "Packing", "template": true }),
+    )?;
+    let old = ws.create("/pages", json!({ "title": "Old plan", "body": "Beans" }))?;
+    let garden = ws.create("/pages", json!({ "title": "Garden", "body": "Peas" }))?;
+    let id = ws.create("/workflows", watcher("Edited", "Page", "updated"))?;
+    ws.patch(
+        &format!("/pages/{template}"),
+        json!({ "body": "Packing list" }),
+    )?
+    .status(200)?;
+    ws.post(&format!("/pages/{old}/archive"), json!({}))?
+        .status(200)?;
+    workflows_job(env)?;
+    if !workflow_runs(&ws, &id)?.is_empty() {
+        return Err("a template or an archived note started a workflow".into());
+    }
+    ws.patch(
+        &format!("/pages/{garden}"),
+        json!({ "body": "Peas and beans" }),
+    )?
+    .status(200)?;
+    workflows_job(env)?;
+    step_run(&ws, &id, 1)?;
+    ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// A workflow's conditions are answered as saved, and what they name is
+/// checked: a tag, project or note must be in the workspace, and a title
+/// condition is refused where that kind of record is end-to-end encrypted.
+/// An edit that leaves the conditions alone does not check them again.
+fn workflow_conditions_refused(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let with = |conditions: Value| {
+        let mut body = watcher("Checked", "Page", "updated");
+        body["conditions"] = conditions;
+        ws.post("/workflows", body)
+    };
+    let refused = |conditions: Value, error: &str| -> Outcome {
+        let answer = with(conditions)?;
+        answer.status(422)?;
+        answer.same("/error", json!(error))
+    };
+    refused(
+        json!({ "items": [{ "kind": "tag", "tag": "nowhere" }] }),
+        "There is no tag named nowhere in this workspace",
+    )?;
+    refused(
+        json!({ "items": [{ "kind": "task_project", "project_id": Uuid::new_v4().to_string() }] }),
+        "task_project must name a project in this workspace",
+    )?;
+    refused(
+        json!({ "items": [{ "kind": "note_folder", "page_id": Uuid::new_v4().to_string() }] }),
+        "note_folder must name a note in this workspace",
+    )?;
+    refused(json!({ "match": "some" }), "Match must be all or any")?;
+    let title = json!({ "items": [{ "kind": "note_title_contains", "text": " plan " }] });
+    let made = with(title.clone())?;
+    made.status(201)?;
+    made.same(
+        "/conditions",
+        json!({ "clock": [], "match": "all", "items": [{ "kind": "note_title_contains", "text": "plan" }] }),
+    )?;
+    let id = aquamarine_contract::id_of(&made.body)?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    refused(
+        title,
+        "Title contains can't be used for a note: they are end-to-end encrypted in this \
+         workspace, so the server can't read their titles",
+    )?;
+    ws.get("/ai/settings")?
+        .same("/workflow_blocks/records/2/sealed", json!(true))?;
+    ws.patch(&format!("/workflows/{id}"), json!({ "name": "Renamed" }))?
+        .status(200)?;
+    ws.delete(&format!("/workflows/{id}"))?.status(204)
 }
 
 /// A workflow with a key copy and two change starts: a run that a task and

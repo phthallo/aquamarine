@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::sealed;
+use super::workflow_conditions::{self, Clock};
 use crate::{ApiError, preferences, time};
 
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
@@ -311,16 +311,18 @@ pub(crate) fn next_run_at(starts: &[Start], enabled: bool) -> Option<NaiveDateTi
 
 /// Saves `after` as the workflow's starts in place of `before`. A start that
 /// was there already keeps its id and next start, so that an edit elsewhere
-/// does not put off an interval; a new one, and every one when `resumed`, is
-/// counted from `now`.
+/// does not put off an interval; a new one, and every one when `recount`, is
+/// counted from `now`. Next starts skip the times `clock` holds back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn save(
     conn: &mut PgConnection,
     workflow: Uuid,
     before: &[Start],
     after: &mut [Start],
+    clock: &[Clock],
     zone: Tz,
     now: NaiveDateTime,
-    resumed: bool,
+    recount: bool,
 ) -> Result<(), sqlx::Error> {
     let mut unused: Vec<&Start> = before.iter().collect();
     for start in after.iter_mut() {
@@ -336,8 +338,8 @@ pub(crate) async fn save(
             }
         }
         match start.timing() {
-            Some(timing) if resumed || start.next_run_at.is_none() => {
-                start.next_run_at = Some(next_run(&timing, zone, now));
+            Some(timing) if recount || start.next_run_at.is_none() => {
+                start.next_run_at = Some(next_start(&timing, zone, now, clock));
             }
             Some(_) => {}
             None => start.next_run_at = None,
@@ -386,7 +388,7 @@ async fn reschedule(
     after: NaiveDateTime,
 ) -> Result<(), sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "SELECT s.id, s.kind, s.days, s.run_at, s.every_hours, a.preferences \
+        "SELECT s.id, s.kind, s.days, s.run_at, s.every_hours, a.preferences, w.conditions \
          FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
          JOIN accounts a ON a.id = w.account_id \
          WHERE w.enabled AND s.kind IN ('schedule', 'interval') AND {scope} \
@@ -414,9 +416,14 @@ async fn reschedule(
                 .as_str()
                 .unwrap_or("UTC"),
         );
+        let clock = workflow_conditions::of_row(&row)?.map_or_else(Vec::new, |c| c.clock);
         sqlx::query("UPDATE workflow_starts SET next_run_at = $2 WHERE id = $1")
             .bind(start.id)
-            .bind(start.timing().map(|timing| next_run(&timing, zone, after)))
+            .bind(
+                start
+                    .timing()
+                    .map(|timing| next_start(&timing, zone, after, &clock)),
+            )
             .execute(&mut *conn)
             .await?;
     }
@@ -447,21 +454,17 @@ pub(crate) async fn blocks(
     account: Uuid,
 ) -> Result<WorkflowBlocks, ApiError> {
     let mut records = Vec::new();
-    for (record, _, label, collection) in RECORDS {
-        let sealed = record != "Task"
-            && sealed::current_version(conn, account, collection)
-                .await?
-                .is_some();
+    for (record, _, label, _) in RECORDS {
         records.push(WorkflowRecord {
             record: record.to_string(),
             label: label.to_string(),
             actions: actions_of(record).into_iter().map(String::from).collect(),
-            sealed,
+            sealed: workflow_conditions::sealed_kind(conn, account, record).await?,
         });
     }
     Ok(WorkflowBlocks {
         records,
-        conditions: Vec::new(),
+        conditions: workflow_conditions::blocks(),
     })
 }
 
@@ -493,7 +496,7 @@ fn parse_days(text: &str) -> Option<[bool; 7]> {
 }
 
 /// `HH:MM`, both of two digits.
-fn parse_clock(text: &str) -> Option<NaiveTime> {
+pub(crate) fn parse_clock(text: &str) -> Option<NaiveTime> {
     let (hour, minute) = text.split_once(':')?;
     let two_digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
     if !two_digits(hour) || !two_digits(minute) {
@@ -517,6 +520,58 @@ fn next_run(timing: &Timing, zone: Tz, after: NaiveDateTime) -> NaiveDateTime {
             .find(|slot| *slot > after)
             .unwrap_or(after + TimeDelta::days(1)),
     }
+}
+
+/// How far ahead a start is looked for that the clock conditions let
+/// through. Eight weeks hold every weekday of a schedule and nearly every
+/// phase of an interval against the clock.
+const LOOK_AHEAD: TimeDelta = TimeDelta::weeks(8);
+
+/// The first start after `after` that the clock conditions let through;
+/// `None` when none does within `LOOK_AHEAD`.
+fn next_allowed(
+    timing: &Timing,
+    zone: Tz,
+    after: NaiveDateTime,
+    clock: &[Clock],
+) -> Option<NaiveDateTime> {
+    let mut at = after;
+    loop {
+        at = next_run(timing, zone, at);
+        if at > after + LOOK_AHEAD {
+            return None;
+        }
+        if workflow_conditions::allows(clock, at, zone) {
+            return Some(at);
+        }
+    }
+}
+
+/// The next start after `after`, skipping the times the clock conditions
+/// hold back. A start they always hold back keeps its next time, which the
+/// job then skips.
+fn next_start(timing: &Timing, zone: Tz, after: NaiveDateTime, clock: &[Clock]) -> NaiveDateTime {
+    next_allowed(timing, zone, after, clock).unwrap_or_else(|| next_run(timing, zone, after))
+}
+
+/// The time starts that the clock conditions never let through.
+pub(crate) fn held_back<'a>(
+    starts: &'a [Start],
+    clock: &[Clock],
+    zone: Tz,
+    now: NaiveDateTime,
+) -> Vec<&'a Start> {
+    if clock.is_empty() {
+        return Vec::new();
+    }
+    starts
+        .iter()
+        .filter(|start| {
+            start
+                .timing()
+                .is_some_and(|timing| next_allowed(&timing, zone, now, clock).is_none())
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -620,6 +675,49 @@ mod tests {
                 utc("2026-12-07 21:15")
             ),
             utc("2026-12-08 03:15")
+        );
+    }
+
+    #[test]
+    fn next_starts_skip_the_times_the_clock_conditions_hold_back() {
+        let clock = |from: &str, to: &str| {
+            vec![Clock::Between {
+                from: parse_clock(from).unwrap(),
+                to: parse_clock(to).unwrap(),
+            }]
+        };
+        let zone = time::zone("UTC");
+        let office = clock("09:00", "17:00");
+        assert_eq!(
+            next_start(&Timing::Hours(6), zone, utc("2026-12-07 21:15"), &office),
+            utc("2026-12-08 09:15")
+        );
+        let start = |kind: &str, days, run_at, every_hours| Start {
+            id: Uuid::from_u128(1),
+            kind: kind.into(),
+            days,
+            run_at,
+            every_hours,
+            on_record: None,
+            on_action: None,
+            next_run_at: None,
+        };
+        let at_seven = start("schedule", Some("daily".into()), Some("07:00".into()), None);
+        let at_ten = start("schedule", Some("daily".into()), Some("10:00".into()), None);
+        // Every 24 hours from 21:15 stays at 21:15.
+        let daily = start("interval", None, None, Some(24));
+        let starts = [at_seven.clone(), at_ten, daily.clone()];
+        let now = utc("2026-12-07 21:15");
+        assert_eq!(
+            held_back(&starts, &office, zone, now),
+            vec![&at_seven, &daily]
+        );
+        assert!(held_back(&starts, &[], zone, now).is_empty());
+        // A held-back schedule keeps its next time, which the job skips.
+        let timing = at_seven.timing().unwrap();
+        assert_eq!(
+            next_start(&timing, zone, now, &office),
+            utc("2026-12-08 07:00")
         );
     }
 
