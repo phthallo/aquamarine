@@ -60,7 +60,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           when={target(n.path)}
           fallback={
             <div class={n.read_at ? "notif plain" : "notif plain unread"}>
-              {text(n, <Show when={!n.read_at}><Button size="sm" variant="ghost" class="h-auto px-1 py-0" onClick={() => read(n)}>Mark read</Button></Show>)}
+              {text(n, <Show when={!n.read_at}><Button size="sm" variant="ghost" class="h-6 px-1 py-0" onClick={() => read(n)}>Mark read</Button></Show>)}
             </div>
           }
         >

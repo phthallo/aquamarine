@@ -41,7 +41,7 @@ There is no extended phase for the list: each click is one complete step.
 
 ### While extended
 
-The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body on the line below in a muted colour (when there is one, cut to two lines) and, under them, the time since it was made, such as "2 h ago". Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button beside the time while unread.
+The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body on the line below in a muted colour (when there is one, cut to two lines) and, under them, the time since it was made, such as "2 h ago". Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button (24 px tall) beside the time while unread; its body is shown in full, since nothing else opens it.
 
 The heading "Notifications" has a "Mark all read" button, shown only while something is unread.
 
