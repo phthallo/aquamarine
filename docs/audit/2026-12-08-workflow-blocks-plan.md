@@ -87,7 +87,7 @@ Rules:
 
 - At most 8 conditions in at most 4 groups. The top level is "all of" or "any of"; a group is the other one.
 - Templates (`pages.template`) and archived notes (`archived_at`) never start a workflow.
-- A condition about one kind of record is removed before checking a change to another kind; a group left empty passes. The form says beside it which start it applies to.
+- A condition about one kind of record is removed before checking a change to another kind; a group left empty is removed too, so under "any of" a group of task conditions does not let every note change through, and with nothing left the change passes. The form says beside it which start it applies to.
 - A deleted record has no columns left, so record conditions are not offered when the only change start is "is deleted", and a deleted record passes none of them.
 - Conditions check the record's state when the workflow starts, not what the change did. "A note is changed, only if tagged work" fires on every edit of a note that carries the tag, not when the tag is added; "a task is added, only if tagged work" can miss a tag added a moment later. The form's hint and the docs say this. Detecting that a tag was added is out of scope.
 - Changes still gather into one run of up to 50 records, now of mixed kinds and actions. Only records that pass are named to the run. Who started the run (`started_by`, used by the loop flag) and its time range are computed from the changes that pass.
@@ -110,6 +110,15 @@ One artifact with the current form and three options, each at 1440 and 390 wide,
 The mockup must show: a workflow with no start ("Only when you run it" and "Add start"); an existing simple workflow (exactly one start row and a closed "Add condition"); a condition row at 390, where field, operator and value do not fit one line, so the value goes on its own line under 480 px; and the largest case the limits allow.
 
 Check: the owner picks one. Phase 3 depends on the pick; Phases 1 and 2 do not.
+
+Result (2026-12-08): the mockup is at https://claude.ai/artifact/GUa9puuyVPX8nKkemCMRDR (file `/tmp/claude-1000/s/507708455952/scratchpad/blocks-mockup/index.html`). The owner has not picked yet. What it showed, which Phases 2 and 3 follow:
+
+1. One tag condition covers every record kind: the wire kind is `tag {tag}`, replacing `task_tag`, `event_tag`, `note_tag` and `record_tag`. "Only if tagged work" then applies to a note start and a task start alike.
+2. Record and maker conditions are not checked for a time start or an outside ask, since no record changed. The form says so once, under the conditions ("Not checked for the 07:00 start or when an outside client asks"), not on each row.
+3. A group whose conditions all belong to one record kind carries one "Applies to the task start only" marker on the group, not one per row.
+4. At 390 a record start takes two lines (record, then action) and a condition takes two (field and comparison, then value). Selects are sized to their chosen option (`field-sizing: content`, with the two-line wrap as the fallback).
+5. "No longer than today's form" does not hold for layout A at 1440: one start is 44 px taller (611 against 567), and 53 px shorter at 390. That is accepted for A. Layout B is 92 px taller at 1440 and 88 px taller at 390.
+6. The limit of 8 counts record and maker conditions; the two clock conditions are outside it.
 
 ### Phase 1: starts as rows on the server (11 h)
 

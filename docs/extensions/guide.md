@@ -412,7 +412,8 @@ instructions for their AI model:
   `weekdays` or `MO,WE`, and `run_at`, `HH:MM`), `interval` (with
   `every_hours`, 1 to 168) or `change` (with `on_record`, `Task`,
   `CalendarEvent` or `Page`, and `on_action`, `created`, `updated` or
-  `deleted`).
+  `deleted`, or `completed` for a task). The server keeps it as the
+  workflow's one start, which `GET /workflows` lists in `starts`.
 - `saves`: `true` saves changes at once; the default asks first.
 - `runs_on`: `device` runs it from the person's open app, which sends the
   notes changed since the last run, so it works in an end-to-end

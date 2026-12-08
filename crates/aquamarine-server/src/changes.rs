@@ -8,6 +8,9 @@ use crate::webhooks::{self, Events};
 
 /// The record types Rails' `Synced` concern pushes to connected providers.
 const SYNCED: &[&str] = &["Task", "Project", "CalendarEvent"];
+/// `changes.record_type` of an extension's record, whose row also keeps its
+/// `extension_id` and `collection`.
+pub const EXTENSION_RECORD: &str = "ExtensionRecord";
 
 /// The changes one transaction makes, saved with it. Like Rails' commit
 /// callbacks, a record written more than once in the transaction gets one
@@ -62,6 +65,9 @@ struct Entry {
     /// Whether the record's last save changed its status
     /// (`saved_change_to_status?`).
     status_changed: bool,
+    /// An extension record's extension and collection, when the row is
+    /// gone by the time the changes are saved. A live one is read then.
+    collection: Option<(String, String)>,
 }
 
 impl Changes {
@@ -129,6 +135,18 @@ impl Changes {
         self.note(record_type, id, "deleted", false);
     }
 
+    /// An extension record deleted from `collection` of `extension_id`.
+    pub fn deleted_extension_record(&mut self, id: Uuid, extension_id: &str, collection: &str) {
+        self.deleted(EXTENSION_RECORD, id);
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.record_type == EXTENSION_RECORD && e.id == id)
+        {
+            entry.collection = Some((extension_id.to_string(), collection.to_string()));
+        }
+    }
+
     /// The record's last save, already noted, changed its status.
     pub fn status_changed(&mut self, record_type: &'static str, id: Uuid) {
         if let Some(entry) = self
@@ -159,6 +177,7 @@ impl Changes {
                 action,
                 finished,
                 status_changed: false,
+                collection: None,
             }),
         }
     }
@@ -178,9 +197,13 @@ impl Changes {
                 .await?;
         }
         for entry in self.entries {
+            let (extension_id, collection) = entry.collection.unzip();
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
-                 origin, client) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 origin, client, finished, extension_id, collection) \
+                 SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
+                 COALESCE($10, r.collection) FROM (SELECT 1) one \
+                 LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3",
             )
             .bind(self.account_id)
             .bind(entry.record_type)
@@ -189,9 +212,16 @@ impl Changes {
             .bind(now)
             .bind(self.origin)
             .bind(&self.client)
+            .bind(entry.finished && entry.action == "updated")
+            .bind(extension_id)
+            .bind(collection)
+            .bind(EXTENSION_RECORD)
             .execute(&mut *conn)
             .await?;
-            events.push_changed(entry.record_type, entry.action);
+            events.push_changed(entry.record_type, entry.action, entry.id);
+            if entry.finished && entry.action == "updated" {
+                events.push_changed(entry.record_type, "completed", entry.id);
+            }
             if let Some(event) =
                 webhooks::event_name(entry.record_type, entry.action, entry.finished)
             {

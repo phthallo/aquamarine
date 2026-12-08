@@ -60,8 +60,8 @@ pub struct Events {
     account_id: Uuid,
     items: Vec<(&'static str, &'static str, Uuid)>,
     pushes: Vec<Push>,
-    /// The record type and action of every change row saved.
-    changed: Vec<(&'static str, &'static str)>,
+    /// The record type, action and record of every change row saved.
+    changed: Vec<(&'static str, &'static str, Uuid)>,
 }
 
 impl Events {
@@ -74,11 +74,16 @@ impl Events {
         }
     }
 
-    pub(crate) fn push_changed(&mut self, record_type: &'static str, action: &'static str) {
-        self.changed.push((record_type, action));
+    pub(crate) fn push_changed(
+        &mut self,
+        record_type: &'static str,
+        action: &'static str,
+        id: Uuid,
+    ) {
+        self.changed.push((record_type, action, id));
     }
 
-    pub(crate) fn changed(&self) -> &[(&'static str, &'static str)] {
+    pub(crate) fn changed(&self) -> &[(&'static str, &'static str, Uuid)] {
         &self.changed
     }
 

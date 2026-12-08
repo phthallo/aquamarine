@@ -43,6 +43,7 @@ const KINDS: &[&str] = &[
     "workflow_key_search",
     "workflow_limit",
     "workflow_loop",
+    "workflow_proposed",
     "workflow_review",
     "workflow_waiting",
 ];

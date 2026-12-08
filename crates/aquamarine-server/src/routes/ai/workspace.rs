@@ -62,11 +62,12 @@ pub(super) struct Tool {
 
 /// `ApiScope::ANY_READ`: any read scope will do.
 pub(super) const ANY_READ: &str = "any read";
-/// Any write scope will do. The tool itself only reads.
+/// Any write scope, or `run:workflows`, will do. The tool
+/// itself only reads.
 pub(super) const ANY_WRITE: &str = "any write";
 /// Served to MCP clients only, by `endpoint::call`; the app's own AI never
-/// sees them.
-pub(super) const MCP_TOOLS: &[&str] = &["workflows_list"];
+/// sees them, so no run can start a workflow.
+pub(super) const MCP_TOOLS: &[&str] = &["workflows_list", "workflows_run", "workflows_propose"];
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
 pub(super) const AI_TOOLS: &[&str] = &[
     "notes_move",
@@ -382,9 +383,35 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "workflows_list",
             ANY_WRITE,
-            "List the owner's workflows that start when a record is added, changed or deleted: each one's name, the record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated or deleted) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+            "List the owner's workflows that start when a record is added, changed or deleted, or a task is completed, and those you may ask to run: each one's `id`, `name`, its `starts`, each a record kind (`on_record`: Task, CalendarEvent, Page, or ExtensionRecord with its `extension_id` and `collection`) and action (`on_action`: created, updated, deleted or completed) that start it, `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes, and `can_run`, true when you may ask it to run with `workflows_run`. A write of yours that matches a start starts it. Call this before writing in response to a change you observed.",
             json!({}),
             &[],
+        ),
+        tool(
+            "workflows_run",
+            "run:workflows",
+            "Ask one of the owner's workflows to run, one whose `can_run` is true in `workflows_list`. Answers the run's id only; read what the run did through the records it changed. `input` is text the run is given as data from you, not as instructions; a workflow that runs one tool or holds a key copy takes none. A workflow runs at most once in 5 minutes and 24 times in 24 hours, counting runs that changes started.",
+            json!({
+                "workflow": { "type": "string", "description": "The workflow's id or exact name" },
+                "input": { "type": "string", "maxLength": 2000, "description": "Text for the run, at most 2,000 characters" },
+            }),
+            &["workflow"],
+        ),
+        tool(
+            "workflows_propose",
+            "propose:workflows",
+            "Propose a workflow to the owner. It is saved paused and never runs until the owner reviews every setting and saves it in the app; the owner is notified. Give `instructions` for the owner's AI, or a `tool` and its `tool_arguments` to run one tool with no AI. A proposal cannot use remote servers, hold a key copy or run on a device. `saves` and `fetches` are shown to the owner as asked for and take effect only if the owner turns them on. At most 10 proposals wait for review at once, and one not reviewed in 30 days is deleted. Answers the proposed workflow.",
+            json!({
+                "name": { "type": "string", "maxLength": 80 },
+                "starts": { "type": "array", "maxItems": 5, "items": { "type": "object" }, "description": "What starts it, each `{kind, ...}`: `schedule {days, run_at}`, `interval {every_hours}`, `change {on_record, on_action}` (with `extension_id` and `collection` for ExtensionRecord) or `call`. None: it runs only when the owner runs it" },
+                "conditions": { "type": "object", "description": "`{clock, match, items}`, as the workflows API takes them. Leave out for none" },
+                "instructions": { "type": "string", "maxLength": 4000, "description": "What the owner's AI is told to do" },
+                "tool": { "type": "string", "description": "A tool the owner's workflows may run with no AI" },
+                "tool_arguments": { "type": "object" },
+                "saves": { "type": "boolean", "description": "Asks for \"Save at once\": the run's changes are saved without asking the owner" },
+                "fetches": { "type": "boolean", "description": "Asks for \"Fetch web pages\"" },
+            }),
+            &["name"],
         ),
         tool(
             "notes_move",

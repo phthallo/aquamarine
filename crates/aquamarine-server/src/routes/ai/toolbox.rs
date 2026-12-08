@@ -193,6 +193,10 @@ pub(super) async fn workspace_tool(
     key_ring: bool,
     app: bool,
 ) -> Result<Option<Tool>, ApiError> {
+    // `endpoint::call` answers these itself; no saved action may name one.
+    if workspace::MCP_TOOLS.contains(&name) {
+        return Ok(None);
+    }
     if let Some(tool) = workspace::tools().into_iter().find(|t| t.name == name) {
         return Ok(Some(from_workspace(tool)));
     }

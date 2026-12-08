@@ -55,7 +55,9 @@ pub mod suggestion_decisions;
 pub mod tasks;
 pub mod views;
 pub mod web_app;
+pub mod workflow_conditions;
 pub mod workflow_keys;
+pub mod workflow_starts;
 pub mod workflows;
 
 /// Rails' `/up`: the process answers.

@@ -361,7 +361,7 @@ pub(super) async fn save(
     .execute(&mut *conn)
     .await?;
     if preferences::get(&workspace, "timezone") != preferences::get(&workspace_before, "timezone") {
-        super::workflows::rezone(conn, account).await?;
+        super::workflow_starts::rezone(conn, account).await?;
     }
     if state.preferences != before.preferences || state.onboarded_at != before.onboarded_at {
         changes.updated("Account", account);

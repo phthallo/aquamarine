@@ -65,7 +65,13 @@ pub const ALL_SCOPES: &[&str] = &[
     "read:extensions",
     "write:extensions",
     "publish:notes",
+    "run:workflows",
+    "propose:workflows",
 ];
+
+/// Scopes for an outside client of the member's: an extension never
+/// declares them, so neither its token nor its workflows hold them.
+pub const OUTSIDE_SCOPES: &[&str] = &["run:workflows", "propose:workflows"];
 
 /// The broad extension scopes, each of which may be narrowed to one
 /// extension as `<scope>:<extension id>`.

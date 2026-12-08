@@ -957,11 +957,18 @@ pub(crate) async fn destroy(
     id: Uuid,
 ) -> Result<(), ApiError> {
     tags::remove_all(conn, RECORD, id).await?;
-    sqlx::query("DELETE FROM extension_records WHERE id = $1")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
-    changes.deleted(RECORD, id);
+    let gone: Option<(String, String)> = sqlx::query_as(
+        "DELETE FROM extension_records WHERE id = $1 RETURNING extension_id, collection",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match gone {
+        Some((extension_id, collection)) => {
+            changes.deleted_extension_record(id, &extension_id, &collection);
+        }
+        None => changes.deleted(RECORD, id),
+    }
     Ok(())
 }
 

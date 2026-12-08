@@ -1,0 +1,878 @@
+//! What starts a workflow: its rows of `workflow_starts`. Any one of them
+//! starts it. A workflow with none starts only from "Run now".
+use std::collections::{BTreeSet, HashMap};
+
+use aquamarine_core::api::ai::{WorkflowBlocks, WorkflowRecord};
+use chrono::{Datelike, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono_tz::Tz;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::extensions::{self, CORE};
+use super::workflow_conditions::{self, Clock};
+use crate::changes::EXTENSION_RECORD;
+use crate::{ApiError, preferences, time};
+
+/// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
+/// `manual` is a workflow with no start.
+pub(crate) const TRIGGERS: &[&str] = &["manual", "schedule", "interval", "change", "call"];
+/// The kinds a start may have. `call` lets an outside client ask the
+/// workflow to run (`workflows::ask`).
+const KINDS: [&str; 4] = ["schedule", "interval", "change", "call"];
+/// The record kinds a change start may watch, as `changes.record_type` names
+/// them, each with the scope a token needs to write one, its label and the
+/// collection whose sealing hides its text.
+pub(crate) const RECORDS: [(&str, &str, &str, &str); 3] = [
+    ("Task", "write:tasks", "task", "tasks"),
+    (
+        "CalendarEvent",
+        "write:calendar",
+        "calendar event",
+        "calendar_events",
+    ),
+    ("Page", "write:notes", "note", "pages"),
+];
+/// What a change start may watch for, as `changes.action` names it.
+const ACTIONS: [&str; 3] = ["created", "updated", "deleted"];
+/// A task's update that finished it: a `changes` row with `action` `updated`
+/// and `finished` set.
+pub(crate) const COMPLETED: &str = "completed";
+pub(crate) const MAX_STARTS: usize = 5;
+/// The codes `days` may list, Monday first.
+const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+/// An interval is at least an hour and at most a week.
+const MAX_EVERY_HOURS: i64 = 168;
+
+pub(crate) const NOT_A_RECORD: &str = "On record must be Task, CalendarEvent or Page";
+const NOT_A_START_RECORD: &str = "On record must be Task, CalendarEvent, Page or ExtensionRecord";
+const NO_COLLECTION: &str =
+    "A start on ExtensionRecord needs the extension_id and collection of an installed extension";
+pub(crate) const OLD_FIELDS: &str =
+    "Send starts in place of trigger, days, run_at, every_hours, on_record and on_action";
+/// The fields a workflow had before it had starts, which a write may no
+/// longer send.
+pub(crate) const OLD_FIELD_NAMES: [&str; 6] = [
+    "trigger",
+    "days",
+    "run_at",
+    "every_hours",
+    "on_record",
+    "on_action",
+];
+
+/// The actions a change start on `record` may watch for.
+pub(crate) fn actions_of(record: &str) -> Vec<&'static str> {
+    let mut actions = ACTIONS.to_vec();
+    if record == "Task" {
+        actions.push(COMPLETED);
+    }
+    actions
+}
+
+/// Whether a change start may watch `record` for `action`.
+pub(crate) fn watchable(record: &str, action: &str) -> bool {
+    (RECORDS.iter().any(|(kind, ..)| *kind == record) || record == EXTENSION_RECORD)
+        && actions_of(record).contains(&action)
+}
+
+/// What a change start watches: the record kind, the action, and for an
+/// extension record its extension and collection.
+pub(crate) type Watch = (String, String, Option<String>, Option<String>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Start {
+    pub(crate) id: Uuid,
+    pub(crate) kind: String,
+    /// `schedule`: `daily`, `weekdays`, or day codes in week order.
+    pub(crate) days: Option<String>,
+    /// `schedule`: `HH:MM` on the workspace's clock.
+    pub(crate) run_at: Option<String>,
+    /// `interval`.
+    pub(crate) every_hours: Option<i64>,
+    /// `change`: one of [`RECORDS`].
+    pub(crate) on_record: Option<String>,
+    /// `change`: one of [`actions_of`] the record.
+    pub(crate) on_action: Option<String>,
+    /// `change` on `ExtensionRecord`: the extension and its collection.
+    pub(crate) extension_id: Option<String>,
+    pub(crate) collection: Option<String>,
+    /// UTC; for a schedule or an interval only. Kept while the workflow is
+    /// paused, which the job leaves out, and worked out again on resume.
+    pub(crate) next_run_at: Option<NaiveDateTime>,
+    /// As read: the extension is no longer installed or no longer declares
+    /// the collection, so the start cannot fire.
+    pub(crate) missing: bool,
+}
+
+impl Start {
+    /// A start of `kind` with nothing else set.
+    pub(crate) fn of_kind(kind: String) -> Self {
+        Self {
+            id: Uuid::nil(),
+            kind,
+            days: None,
+            run_at: None,
+            every_hours: None,
+            on_record: None,
+            on_action: None,
+            extension_id: None,
+            collection: None,
+            next_run_at: None,
+            missing: false,
+        }
+    }
+
+    /// The same start, whatever its id and next start.
+    pub(crate) fn same_as(&self, other: &Start) -> bool {
+        self.kind == other.kind
+            && self.days == other.days
+            && self.run_at == other.run_at
+            && self.every_hours == other.every_hours
+            && self.on_record == other.on_record
+            && self.on_action == other.on_action
+            && self.extension_id == other.extension_id
+            && self.collection == other.collection
+    }
+
+    /// What a change start watches.
+    pub(crate) fn watched(&self) -> Option<Watch> {
+        let record = self.on_record.as_deref()?;
+        let action = self.on_action.as_deref()?;
+        (self.kind == "change" && watchable(record, action)).then(|| {
+            (
+                record.to_string(),
+                action.to_string(),
+                self.extension_id.clone(),
+                self.collection.clone(),
+            )
+        })
+    }
+
+    /// When time starts the workflow; `None` for another kind.
+    fn timing(&self) -> Option<Timing> {
+        match self.kind.as_str() {
+            "schedule" => Some(Timing::Days {
+                days: parse_days(self.days.as_deref()?)?,
+                at: parse_clock(self.run_at.as_deref()?)?,
+            }),
+            "interval" => self
+                .every_hours
+                .filter(|hours| (1..=MAX_EVERY_HOURS).contains(hours))
+                .map(Timing::Hours),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        json!({
+            "id": self.id.to_string(),
+            "kind": self.kind,
+            "days": self.days,
+            "run_at": self.run_at,
+            "every_hours": self.every_hours,
+            "on_record": self.on_record,
+            "on_action": self.on_action,
+            "extension_id": self.extension_id,
+            "collection": self.collection,
+            "missing": self.missing,
+        })
+    }
+}
+
+/// A start as a write sends it. `id` and `missing` are not read.
+#[derive(Deserialize)]
+struct Sent {
+    kind: Option<String>,
+    #[serde(default)]
+    days: Option<String>,
+    #[serde(default)]
+    run_at: Option<String>,
+    #[serde(default)]
+    every_hours: Option<i64>,
+    #[serde(default)]
+    on_record: Option<String>,
+    #[serde(default)]
+    on_action: Option<String>,
+    #[serde(default)]
+    extension_id: Option<String>,
+    #[serde(default)]
+    collection: Option<String>,
+}
+
+/// The starts a write sends as `starts`, checked. The fields a kind does not
+/// use are cleared, and `days` is put in week order. Null is no start.
+pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
+    let items = match sent {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(items) => items,
+        _ => return Err(vec!["Starts must be a list".to_string()]),
+    };
+    let mut errors: Vec<String> = Vec::new();
+    let mut add = |message: &str| {
+        if !errors.iter().any(|known| known == message) {
+            errors.push(message.to_string());
+        }
+    };
+    if items.len() > MAX_STARTS {
+        add(&format!("A workflow can have at most {MAX_STARTS} starts"));
+    }
+    let mut starts: Vec<Start> = Vec::new();
+    for item in items {
+        let Ok(sent) = serde_json::from_value::<Sent>(item.clone()) else {
+            add("Starts has the wrong type");
+            continue;
+        };
+        let kind = sent.kind.unwrap_or_default();
+        if !KINDS.contains(&kind.as_str()) {
+            add("Start kind must be schedule, interval, change or call");
+            continue;
+        }
+        let mut start = Start::of_kind(kind);
+        match start.kind.as_str() {
+            "schedule" => {
+                match sent.days.as_deref().and_then(parse_days) {
+                    Some(days) => start.days = Some(week_order(sent.days.as_deref(), days)),
+                    None => add("Days must be daily, weekdays or day codes such as MO,WE"),
+                }
+                match sent.run_at.as_deref().and_then(parse_clock) {
+                    Some(_) => start.run_at = sent.run_at,
+                    None => add("Run at must be a time such as 07:00"),
+                }
+            }
+            "interval" => match sent.every_hours {
+                Some(hours) if (1..=MAX_EVERY_HOURS).contains(&hours) => {
+                    start.every_hours = Some(hours);
+                }
+                _ => add("Every hours must be a whole number from 1 to 168"),
+            },
+            "change" => {
+                let record = sent.on_record.unwrap_or_default();
+                let action = sent.on_action.unwrap_or_default();
+                if !RECORDS.iter().any(|(kind, ..)| *kind == record) && record != EXTENSION_RECORD {
+                    add(NOT_A_START_RECORD);
+                } else if !watchable(&record, &action) {
+                    add("On action must be created, updated or deleted, or completed for a task");
+                }
+                if record == EXTENSION_RECORD {
+                    let extension_id = sent.extension_id.filter(|id| extensions::routable(id));
+                    let collection = sent.collection.filter(|name| extensions::is_name(name));
+                    match (extension_id, collection) {
+                        (Some(extension_id), Some(collection)) if extension_id != CORE => {
+                            start.extension_id = Some(extension_id);
+                            start.collection = Some(collection);
+                        }
+                        _ => add(NO_COLLECTION),
+                    }
+                }
+                start.on_record = Some(record);
+                start.on_action = Some(action);
+            }
+            _ => {}
+        }
+        if starts.iter().any(|known| known.same_as(&start)) {
+            add("The same start can't be added twice");
+        }
+        starts.push(start);
+    }
+    if errors.is_empty() {
+        Ok(starts)
+    } else {
+        Err(errors)
+    }
+}
+
+/// `daily` and `weekdays` as sent, and day codes in week order.
+fn week_order(sent: Option<&str>, days: [bool; 7]) -> String {
+    match sent {
+        Some(named @ ("daily" | "weekdays")) => named.to_string(),
+        _ => DAY_CODES
+            .into_iter()
+            .zip(days)
+            .filter_map(|(code, chosen)| chosen.then_some(code))
+            .collect::<Vec<_>>()
+            .join(","),
+    }
+}
+
+/// The starts of `workflows`, each in its order.
+pub(crate) async fn of(
+    conn: &mut PgConnection,
+    workflows: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Start>>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "SELECT s.id, s.workflow_id, s.kind, s.days, s.run_at, s.every_hours, s.on_record, \
+         s.on_action, s.extension_id, s.collection, s.next_run_at, \
+         s.extension_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extension_installs i \
+         WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
+         AND i.extension_id <> '{CORE}' AND i.declaration -> 'collections' ? s.collection) \
+         AS missing \
+         FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
+         WHERE s.workflow_id = ANY($1) ORDER BY s.position, s.id"
+    ))
+    .bind(workflows)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<Start>> = HashMap::new();
+    for row in rows {
+        out.entry(row.try_get("workflow_id")?)
+            .or_default()
+            .push(Start {
+                id: row.try_get("id")?,
+                kind: row.try_get("kind")?,
+                days: row.try_get("days")?,
+                run_at: row
+                    .try_get::<Option<NaiveTime>, _>("run_at")?
+                    .map(|at| at.format("%H:%M").to_string()),
+                every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
+                on_record: row.try_get("on_record")?,
+                on_action: row.try_get("on_action")?,
+                extension_id: row.try_get("extension_id")?,
+                collection: row.try_get("collection")?,
+                next_run_at: row.try_get("next_run_at")?,
+                missing: row.try_get("missing")?,
+            });
+    }
+    Ok(out)
+}
+
+/// Why the starts can't be saved in the workspace: a start on an extension
+/// collection that no installed extension declares.
+pub(crate) async fn problems(
+    conn: &mut PgConnection,
+    account: Uuid,
+    starts: &[Start],
+) -> Result<Vec<String>, sqlx::Error> {
+    for start in starts {
+        let (Some(extension_id), Some(collection)) = (&start.extension_id, &start.collection)
+        else {
+            continue;
+        };
+        if declaration_of(conn, account, extension_id, collection)
+            .await?
+            .is_none()
+        {
+            return Ok(vec![NO_COLLECTION.to_string()]);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// An installed extension's declaration of one of its collections, and
+/// whether that collection is end-to-end encrypted. The app's own
+/// collections are not extension records.
+pub(crate) async fn declaration_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+    collection: &str,
+) -> Result<Option<(Value, bool)>, sqlx::Error> {
+    let found: Option<(Option<Value>, bool)> = sqlx::query_as(&format!(
+        "SELECT declaration -> 'collections' -> $3, encrypted_collections ? $3 \
+         FROM extension_installs WHERE account_id = $1 AND extension_id = $2 \
+         AND extension_id <> '{CORE}'"
+    ))
+    .bind(account)
+    .bind(extension_id)
+    .bind(collection)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(found.and_then(|(declared, sealed)| declared.map(|declared| (declared, sealed))))
+}
+
+/// The starts of one workflow.
+pub(crate) async fn of_one(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+) -> Result<Vec<Start>, sqlx::Error> {
+    Ok(of(conn, &[workflow])
+        .await?
+        .remove(&workflow)
+        .unwrap_or_default())
+}
+
+/// What a workflow's change starts watch, leaving out those on a collection
+/// no installed extension declares.
+pub(crate) fn watched(starts: &[Start]) -> BTreeSet<Watch> {
+    starts
+        .iter()
+        .filter(|start| !start.missing)
+        .filter_map(Start::watched)
+        .collect()
+}
+
+/// When a workflow next starts: the earliest of its time starts, and never
+/// while it is paused.
+pub(crate) fn next_run_at(starts: &[Start], enabled: bool) -> Option<NaiveDateTime> {
+    starts
+        .iter()
+        .filter(|start| enabled && start.timing().is_some())
+        .filter_map(|start| start.next_run_at)
+        .min()
+}
+
+/// Saves `after` as the workflow's starts in place of `before`. A start that
+/// was there already keeps its id and next start, so that an edit elsewhere
+/// does not put off an interval; a new one, and every one when `recount`, is
+/// counted from `now`. Next starts skip the times `clock` holds back.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn save(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    before: &[Start],
+    after: &mut [Start],
+    clock: &[Clock],
+    zone: Tz,
+    now: NaiveDateTime,
+    recount: bool,
+) -> Result<(), sqlx::Error> {
+    let mut unused: Vec<&Start> = before.iter().collect();
+    for start in after.iter_mut() {
+        match unused.iter().position(|old| old.same_as(start)) {
+            Some(found) => {
+                let old = unused.remove(found);
+                start.id = old.id;
+                start.next_run_at = old.next_run_at;
+            }
+            None => {
+                start.id = Uuid::new_v4();
+                start.next_run_at = None;
+            }
+        }
+        match start.timing() {
+            Some(timing) if recount || start.next_run_at.is_none() => {
+                start.next_run_at = Some(next_start(&timing, zone, now, clock));
+            }
+            Some(_) => {}
+            None => start.next_run_at = None,
+        }
+    }
+    let kept: Vec<Uuid> = after.iter().map(|start| start.id).collect();
+    sqlx::query("DELETE FROM workflow_starts WHERE workflow_id = $1 AND NOT id = ANY($2)")
+        .bind(workflow)
+        .bind(&kept)
+        .execute(&mut *conn)
+        .await?;
+    for (position, start) in after.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO workflow_starts (id, workflow_id, position, kind, days, run_at, \
+             every_hours, on_record, on_action, next_run_at, created_at, extension_id, \
+             collection) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+             ON CONFLICT (id) DO UPDATE SET position = EXCLUDED.position, \
+             next_run_at = EXCLUDED.next_run_at",
+        )
+        .bind(start.id)
+        .bind(workflow)
+        .bind(i32::try_from(position).unwrap_or(i32::MAX))
+        .bind(&start.kind)
+        .bind(&start.days)
+        .bind(start.run_at.as_deref().and_then(parse_clock))
+        .bind(start.every_hours.and_then(|h| i32::try_from(h).ok()))
+        .bind(&start.on_record)
+        .bind(&start.on_action)
+        .bind(start.next_run_at)
+        .bind(now)
+        .bind(&start.extension_id)
+        .bind(&start.collection)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Sets when the time starts that `scope` matches next start, counted from
+/// `after`: those that came due at or before `due_by`, or all of them.
+/// `scope` reads `s` (`workflow_starts`), `w` (its enabled workflow) and
+/// `$1`.
+async fn reschedule(
+    conn: &mut PgConnection,
+    scope: &str,
+    id: Uuid,
+    due_by: Option<NaiveDateTime>,
+    after: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "SELECT s.id, s.kind, s.days, s.run_at, s.every_hours, a.preferences, w.conditions \
+         FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
+         JOIN accounts a ON a.id = w.account_id \
+         WHERE w.enabled AND s.kind IN ('schedule', 'interval') AND {scope} \
+         AND ($2::timestamp IS NULL OR s.next_run_at <= $2) FOR UPDATE OF s"
+    ))
+    .bind(id)
+    .bind(due_by)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in rows {
+        let start = Start {
+            id: row.try_get("id")?,
+            days: row.try_get("days")?,
+            run_at: row
+                .try_get::<Option<NaiveTime>, _>("run_at")?
+                .map(|at| at.format("%H:%M").to_string()),
+            every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
+            ..Start::of_kind(row.try_get("kind")?)
+        };
+        let zone = time::zone(
+            preferences::get(&row.try_get("preferences")?, "timezone")
+                .as_str()
+                .unwrap_or("UTC"),
+        );
+        let clock = workflow_conditions::of_row(&row)?.map_or_else(Vec::new, |c| c.clock);
+        sqlx::query("UPDATE workflow_starts SET next_run_at = $2 WHERE id = $1")
+            .bind(start.id)
+            .bind(
+                start
+                    .timing()
+                    .map(|timing| next_start(&timing, zone, after, &clock)),
+            )
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Moves on the workflow's time starts that came due at or before
+/// `due_by`, counting their next start from `after`.
+pub(crate) async fn move_on(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    due_by: NaiveDateTime,
+    after: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    reschedule(conn, "w.id = $1", workflow, Some(due_by), after).await
+}
+
+/// After the workspace's time zone changes, its schedules start at their
+/// time on the new clock.
+pub(crate) async fn rezone(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
+    let scope = "w.account_id = $1 AND s.kind = 'schedule'";
+    reschedule(conn, scope, account, None, time::now()).await
+}
+
+/// `workflow_blocks` of `GET /ai/settings` for a workspace.
+pub(crate) async fn blocks(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<WorkflowBlocks, ApiError> {
+    let mut records = Vec::new();
+    for (record, _, label, _) in RECORDS {
+        records.push(WorkflowRecord {
+            record: record.to_string(),
+            label: label.to_string(),
+            actions: actions_of(record).into_iter().map(String::from).collect(),
+            extension_id: None,
+            collection: None,
+            sealed: workflow_conditions::sealed_kind(conn, account, record).await?,
+            fields: None,
+        });
+    }
+    let installs: Vec<(String, String, Value, Value)> = sqlx::query_as(&format!(
+        "SELECT extension_id, name, declaration -> 'collections', encrypted_collections \
+         FROM extension_installs WHERE account_id = $1 AND extension_id <> '{CORE}' \
+         ORDER BY name, extension_id"
+    ))
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (extension_id, name, collections, encrypted) in installs {
+        let Some(collections) = collections.as_object() else {
+            continue;
+        };
+        for (collection, declared) in collections {
+            let sealed = encrypted.get(collection).is_some();
+            let schema = declared.get("schema").unwrap_or(&Value::Null);
+            let title = schema
+                .get("title")
+                .and_then(Value::as_str)
+                .map_or_else(|| collection.replace('_', " "), str::to_string);
+            records.push(WorkflowRecord {
+                record: EXTENSION_RECORD.to_string(),
+                label: format!("{title} ({name})"),
+                actions: actions_of(EXTENSION_RECORD)
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                extension_id: Some(extension_id.clone()),
+                collection: Some(collection.clone()),
+                sealed,
+                fields: (!sealed).then(|| workflow_conditions::schema_fields(schema)),
+            });
+        }
+    }
+    Ok(WorkflowBlocks {
+        records,
+        conditions: workflow_conditions::blocks(),
+    })
+}
+
+/// When time starts a workflow.
+enum Timing {
+    /// On the days of the week marked, Monday first, at a time on the
+    /// workspace's clock.
+    Days { days: [bool; 7], at: NaiveTime },
+    /// Every so many hours.
+    Hours(i64),
+}
+
+/// `daily`, `weekdays`, or one to seven different day codes.
+fn parse_days(text: &str) -> Option<[bool; 7]> {
+    match text {
+        "daily" => return Some([true; 7]),
+        "weekdays" => return Some([true, true, true, true, true, false, false]),
+        _ => {}
+    }
+    let mut days = [false; 7];
+    for code in text.split(',') {
+        let day = DAY_CODES.iter().position(|known| *known == code)?;
+        if days[day] {
+            return None;
+        }
+        days[day] = true;
+    }
+    Some(days)
+}
+
+/// `HH:MM`, both of two digits.
+pub(crate) fn parse_clock(text: &str) -> Option<NaiveTime> {
+    let (hour, minute) = text.split_once(':')?;
+    let two_digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
+    if !two_digits(hour) || !two_digits(minute) {
+        return None;
+    }
+    NaiveTime::from_hms_opt(hour.parse().ok()?, minute.parse().ok()?, 0)
+}
+
+/// The first start after `after`, in UTC. A schedule's time is on the clock
+/// of `zone`: a time that a clock change skips runs an hour later, and one
+/// that it repeats runs the first time only, as [`time::local`] reads them.
+fn next_run(timing: &Timing, zone: Tz, after: NaiveDateTime) -> NaiveDateTime {
+    match timing {
+        Timing::Hours(hours) => after + TimeDelta::hours(*hours),
+        Timing::Days { days, at } => time::date_in(after, zone)
+            .iter_days()
+            // A week and a day reaches every weekday after today's slot.
+            .take(8)
+            .filter(|date| days[date.weekday().num_days_from_monday() as usize])
+            .map(|date| time::local(zone, date.and_time(*at)))
+            .find(|slot| *slot > after)
+            .unwrap_or(after + TimeDelta::days(1)),
+    }
+}
+
+/// How far ahead a start is looked for that the clock conditions let
+/// through. Eight weeks hold every weekday of a schedule and nearly every
+/// phase of an interval against the clock.
+const LOOK_AHEAD: TimeDelta = TimeDelta::weeks(8);
+
+/// The first start after `after` that the clock conditions let through;
+/// `None` when none does within `LOOK_AHEAD`.
+fn next_allowed(
+    timing: &Timing,
+    zone: Tz,
+    after: NaiveDateTime,
+    clock: &[Clock],
+) -> Option<NaiveDateTime> {
+    let mut at = after;
+    loop {
+        at = next_run(timing, zone, at);
+        if at > after + LOOK_AHEAD {
+            return None;
+        }
+        if workflow_conditions::allows(clock, at, zone) {
+            return Some(at);
+        }
+    }
+}
+
+/// The next start after `after`, skipping the times the clock conditions
+/// hold back. A start they always hold back keeps its next time, which the
+/// job then skips.
+fn next_start(timing: &Timing, zone: Tz, after: NaiveDateTime, clock: &[Clock]) -> NaiveDateTime {
+    next_allowed(timing, zone, after, clock).unwrap_or_else(|| next_run(timing, zone, after))
+}
+
+/// The time starts that the clock conditions never let through.
+pub(crate) fn held_back<'a>(
+    starts: &'a [Start],
+    clock: &[Clock],
+    zone: Tz,
+    now: NaiveDateTime,
+) -> Vec<&'a Start> {
+    if clock.is_empty() {
+        return Vec::new();
+    }
+    starts
+        .iter()
+        .filter(|start| {
+            start
+                .timing()
+                .is_some_and(|timing| next_allowed(&timing, zone, now, clock).is_none())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utc(text: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    /// The next start of a schedule after `after`, both in UTC.
+    fn after(days: &str, at: &str, zone: &str, after: &str) -> NaiveDateTime {
+        let timing = Timing::Days {
+            days: parse_days(days).unwrap(),
+            at: parse_clock(at).unwrap(),
+        };
+        next_run(&timing, time::zone(zone), utc(after))
+    }
+
+    // 7 December 2026 is a Monday, and Sydney is then at +11:00.
+    #[test]
+    fn a_schedule_starts_at_its_time_on_the_workspace_clock_on_its_days() {
+        let sydney = "Australia/Sydney";
+        assert_eq!(
+            after("daily", "07:00", sydney, "2026-12-06 19:00"),
+            utc("2026-12-06 20:00")
+        );
+        // Exactly at the time: that start is this one, so the next is tomorrow's.
+        assert_eq!(
+            after("daily", "07:00", sydney, "2026-12-06 20:00"),
+            utc("2026-12-07 20:00")
+        );
+        // From Friday morning, after the time, to Monday.
+        assert_eq!(
+            after("weekdays", "07:00", sydney, "2026-12-10 21:00"),
+            utc("2026-12-13 20:00")
+        );
+        assert_eq!(
+            after("MO,TH", "09:30", "UTC", "2026-12-07 10:00"),
+            utc("2026-12-10 09:30")
+        );
+        assert_eq!(
+            after("MO,TH", "09:30", "UTC", "2026-12-10 10:00"),
+            utc("2026-12-14 09:30")
+        );
+        // One day a week, asked just after its time.
+        assert_eq!(
+            after("SU", "00:00", "UTC", "2026-12-06 00:01"),
+            utc("2026-12-13 00:00")
+        );
+        // Los Angeles is then at -08:00: just past midnight UTC on Tuesday it
+        // is still Monday afternoon there.
+        let los_angeles = "America/Los_Angeles";
+        assert_eq!(
+            after("daily", "17:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 01:00")
+        );
+        assert_eq!(
+            after("daily", "07:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 15:00")
+        );
+        assert_eq!(
+            after("MO", "17:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 01:00")
+        );
+        assert_eq!(
+            after("TU", "07:00", los_angeles, "2026-12-08 00:05"),
+            utc("2026-12-08 15:00")
+        );
+    }
+
+    #[test]
+    fn a_time_the_clock_skips_runs_an_hour_later_and_a_repeated_one_runs_once() {
+        let sydney = "Australia/Sydney";
+        // On 4 October 2026 the clock goes from 02:00 to 03:00.
+        assert_eq!(
+            after("daily", "02:30", sydney, "2026-10-03 03:00"),
+            utc("2026-10-03 16:30")
+        );
+        assert_eq!(
+            after("daily", "02:30", sydney, "2026-10-03 16:30"),
+            utc("2026-10-04 15:30")
+        );
+        // On 4 April 2027 the clock goes from 03:00 back to 02:00.
+        assert_eq!(
+            after("daily", "02:30", sydney, "2027-04-03 00:00"),
+            utc("2027-04-03 15:30")
+        );
+        assert_eq!(
+            after("daily", "02:30", sydney, "2027-04-03 15:30"),
+            utc("2027-04-04 16:30")
+        );
+    }
+
+    #[test]
+    fn an_interval_starts_that_many_hours_later() {
+        assert_eq!(
+            next_run(
+                &Timing::Hours(6),
+                time::zone("UTC"),
+                utc("2026-12-07 21:15")
+            ),
+            utc("2026-12-08 03:15")
+        );
+    }
+
+    #[test]
+    fn next_starts_skip_the_times_the_clock_conditions_hold_back() {
+        let clock = |from: &str, to: &str| {
+            vec![Clock::Between {
+                from: parse_clock(from).unwrap(),
+                to: parse_clock(to).unwrap(),
+            }]
+        };
+        let zone = time::zone("UTC");
+        let office = clock("09:00", "17:00");
+        assert_eq!(
+            next_start(&Timing::Hours(6), zone, utc("2026-12-07 21:15"), &office),
+            utc("2026-12-08 09:15")
+        );
+        let start = |kind: &str, days, run_at, every_hours| Start {
+            id: Uuid::from_u128(1),
+            days,
+            run_at,
+            every_hours,
+            ..Start::of_kind(kind.into())
+        };
+        let at_seven = start("schedule", Some("daily".into()), Some("07:00".into()), None);
+        let at_ten = start("schedule", Some("daily".into()), Some("10:00".into()), None);
+        // Every 24 hours from 21:15 stays at 21:15.
+        let daily = start("interval", None, None, Some(24));
+        let starts = [at_seven.clone(), at_ten, daily.clone()];
+        let now = utc("2026-12-07 21:15");
+        assert_eq!(
+            held_back(&starts, &office, zone, now),
+            vec![&at_seven, &daily]
+        );
+        assert!(held_back(&starts, &[], zone, now).is_empty());
+        // A held-back schedule keeps its next time, which the job skips.
+        let timing = at_seven.timing().unwrap();
+        assert_eq!(
+            next_start(&timing, zone, now, &office),
+            utc("2026-12-08 07:00")
+        );
+    }
+
+    #[test]
+    fn days_and_times_are_read_strictly() {
+        assert_eq!(parse_days("daily"), Some([true; 7]));
+        assert_eq!(
+            parse_days("weekdays"),
+            Some([true, true, true, true, true, false, false])
+        );
+        assert_eq!(
+            parse_days("MO,WE"),
+            Some([true, false, true, false, false, false, false])
+        );
+        for refused in ["", "MO,MO", "mo", "MO, WE", "MO,", "Daily", "XX"] {
+            assert_eq!(parse_days(refused), None, "{refused:?}");
+        }
+        assert_eq!(parse_clock("07:05"), NaiveTime::from_hms_opt(7, 5, 0));
+        for refused in ["7:05", "24:00", "07:60", "07:05:00", "0705", "+7:05", ""] {
+            assert_eq!(parse_clock(refused), None, "{refused:?}");
+        }
+    }
+}
