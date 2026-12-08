@@ -549,6 +549,40 @@ describe("vault", () => {
     expect(fs.files.has("/v/A-B test-.md")).toBe(false);
   });
 
+  it("keeps an edit made in the file of a note that is gone as a new note", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    server.state.pages = server.state.pages.filter((p) => p.id !== "p3");
+    await store.refresh();
+    fs.files.set("/v/A-B test-.md", fs.files.get("/v/A-B test-.md") + "Results are in\n");
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    expect(fs.files.get("/v/A-B test-.md")).toContain("Results are in\n");
+    const made = server.state.pages.find((p) => p.title === "A-B test-");
+    expect(made?.body).toContain("Results are in\n");
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages[made.id].path).toBe("A-B test-.md");
+  });
+
+  it("reads back the file of a note made from the folder and lost before it was sent", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    server.state.down = true;
+    fs.files.set("/v/Lists.md", "Socks\n");
+    await firstVault.run();
+    first.stop();
+    // The next start has neither the note nor its queued create.
+    server.state.down = false;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    await store.refresh();
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    expect(fs.files.get("/v/Lists.md")).toContain("Socks\n");
+    expect(server.state.pages.find((p) => p.title === "Lists")?.body).toBe("Socks\n");
+  });
+
   // The read drops an index entry whose file is not in the folder before
   // anything is written or removed by its path.
   it("leaves alone a file outside the folder that the index names", async () => {

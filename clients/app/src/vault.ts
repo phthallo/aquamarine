@@ -23,7 +23,7 @@
 // Each workspace has its own folder. A folder that already has notes keeps
 // them: they become pages and stay at their paths.
 
-import { isNote, type Store } from "./store";
+import { isLocal, isNote, type Store } from "./store";
 import type { LocalFs } from "./platform";
 import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
@@ -556,11 +556,12 @@ export class Vault extends EventTarget {
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
     }
     // Until the workspace has synced, a page missing from the store may
-    // only not be loaded yet; its file stays.
+    // only not be loaded yet; its file stays. So does the file of a note
+    // made from the folder and lost before it was sent: pull reads it back.
     const keptPaths = new Set(Object.values(next).map((e) => e.path));
     for (const [id, old] of Object.entries(index.pages)) {
       if (next[id] || keptPaths.has(old.path)) continue;
-      if (store.syncedAt) removals.push(old);
+      if (store.syncedAt && !isLocal(id)) removals.push(old);
       else next[id] = old;
     }
     // The watcher reports a folder edit only after it settles, so a file
@@ -575,9 +576,12 @@ export class Vault extends EventTarget {
     // A workspace switch stops the run between two files. The index then
     // keeps what was done, so the next run does not take a file it wrote
     // for a new note or one it removed for a deleted note.
+    // A file edited since it was written is never removed. Out of the index,
+    // the next pull reads it as a new note.
     for (const old of removals) {
       if (store.stale(generation)) return this.writeIndex(index);
-      await this.fs!.remove(this.file(old.path));
+      if (await this.editedOnDisk([old])) this.dirty = true;
+      else await this.fs!.remove(this.file(old.path));
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
     for (const { id, path, text, old } of writes) {
@@ -908,6 +912,17 @@ export class Vault extends EventTarget {
       const now = store.pages.get(id)!;
       entry.title = now.title;
       entry.parent = now.parent_id ?? null;
+    }
+    // The file of a note that is gone: a note made from the folder that this
+    // device lost before sending it, or one deleted elsewhere whose file was
+    // edited since it was written, becomes a new note. Until the workspace
+    // has synced, a note with a server id may only not be loaded yet.
+    for (const [id, e] of Object.entries(index.pages)) {
+      if (store.pages.has(id) || !onDisk.has(e.path) || (!isLocal(id) && !store.syncedAt)) continue;
+      const text = await this.fs!.readText(this.file(e.path));
+      if (!isLocal(id) && e.hash === hash(text)) continue;
+      delete index.pages[id];
+      added.push([e.path, text]);
     }
     for (const [rel, text] of added) {
       const parent = this.parentFor(dirOf(rel), dirs);
