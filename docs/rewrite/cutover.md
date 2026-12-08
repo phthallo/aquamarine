@@ -63,7 +63,8 @@ Optional, with the default when unset:
 | `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
 | `AQUAMARINE_WEB_DIST` | Where the client build (`/:account/app` and `/client/*`) is read from. Default `clients/app/dist`, relative to the working directory. The image sets `/app/clients/app/dist`. |
 | `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. The image sets `/app/community`. |
-| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
+| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets AI provider, web search, remote MCP server and integration URLs use http and reach private or local addresses. Unset means off. A workflow's "Fetch web pages" ignores it. |
+| `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` | Lets webhooks be saved for and delivered to private or local addresses. Unset means off. |
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
 | `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
 | `ANTHROPIC_BASE_URL` | Overrides the Anthropic API base URL (`routes/ai/ask.rs`). |
@@ -303,4 +304,4 @@ Two matter at cutover:
 
 - Webhook deliveries are tokio tasks, so a restart loses pending ones.
 - The Rust server applies the outbound-address block list to webhooks
-  (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.
+  (`AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.

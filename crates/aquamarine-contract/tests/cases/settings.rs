@@ -153,7 +153,7 @@ fn webhook_refusals(env: &Env) -> Outcome {
         "/settings/webhooks",
         json!({ "url": "http://127.0.0.1/hook" }),
     )?;
-    let allowed = std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+    let allowed = std::env::var("AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS")
         .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "t" | "yes" | "on"));
     if allowed {
         loopback.status(201)?;

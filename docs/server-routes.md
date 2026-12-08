@@ -431,14 +431,16 @@ Differences from Rails:
   restart in between loses them.
 - Rails posts webhooks to any address. Rust applies `OutboundUrl`'s blocked
   ranges and pins the resolved addresses, unless
-  `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true.
+  `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` is true.
+  `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not affect webhooks.
 - The User-Agent is `Aquamarine`, and no proxy is used.
 
 `settings/webhooks-delivery` listens on 127.0.0.1:3989. Rails' test
 environment uses the `:test` job adapter, so run Rails with the
 `RUBYOPT` hook in unit 25.
 
-Run Rust with `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=1` for that case, and with
+Run Rust with `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS=1` for that case
+(and for `focus/finished-webhook`), and with
 `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
 `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` set to
 `aquamarine-test-key-not-for-production` (Rails' test fallback) for the
@@ -1788,8 +1790,9 @@ through `outbound::chosen`: https only, no user name or password in the URL,
 refused when the host resolves to a loopback, private or link-local address,
 and connected only to the addresses that were checked.
 `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not turn these checks off for
-`web_fetch`, as it does for providers, MCP servers and webhooks; the server
-logs a warning at start when that variable is on. Only a server run with
+`web_fetch`, as it does for providers and MCP servers, and nor does
+`AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS`; the server
+logs a warning at start for each of them that is on. Only a server run with
 `AQUAMARINE_ENV=test` also fetches http or https from a host whose every
 address is a loopback one, which is how the contract case reaches its page;
 other private addresses stay refused there. A host that does not resolve, one

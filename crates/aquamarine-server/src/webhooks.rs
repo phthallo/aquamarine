@@ -326,7 +326,7 @@ fn post(url: &str, delivery: Uuid, event: &str, signature: &str, body: String) -
         .timeout_recv_response(Some(TIMEOUT))
         .timeout_recv_body(Some(TIMEOUT))
         .build();
-    let agent = if outbound::private_hosts_allowed() {
+    let agent = if outbound::webhook_private_hosts_allowed() {
         ureq::Agent::new_with_config(config)
     } else {
         match pinned(url) {
