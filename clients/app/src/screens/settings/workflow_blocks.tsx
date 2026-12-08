@@ -598,16 +598,16 @@ export function WorkflowBlocksForm(props: Props) {
   // Each remove button names what it removes: "Remove condition: Tagged work".
   const removeLabel = (x: ConditionCard) => `Remove condition: ${capital(conditionPhrase(x.c, names(), props.store.timeFormat))}`;
   const remove = (label: string, run: () => void) => <IconButton size="sm" label={label} class="wf-remove" onClick={run}><X size={16} aria-hidden="true" /></IconButton>;
-  // The refused save's reason, under the card it is about. Its first control
-  // is marked invalid, described by the reason, and focused.
+  // The refused save's reason, under the card it is about. The control at
+  // fault is marked invalid, described by the reason, and focused.
   const cardError = (key: number) => <Show when={props.invalid?.card === key}><p class="form-error" id={`wf-error-${key}`}>{props.invalid!.text}</p></Show>;
   createEffect(on(() => props.invalid, (problem) => {
-    for (const el of document.querySelectorAll<HTMLElement>(".wf-card [aria-invalid]")) {
+    for (const el of root?.querySelectorAll<HTMLElement>(".wf-card [aria-describedby^='wf-error-']") ?? []) {
       el.removeAttribute("aria-invalid");
       el.removeAttribute("aria-describedby");
     }
     if (!problem) return;
-    const card = document.querySelector(`.wf-card[data-card="${problem.card}"]`);
+    const card = root?.querySelector(`.wf-card[data-card="${problem.card}"]`);
     // The day boxes, the remove button, or else the card's last field: a
     // start's time or hours, or a condition's value.
     const control = problem.at === "days" ? card?.querySelector<HTMLElement>("input[type=checkbox]")
