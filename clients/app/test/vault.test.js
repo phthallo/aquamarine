@@ -242,6 +242,20 @@ describe("vault", () => {
     store.stop();
   });
 
+  it("adds no task twice for task lists the app wrote when the folder's index is lost", async () => {
+    const { store, fs, vault: first } = await setup();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    // Written before Buy milk's priority changed elsewhere, then given a new line.
+    fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md").replace("⏫", "🔼") + "- [ ] Call vet\n");
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await vault.run();
+    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Call vet"]);
+    expect(store.tasks.get("t1").priority).toBe(3);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
+  });
+
   it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();

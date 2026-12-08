@@ -589,7 +589,7 @@ export class Vault extends EventTarget {
     const index = await this.index();
     if (notes && !(await this.mirrorNotes(index, generation, pulled))) return;
     if (store.stale(generation)) return;
-    await this.mirrorTasks(index);
+    if (index.tasks) await this.mirrorTasks(index);
     const prefs = store.preferences;
     await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
@@ -834,17 +834,37 @@ export class Vault extends EventTarget {
     return task.id;
   }
 
-  // Task lists that were in the folder before it joined the workspace: the
-  // files are copied under .aquamarine/adopted, and each is recorded as
-  // holding no tasks yet, so pullTasks adds a task for each of its lines.
+  // Task lists that were in the folder before it joined the workspace, or
+  // before its index was lost: the files are copied under
+  // .aquamarine/adopted. A line that is a task's line as this app writes
+  // it, or else has a task's title, is recorded as that task's and is not
+  // applied, since it may be older than the task, as with a lost index's
+  // notes; pullTasks adds a task for each other line. Waits for the first
+  // sync, before which the tasks are not all on this device; the mirror
+  // leaves the lists alone until then.
   async adoptTasks(index: Index) {
     if (index.tasks) return;
-    index.taskFiles = {};
+    if (!this.store.syncedAt) { this.dirty = true; return; }
+    const tasks = [...this.store.tasks.values()];
+    const used = new Set<string>();
+    const take = (match: (task: Task) => boolean) => {
+      const task = tasks.find((t) => !used.has(t.id) && match(t));
+      if (task) used.add(task.id);
+      return task?.id;
+    };
+    const read: [string, string, { raw: string; title: string }[]][] = [];
     for (const rel of Object.values(TASK_FILES)) {
       const text = await this.readTaskFile(rel);
       if (text == null) continue;
       await this.put(`${META}/adopted/${rel}`, text);
-      index.taskFiles[rel] = { hash: "", lines: [], head: Vault.head(text) };
+      read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title }] : []; })]);
+    }
+    const ids = new Map<{ raw: string }, string | undefined>();
+    for (const [, , lines] of read) for (const line of lines) ids.set(line, take((t) => taskLine(t) === line.raw));
+    for (const [, , lines] of read) for (const line of lines) if (!ids.get(line)) ids.set(line, take((t) => t.title === line.title));
+    index.taskFiles = {};
+    for (const [rel, text, lines] of read) {
+      index.taskFiles[rel] = { hash: "", lines: lines.flatMap((l) => { const id = ids.get(l); return id ? [{ id, text: l.raw }] : []; }), head: Vault.head(text) };
     }
     index.tasks = true;
     await this.writeIndex(index);
