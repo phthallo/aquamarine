@@ -1,12 +1,25 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "minAppVersion": "0.1.0",
   "description": "A Personal tab over your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
   "author": "Aquamarine",
-  "scopes": ["read:notes", "write:notes"],
+  "scopes": ["read:notes", "write:notes", "read:extensions", "write:extensions"],
   "main": "main.js",
+  "workflows": [
+    {
+      "id": "daily",
+      "name": "Update Personal pages",
+      "purpose": "keep your Personal pages up to date",
+      "instructions": "Keep the user's Personal pages up to date from their notes. A Personal page is a note tagged \"personal\" whose frontmatter `category` is `theme` (a part of life, such as health or work), `year` (one year, titled like 2026) or `project` (one project).\n\nRead the notes changed since this workflow's last successful run. When the app sent them, they are inside <device_notes>; otherwise find them with notes_list and read them with notes_get. Take from them only what they say about the user's life.\n\nEvery Personal page starts with a summary paragraph of two to four sentences, after its frontmatter. Cite the note each claim comes from inline as a [[wikilink]] with that note's exact title, such as [[Run log]].\n\nTo change a page you can read, replace one `##` section at a time with notes_replace_section, or add a new `##` section at its end with notes_append. Use notes_update only to rewrite the summary paragraph, and send every other line of the page back unchanged. Never shorten a section to less than half its length.\n\nTo start a page, use notes_create with a title and a body that begins with this frontmatter, with the category that fits:\n---\ntags: [personal]\ncategory: theme\n---\nthen the summary paragraph and `##` sections. Don't create a note whose title matches an existing one: check with notes_list first, and add to the existing note with notes_append instead. Where notes are end-to-end encrypted, notes_list and notes_get are not offered and only notes_create and notes_append are. Then the notes inside <device_notes> are all you can see: append to a Personal page that is among them, create a page only when no note among them has that title and the title is unlikely to exist already, and otherwise leave the change for a later run.\n\nNever change the note titled \"memory\".\n\nWhen the notes say what a person is to the user, such as a climbing partner or a sister, write it to that person's People record: find them with people_find, read the record with people_get, and set `close` with people_update, with `kind`, and `since` (YYYY, YYYY-MM or YYYY-MM-DD) and `summary` when the notes say. people_update replaces the whole `close`, so keep what it already says and never shorten its summary to less than half. Skip this when those tools are not offered. Change no other field of People and no other extension's records.",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "07:00",
+      "saves": false,
+      "runs_on": "device"
+    }
+  ],
   "collections": {
     "pages": {
       "description": "One page about the person: a theme of their life, a year or a project.",

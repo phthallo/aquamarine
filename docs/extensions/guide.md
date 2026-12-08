@@ -421,7 +421,9 @@ instructions for their AI model:
 Declaring a workflow sets nothing up. Call
 `aquamarine.workflows.ensure("weekly")` from a command or a view's action,
 so the person starts it. It needs Use AI on. `workflows.status("weekly")`
-says whether it is set up and how its last run went.
+says whether it is set up and how its last run went, and
+`workflows.run("weekly")`, also from a command or a view's action, starts a
+run now.
 
 A run can use only the tools the extension's `scopes` allow, its own
 manifest tools, and other extensions' tools with `read:extensions` or
@@ -482,10 +484,9 @@ Encryption; the error shows under the extension's name.
 - [recipes](../../community/recipes/main.js): a view with list, detail,
   edit and delete paths, forms, toggles and MCP tools.
 - [people](../../community/people/main.js): a second records-backed view.
-- [personal](../../community/personal/main.js): Markdown pages that an AI
-  can write through MCP tools, with links to People records. Its daily update
-  is run by the app, not the extension (`ExtensionHost.dailySummary`), and
-  only for the official copy.
+- [personal](../../community/personal/main.js): an index over notes tagged
+  `personal`, with a manifest workflow it sets up with `workflows.ensure`,
+  runs with `workflows.run` and reports with `workflows.status`.
 
 When it works, follow [Sharing extensions](../../community/CONTRIBUTING.md)
 to add it to the index.

@@ -5,7 +5,7 @@
 // agent write does (`applyWaiting` in ai_session.ts).
 import { ApiError } from "./api";
 import type { Store } from "./store";
-import type { DeviceNote } from "./types";
+import type { DeviceNote, Workflow } from "./types";
 import { notesSealed } from "./suggest_setting";
 
 const CHECK_EVERY_MS = 15 * 60_000;
@@ -70,6 +70,17 @@ export async function runOnDevice(store: Store, id: string, since: string | null
   const batch = await notesSince(store, since);
   const { run_id } = await store.api.runWorkflow(id, batch);
   return run_id;
+}
+
+// Whether a run starts on one of the member's devices: a live key copy on the server runs it there.
+export const onDevice = (w: Workflow) => w.runs_on === "device" && !(w.key && !w.key.expired);
+
+// "Run now". A device workflow's run gets the notes this device decrypted
+// since its last successful run, and does not move where the next due run
+// starts reading.
+export async function startWorkflowRun(store: Store, w: Workflow) {
+  if (!onDevice(w)) return (await store.api.runWorkflow(w.id)).run_id;
+  return runOnDevice(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null);
 }
 
 // Waits for the run to end, then seals what it wrote to encrypted notes.

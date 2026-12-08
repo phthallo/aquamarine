@@ -7,7 +7,6 @@ import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, 
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
-import type { SectionEdit } from "./extensions/sections";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
 // Plain http only to this machine or the local network: across the internet
@@ -642,9 +641,6 @@ export class Api {
   aiSuggestions(request: AiSuggestionRequest) {
     return this.post<AiSuggestionAnswer>("/ai/suggestions", request);
   }
-  personalSummary<T extends PersonalSummaryPlan | PersonalSummaryAnswer>(request: PersonalSummaryRequest) {
-    return this.post<T>("/ai/personal_summary", request);
-  }
 }
 
 export interface SealedRecord { id: string; ciphertext: string; key_version: number }
@@ -661,23 +657,4 @@ export interface SealedNote extends SealedRecord {
   base_updated_at?: string;
   created?: true;
   parent_id?: string;
-}
-
-// `plan` sends pages and relationships without body or summary and answers
-// the ids to open; `write` sends those with them and answers the changes.
-export interface PersonalSummaryRequest {
-  step: "plan" | "write";
-  notes: { id: string; title: string; body: string; updated_at: string | null }[];
-  pages: { id: string; title: string; section: string; summary: string; headings: string[]; body?: string }[];
-  relationships: { id: string; ref: string; kind: string; since: string | null; summary?: string }[];
-  people: { ref: string; name: string }[];
-  briefing?: { id: string; body: string } | null;
-}
-
-export interface PersonalSummaryPlan { pages: string[]; relationships: string[] }
-
-export interface PersonalSummaryAnswer {
-  pages: { id: string | null; title: string; section: string; summary: string | null; edits: SectionEdit[]; refs: string[]; sources: string[] }[];
-  relationships: { id: string | null; ref: string; kind: string; since: string | null; summary: string; sources: string[] }[];
-  briefing: string | null;
 }

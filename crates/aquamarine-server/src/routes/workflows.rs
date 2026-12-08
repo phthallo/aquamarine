@@ -3267,6 +3267,27 @@ mod tests {
     }
 
     #[test]
+    fn the_personal_extensions_update_workflow_passes_the_manifest_check() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../../community/personal/manifest.json"))
+                .unwrap();
+        assert_eq!(
+            manifest_problems(&manifest["workflows"]),
+            Vec::<String>::new()
+        );
+        let (key, workflow) = from_manifest(&manifest["workflows"][0]).unwrap();
+        assert_eq!(
+            (
+                key.as_str(),
+                workflow.runs_on.as_str(),
+                workflow.saves,
+                workflow.run_at.as_deref()
+            ),
+            ("daily", "device", false, Some("07:00"))
+        );
+    }
+
+    #[test]
     fn a_manifests_workflows_are_checked_as_a_members_are() {
         assert_eq!(
             manifest_problems(&json!([daily(json!({}))])),

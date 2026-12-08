@@ -5,6 +5,8 @@
 const TAG = "personal";
 const SECTIONS = [["theme", "Themes"], ["year", "Years"], ["project", "Projects"]];
 const MEMORY = "memory";
+// The manifest's "Update Personal pages" workflow.
+const WORKFLOW = "daily";
 // What the assistant reads of the memory note (agent.rs MEMORY_LIMIT).
 const MEMORY_LIMIT = 2000;
 const NOTE_REF = /^aquamarine\/note-([\w-]+)$/;
@@ -130,6 +132,22 @@ function row(note, compact) {
   return html`<li><button type="button" class="personal-row" data-note="${note.id}"><span class="personal-row-head">${title}${date}</span>${para}</button></li>`;
 }
 
+// The "Update Personal pages" workflow's state, from `workflows.status`.
+// `undefined` means the status could not be read, such as offline.
+function statusLine(status) {
+  if (status === undefined) return null;
+  const line = (text, action, label) => html`<p class="personal-hint personal-status">${text} <button type="button" class="ext-link" data-action="${action}">${label}</button></p>`;
+  if (status === null) return line("Keep these pages updated from your notes.", "turn_on", "Turn on");
+  if (!status.enabled) return line("Paused.", "turn_on", "Resume");
+  const last = status.last_run;
+  if (last?.status === "running") return html`<p class="personal-hint personal-status">Updating now.</p>`;
+  if (status.due && status.runs_on === "device") return line("Runs the next time the app is open.", "update_now", "Update now");
+  if (last?.status === "failed") return line(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`, "update_now", "Update now");
+  if (last?.status === "cancelled") return line("The last update was stopped.", "update_now", "Update now");
+  if (last?.status === "done") return line(html`Updated ${ui.date(last.at, { relative: true })}.`, "update_now", "Update now");
+  return line("Updates once a day.", "update_now", "Update now");
+}
+
 function moveLines(old) {
   const pages = old.pages.length + old.briefing.length;
   const failed = unmoved ? ` ${plural(unmoved, "page")} could not be moved last time.` : "";
@@ -138,7 +156,7 @@ function moveLines(old) {
   return html`${move}${copy}`;
 }
 
-function indexPage(notes, old, size) {
+function indexPage(notes, old, size, status) {
   const compact = size === "compact";
   const mine = notes.filter(isPage);
   const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
@@ -148,7 +166,7 @@ function indexPage(notes, old, size) {
     ? html`<p class="personal-lead">Notes tagged personal show here by theme, year and project. <button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`
     : introduction(memory);
   const groups = sections.map(([label, of]) => html`<section class="section"><h2>${label}</h2><ul class="personal-rows">${of.map((n) => row(n, compact))}</ul></section>`);
-  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>${moveLines(old)}${lead}${groups}` +
+  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>${statusLine(status)}${moveLines(old)}${lead}${groups}` +
     html`<ul class="personal-rows personal-people"><li><button type="button" class="personal-row" data-action="close_people"><strong>People close to you</strong></button></li></ul>`;
 }
 
@@ -160,7 +178,7 @@ function relationshipsPage(relationships) {
   });
   const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="personal-hint">Nothing left to copy.</p>`;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Old relationships</h1></header>` +
-    html`<p>Personal can't change People's records. Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}`;
+    html`<p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}`;
 }
 
 // Conversion -----------------------------------------------------------------
@@ -245,9 +263,13 @@ aquamarine.views.register({
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
-    const [notes, old] = await Promise.all([aquamarine.notes.list(), oldRecords().catch(() => none)]);
+    const [notes, old, status] = await Promise.all([
+      aquamarine.notes.list(),
+      oldRecords().catch(() => none),
+      aquamarine.workflows.status(WORKFLOW).catch(() => undefined)
+    ]);
     await readParagraphs([memoryNote(notes), ...(size === "compact" ? [] : notes.filter(isPage))]);
-    return indexPage(notes, old, size);
+    return indexPage(notes, old, size, status);
   },
   async action(name, data) {
     if (name === "new_page") {
@@ -281,14 +303,14 @@ aquamarine.views.register({
       await aquamarine.records.create(RELATIONSHIPS, kept, { tags: tags || [], id });
       return { go: "relationships" };
     }
-
-    // The app's daily update (host.ts dailySummary) still reads these
-    // settings until it becomes a workflow.
-    if (name === "daily_on" || name === "daily_off" || name === "update_now") {
-      const settings = await aquamarine.settings.get();
-      if (name === "daily_off") await aquamarine.settings.set({ ...settings, daily: false, requested: null });
-      else await aquamarine.settings.set({ ...settings, daily: true, requested: name === "update_now" ? new Date().toISOString() : settings.requested || null });
+    // `ensure` sets the workflow up, or resumes it when paused.
+    if (name === "turn_on") {
+      await aquamarine.workflows.ensure(WORKFLOW);
       return { go: "" };
+    }
+    if (name === "update_now") {
+      await aquamarine.workflows.run(WORKFLOW);
+      return { go: "", toast: "Updating your Personal pages" };
     }
   }
 });
