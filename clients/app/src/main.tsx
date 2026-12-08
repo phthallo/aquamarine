@@ -9,6 +9,7 @@ import { adoptPathRoute, fitViewport, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { watchAutoEnable } from "./screens/settings/extensions";
+import { watchDeviceWorkflows } from "./device_workflows";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
 import { watchErrors } from "./diagnostics";
@@ -34,6 +35,7 @@ store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent change
 // Extensions start once the store is signed in to a workspace.
 const extensions = new ExtensionHost(store, { fs: localFs() });
 watchAutoEnable(extensions);
+watchDeviceWorkflows(store);
 if (store.signedIn && store.hasWorkspace) extensions.load();
 
 if (!inTauri()) adoptPathRoute();

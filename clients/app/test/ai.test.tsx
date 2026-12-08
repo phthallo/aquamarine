@@ -42,7 +42,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" }, status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", decision_format: "system_one", decision_base_url: null as string | null, decision_model: null as string | null, decision_key_set: false };
+  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", ai_about_me: "I live in Sydney", decision_format: "system_one", decision_base_url: null as string | null, decision_model: null as string | null, decision_key_set: false };
   let cancelled = false;
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
@@ -284,17 +284,20 @@ describe("AI", () => {
     store.stop();
   });
 
-  it("shows the saved AI instructions and saves an edit", async () => {
+  it("shows the saved AI instructions and About me, and saves an edit of each", async () => {
     const { ai, fetch } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     const el = await openTab(store, "behaviour");
-    const box = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!;
-    expect(box.value).toBe("be brief");
-    fireEvent.change(box, { target: { value: "answer in french" } });
-    await wait();
-    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { ai_instructions: "answer in french" } });
-    expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!.value).toBe("answer in french");
+    for (const [label, field, saved, typed] of [["Instructions", "ai_instructions", "be brief", "answer in french"], ["About me", "ai_about_me", "I live in Sydney", "I live in Hobart"]]) {
+      const box = () => el.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)!;
+      expect(box().value).toBe(saved);
+      fireEvent.change(box(), { target: { value: typed } });
+      await wait();
+      expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { [field]: typed } });
+      expect(box().value).toBe(typed);
+    }
+    expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="About me"]')!.maxLength).toBe(2000);
     el.remove();
     store.stop();
   });

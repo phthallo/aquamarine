@@ -1,330 +1,262 @@
-// Personal: pages about the person, grouped into themes, years and projects,
-// the people they're close to, and one short briefing. An AI writes them
-// through the manifest's tools; the person reads and edits them here.
-// Paths: "" (index), "briefing", "briefing/edit", "new/<section>",
-// "relationship/new", then "<id>", "<id>/edit" and "<id>/delete" for a page
-// or a relationship.
+// Personal: an index over the notes tagged "personal", grouped by their
+// frontmatter `category` into themes, years and projects, under the first
+// paragraph of the note titled "memory". Paths: "" (the index) and
+// "relationships" (the old relationships, to copy into People by hand).
+const TAG = "personal";
+const SECTIONS = [["theme", "Themes"], ["year", "Years"], ["project", "Projects"]];
+const MEMORY = "memory";
+// The manifest's "Update Personal pages" workflow.
+const WORKFLOW = "daily";
+// What the assistant reads of the memory note (agent.rs MEMORY_LIMIT).
+const MEMORY_LIMIT = 2000;
+const NOTE_REF = /^aquamarine\/note-([\w-]+)$/;
+const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
+
+// Version 1's records, kept only so "Move" can turn them into notes.
 const PAGES = "pages";
 const RELATIONSHIPS = "relationships";
 const BRIEFING = "briefing";
-const SECTIONS = [["theme", "Themes", "Theme"], ["year", "Years", "Year"], ["project", "Projects", "Project"]];
-const SECTION_NAME = Object.fromEntries(SECTIONS.map(([id, , one]) => [id, one]));
-const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
-const SINCE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
-const SOURCES_SHOWN = 20;
 
 const { ui } = aquamarine;
+const { html } = ui;
 
-// Shown once, on the next render of a form after a failed save.
-let problem = "";
-// What the last Delete removed, for its Undo.
-let deleted = null;
-
-function escape(text) {
-  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
+// First paragraphs by note id, for the `updated_at` they were read at.
+const paragraphs = new Map();
+// Bodies being read, by note id. One the host has to fetch renders the view
+// again when it arrives, so each is asked for once.
+const reading = new Map();
+// How long a render waits for bodies before it shows titles alone. Bodies
+// this device holds arrive well within it.
+const BODY_WAIT = 150;
+// Records the last "Move" could not move.
+let unmoved = 0;
+// The relationship the last "Remove" deleted, for its Undo.
+let removed = null;
 
 function plural(n, word) {
   return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function words(text) {
-  return (String(text || "").match(/\S+/g) || []).length;
+function same(a, b) {
+  return String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
 }
 
-function list(value) {
-  return Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
+function frontmatterEnd(body) {
+  const m = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(body);
+  return m ? m[0].length : 0;
 }
 
-function text(value) {
-  const s = String(value ?? "").trim();
-  return s || null;
-}
-
-function refs(value) {
-  return [...new Set(list(value).map(String).filter((r) => RECORD_REF.test(r)))];
-}
-
-// Update removes a field sent as null; create takes only the fields set.
-function save(collection, id, data) {
-  if (id) return aquamarine.records.update(collection, id, data);
-  return aquamarine.records.create(collection, Object.fromEntries(Object.entries(data).filter(([, v]) => v != null)));
-}
-
-// Markdown -------------------------------------------------------------------
-
-function emphasis(escaped) {
-  return escaped
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*\w])\*(?!\s)([^*]+?)\*(?!\w)/g, "$1<em>$2</em>")
-    .replace(/(^|[^_\w])_(?!\s)([^_]+?)_(?!\w)/g, "$1<em>$2</em>");
-}
-
-// For one-line previews: link labels and text without the marks.
-function plain(source) {
-  return String(source || "").replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
-}
-
-// Links to records become pills the app names; web links open in the browser.
-function inline(raw) {
-  const link = /\[([^\]]+)\]\(([^)\s]+)\)/g;
-  let out = "";
-  let last = 0;
-  for (const m of raw.matchAll(link)) {
-    out += emphasis(escape(raw.slice(last, m.index)));
-    const target = m[2];
-    const ref = target.startsWith("aquamarine:") ? target.slice("aquamarine:".length) : "";
-    if (RECORD_REF.test(ref)) out += ui.recordLink(ref);
-    else if (/^https?:\/\//.test(target)) out += `<button type="button" class="ext-link" data-url="${escape(target)}">${emphasis(escape(m[1]))}</button>`;
-    else out += emphasis(escape(m[0]));
-    last = m.index + m[0].length;
+// The first block of text after the frontmatter and any heading, without
+// Markdown, link syntax or tags.
+function firstParagraph(body) {
+  const source = String(body || "");
+  const blocks = source.slice(frontmatterEnd(source))
+    .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(\n[ \t]*\1[^\n]*|$(?![\s\S]))/gm, "")
+    .split(/\r?\n[ \t]*\r?\n/);
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/).filter((l) => l.trim() && !/^\s*#{1,6}(\s|$)/.test(l) && !/^\s*([-*_])(\s*\1){2,}\s*$/.test(l));
+    const text = lines.join(" ")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/!?\[\[([^\]|#]*)(#[^\]|]*)?\|([^\]]+)\]\]/g, "$3")
+      .replace(/!?\[\[([^\]|#]+)(#[^\]|]*)?\]\]/g, "$1")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/gm, "")
+      .replace(/(^|\s)#[\w/-]+/g, "$1")
+      .replace(/[*_~`>]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text) return text;
   }
-  return out + emphasis(escape(raw.slice(last)));
+  return "";
 }
 
-// Headings, paragraphs, lists and quotes. The page's title is the only h1, so
-// `#` draws as h2 like `##`.
-function markdown(source) {
-  const blocks = [];
-  let para = [];
-  let items = null;
-  let quote = [];
-  const flush = () => {
-    if (para.length) blocks.push(`<p>${inline(para.join(" "))}</p>`);
-    if (items) blocks.push(`<${items.tag}>${items.lines.map((l) => `<li>${inline(l)}</li>`).join("")}</${items.tag}>`);
-    if (quote.length) blocks.push(`<blockquote>${markdown(quote.join("\n"))}</blockquote>`);
-    para = [];
-    items = null;
-    quote = [];
-  };
-  for (const line of String(source || "").split(/\r?\n/)) {
-    const heading = /^(#{1,5})\s+(.*)$/.exec(line);
-    const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
-    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-    const quoted = /^>\s?(.*)$/.exec(line);
-    if (!line.trim()) flush();
-    else if (heading) {
-      flush();
-      const level = Math.max(heading[1].length, 2);
-      blocks.push(`<h${level}>${inline(heading[2])}</h${level}>`);
-    } else if (quoted) {
-      if (!quote.length) flush();
-      quote.push(quoted[1]);
-    } else if (bullet || numbered) {
-      const tag = bullet ? "ul" : "ol";
-      if (!items || items.tag !== tag) { flush(); items = { tag, lines: [] }; }
-      items.lines.push((bullet || numbered)[1]);
-    } else if (items && /^\s+\S/.test(line)) items.lines[items.lines.length - 1] += ` ${line.trim()}`;
-    else if (quote.length) quote.push(line);
-    else {
-      if (items) flush();
-      para.push(line.trim());
+function tagged(note) {
+  return (note.tags || []).some((t) => same(t, TAG));
+}
+
+function categoryOf(note) {
+  return String(note.category || "").trim().toLowerCase();
+}
+
+function isPage(note) {
+  return tagged(note) && SECTIONS.some(([id]) => id === categoryOf(note));
+}
+
+function memoryNote(notes) {
+  return notes.filter((n) => same(n.title, MEMORY)).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0] || null;
+}
+
+function sorted(notes, section) {
+  if (section === "year") return notes.sort((a, b) => String(b.title).localeCompare(String(a.title), undefined, { numeric: true }));
+  return notes.sort((a, b) => String(a.title).localeCompare(String(b.title), undefined, { sensitivity: "base", numeric: true }));
+}
+
+// The note's first paragraph, or null while its body is still to come.
+function paragraphOf(note) {
+  const known = paragraphs.get(note.id);
+  return known && known.at === note.updated_at ? known : null;
+}
+
+// Reads the bodies of `notes` that have no current paragraph, waiting at
+// most BODY_WAIT. A locked note (no key on this device) has no body to read.
+function readParagraphs(notes) {
+  const reads = notes.filter((n) => n && !n.locked && !paragraphOf(n)).map((note) => {
+    if (!reading.has(note.id)) {
+      reading.set(note.id, aquamarine.notes.get(note.id).then((page) => {
+        if (page.body != null) paragraphs.set(note.id, { at: page.updated_at, text: firstParagraph(page.body), long: page.body.length > MEMORY_LIMIT });
+      }, () => {}).finally(() => reading.delete(note.id)));
+    }
+    return reading.get(note.id);
+  });
+  return reads.length ? Promise.race([Promise.all(reads), new Promise((done) => setTimeout(done, BODY_WAIT))]) : null;
+}
+
+// Index ----------------------------------------------------------------------
+
+// What the index opens with: the memory note's first paragraph. Phase 3's
+// per-member "About me" goes here for a workspace with more than one member,
+// where the assistant skips the memory note; the SDK tells neither yet.
+function introduction(memory) {
+  if (!memory) return html`<p class="personal-lead"><button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`;
+  const read = paragraphOf(memory);
+  const long = read?.long ? html`<p class="personal-hint">The assistant reads the first 2,000 characters.</p>` : null;
+  return html`<button type="button" class="personal-lead personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button>${long}`;
+}
+
+function row(note, compact) {
+  const title = html`<strong>${note.title || "Untitled"}</strong>`;
+  if (compact) return html`<li><button type="button" class="personal-row" data-note="${note.id}">${title}</button></li>`;
+  const read = paragraphOf(note);
+  const date = note.updated_at ? ui.date(note.updated_at) : null;
+  const para = read?.text ? html`<span class="personal-para">${read.text}</span>` : null;
+  return html`<li><button type="button" class="personal-row" data-note="${note.id}"><span class="personal-row-head">${title}${date}</span>${para}</button></li>`;
+}
+
+// The "Update Personal pages" workflow's state, from `workflows.status`.
+// `undefined` means the status could not be read, such as offline. Changes
+// its runs proposed that wait for the person add a second text button.
+function statusLine(status) {
+  if (status === undefined) return null;
+  const count = status?.waiting || 0;
+  const waiting = count
+    ? html` <button type="button" class="ext-link" data-action="review_changes">${count === 1 ? "1 change waiting" : `${count.toLocaleString()} changes waiting`}</button>`
+    : "";
+  const line = (text, action, label) => html`<p class="personal-hint personal-status">${text} <button type="button" class="ext-link" data-action="${action}">${label}</button>${waiting}</p>`;
+  if (status === null) return line("Keep these pages updated from your notes.", "turn_on", "Turn on");
+  if (!status.enabled) return line("Paused.", "turn_on", "Resume");
+  const last = status.last_run;
+  if (last?.status === "running") return html`<p class="personal-hint personal-status">Updating now.${waiting}</p>`;
+  if (status.due && status.runs_on === "device") return line("Runs the next time the app is open.", "update_now", "Update now");
+  if (last?.status === "failed") return line(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`, "update_now", "Update now");
+  if (last?.status === "cancelled") return line("The last update was stopped.", "update_now", "Update now");
+  if (last?.status === "done") return line(html`Updated ${ui.date(last.at, { relative: true })}.`, "update_now", "Update now");
+  return line("Updates once a day.", "update_now", "Update now");
+}
+
+function moveLines(old) {
+  const pages = old.pages.length + old.briefing.length;
+  const failed = unmoved ? ` ${plural(unmoved, "page")} could not be moved last time.` : "";
+  const move = pages ? html`<p class="personal-hint">Move ${plural(pages, "old page")} into notes.${failed} <button type="button" class="ext-link" data-action="move">Move</button></p>` : null;
+  const copy = old.relationships.length ? html`<p class="personal-hint">${plural(old.relationships.length, "old relationship")} to copy into People. <button type="button" class="ext-link" data-go="relationships">Show</button></p>` : null;
+  return html`${move}${copy}`;
+}
+
+function indexPage(notes, old, size, status) {
+  const compact = size === "compact";
+  const mine = notes.filter(isPage);
+  const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
+  const menu = ui.overflowMenu([{ label: "New page", icon: "plus", action: "new_page", key: "n", primary: true, collapse: "never" }]);
+  const memory = memoryNote(notes);
+  const lead = !sections.length && !memory
+    ? html`<p class="personal-lead">Notes tagged personal show here by theme, year and project. <button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`
+    : introduction(memory);
+  const groups = sections.map(([label, of]) => html`<section class="section"><h2>${label}</h2><ul class="personal-rows">${of.map((n) => row(n, compact))}</ul></section>`);
+  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>${statusLine(status)}${moveLines(old)}${lead}${groups}` +
+    html`<ul class="personal-rows personal-people"><li><button type="button" class="personal-row" data-action="close_people"><strong>People close to you</strong></button></li></ul>`;
+}
+
+function relationshipsPage(relationships) {
+  const rows = relationships.map((r) => {
+    const since = r.data.since ? `, since ${r.data.since}` : "";
+    const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
+    return html`<li class="personal-copy"><p class="personal-row-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="personal-hint">${r.data.kind}${since}</p>${summary}</li>`;
+  });
+  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="personal-hint">Nothing left to copy.</p>`;
+  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Old relationships</h1></header>` +
+    html`<p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}`;
+}
+
+// Conversion -----------------------------------------------------------------
+
+async function oldRecords() {
+  const [pages, relationships, briefing] = await Promise.all([PAGES, RELATIONSHIPS, BRIEFING].map((c) => aquamarine.records.list(c, { limit: 500 })));
+  return { pages, relationships, briefing };
+}
+
+function frontmatter(category) {
+  return `---\ntags: [${TAG}]\ncategory: ${category}\n---\n`;
+}
+
+function pageBody(page, section, titles) {
+  const d = page.data;
+  const sources = [];
+  const records = [];
+  for (const ref of [...new Set([...(d.sources || []), ...(d.refs || [])])]) {
+    const note = NOTE_REF.exec(ref);
+    if (note && titles.has(note[1])) sources.push(`- [[${titles.get(note[1])}]]`);
+    else if (!note && RECORD_REF.test(ref)) records.push(`- [${ref.split("/")[0]}](aquamarine:${ref})`);
+    else if (String(ref).trim()) sources.push(`- ${String(ref).trim()}`);
+  }
+  return [
+    frontmatter(section).trimEnd(),
+    d.summary ? d.summary.trim() : "",
+    d.body ? d.body.trim() : "",
+    records.length ? `## About\n\n${records.join("\n")}` : "",
+    sources.length ? `## Sources\n\n${sources.join("\n")}` : ""
+  ].filter(Boolean).join("\n\n") + "\n";
+}
+
+// Whether a note titled `title` already holds exactly `body`: the copy an
+// earlier Move made before the record's delete failed.
+async function copied(notes, title, body) {
+  for (const note of notes.filter((n) => same(n.title, title) && !n.locked)) {
+    if ((await aquamarine.notes.get(note.id)).body === body) return true;
+  }
+  return false;
+}
+
+// Each record is deleted only once its note has saved.
+async function move() {
+  const old = await oldRecords();
+  const notes = await aquamarine.notes.list();
+  const titles = new Map(notes.map((n) => [n.id, n.title]));
+  let failed = 0;
+  for (const page of old.pages) {
+    try {
+      const section = SECTIONS.some(([id]) => id === page.data.section) ? page.data.section : "theme";
+      const body = pageBody(page, section, titles);
+      if (!(await copied(notes, page.data.title, body))) await aquamarine.notes.create({ title: page.data.title, body });
+      await aquamarine.records.delete(PAGES, page.id);
+    } catch {
+      failed++;
     }
   }
-  flush();
-  return blocks.join("");
-}
-
-// Records --------------------------------------------------------------------
-
-async function getRecord(collection, id) {
-  return aquamarine.records.get(collection, id).catch((e) => {
-    if (e.message === "not found") return null;
-    throw e;
-  });
-}
-
-// A path's id is a page or a relationship.
-async function find(id) {
-  const page = await getRecord(PAGES, id);
-  if (page) return { collection: PAGES, record: page };
-  const rel = await getRecord(RELATIONSHIPS, id);
-  return rel ? { collection: RELATIONSHIPS, record: rel } : null;
-}
-
-async function briefing() {
-  const [first] = await aquamarine.records.list(BRIEFING, { limit: 1 });
-  return first || null;
-}
-
-function inSection(pages, section) {
-  const of = pages.filter((p) => p.data.section === section);
-  const title = (p) => String(p.data.title ?? "");
-  if (section === "year") return of.sort((a, b) => title(b).localeCompare(title(a), undefined, { numeric: true }));
-  return of.sort((a, b) => (a.data.order ?? 10000) - (b.data.order ?? 10000) || title(a).localeCompare(title(b)));
-}
-
-// Pages ----------------------------------------------------------------------
-
-function sourcesLine(sources) {
-  const n = list(sources).length;
-  return n ? `from ${plural(n, "note")}` : "";
-}
-
-// The app runs the daily update and records each run in `settings.last`.
-function dailySection(settings) {
-  const last = settings.last;
-  const status = !settings.daily ? ""
-    : settings.requested ? "Updating soon."
-    : !last ? "Runs the next time the app opens on this device."
-    : last.error ? `Last run ${ui.date(last.at)} failed: ${escape(last.error)}`
-    : `Last run ${ui.date(last.at)}: ${last.changed ? plural(last.changed, "change") : "nothing new"}.` +
-      (last.kept ? ` Kept ${plural(last.kept, "record")} as they were because the new text was much shorter or too long to save.` : "");
-  const buttons = settings.daily
-    ? `<button type="button" class="btn small" data-action="update_now">Update now</button><button type="button" class="ext-link" data-action="daily_off">Turn off</button>`
-    : `<button type="button" class="btn small" data-action="daily_on">Turn on daily updates</button>`;
-  return `<section class="section"><h2>Daily updates</h2>` +
-    `<p class="muted">Once a day, this device sends the notes you changed to your AI model and updates these pages from them. The server passes them on without keeping them.</p>` +
-    (status ? `<p>${status}</p>` : "") + `<p class="personal-refs">${buttons}</p></section>`;
-}
-
-function indexPage(pages, relationships, brief, size, settings) {
-  const compact = size === "compact";
-  const row = (p) => `<li><button type="button" class="ext-item" data-go="${escape(p.id)}">` +
-    `<span class="ext-item-text"><strong>${escape(p.data.title)}</strong>` +
-    (p.data.summary && !compact ? `<span class="muted ext-clamp">${escape(plain(p.data.summary))}</span>` : "") +
-    `</span><span class="ext-aside">${ui.date(p.updated_at)}</span></button></li>`;
-  const sections = SECTIONS.map(([id, label]) => {
-    const of = inSection(pages, id);
-    if (!of.length) return "";
-    return `<section class="section"><h2>${label} <span class="muted">${of.length}</span></h2><ul class="ext-rows">${of.map(row).join("")}</ul></section>`;
-  }).join("");
-  const rels = relationships.length
-    ? `<section class="section"><h2>Relationships <span class="muted">${relationships.length}</span></h2><ul class="ext-rows">` +
-      relationships.map((r) => `<li>${ui.recordLink(r.data.ref)}` +
-        `<button type="button" data-go="${escape(r.id)}"><span class="muted">${escape(r.data.kind)}</span>` +
-        (r.data.since ? `<span class="ext-aside">since ${escape(r.data.since)}</span>` : "") + `</button></li>`).join("") +
-      `</ul></section>`
-    : "";
-  const briefCard = brief
-    ? `<section class="section personal-brief"><h2>Briefing</h2><div class="personal-prose personal-brief-text">${markdown(brief.data.body)}</div>` +
-      `<p><button type="button" class="ext-link" data-go="briefing">Read the briefing</button></p></section>`
-    : "";
-  const empty = !pages.length && !relationships.length && !brief
-    ? `<div class="ext-empty"><p>Pages about you: themes like health or work, years, projects and the people you're close to. Write one, or ask the AI to write them from your notes.</p>` +
-      `<button type="button" class="btn-primary" data-go="new/theme">Write a page</button></div>`
-    : "";
-  const menu = ui.overflowMenu([
-    { label: "New page", icon: "plus", go: "new/theme", primary: true, collapse: "never" },
-    { label: "Add relationship", icon: "users", go: "relationship/new" },
-    { label: brief ? "Edit briefing" : "Write briefing", icon: "pencil", go: "briefing/edit" }
-  ]);
-  return `<header><h1>Personal</h1><div class="actions">${menu}</div></header>` + empty + briefCard + rels + sections + dailySection(settings);
-}
-
-function pageView(page) {
-  const d = page.data;
-  const meta = [sourcesLine(d.sources), `updated ${ui.date(page.updated_at)}`, d.body ? plural(words(d.body), "word") : ""].filter(Boolean).join(" · ");
-  const about = refs(d.refs);
-  const sources = refs(d.sources);
-  const more = sources.length - SOURCES_SHOWN;
-  return `<button type="button" class="ext-back" data-go="">Personal</button>` +
-    `<p class="personal-kicker">${escape(SECTION_NAME[d.section] || "Page")}</p>` +
-    `<header><h1>${escape(d.title)}</h1><div class="actions"><button class="btn small" data-go="${escape(page.id)}/edit">Edit</button></div></header>` +
-    `<p class="muted personal-meta">${meta}</p>` +
-    (d.summary ? `<blockquote class="personal-summary">${inline(d.summary)}</blockquote>` : "") +
-    (d.body ? `<div class="personal-prose">${markdown(d.body)}</div>` : `<p class="muted">Nothing written yet.</p>`) +
-    (about.length ? `<section class="section"><h2>About</h2><p class="personal-refs">${about.map((r) => ui.recordLink(r)).join("")}</p></section>` : "") +
-    (sources.length ? `<section class="section"><h2>Written from</h2><p class="personal-refs">${sources.slice(0, SOURCES_SHOWN).map((r) => ui.recordLink(r)).join("")}` +
-      (more > 0 ? `<span class="muted">and ${plural(more, "more note")}</span>` : "") + `</p></section>` : "") +
-    `<section class="section"><h2>Linked from</h2>${ui.mentions(page.id, { empty: "Nothing links this page yet. Type ~ in a note to link it." })}</section>` +
-    `<p class="ext-foot"><button type="button" class="ext-link danger" data-go="${escape(page.id)}/delete">Delete page</button></p>`;
-}
-
-function relationshipView(rel) {
-  const d = rel.data;
-  const meta = [d.since ? `since ${escape(d.since)}` : "", sourcesLine(d.sources), `updated ${ui.date(rel.updated_at)}`].filter(Boolean).join(" · ");
-  return `<button type="button" class="ext-back" data-go="">Personal</button>` +
-    `<p class="personal-kicker">Relationship</p>` +
-    `<header><h1>${escape(d.kind)}</h1><div class="actions"><button class="btn small" data-go="${escape(rel.id)}/edit">Edit</button></div></header>` +
-    `<p class="personal-refs">${ui.recordLink(d.ref)}</p>` +
-    `<p class="muted personal-meta">${meta}</p>` +
-    (d.summary ? `<div class="personal-prose">${markdown(d.summary)}</div>` : `<p class="muted">Nothing written yet.</p>`) +
-    `<p class="ext-foot"><button type="button" class="ext-link danger" data-go="${escape(rel.id)}/delete">Delete relationship</button></p>`;
-}
-
-function briefingView(brief) {
-  return `<button type="button" class="ext-back" data-go="">Personal</button>` +
-    `<header><h1>Briefing</h1><div class="actions"><button class="btn small" data-go="briefing/edit">${brief ? "Edit" : "Write"}</button></div></header>` +
-    (brief
-      ? `<p class="muted personal-meta">updated ${ui.date(brief.updated_at)}</p><div class="personal-prose">${markdown(brief.data.body)}</div>`
-      : `<div class="ext-empty"><p>A few paragraphs about who you are and what matters to you now. The AI reads it before your other pages.</p></div>`);
-}
-
-function deletedView() {
-  return `<button type="button" class="ext-back" data-go="">Personal</button><header><h1>This was deleted</h1></header>`;
-}
-
-function deleteView(found) {
-  const isPage = found.collection === PAGES;
-  const name = isPage ? found.record.data.title : found.record.data.kind;
-  const id = escape(found.record.id);
-  return `<button type="button" class="ext-back" data-go="${id}">${escape(name)}</button>` +
-    `<header><h1>Delete ${escape(name)}?</h1></header>` +
-    (isPage ? "" : `<p>The person stays in People.</p>`) +
-    `<div class="form-actions"><button class="btn-danger" data-action="delete">Delete ${isPage ? "page" : "relationship"}</button><button class="btn" data-go="${id}">Keep it</button></div>`;
-}
-
-// Forms ----------------------------------------------------------------------
-
-function errorLine() {
-  const shown = problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "";
-  problem = "";
-  return shown;
-}
-
-function formHead(heading, cancel) {
-  return `<header><h1>${heading}</h1><div class="actions"><button type="button" class="btn small" data-go="${escape(cancel)}">Cancel</button><button class="btn-primary small">Save</button></div></header>` + errorLine();
-}
-
-function formFoot(cancel) {
-  return `<div class="form-actions"><button class="btn-primary">Save</button><button type="button" class="btn" data-go="${escape(cancel)}">Cancel</button></div>`;
-}
-
-function pageForm(page, section) {
-  const d = page ? page.data : { section };
-  const cancel = page ? page.id : "";
-  const options = SECTIONS.map(([id, , one]) => `<option value="${id}"${d.section === id ? " selected" : ""}>${one}</option>`).join("");
-  return `<form class="ext-form" data-action="save_page" novalidate>` +
-    formHead(page ? `Edit ${escape(d.title)}` : "New page", cancel) +
-    `<section class="ext-form-section">` +
-      `<div class="ext-row">` +
-        `<label class="ext-field"><span>Title</span><input type="text" name="page_title" value="${escape(d.title || "")}" maxlength="200" autocomplete="off" required></label>` +
-        `<label class="ext-field"><span>Section</span><select name="section">${options}</select></label>` +
-      `</div>` +
-      `<label class="ext-field"><span>Summary</span><textarea name="summary" rows="3" maxlength="2000">${escape(d.summary || "")}</textarea></label>` +
-      `<label class="ext-field"><span>Page</span><textarea name="body" rows="18" maxlength="100000">${escape(d.body || "")}</textarea><small>Markdown. Start a line with ## for a heading.</small></label>` +
-      `<div class="ext-field"><span>About</span>${ui.recordPicker("refs", d.refs, { placeholder: "People, notes or other records this page is about" })}</div>` +
-    `</section>` +
-    formFoot(cancel) +
-  `</form>`;
-}
-
-function relationshipForm(rel) {
-  const d = rel ? rel.data : {};
-  const cancel = rel ? rel.id : "";
-  return `<form class="ext-form" data-action="save_relationship" novalidate>` +
-    formHead(rel ? `Edit ${escape(d.kind)}` : "New relationship", cancel) +
-    `<section class="ext-form-section">` +
-      `<div class="ext-field"><span>Person</span>${ui.recordPicker("person", d.ref ? [d.ref] : [], { placeholder: "Someone in People" })}</div>` +
-      `<div class="ext-row">` +
-        `<label class="ext-field"><span>What they are to you</span><input type="text" name="kind" value="${escape(d.kind || "")}" maxlength="60" placeholder="best friend" required></label>` +
-        `<label class="ext-field"><span>Since</span><input type="text" name="since" value="${escape(d.since || "")}" maxlength="10" placeholder="2019"></label>` +
-      `</div>` +
-      `<label class="ext-field"><span>About the relationship</span><textarea name="summary" rows="12" maxlength="20000">${escape(d.summary || "")}</textarea><small>Markdown.</small></label>` +
-    `</section>` +
-    formFoot(cancel) +
-  `</form>`;
-}
-
-function briefingForm(brief) {
-  return `<form class="ext-form" data-action="save_briefing" novalidate>` +
-    formHead(brief ? "Edit briefing" : "Write briefing", "briefing") +
-    `<label class="ext-field"><span>Briefing</span><textarea name="body" rows="14" maxlength="20000" required>${escape(brief?.data.body || "")}</textarea>` +
-      `<small>Markdown. Who you are, what you're working on and what matters to you now.</small></label>` +
-    formFoot("briefing") +
-  `</form>`;
+  for (const brief of old.briefing) {
+    try {
+      const text = String(brief.data.body || "").trim();
+      const memory = memoryNote(notes);
+      if (!memory) notes.push(await aquamarine.notes.create({ title: MEMORY, body: `${text}\n` }));
+      else {
+        const current = await aquamarine.notes.get(memory.id);
+        if (current.body == null) throw new Error("locked");
+        if (!current.body.includes(text)) await aquamarine.notes.update(memory.id, { body: `${current.body.trimEnd()}\n\n${text}\n` });
+      }
+      await aquamarine.records.delete(BRIEFING, brief.id);
+    } catch {
+      failed++;
+    }
+  }
+  unmoved = failed;
 }
 
 // View -----------------------------------------------------------------------
@@ -334,85 +266,68 @@ aquamarine.views.register({
   name: "Personal",
   icon: "book",
   async render({ path, size }) {
-    const [id, sub = ""] = path.split("/");
-    if (!id) {
-      const [pages, relationships, brief, settings] = await Promise.all([
-        aquamarine.records.list(PAGES, { limit: 500 }), aquamarine.records.list(RELATIONSHIPS, { limit: 500 }), briefing(), aquamarine.settings.get()
-      ]);
-      return indexPage(pages, relationships, brief, size, settings);
-    }
-    if (id === "briefing") {
-      const brief = await briefing();
-      return sub === "edit" ? briefingForm(brief) : briefingView(brief);
-    }
-    if (id === "new") return pageForm(null, SECTION_NAME[sub] ? sub : "theme");
-    if (id === "relationship") return relationshipForm(null);
-    const found = await find(id);
-    if (!found) return deletedView();
-    if (sub === "delete") return deleteView(found);
-    if (found.collection === PAGES) return sub === "edit" ? pageForm(found.record) : pageView(found.record);
-    return sub === "edit" ? relationshipForm(found.record) : relationshipView(found.record);
+    if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
+    // Offline, the index still lists the notes this device has synced.
+    const none = { pages: [], relationships: [], briefing: [] };
+    const [notes, old, status] = await Promise.all([
+      aquamarine.notes.list(),
+      oldRecords().catch(() => none),
+      aquamarine.workflows.status(WORKFLOW).catch(() => undefined)
+    ]);
+    await readParagraphs([memoryNote(notes), ...(size === "compact" ? [] : notes.filter(isPage))]);
+    return indexPage(notes, old, size, status);
   },
-  async action(name, data, { path }) {
-    const [id] = path.split("/");
-    const editing = id && id !== "new" && id !== "relationship" && id !== "briefing";
-
-    if (name === "daily_on" || name === "daily_off" || name === "update_now") {
-      const settings = await aquamarine.settings.get();
-      if (name === "daily_off") await aquamarine.settings.set({ ...settings, daily: false, requested: null });
-      else await aquamarine.settings.set({ ...settings, daily: true, requested: name === "update_now" ? new Date().toISOString() : settings.requested || null });
+  async action(name, data) {
+    if (name === "new_page") {
+      const note = await aquamarine.notes.create({ title: "Untitled", body: `${frontmatter("theme")}\n` });
+      aquamarine.workspace.open(`page/${note.id}`);
+      return;
+    }
+    if (name === "write_memory") {
+      const note = await aquamarine.notes.create({ title: MEMORY, body: "" });
+      aquamarine.workspace.open(`page/${note.id}`);
+      return;
+    }
+    // People's list filters live inside People, so this opens its list unfiltered.
+    if (name === "close_people") {
+      aquamarine.workspace.open("ext/people/people");
+      return;
+    }
+    if (name === "move") {
+      await move();
       return { go: "" };
     }
-
-    if (name === "save_page") {
-      const title = text(data.page_title);
-      if (!title) { problem = "Give the page a title."; return; }
-      const page = {
-        title,
-        section: SECTION_NAME[data.section] ? data.section : "theme",
-        summary: text(data.summary),
-        body: text(data.body),
-        refs: refs(data.refs).length ? refs(data.refs) : null
-      };
-      const saved = await save(PAGES, editing ? id : null, page);
-      return { go: saved.id };
+    if (name === "remove_relationship" && data.value) {
+      const rel = await aquamarine.records.get(RELATIONSHIPS, String(data.value));
+      // Where notes are end-to-end encrypted the server takes no new plain
+      // record, so a removal it would refuse to put back is not made.
+      try {
+        await aquamarine.records.update(RELATIONSHIPS, rel.id, {});
+      } catch (e) {
+        throw new Error(`Not removed, because it could not be put back: ${e?.message || e}`);
+      }
+      await aquamarine.records.delete(RELATIONSHIPS, rel.id);
+      removed = rel;
+      return { go: "relationships", toast: { text: "Removed relationship", undo: { action: "undo_remove", value: "", label: "Undo" } } };
     }
-
-    if (name === "save_relationship") {
-      const [ref] = refs(data.person);
-      const kind = text(data.kind);
-      const since = text(data.since);
-      if (!ref) { problem = "Pick the person."; return; }
-      if (!kind) { problem = "Say what they are to you."; return; }
-      if (since && !SINCE.test(since)) { problem = "Write since as a year, such as 2019, or as 2019-04 or 2019-04-12."; return; }
-      const rel = { ref, kind, since, summary: text(data.summary) };
-      const saved = await save(RELATIONSHIPS, editing ? id : null, rel);
-      return { go: saved.id };
+    if (name === "undo_remove" && removed) {
+      const { id, data: kept, tags } = removed;
+      removed = null;
+      await aquamarine.records.create(RELATIONSHIPS, kept, { tags: tags || [], id });
+      return { go: "relationships" };
     }
-
-    if (name === "save_briefing") {
-      const body = text(data.body);
-      if (!body) { problem = "Write something, or press Cancel."; return; }
-      const brief = await briefing();
-      if (brief) await aquamarine.records.update(BRIEFING, brief.id, { body });
-      else await aquamarine.records.create(BRIEFING, { body });
-      return { go: "briefing" };
+    // `ensure` sets the workflow up, or resumes it when paused.
+    if (name === "turn_on") {
+      await aquamarine.workflows.ensure(WORKFLOW);
+      return { go: "" };
     }
-
-    if (name === "delete" && editing) {
-      const found = await find(id);
-      if (!found) return { go: "" };
-      await aquamarine.records.delete(found.collection, id);
-      deleted = { collection: found.collection, data: found.record.data, tags: found.record.tags || [] };
-      const what = found.collection === PAGES ? "page" : "relationship";
-      return { go: "", toast: { text: `Deleted ${what}`, undo: { action: "undo_delete", value: "", label: "Undo" } } };
+    if (name === "update_now") {
+      await aquamarine.workflows.run(WORKFLOW);
+      return { go: "", toast: "Updating your Personal pages" };
     }
-
-    if (name === "undo_delete" && deleted) {
-      const { collection, data: restored, tags } = deleted;
-      deleted = null;
-      const again = await aquamarine.records.create(collection, restored, { tags });
-      return { go: again.id };
+    if (name === "review_changes") {
+      await aquamarine.workflows.open(WORKFLOW);
+      return;
     }
   }
 });

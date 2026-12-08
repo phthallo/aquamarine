@@ -511,7 +511,7 @@ pub(super) async fn run(
     let sealed_note =
         tool.server.is_none() && toolbox::seals_note(&mut conn, account, &tool.name).await?;
     let args = Value::Object(args);
-    let action = agent::propose(&mut conn, by, &tool, args, &summary, time::now()).await?;
+    let action = agent::propose(&mut conn, by, &tool, args, &summary, time::now(), None).await?;
     if !step.saves || waits(&tool) {
         return Ok(Ok(format!("Waiting for you: {summary}.")));
     }

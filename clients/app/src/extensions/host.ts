@@ -12,19 +12,20 @@
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took),
-// `ext_auto_noted:<account>:<id>` (the device said it turned on by itself).
+// `ext_auto_noted:<account>:<id>` (the device said it turned on by itself),
+// `ext_choice:<account>:<id>` (the scope option its token was minted with).
 // `ext_enabled` lists what runs on this device. The member's `extensions`
-// preference syncs what they enabled, with the scopes and source approved;
-// a device that has the same code turns those on by itself.
+// preference syncs what they enabled, with the scopes, scope option and
+// source approved; a device that has the same code turns those on by itself.
 import spec from "./spec.json";
-import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
+import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
-import { Api, ApiError, secureAddress, type PersonalSummaryAnswer, type PersonalSummaryPlan } from "../api";
-import { applyEdits, headings } from "./sections";
-import type { Store } from "../store";
+import { Api, ApiError, secureAddress } from "../api";
+import { onDevice, startWorkflowRun } from "../device_workflows";
+import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
 import type { LocalFs } from "../platform";
-import type { CalendarEvent, Page, TagUse, Task } from "../types";
+import type { CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
@@ -52,28 +53,6 @@ const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
 const REFERENCE_LIMIT = 8;
 const LINK_SCAN_LIMIT = 500;
-const PERSONAL = "personal";
-// The route refuses more notes, or more characters in all, and cuts each
-// note's body to SUMMARY_NOTE_CHARS.
-const SUMMARY_NOTES = 40;
-const SUMMARY_CHARS = 300_000;
-const SUMMARY_NOTE_CHARS = 20_000;
-// Pages, and relationships, the write step may open, and their text in all;
-// the route cuts each page body and relationship summary to these.
-const SUMMARY_OPEN = 8;
-const SUMMARY_OPEN_CHARS = 200_000;
-const SUMMARY_PAGE_CHARS = 100_000;
-const SUMMARY_RELATIONSHIP_CHARS = 20_000;
-
-// Cut by code point, as the route counts; cutting by UTF-16 unit could
-// leave half a surrogate pair, which the route cannot parse.
-const cutChars = (text: string, max: number) => Array.from(text).slice(0, max).join("");
-// How far back a note change is still sent.
-const SUMMARY_DAYS = 30;
-
-function localDay(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 export type Source = "index" | "folder";
 
@@ -112,22 +91,29 @@ export interface ExtensionState {
 
 // What installing `after` over `before` changes in what the extension may
 // do. A tool that keeps its name but acts on another collection or action
-// is changed.
-export function manifestChanges(before: Manifest, after: Manifest) {
+// is changed. Scopes are compared with the scope option `choice` applied.
+export function manifestChanges(before: Manifest, after: Manifest, choice: string | null = null) {
   const added = (a: string[], b: string[]) => b.filter((x) => !a.includes(x));
   const names = (m: Manifest) => m.tools.map((t) => t.name);
+  const [was, now] = [effectiveScopes(before, choice), effectiveScopes(after, choice)];
   const toolsChanged = after.tools.filter((t) => before.tools.some((o) => o.name === t.name && (o.collection !== t.collection || o.action !== t.action))).map((t) => t.name);
+  // A workflow's instructions run unattended as the member, so new or
+  // changed ones are named too.
+  const declared = (m: Manifest) => new Map((m.workflows ?? []).map((w) => [w.id, JSON.stringify(w)]));
+  const wasDeclared = declared(before);
   return {
-    scopesAdded: added(before.scopes, after.scopes),
-    scopesRemoved: added(after.scopes, before.scopes),
+    scopesAdded: added(was, now),
+    scopesRemoved: added(now, was),
     toolsAdded: added(names(before), names(after)),
     toolsRemoved: added(names(after), names(before)),
-    toolsChanged
+    toolsChanged,
+    workflowsChanged: [...declared(after)].filter(([id, w]) => wasDeclared.get(id) !== w).map(([id]) => after.workflows.find((w) => w.id === id)!.name)
   };
 }
 
-// One entry of the synced `extensions` preference.
-interface Approval { scopes: string[]; source: string }
+// One entry of the synced `extensions` preference. `choice` is the option
+// picked for the manifest's `scopeChoices`.
+interface Approval { scopes: string[]; source: string; choice?: string }
 
 // The `auto-enable` event's detail: `enabled` false means the copy here
 // asks for more scopes than were approved, or comes from another source,
@@ -157,7 +143,7 @@ interface Running {
 }
 
 const NO_VIEW: View = { route: "", pageId: null };
-const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes"];
+const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes", "ext_choice"];
 
 export interface HostOptions {
   fs?: LocalFs | null;
@@ -248,7 +234,6 @@ export class ExtensionHost extends EventTarget {
     } else if (this.loaded) {
       this.followApprovals();
     }
-    void this.dailySummary();
     if (this.changeQueued) return;
     this.changeQueued = true;
     queueMicrotask(() => {
@@ -306,7 +291,7 @@ export class ExtensionHost extends EventTarget {
     return Object.fromEntries(Object.entries(value as Record<string, any>).flatMap(([id, a]) => {
       if (!a || typeof a !== "object" || typeof a.source !== "string") return [];
       const scopes = Array.isArray(a.scopes) ? a.scopes.filter((s: unknown) => typeof s === "string") : [];
-      return [[id, { scopes, source: a.source }]];
+      return [[id, { scopes, source: a.source, ...(typeof a.choice === "string" ? { choice: a.choice } : {}) }]];
     }));
   }
 
@@ -330,7 +315,7 @@ export class ExtensionHost extends EventTarget {
       const ext = this.installed.get(id);
       if (approved[id] || !ext) continue;
       const granted = this.list(this.key("ext_scopes", id));
-      const approval = { scopes: ext.manifest.scopes.filter((s) => granted.includes(s)), source: this.sourceOf(id) };
+      const approval = { scopes: this.scopesOf(id).filter((s) => granted.includes(s)), source: this.sourceOf(id), ...this.choiceField(id, this.choiceOf(id)) };
       approved[id] = approval;
       this.approve(id, approval);
     }
@@ -355,7 +340,18 @@ export class ExtensionHost extends EventTarget {
     this.seedApprovals(approved);
     const here = this.list(this.enabledKey);
     for (const id of here) {
-      if (approved[id] || this.busy.has(id)) continue;
+      if (this.busy.has(id)) continue;
+      const approval = approved[id];
+      // The scope option was changed on another device, so this device's
+      // token takes the scopes of the new one.
+      if (approval) {
+        const choice = approval.choice;
+        // A copy here without that option, such as an older version, keeps its token.
+        const offered = !!this.installed.get(id)?.manifest.scopeChoices?.options.some((o) => o.id === choice);
+        const changed = offered && this.store.read(this.key("ext_token", id)) && this.store.read(this.key("ext_choice", id)) !== choice;
+        if (changed && this.approvalCovers(id, approval)) this.regrant(id, choice ?? null).catch((e) => { this.errors.set(id, (e as Error).message); this.changed(); });
+        continue;
+      }
       // Turned off elsewhere, so enabling it there again turns it on here again.
       this.autoTried.delete(`${this.store.accountId}:${id}`);
       // The device that turned it off took its MCP tools away, so enabling it
@@ -370,10 +366,36 @@ export class ExtensionHost extends EventTarget {
       const tried = `${this.store.accountId}:${id}`;
       if (!ext || here.includes(id) || this.busy.has(id) || this.autoTried.has(tried)) continue;
       this.autoTried.add(tried);
-      const same = approval.source === this.sourceOf(id) && ext.manifest.scopes.every((s) => approval.scopes.includes(s));
-      if (same) void this.autoEnable(id);
+      if (this.approvalCovers(id, approval)) void this.autoEnable(id);
       else this.announce({ id, name: ext.manifest.name, enabled: false });
     }
+  }
+
+  // The copy here comes from the approved source and asks for no more than
+  // was approved, with the approved scope option.
+  private approvalCovers(id: string, approval: Approval) {
+    const ext = this.installed.get(id);
+    return !!ext && approval.source === this.sourceOf(id) && effectiveScopes(ext.manifest, approval.choice).every((s) => approval.scopes.includes(s));
+  }
+
+  // The scope option `choice` picks for the extension, or null for its default.
+  // This device's own token says what it was minted with; before it has
+  // one, the synced approval does.
+  choiceOf(id: string): string | null {
+    return this.store.read(this.key("ext_choice", id)) || this.approvals()?.[id]?.choice || null;
+  }
+
+  // The scopes the extension's token gets with `choice`, or with its current option.
+  scopesOf(id: string, choice: string | null = this.choiceOf(id)) {
+    const ext = this.installed.get(id);
+    return ext ? effectiveScopes(ext.manifest, choice) : [];
+  }
+
+  // The approval's `choice`, for a manifest that asks a scope question.
+  private choiceField(id: string, choice: string | null): { choice?: string } {
+    const choices = this.installed.get(id)?.manifest.scopeChoices;
+    if (!choices) return {};
+    return { choice: choices.options.some((o) => o.id === choice) ? choice! : choices.default };
   }
 
   private async autoEnable(id: string) {
@@ -512,7 +534,7 @@ export class ExtensionHost extends EventTarget {
     const manifest = await this.preview(entry);
     const current = this.installed.get(manifest.id);
     if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the extensions folder`);
-    if (reviewed && Object.values(manifestChanges(reviewed, manifest)).some((list) => list.length)) {
+    if (reviewed && Object.values(manifestChanges(reviewed, manifest, this.choiceOf(manifest.id))).some((list) => list.length)) {
       throw new Error(`${manifest.name} changed since you reviewed it. Try again.`);
     }
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
@@ -577,25 +599,29 @@ export class ExtensionHost extends EventTarget {
 
   // Enable and disable -------------------------------------------------------
 
-  // Mints a token with the manifest's scopes, then starts the extension.
+  // Mints a token with the manifest's scopes and those of the scope option
+  // `choice` (by default the current one), then starts the extension.
   // The person's own enable also approves it for their other devices; one
   // that follows an approval leaves it as it was.
-  async enable(id: string, followed = false) {
+  async enable(id: string, followed = false, choice: string | null = this.choiceOf(id)) {
     const ext = this.installed.get(id);
     if (!ext) throw new Error("That extension is not installed");
     const owned = !this.busy.has(id);
     this.busy.add(id);
+    const picked = this.choiceField(id, choice);
+    const scopes = this.scopesOf(id, picked.choice ?? null);
     try {
-      if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest);
+      if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest, scopes);
       if (!this.store.read(this.key("ext_token", id))) {
         const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
-          name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: ext.manifest.scopes
+          name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
         });
         this.store.write(this.key("ext_token", id), device.token);
         this.store.write(this.key("ext_device", id), device.id);
-        this.store.write(this.key("ext_scopes", id), JSON.stringify(ext.manifest.scopes));
+        this.store.write(this.key("ext_scopes", id), JSON.stringify(scopes));
+        this.store.write(this.key("ext_choice", id), picked.choice ?? null);
       }
-      if (!followed) this.approve(id, { scopes: ext.manifest.scopes, source: this.sourceOf(id) });
+      if (!followed) this.approve(id, { scopes, source: this.sourceOf(id), ...picked });
       this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
     } finally {
       if (owned) this.busy.delete(id);
@@ -611,18 +637,39 @@ export class ExtensionHost extends EventTarget {
     const ext = this.installed.get(id);
     if (!ext || !this.list(this.enabledKey).includes(id)) return [];
     const granted = this.list(this.key("ext_scopes", id));
-    return ext.manifest.scopes.filter((s) => !granted.includes(s));
+    return this.scopesOf(id).filter((s) => !granted.includes(s));
   }
 
   // A new token with the manifest's scopes in place of the old one.
   async grantScopes(id: string) {
+    if (!(await this.regrant(id, this.choiceOf(id), false))) throw this.stillSwitching(id);
+  }
+
+  // Changes the scope option the person picked: a new token with its
+  // scopes, the declaration sent again with the person's own workflows of
+  // the extension limited to them, and the approval for the other devices.
+  async setScopeChoice(id: string, choice: string) {
+    if (!this.list(this.enabledKey).includes(id)) throw new Error("Turn it on to change what it can reach");
+    if (!(await this.regrant(id, choice, false))) throw this.stillSwitching(id);
+  }
+
+  private stillSwitching(id: string) {
+    return new Error(`${this.installed.get(id)?.manifest.name ?? id} is still turning on or off. Try again in a moment.`);
+  }
+
+  // False when the extension is already turning on or off here, and nothing was done.
+  private async regrant(id: string, choice: string | null, followed = true) {
+    if (this.busy.has(id)) return false;
     this.busy.add(id);
     try {
       await this.turnOffHere(id);
-      await this.enable(id);
+      // The device that changed the choice already sent the declaration.
+      if (!followed) this.store.write(this.key("ext_registered", id), null);
+      await this.enable(id, followed, choice);
     } finally {
       this.busy.delete(id);
     }
+    return true;
   }
 
   // Stops the extension on every device of the person, revokes this
@@ -636,6 +683,7 @@ export class ExtensionHost extends EventTarget {
     } finally {
       this.busy.delete(id);
     }
+    await this.pauseWorkflows(id);
     const ext = this.installed.get(id);
     const registered = this.key("ext_registered", id);
     if (ext?.manifest.tools.length && this.store.read(registered) === ext.manifest.version) {
@@ -646,6 +694,13 @@ export class ExtensionHost extends EventTarget {
         this.store.write(registered, `${manifest.version} without tools`);
       } catch { /* the tools stay until it is enabled and disabled again, or uninstalled */ }
     }
+  }
+
+  // The member's workflows of an extension they turned off stop with it.
+  // Turning it on again resumes none: the extension asks with `ensure`.
+  private async pauseWorkflows(id: string) {
+    if (!this.installed.get(id)?.manifest.workflows.length) return;
+    try { await this.store.api.pauseExtensionWorkflows(id); } catch { /* they keep running until it is turned off again */ }
   }
 
   // Stops it and revokes this device's token, leaving the other devices
@@ -707,7 +762,7 @@ export class ExtensionHost extends EventTarget {
     if (!ext || !token || this.running.has(id)) return;
     const { manifest } = ext;
     const granted = this.list(this.key("ext_scopes", id));
-    const added = manifest.scopes.filter((s) => !granted.includes(s));
+    const added = this.scopesOf(id).filter((s) => !granted.includes(s));
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")} and stays off until you choose Allow access.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
     // An extension granted notes or calendar access reads and writes them
@@ -739,15 +794,19 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Tells the server the collections and tools the manifest declares, so
-  // it can store the extension's records and offer its MCP tools.
-  private async registerData(manifest: Manifest) {
+  // it can store the extension's records and offer its MCP tools, and
+  // limits the person's own workflows of it to `scopes`. The server takes
+  // only the scopes of one of `scope_choices`.
+  private async registerData(manifest: Manifest, scopes = effectiveScopes(manifest, this.choiceOf(manifest.id))) {
     const key = this.key("ext_registered", manifest.id);
-    if (!Object.keys(manifest.collections).length) {
+    if (!Object.keys(manifest.collections).length && !manifest.workflows.length) {
       // A version that no longer declares data takes its MCP tools away.
       if (this.store.read(key)) { await this.store.api.delete(`/extensions/${manifest.id}`); this.store.write(key, null); }
       return;
     }
-    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools });
+    const choices = manifest.scopeChoices?.options.map((o) => effectiveScopes(manifest, o.id)) ?? [];
+    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices });
+    if (manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(manifest.id, scopes);
     this.store.write(key, manifest.version);
   }
 
@@ -964,181 +1023,6 @@ export class ExtensionHost extends EventTarget {
     return { id: row.id, title, subtitle: null };
   }
 
-  // Personal's daily update. Notes changed since the last run go to the
-  // user's model through /ai/personal_summary, which keeps none of the text;
-  // the answer is saved here as Personal's records, so an encrypted
-  // collection is sealed on this device. Only the official extension may
-  // ask for it: the records it reads back summarise every note, which a
-  // look-alike without read:notes must not get.
-  private summarising = false;
-
-  async dailySummary() {
-    const now = new Date();
-    const installed = this.installed.get(PERSONAL);
-    const ext = this.running.get(PERSONAL);
-    // Before the first sync the pages are this device's snapshot.
-    if (this.summarising || !ext || installed?.source !== "index" || !installed.official || !this.store.aiEnabled || !this.store.syncedAt) return;
-    const key = this.key("ext_settings", PERSONAL);
-    const settings = () => { try { return JSON.parse(this.store.read(key) || "{}") as Record<string, any>; } catch { return {}; } };
-    const today = localDay(now);
-    const start = settings();
-    if (!start.daily || (!start.requested && start.last?.day === today)) return;
-    this.summarising = true;
-    const account = this.store.accountId;
-    // Each note version already summarised, by id, kept out of the
-    // extension's settings. A version is marked only after a run succeeds,
-    // and a note that syncs in late with an older date is still unmarked.
-    const sentKey = `personal_summary_sent:${this.store.accountId}`;
-    const floor = now.getTime() - SUMMARY_DAYS * 86_400_000;
-    let sent: Record<string, string> = {};
-    try { sent = JSON.parse(this.store.read(sentKey) || "{}"); } catch { /* start over */ }
-    let outcome: { error?: string; changed: number; kept: number };
-    try {
-      const run = await this.summarise(ext, sent, floor);
-      sent = Object.fromEntries(Object.entries({ ...sent, ...run.sent }).filter(([, at]) => Date.parse(at) > floor));
-      this.store.write(sentKey, JSON.stringify(sent));
-      outcome = { changed: run.changed, kept: run.kept };
-    } catch (e) {
-      outcome = { error: (e as Error).message || "The update failed.", changed: 0, kept: 0 };
-    } finally {
-      this.summarising = false;
-    }
-    // The settings and sent notes are the workspace's, not the one opened since.
-    if (this.store.accountId !== account) return;
-    // Written on failure too, so a broken model is tried once a day, not on every change.
-    this.store.write(key, JSON.stringify({ ...settings(), requested: null, last: { day: today, at: now.toISOString(), ...outcome } }));
-    if (outcome.changed) this.store.extensionRecordsVersion++;
-    this.changed();
-  }
-
-  // Oldest changes first, so a backlog over SUMMARY_NOTES or SUMMARY_CHARS
-  // carries over to the next day instead of being skipped.
-  private async summarise(ext: Running, done: Record<string, string>, floor: number) {
-    const call = (method: string, args: unknown[]) => HANDLERS[method].call(this, ext, args) as Promise<any>;
-    const notes = [...this.store.pages.values()]
-      .filter((p) => (p.kind ?? "page") === "page" && !p.template && !p.archived_at && p.updated_at && Date.parse(p.updated_at) > floor && done[p.id] !== p.updated_at)
-      .sort((a, b) => Date.parse(a.updated_at!) - Date.parse(b.updated_at!))
-      .slice(0, SUMMARY_NOTES);
-    // A note deleted since the last sync is skipped; any other failure ends the run.
-    const pagesLoaded = await Promise.all(notes.map((p) => this.store.loadPage(p.id).catch((e) => {
-      if (e instanceof ApiError && e.status === 404) return null;
-      throw e;
-    })));
-    // `order` is every note looked at, `at[i]` where loaded note i sits in it.
-    const order: Page[] = [];
-    const at: number[] = [];
-    const loaded: { id: string; title: string; body: string; updated_at: string | null }[] = [];
-    let total = 0;
-    for (const [i, note] of notes.entries()) {
-      const page = pagesLoaded[i];
-      const body = typeof page?.body === "string" ? cutChars(page.body.trim(), SUMMARY_NOTE_CHARS) : "";
-      const title = (page?.title ?? "").trim();
-      const size = Array.from(title).length + Array.from(body).length;
-      if (body && total + size > SUMMARY_CHARS) break;
-      order.push(note);
-      if (!body) continue;
-      total += size;
-      at.push(order.length - 1);
-      loaded.push({ id: note.id, title, body, updated_at: note.updated_at ?? null });
-    }
-    // Marks the notes up to the first of `loaded` not sent, so the rest go next time.
-    const sentUpTo = (count: number) => Object.fromEntries(order.slice(0, count < loaded.length ? at[count] : order.length).map((n) => [n.id, n.updated_at!]));
-    if (!loaded.length) return { changed: 0, kept: 0, sent: sentUpTo(0) };
-
-    // The route takes at most 200 pages and 200 relationships.
-    const [pages, relationships, briefings] = await Promise.all(["pages", "relationships", "briefing"].map((c) => call("records.list", [c, { limit: 200 }]))) as StoredRecord[][];
-    const peopleExt = this.running.get("people");
-    const people = peopleExt
-      ? (await (HANDLERS["records.list"].call(this, peopleExt, ["people", { limit: 500 }]) as Promise<StoredRecord[]>).catch(() => []))
-      : [];
-    const brief = briefings[0] ?? null;
-    const s = (v: unknown) => (typeof v === "string" ? v : "");
-    const request = {
-      pages: pages.map((r) => ({ id: r.id, title: s(r.data?.title), section: s(r.data?.section), summary: s(r.data?.summary), headings: headings(s(r.data?.body)) })),
-      relationships: relationships.map((r) => ({ id: r.id, ref: s(r.data?.ref), kind: s(r.data?.kind), since: s(r.data?.since) || null })),
-      people: people.flatMap((r) => (s(r.data?.name) ? [{ ref: `people/${r.id}`, name: s(r.data?.name) }] : []))
-    };
-    // The plan step sees the index and names what to open; the write step
-    // gets that text and answers the changes.
-    const ask = async (batch: typeof loaded) => {
-      const plan = await this.store.api.personalSummary<PersonalSummaryPlan>({ step: "plan", notes: batch, ...request });
-      let budget = SUMMARY_OPEN_CHARS;
-      const open = (ids: string[], text: (id: string) => string, max: number) => {
-        const picked = new Map<string, string>();
-        for (const id of ids.slice(0, SUMMARY_OPEN)) {
-          const body = cutChars(text(id).trim(), max);
-          const size = Array.from(body).length;
-          if (size > budget) break;
-          budget -= size;
-          picked.set(id, body);
-        }
-        return picked;
-      };
-      const record = (rows: StoredRecord[], field: string) => (id: string) => s(rows.find((r) => r.id === id)?.data?.[field]);
-      const openPages = open(plan.pages ?? [], record(pages, "body"), SUMMARY_PAGE_CHARS);
-      const openRelationships = open(plan.relationships ?? [], record(relationships, "summary"), SUMMARY_RELATIONSHIP_CHARS);
-      return this.store.api.personalSummary<PersonalSummaryAnswer>({
-        step: "write",
-        notes: batch,
-        pages: request.pages.map((p) => (openPages.has(p.id) ? { ...p, body: openPages.get(p.id) } : p)),
-        relationships: request.relationships.map((r) => (openRelationships.has(r.id) ? { ...r, summary: openRelationships.get(r.id) } : r)),
-        people: request.people,
-        briefing: brief ? { id: brief.id, body: s(brief.data?.body) } : null
-      });
-    };
-    // An answer cut off at the model's output limit, or a request too big
-    // for the route, is tried once more with the first half of the notes.
-    let batch = loaded;
-    let answer: PersonalSummaryAnswer;
-    try {
-      answer = await ask(batch);
-    } catch (e) {
-      if (!(e instanceof ApiError) || ![413, 502].includes(e.status) || batch.length < 2) throw e;
-      batch = loaded.slice(0, Math.ceil(loaded.length / 2));
-      answer = await ask(batch);
-    }
-    const sent = sentUpTo(batch.length);
-
-    // Refs and sources add to what the record had; the model sees neither.
-    // Caps are the manifest's.
-    const union = (old: unknown, add: string[], cap: number) => [...new Set([...(Array.isArray(old) ? old : []), ...add])].slice(-cap);
-    const clean = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && !v.length)));
-    // A relationship summary less than half as long as a long one likely
-    // dropped part of it, so it keeps its old version. Pages change by
-    // section, so the sections the model left out stay as they were.
-    const shrunk = (old: unknown, next: string) => typeof old === "string" && old.length > 1000 && next.length < old.length / 2;
-    let changed = 0;
-    let kept = 0;
-    // A new page named like one already there is skipped: a run that failed
-    // part way through sends the same notes again the next day.
-    const titled = (t: unknown) => s(t).trim().toLowerCase();
-    const titles = new Set(pages.map((r) => titled(r.data?.title)));
-    for (const p of answer.pages ?? []) {
-      const old = p.id ? pages.find((r) => r.id === p.id) : null;
-      if (!old && titles.has(titled(p.title))) continue;
-      titles.add(titled(p.title));
-      const body = applyEdits(s(old?.data?.body), p.edits ?? []);
-      // Over the manifest's maxLength the save would fail every run.
-      if (body.length > SUMMARY_PAGE_CHARS) { kept++; continue; }
-      const data = clean({ title: p.title, section: p.section, summary: p.summary ?? s(old?.data?.summary), body, refs: union(old?.data?.refs, p.refs, 100), sources: union(old?.data?.sources, p.sources, 500) });
-      await (old ? call("records.update", ["pages", old.id, data]) : call("records.create", ["pages", data]));
-      changed++;
-    }
-    for (const r of answer.relationships ?? []) {
-      const old = r.id ? relationships.find((x) => x.id === r.id) : null;
-      if (!old && relationships.some((x) => x.data?.ref === r.ref)) continue;
-      if (old && shrunk(old.data?.summary, r.summary)) { kept++; continue; }
-      const data = clean({ ref: r.ref, kind: r.kind, since: r.since, summary: r.summary, sources: union(old?.data?.sources, r.sources, 500) });
-      await (old ? call("records.update", ["relationships", old.id, data]) : call("records.create", ["relationships", data]));
-      changed++;
-    }
-    if (answer.briefing?.trim()) {
-      await (brief ? call("records.update", ["briefing", brief.id, { body: answer.briefing }]) : call("records.create", ["briefing", { body: answer.briefing }]));
-      changed++;
-    }
-    return { changed, kept, sent };
-  }
-
   async deleteReference(entry: ReferenceEntry, recordId: string) {
     const ext = this.running.get(entry.extensionId);
     if (!ext) return;
@@ -1305,13 +1189,18 @@ export class ExtensionHost extends EventTarget {
   // collection declares are sealed: the server drops any others before it
   // checks the proposal against the schema. `earlier`: records sealed for
   // the same bulk accept, which are not stored yet.
-  async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = []) {
+  // An update, which only a workflow run on a device proposes, is merged
+  // here into the record as it is now, as the server merges a plain one, and
+  // sealed under its id; the server refuses it when the record changed since.
+  // `readAt`: for a device run's update, the record's updated_at as the
+  // device sent it, which it must still have.
+  async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = [], readAt?: string) {
     const found = [...this.installed.values()].flatMap(({ manifest }) =>
       manifest.tools
-        .filter((t) => t.action === "create" && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
-        .map((t) => ({ manifest, collection: t.collection })))[0];
+        .filter((t) => (t.action === "create" || t.action === "update") && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
+        .map((t) => ({ manifest, collection: t.collection, action: t.action })))[0];
     if (!found) return null;
-    const { manifest, collection } = found;
+    const { manifest, collection, action } = found;
     const keys = keysFor(this.store);
     await keys.ready(true);
     if (!keys.encrypted(manifest.id, collection)) return null;
@@ -1319,22 +1208,35 @@ export class ExtensionHost extends EventTarget {
     if (!ext) throw new Error(`Turn on ${manifest.name} to accept this. Its records are end-to-end encrypted, and the running extension encrypts them.`);
     const declared = (manifest.collections[collection]?.schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
     const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
-    const others = earlier.filter((r) => r.extension === manifest.id && r.collection === collection).map((r) => r.values);
-    if (manifest.id === PERSONAL) await this.refusePersonalDuplicate(ext, collection, values, others);
+    if (action === "update") {
+      const row = await HANDLERS["records.get"].call(this, ext, [collection, args.id]) as StoredRecord;
+      if (readAt && !sameInstant(readAt, row.updated_at)) throw new ApiError(409, RECORD_READ_STALE, { read_stale: true });
+      const merged = Object.fromEntries(Object.entries({ ...row.data, ...values }).filter(([, v]) => v != null));
+      return { ...(await keys.seal(manifest.id, collection, row.id, merged)), base_updated_at: row.updated_at };
+    }
     const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
     earlier.push({ extension: manifest.id, collection, values });
     return record;
   }
 
-  // The assistant cannot read encrypted Personal records, so it may propose
-  // one that is already there.
-  private async refusePersonalDuplicate(ext: Running, collection: string, values: Record<string, unknown>, others: Record<string, unknown>[]) {
-    const rows = await (HANDLERS["records.list"].call(this, ext, [collection, { limit: 200 }]) as Promise<StoredRecord[]>);
-    const data = [...rows.map((row) => row.data || {}), ...others];
-    const same = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
-    if (collection === "briefing" && data.length) throw new Error("Personal already has a briefing. Skip this change and edit the briefing in Personal.");
-    if (collection === "relationships" && data.some((d) => d.ref === values.ref)) throw new Error("Personal already has a relationship with this person. Skip this change.");
-    if (collection === "pages" && data.some((d) => same(d.title, values.title))) throw new Error(`Personal already has a page called "${String(values.title).trim()}". Skip this change.`);
+  // People's people as a device workflow run is sent them, decrypted here:
+  // each one's id, name, `close` and updated_at. Null unless People runs here
+  // and its people are end-to-end encrypted, which is when the server cannot
+  // read them.
+  async sealedPeople() {
+    const ext = this.running.get("people");
+    const keys = ext && await this.collectionKeys(ext, "people");
+    if (!ext || !keys) return null;
+    const rows = await keys.openAll(await keys.readAll(ext.api, "people", "people"));
+    return rows.map((row) => {
+      const { name, close } = row.data ?? {};
+      return {
+        id: row.id,
+        name: typeof name === "string" ? name : "",
+        close: close && typeof close === "object" && !Array.isArray(close) ? close as Record<string, unknown> : null,
+        updated_at: row.updated_at
+      };
+    });
   }
 
   // Storage helpers ----------------------------------------------------------
@@ -1350,11 +1252,27 @@ export class ExtensionHost extends EventTarget {
   }
 }
 
+// Stores with a render queued for note bodies that `notes.get` fetched.
+const bodiesArriving = new WeakSet<Store>();
+const BODIES_SETTLE = 50;
+
 // One handler per method in spec.json; `this` is the host. The check after
 // the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
   "notes.list"() { return this.store.pageList.map(withoutBody); },
-  "notes.get"(ext, [pageId]) { return this.fetchPage(ext, id(pageId)); },
+  async "notes.get"(ext, [pageId]) {
+    const known = this.store.pages.get(id(pageId))?.body != null;
+    const page = await this.fetchPage(ext, id(pageId));
+    // A view drawn before this body arrived renders again with it, once for
+    // the bodies that arrive together. Reads from commands and actions, such
+    // as a count over every note, do not. Deferred so the answer reaches the
+    // extension before the render asks for it.
+    if (!known && page.body != null && ext.views.size && !ext.commandsRunning && !bodiesArriving.has(this.store)) {
+      bodiesArriving.add(this.store);
+      setTimeout(() => { bodiesArriving.delete(this.store); this.store.extensionRecordsVersion++; this.changed(); }, BODIES_SETTLE);
+    }
+    return page;
+  },
   "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
   async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
@@ -1437,6 +1355,29 @@ const HANDLERS: Record<string, Handler> = {
     if (!ROUTE.test(r)) throw new Error("route must look like today or page/<id>");
     this.open?.(r);
   },
+  // The server refuses an extension's own token here, so these go with the
+  // member's session, for a workflow the manifest declares.
+  async "workflows.ensure"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.ensure only works while one of the extension's commands or a view's action runs");
+    const declared = manifestWorkflow(ext, key);
+    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id, this.scopesOf(ext.manifest.id)));
+  },
+  async "workflows.status"(ext, [key]) {
+    const found = await extensionWorkflow(this, ext, key);
+    return found ? workflowStatus(found) : null;
+  },
+  async "workflows.run"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.run only works while one of the extension's commands or a view's action runs");
+    const found = await extensionWorkflow(this, ext, key);
+    if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
+    await startWorkflowRun(this.store, found);
+  },
+  async "workflows.open"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.open only works while one of the extension's commands or a view's action runs");
+    const found = await extensionWorkflow(this, ext, key);
+    if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
+    this.open?.(`settings/models-and-tools?workflow=${found.id}`);
+  },
   "settings.get"(ext) {
     try { return JSON.parse(this.store.read(`ext_settings:${this.store.accountId}:${ext.manifest.id}`) || "{}"); } catch { return {}; }
   },
@@ -1444,7 +1385,6 @@ const HANDLERS: Record<string, Handler> = {
     const json = JSON.stringify(obj(values, "settings"));
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
     this.store.write(`ext_settings:${this.store.accountId}:${ext.manifest.id}`, json);
-    if (ext.manifest.id === PERSONAL) queueMicrotask(() => void this.dailySummary());
     return JSON.parse(json);
   },
   // An end-to-end encrypted collection reaches the server as ciphertext:
@@ -1516,6 +1456,30 @@ const HANDLERS: Record<string, Handler> = {
     forgetImage(ext.manifest.id, handle);
   }
 };
+
+function manifestWorkflow(ext: Running, key: unknown) {
+  const declared = ext.manifest.workflows.find((w) => w.id === key);
+  if (!declared) throw new Error(`the manifest declares no workflow ${JSON.stringify(key)}`);
+  return declared;
+}
+
+// The member's copy of the manifest's workflow `key`, or null before `ensure`.
+async function extensionWorkflow(host: ExtensionHost, ext: Running, key: unknown) {
+  const declared = manifestWorkflow(ext, key);
+  const workflows: Workflow[] = await host.store.api.workflows();
+  return workflows.find((w) => w.extension?.id === ext.manifest.id && w.extension.key === declared.id) ?? null;
+}
+
+// What an extension sees of its workflow: never the member's other fields.
+function workflowStatus(w: Workflow): ExtensionWorkflowStatus {
+  return {
+    enabled: w.enabled,
+    runs_on: onDevice(w) ? "device" : "server",
+    due: !!w.due,
+    last_run: w.last_run ? { at: w.last_run.at, status: w.last_run.status, error: w.last_run.error } : null,
+    waiting: w.waiting ?? 0
+  };
+}
 
 // A toast is plain text the app shows itself; its button can only run one
 // of the view's actions.

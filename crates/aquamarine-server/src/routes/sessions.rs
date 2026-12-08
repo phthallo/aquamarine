@@ -374,15 +374,8 @@ fn requested_scopes(params: &Params) -> Result<Option<Vec<String>>, ApiError> {
         return Ok(None);
     };
     let scopes = super::settings_devices::scope_list(value);
-    if scopes.is_empty()
-        || !scopes
-            .iter()
-            .all(|s| auth::ALL_SCOPES.contains(&s.as_str()))
-    {
-        return Err(params::invalid(&[format!(
-            "Scopes must be from {}",
-            auth::ALL_SCOPES.join(", ")
-        )]));
+    if scopes.is_empty() || !scopes.iter().all(|s| auth::known_scope(s)) {
+        return Err(params::invalid(&[auth::scopes_message()]));
     }
     Ok(Some(scopes))
 }

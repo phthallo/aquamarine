@@ -1617,6 +1617,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row.loading { color: var(--ink-3); font-size: var(--text-base); opacity: 0; animation: settings-loading 1ms 250ms forwards; }
 @keyframes settings-loading { to { opacity: 1; } }
 .settings .group h2.spaced { margin-top: 16px; }
+.settings .group h3 { font-size: var(--text-sm); color: var(--ink-2); margin: 14px 0 2px; font-weight: 600; }
 .settings .row .hint { font-size: var(--text-xs); color: var(--ink-3); }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .settings .row select { min-width: 140px; }
@@ -2440,6 +2441,12 @@ span.ai-due { cursor: default; line-height: 22px; }
 .verified { display: inline-flex; vertical-align: -2px; color: var(--accent-text); }
 .update-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-sm); }
 .update-changes .chip { margin-right: 6px; }
+.scope-choice { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 12px; }
+.scope-choice legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.scope-option { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.scope-option input { width: 16px; height: 16px; margin: 3px 0 0; flex: none; }
+.scope-option .stack { gap: 2px; }
+.scope-option .muted { font-size: var(--text-sm); }
 
 .recipe-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin: 4px 0 16px; padding: 12px 0; border-block: 1px solid var(--line); }
 .recipe-facts { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0; }
@@ -2520,22 +2527,23 @@ span.ai-due { cursor: default; line-height: 22px; }
 :is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
 
 /* Personal extension */
-.personal-kicker { margin: 0 0 2px; font-size: var(--text-sm); font-weight: 500; color: var(--ink-3); }
-.personal-meta { margin: -4px 0 16px; font-size: var(--text-sm); }
-.personal-summary { margin: 0 0 24px; padding: 2px 0 2px 16px; border-left: 2px solid var(--line); color: var(--ink-2); font-style: italic; max-width: 65ch; }
-.personal-prose { max-width: 65ch; line-height: 1.6; }
-.personal-prose :is(h2, h3, h4, h5, h6) { margin: 24px 0 6px; font-weight: 600; line-height: 1.3; }
-.personal-prose h2 { font-size: var(--text-xl); }
-.personal-prose :is(h3, h4, h5, h6) { font-size: var(--text-md); }
-.personal-prose p { margin: 0 0 12px; }
-.personal-prose :is(ul, ol) { margin: 0 0 12px; padding-left: 20px; }
-.personal-prose ul { list-style: disc; }
-.personal-prose ol { list-style: decimal; }
-.personal-prose blockquote { margin: 0 0 12px; padding-left: 14px; border-left: 2px solid var(--line); color: var(--ink-2); }
-.personal-prose code { font-family: var(--font-mono); font-size: 0.9em; background: var(--surface); padding: 0 3px; border-radius: var(--radius-sm); }
-.personal-brief-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.personal-brief-text > :is(h2, h3, h4, h5, h6) { margin-top: 0; }
-.personal-refs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; }
+.personal-lead { display: block; margin: 0 0 24px; max-width: 65ch; font-size: var(--text-md); line-height: 1.55; color: var(--ink-2); }
+button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { button.personal-lead:hover { color: var(--ink); } }
+.personal-hint { margin: 0 0 12px; font-size: var(--text-sm); color: var(--ink-3); }
+.personal-lead + .personal-hint { margin-top: -16px; margin-bottom: 24px; }
+.personal-rows { list-style: none; margin: 0; padding: 0; }
+.personal-row { display: flex; flex-direction: column; gap: 2px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .personal-row:hover { background: var(--state-hover); } }
+.personal-row-head { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin: 0; }
+.personal-row-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.personal-row-head time { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.personal-row-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+.personal-people { margin-top: 24px; }
+.personal-copy { padding: 8px 0 16px; }
+.personal-copy .personal-hint { margin: 2px 0 6px; }
+.personal-copy .personal-para { display: block; white-space: pre-wrap; }
 
 /* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
    below), so these follow the pane, not the window. */

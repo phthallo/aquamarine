@@ -34,7 +34,8 @@ Create `<workspace folder>/.aquamarine/extensions/reading-list/manifest.json`:
 
 The folder name must match `id`. Leave `scopes` empty until the code calls
 something that needs one. Every scope is shown to the person when they
-enable the extension.
+enable the extension. To let them pick between more and less access, see
+[Let the person choose what it reaches](#let-the-person-choose-what-it-reaches).
 
 ## 2. Add a widget
 
@@ -256,9 +257,11 @@ view's `render({ path })` gets the id as its path. Your list rows should
 link to `<record id>` for the same reason.
 
 Every linkable thing has a ref, `<extension>/<record id>`. The app's own
-notes, tasks and calendar events are linkable too, as
-`aquamarine/note-<id>`, `aquamarine/task-<id>` and `aquamarine/event-<id>`.
-`ui.recordPicker` suggests notes, tasks and events after extension records.
+notes, tasks, calendar events, projects and routines are linkable too, as
+`aquamarine/note-<id>`, `aquamarine/task-<id>`, `aquamarine/event-<id>`,
+`aquamarine/project-<id>` and `aquamarine/routine-<id>`. `ui.recordPicker`
+suggests notes, tasks, events, projects and routines after extension
+records. A project opens as its task list, and a routine on its own page.
 Tasks and calendar events have a "Linked" field that links any of these.
 
 To show records of your extension that hold refs on the linked record's
@@ -380,6 +383,92 @@ Signing out removes them. Use records for anything that should sync.
 `read:workspace`. Both return a function that stops listening. Views and
 widgets already re-render on these. Most extensions need neither.
 
+## 11. Set up a workflow
+
+An extension can declare up to 5 workflows in the manifest's `workflows`.
+Each one is a workflow the person could make in Settings, Workflows, with
+instructions for their AI model:
+
+```json
+"workflows": [
+  {
+    "id": "weekly",
+    "name": "Weekly reading summary",
+    "purpose": "write a summary of what you read this week",
+    "instructions": "Read the notes changed this week and write a summary of the books mentioned in them.",
+    "trigger": "schedule",
+    "days": "SU",
+    "run_at": "18:00",
+    "runs_on": "device"
+  }
+]
+```
+
+- `id`: lowercase letters, digits and underscores, unique in the manifest.
+- `name`, `purpose` and `instructions` are required. `purpose` finishes
+  the sentence "<Extension> uses it to …", which the person sees before
+  pausing it.
+- `trigger`: `manual`, `schedule` (with `days`, such as `daily`,
+  `weekdays` or `MO,WE`, and `run_at`, `HH:MM`), `interval` (with
+  `every_hours`, 1 to 168) or `change` (with `on_record`, `Task`,
+  `CalendarEvent` or `Page`, and `on_action`, `created`, `updated` or
+  `deleted`).
+- `saves`: `true` saves changes at once; the default asks first.
+- `runs_on`: `device` runs it from the person's open app, which sends the
+  notes changed since the last run, so it works in an end-to-end
+  encrypted workspace without giving the server a key. Only `manual`,
+  `schedule` and `interval` can run on a device. The default is `server`.
+
+Declaring a workflow sets nothing up. Call
+`aquamarine.workflows.ensure("weekly")` from a command or a view's action,
+so the person starts it. It needs Use AI on. `workflows.status("weekly")`
+says whether it is set up and how its last run went, and
+`workflows.run("weekly")`, also from a command or a view's action, starts a
+run now.
+
+A run can use only the tools the extension's `scopes` allow, its own
+manifest tools, and other extensions' tools with `read:extensions` or
+`write:extensions`. `read:extensions:<id>` and `write:extensions:<id>`
+allow the tools of extension `<id>` only. It gets no remote servers, web
+search or web pages.
+
+### Let the person choose what it reaches
+
+When the extension works with less access but does more with it, let the
+person decide with `scopeChoices`: one question, asked when they enable
+it and changeable later in Settings, Extensions.
+
+```json
+"scopeChoices": {
+  "question": "What can Personal reach in your other extensions?",
+  "default": "people",
+  "options": [
+    { "id": "none", "label": "No other extensions", "scopes": [],
+      "allows": "Personal reads and writes only your notes.",
+      "limits": "It can't see or change People, so what people are to you is not kept up to date." },
+    { "id": "people", "label": "People only",
+      "scopes": ["read:extensions:people", "write:extensions:people"],
+      "allows": "Personal can read and update what people are to you in People.",
+      "limits": "It can't see any other extension's records." }
+  ]
+}
+```
+
+A manifest has at most one question, with 2 to 5 options. `id` is
+lowercase letters, digits, dashes and underscores, `default` names one of
+the options, and `label` (up to 60 characters), `allows` and `limits` (one
+plain sentence each, up to 200 characters) are shown under each radio.
+The token and the workflow runs get `scopes` plus the picked option's
+`scopes`. Write the workflow's instructions so they still work with the
+smallest option, for example "Skip this when those tools are not offered".
+
+The person sees the workflow in Settings, Workflows, under "Set up by
+extensions". They can change Ask first and the time, and pause it, but not
+delete it. Turning the extension off pauses its workflows, and `ensure`
+resumes them. A new version rewrites each workflow's name, instructions
+and start, keeps the person's choices, and deletes the ones it no longer
+declares. Deleting the extension's registration deletes them.
+
 ## What the sandbox allows
 
 The code runs in a Web Worker inside a sandboxed frame. Its only binding to
@@ -428,10 +517,9 @@ Encryption; the error shows under the extension's name.
 - [recipes](../../community/recipes/main.js): a view with list, detail,
   edit and delete paths, forms, toggles and MCP tools.
 - [people](../../community/people/main.js): a second records-backed view.
-- [personal](../../community/personal/main.js): Markdown pages that an AI
-  can write through MCP tools, with links to People records. Its daily update
-  is run by the app, not the extension (`ExtensionHost.dailySummary`), and
-  only for the official copy.
+- [personal](../../community/personal/main.js): an index over notes tagged
+  `personal`, with a manifest workflow it sets up with `workflows.ensure`,
+  runs with `workflows.run` and reports with `workflows.status`.
 
 When it works, follow [Sharing extensions](../../community/CONTRIBUTING.md)
 to add it to the index.

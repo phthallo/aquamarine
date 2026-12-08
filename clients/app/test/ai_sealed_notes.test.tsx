@@ -10,7 +10,7 @@ const signedIn = { server: "https://s", token: "tok", account: "a1" };
 const TEXT = "News: rain all week";
 const DAY = "2026-12-07";
 
-type Proposed = Pick<AiAction, "id" | "tool" | "arguments"> & { auto_apply?: boolean; created_at?: string };
+type Proposed = Pick<AiAction, "id" | "tool" | "arguments"> & { auto_apply?: boolean; created_at?: string; read_updated_at?: string };
 
 // A workspace whose notes are end-to-end encrypted, on a device that holds
 // their key. The server has the encrypted note "Diary" ("Lunch with Anna").
@@ -301,6 +301,96 @@ describe("an agent's note writes in an encrypted workspace", () => {
     expect(errorShown()).not.toBeNull();
     expect(accepts()).toHaveLength(1);
     store.stop();
+  });
+
+  it("seals a section edit and a rewrite that a device run proposed, made to the note as it is now", async () => {
+    const { server, store, propose, start, opened, accepts, action, seal } = await workspace();
+    const id = crypto.randomUUID();
+    const body = "Intro\n\n## Health\nOld text\n\n```\n## Not a heading\n```\n\n## Money\nSaved";
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "Life", body }), key_version: 1, tags: ["personal"], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    propose({ id: "s1", tool: "notes_replace_section", arguments: { id, heading: "health", text: "Runs twice a week" } });
+    propose({ id: "s2", tool: "notes_replace_section", arguments: { id, heading: "Not a heading", text: "Lost" } });
+    propose({ id: "u1", tool: "notes_update", arguments: { id, title: "My life", body: "All new" } });
+    await start();
+    await vi.waitFor(() => expect(store.ai.proposals.map((a) => a.id).sort()).toEqual(["s1", "s2", "u1"]));
+
+    expect(await store.ai.decide(action("s1"), "apply")).toBe(true);
+    expect(JSON.stringify(accepts())).not.toContain("twice");
+    expect(await opened(accepts()[0].sealed)).toEqual({ title: "Life", body: "Intro\n\n## Health\nRuns twice a week\n\n## Money\nSaved\n" });
+    expect(await store.ai.decide(action("s2"), "apply")).toBe(false);
+    expect(accepts()).toHaveLength(1);
+
+    expect(await store.ai.decide(action("u1"), "apply")).toBe(true);
+    expect(await opened(accepts()[1].sealed)).toEqual({ title: "My life", body: "All new" });
+    store.stop();
+  });
+
+  it("refuses a device run's change to a note saved after the run read it, and leaves one that saves at once waiting", async () => {
+    const { server, store, propose, start, accepts, rejects, pass, action, seal } = await workspace();
+    const id = crypto.randomUUID();
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "Life", body: "## Health\nOld text" }), key_version: 1, tags: ["personal"], links: [], updated_at: "2026-11-02T10:00:00.000Z" });
+    await store.refresh();
+    const earlier = "2026-11-02T09:00:00.000Z";
+    propose({ id: "s1", tool: "notes_replace_section", arguments: { id, heading: "Health", text: "Runs" }, read_updated_at: earlier });
+    propose({ id: "s2", tool: "notes_replace_section", arguments: { id, heading: "Health", text: "Walks" }, auto_apply: true, read_updated_at: earlier });
+    // The same instant as the note's, written with an offset.
+    propose({ id: "s3", tool: "notes_replace_section", arguments: { id, heading: "Health", text: "Swims" }, read_updated_at: "2026-11-02T21:00:00+11:00" });
+    await start();
+    await vi.waitFor(() => expect(store.ai.proposals.map((a) => a.id).sort()).toEqual(["s1", "s3"]));
+    await pass();
+    expect(action("s2").status).toBe("proposed");
+
+    expect(await store.ai.decide(action("s1"), "apply")).toBe(false);
+    expect(errorShown()).toBe("This note changed after the update read it.");
+    expect(accepts()).toEqual([]);
+    expect(rejects()).toEqual([]);
+
+    expect(await store.ai.decide(action("s3"), "apply")).toBe(true);
+    expect(accepts()).toHaveLength(1);
+    store.stop();
+  });
+});
+
+describe("the memory note", () => {
+  const sentMemory = (ai: { requests: { method: string; path: string; body: any }[] }) =>
+    ai.requests.filter((r) => r.method === "POST" && r.path === "/ai/runs").map((r) => r.body.context.memory);
+
+  it("goes with each request when it is encrypted, cut to 2,000 characters", async () => {
+    const { server, store, ai, seal } = await workspace();
+    onTestFinished(() => store.stop());
+    const id = crypto.randomUUID();
+    const body = `Likes tea 🍵${"é".repeat(2_100)}`;
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: " Memory ", body }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+
+    expect(await store.ai.ask("Hi", {})).toBe(true);
+    const [memory] = sentMemory(ai);
+    expect([...memory]).toHaveLength(2_000);
+    expect(memory.startsWith("Likes tea 🍵é")).toBe(true);
+  });
+
+  it("is not sent from a shared workspace, where the server would not use it", async () => {
+    const { server, store, ai, seal } = await workspace();
+    onTestFinished(() => store.stop());
+    server.state.members.push({ id: "m2", role: "member", user_id: "u2", name: "Ben", email_address: "ben@example.com", you: false, created_at: "2026-11-01T10:00:00Z" });
+    const id = crypto.randomUUID();
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "memory", body: "Likes tea" }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+
+    expect(await store.ai.ask("Hi", {})).toBe(true);
+    expect(sentMemory(ai)).toEqual([undefined]);
+  });
+
+  it("stays on the server when it is not encrypted", async () => {
+    const server = fakeServer({ pages: [{ id: "m", title: "memory", body: "Likes tea", kind: "page", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }] });
+    const ai = fakeAi(server, []);
+    const store = new Store(memoryStorage(signedIn), { fetch: ai.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+
+    expect(await store.ai.ask("Hi", {})).toBe(true);
+    expect(sentMemory(ai)).toEqual([undefined]);
   });
 });
 
