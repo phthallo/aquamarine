@@ -411,6 +411,38 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
   );
 }
 
+// A failed run's reason; `retry`, given for the latest run only, sends its
+// message again.
+export function RunError(props: { run: AiRun; retry?: () => void }) {
+  return (
+    <Show when={props.run.status === "failed" && props.run.error}>
+      <p class="ai-error" role="alert">
+        {props.run.error}
+        <Show when={props.retry}>{(retry) => <> <button type="button" class="link ai-link" onClick={() => retry()()}>Try again</button></>}</Show>
+      </p>
+    </Show>
+  );
+}
+
+// Reads out the latest answer once it finishes, so a screen reader hears
+// each answer once rather than every streamed word or the whole thread.
+export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
+  const [text, setText] = createSignal("");
+  // What showed when the region was drawn is not read out.
+  let seen: string | undefined;
+  let first = true;
+  createEffect(() => {
+    const run = props.run();
+    const key = run && `${run.id}:${run.status}`;
+    if (key === seen && !first) return;
+    const ended = !first && run?.status === "done";
+    seen = key;
+    first = false;
+    if (ended) setText(run.question?.text || run.reply || (run.actions.length ? `${run.actions.length} ${run.actions.length === 1 ? "change" : "changes"} proposed` : "Answered"));
+  });
+  return <p class="sr-only" aria-live="polite">{text()}</p>;
+}
+
 // A run's answer in the order the server gives: the reply, record lists,
 // its proposed changes as one card, then the next steps it offers, which
 // show only under the latest answer. A run from before answers had blocks
@@ -545,13 +577,14 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
 
   return (
     <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
+      <AnswerAnnouncer run={last} />
       <Show when={runs().length || ai().queued.length}>
         <div class="ai-thread" ref={thread} onScroll={follow.onScroll}>
           <For each={runs()}>{(run) => (
             <div class="ai-run">
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
               <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} other={() => input.focus()} />
-              <Show when={run.status === "failed" && run.error}><p class="ai-error" role="alert">{run.error}</p></Show>
+              <RunError run={run} retry={run === last() && !ai().busy ? () => send(run.prompt) : undefined} />
               <Show when={run.status === "cancelled"}><p class="muted">Stopped</p></Show>
             </div>
           )}</For>

@@ -9,7 +9,7 @@ import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
 import { fitText } from "../lib/fit_text";
-import { Answer, collectContext, ContextChips, describe, QueuedList, useContextParts } from "./ai_bar";
+import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, RunError, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 
@@ -113,9 +113,10 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
           <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief />
-          <Show when={run().status === "failed" && run().error}><p class="ai-error" role="alert">{run().error}</p></Show>
+          <RunError run={run()} retry={busy() ? undefined : () => props.send(run().prompt)} />
         </div>
       )}</Show>
+      <AnswerAnnouncer run={() => runs().at(-1)} />
       <Show when={busy()}>
         <p class="ai-busy" role="status">Working… <Button variant="ghost" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(props.thread.id)}>Stop</Button></p>
       </Show>
