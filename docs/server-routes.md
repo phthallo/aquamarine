@@ -139,7 +139,9 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/web/token
 - [x] POST /api/v1/profile
 - [x] POST /api/v1/accounts
-- [x] DELETE /api/v1/accounts/:id
+- [x] DELETE /api/v1/accounts/:id (once deleted, revokes each connection's
+  grant at its provider as `DELETE /settings/connections/:provider` does,
+  waiting at most 10 seconds for each and ignoring failures)
 - [x] GET /api/v1/onboarding
 - [x] PATCH and PUT /api/v1/onboarding
 
