@@ -48,7 +48,7 @@ export function Tags(props: { store: Store }) {
     void props.store.sync();
   }
   return (
-    <SettingsList items={tags()} error={error()} retry={load} empty="No tags yet. Type #name in a task or page to add one.">{(tag) => (
+    <SettingsList items={tags()} error={error()} retry={load} empty="No tags yet. Type #name in a task or page to add one." label="Tags">{(tag) => (
       <div class="row">
         <div>
           <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget)} />

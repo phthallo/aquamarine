@@ -30,7 +30,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the tab reads the tag list. Until it arrives the tab shows a "Loading" row. If the read fails, the tab shows a "Failed to load" row with the reason and a "Try again" button in place of the list.
+Opening the tab reads the tag list. Until it arrives the tab shows a "Loading" row. If the read fails, the tab shows a "Failed to load" row with the reason and a "Try again" button in place of the list. The list shows 8 tags a page, with a pager under it when there are more ([preferences](preferences.md#paging-in-lists)).
 
 ### Ending at once
 

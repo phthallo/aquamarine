@@ -66,7 +66,7 @@ export function Passkeys(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Passkeys</h2>
-      <SettingsList items={loaded()} error={error()} retry={load} empty="No passkeys">{(p) => (
+      <SettingsList items={loaded()} error={error()} retry={load} empty="No passkeys" label="Passkeys">{(p) => (
         <div class="row">
           <div>
             <input type="text" value={p.name} maxLength={80} aria-label={`Rename passkey ${p.name}`} onChange={(e) => rename(p, e.currentTarget.value)} />

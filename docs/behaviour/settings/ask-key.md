@@ -2,13 +2,13 @@
 
 ## Summary
 
-The row "Anthropic API key", in the group "Search page answers" on the "Models and tools" tab of Settings, stores the key that lets the workspace answer questions about its notes. The key is saved on the server, encrypted, and is never sent back to the app: the row shows only the last four characters. The switch "Answer questions typed on the Search page" and the field "Model" above it are workspace preferences, described in [preferences](preferences.md). Asking questions is in [ask](../search/ask.md).
+The row "Anthropic API key", on the "Search answers" subpage of the "Models and tools" tab of Settings (the line "These use their own Anthropic key, apart from your models." heads it), stores the key that lets the workspace answer questions about its notes. The key is saved on the server, encrypted, and is never sent back to the app: the row shows only the last four characters. The switch "Answer questions typed on the Search page" and the field "Model" above it are workspace preferences, described in [preferences](preferences.md). Asking questions is in [ask](../search/ask.md).
 
 Unlike preferences, the key goes straight to the server and waits for its answer; it is not queued. The key belongs to the workspace: every member's questions use it. Only the owner and admins can change it; a plain member sees the group greyed out.
 
 ## The simple case
 
-An admin opens Settings, then "Models and tools". They turn on "Answer questions typed on the Search page", paste a key into "Anthropic API key" and press "Save". The note "Key saved" shows, the field empties, and the hint reads "Saved key ending …1a2b. Only used for questions typed on the Search page."
+An admin opens Settings, then "Models and tools", then "Search answers". They turn on "Answer questions typed on the Search page", paste a key into "Anthropic API key" and press "Save". The note "Key saved" shows, the field empties, and the hint reads "Saved key ending …1a2b. Only used for questions typed on the Search page."
 
 ## The interaction, event by event
 
@@ -45,7 +45,7 @@ The text shows as dots. The rest of Settings works. The key is held in the field
 
 ### Finishing
 
-**Save.** The key is trimmed and sent. A blank value never replaces a saved key. When the server accepts, the field empties, the hint shows the last four characters, "Remove" appears and the note "Key saved" shows for 2.5 seconds. The server does not check the key with Anthropic: a wrong key is saved and fails only when a question is asked, with "The model key was rejected. Check it in Settings > Models and tools." If the server refuses, an error note shows and the text stays in the field.
+**Save.** The key is trimmed and sent. A blank value never replaces a saved key. When the server accepts, the field empties, the hint shows the last four characters, "Remove" appears and the note "Key saved" shows for 2.5 seconds. The server does not check the key with Anthropic: a wrong key is saved and fails only when a question is asked, with "The model key was rejected. Check it in Settings > Models and tools." (the message names the tab, not the subpage). If the server refuses, an error note shows and the text stays in the field.
 
 **Remove.** Asks "Remove the Anthropic API key?" with the body "Search stops answering questions until a key is saved again." and the buttons "Remove" and "Cancel". On confirming, the key is deleted on the server. The hint returns to the no-key text and "Remove" disappears. Questions then fail with "ask not set up".
 
@@ -78,7 +78,7 @@ The text shows as dots. The rest of Settings works. The key is held in the field
 | Deleted elsewhere | Cannot happen. | Cannot happen. |
 | Input changes | No effect. | No effect. |
 
-After any of these the user is left on the "Models and tools" tab, with the key either as it was or as saved.
+After any of these the user is left on the "Search answers" subpage, with the key either as it was or as saved.
 
 ## Interactions with other systems
 

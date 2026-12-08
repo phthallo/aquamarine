@@ -8,8 +8,8 @@ import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
-import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, useLoad } from "./row";
-import { AiHistory } from "./ai_history";
+import { Segmented } from "~/ui/segmented";
+import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, useLoad } from "./row";
 import { Workflows } from "./workflows";
 import { ManagersOnly, PrefRow } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
@@ -82,40 +82,47 @@ export function AiSettingsPanel(props: { store: Store }) {
         </div>
         <div class="group">
           <h2>While writing</h2>
-          <Row label="Suggestions" hint="Set per device.">
-            <div class="check-list">
-              <WritingSuggestions store={props.store} />
-              <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
-              <MistakeChecks store={props.store} enabled={s().ai_enabled} />
-            </div>
-          </Row>
-          <SuggestionKinds store={props.store} />
+          <p class="group-hint">Set per device.</p>
+          <WritingSuggestions store={props.store} />
+          <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
+          <MistakeChecks store={props.store} enabled={s().ai_enabled} />
+        </div>
+        <SuggestionKinds store={props.store} />
+        <div class="group">
           <ManagersOnly store={props.store}>
             <PrefRow store={props.store} name="journal_sweep" hint="From this time, Capture lists to-dos in the day's journal that aren't tasks yet." />
           </ManagersOnly>
         </div>
-        <AiHistory store={props.store} />
       </>
     )}</Show>
   );
 }
 
-// The Models and tools tab: what the AI runs on and what it can reach.
-// `workflow`: the workflow whose runs open, for a link to one.
-export function ModelsPanel(props: { store: Store; workflow?: string; children?: JSX.Element }) {
+export type ModelsPart = "workflows" | "models" | "web-search" | "mcp-servers";
+
+// One list of the Models and tools tab: what the AI runs on and what it can
+// reach. `workflow`: the workflow whose runs open, for a link to one.
+export function ModelsPanel(props: { store: Store; part: ModelsPart; workflow?: string }) {
   const { value: state, setValue: setState, error, load } = useAiSettings(props.store);
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
         <WatchEndpoints settings={s()} />
-        <Workflows store={props.store} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search} triggers={s().workflow_triggers} focus={props.workflow} />
-        <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(providers) => setState({ ...state()!, providers })} reload={load} />
-        <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
-        <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled}
-          onChange={(servers) => setState({ ...state()!, servers })}
-          replace={(x) => setState({ ...state()!, servers: state()!.servers.map((y) => (y.id === x.id ? x : y)) })}
-          reload={load} />
-        {props.children}
+        <Show when={props.part === "workflows"}>
+          <Workflows store={props.store} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search} triggers={s().workflow_triggers} focus={props.workflow} />
+        </Show>
+        <Show when={props.part === "models"}>
+          <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(providers) => setState({ ...state()!, providers })} reload={load} />
+        </Show>
+        <Show when={props.part === "web-search"}>
+          <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
+        </Show>
+        <Show when={props.part === "mcp-servers"}>
+          <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled}
+            onChange={(servers) => setState({ ...state()!, servers })}
+            replace={(x) => setState({ ...state()!, servers: state()!.servers.map((y) => (y.id === x.id ? x : y)) })}
+            reload={load} />
+        </Show>
       </>
     )}</Show>
   );
@@ -134,18 +141,6 @@ export function DecisionModelPanel(props: { store: Store }) {
   );
 }
 
-function CheckItem(props: { label: string; checked: boolean; disabled?: boolean; title?: string; hint?: string | null; onChange: (input: HTMLInputElement) => void }) {
-  return (
-    <div class="check-item">
-      <label class="check" title={props.title}>
-        <input type="checkbox" checked={props.checked} disabled={props.disabled} onChange={(e) => props.onChange(e.currentTarget)} />
-        {props.label}
-      </label>
-      <Show when={props.hint}><div class="hint">{props.hint}</div></Show>
-    </div>
-  );
-}
-
 // Underlines in notes from this device's records; no model is called, so it
 // does not follow "Use AI".
 function WritingSuggestions(props: { store: Store }) {
@@ -160,7 +155,7 @@ function WritingSuggestions(props: { store: Store }) {
     setOn(next);
   }
   return (
-    <CheckItem label="Underline names and dates" checked={on()} onChange={(input) => toggle(input.checked)}
+    <SwitchRow label="Underline names and dates" checked={on()} onChange={toggle}
       title="Links them, or turns them into events and tasks. Works without AI."
       hint={sealed() ? "Off by default for encrypted notes." : null} />
   );
@@ -181,9 +176,8 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
     setSealed(value);
     if (!chosen) setOn(savedAiSuggestions(props.store) ? savedAiSuggestions(props.store) === "on" : !value);
   });
-  async function toggle(input: HTMLInputElement, turnOn: boolean) {
+  async function toggle(turnOn: boolean) {
     if (turnOn && sealed()) {
-      input.checked = false;
       if (!(await confirm("Send encrypted notes to AI?", { body: `${endpointsSentence(endpoints())} Only paragraphs you change are sent, without your other records.`, action: "Turn on" }))) return;
     }
     chosen = true;
@@ -198,9 +192,9 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
     return changed() ? `Off since a new endpoint was added. ${sent}` : sent;
   };
   return (
-    <CheckItem label="Check with AI" disabled={!props.enabled} checked={props.enabled && on() && !changed()} hint={hint()}
+    <SwitchRow label="Check with AI" disabled={!props.enabled} checked={props.enabled && on() && !changed()} hint={hint()}
       title={props.enabled ? "Sends paragraphs you change to your model to suggest tasks, events, notes, people and links." : NEEDS_AI}
-      onChange={(input) => toggle(input, input.checked)} />
+      onChange={toggle} />
   );
 }
 
@@ -211,13 +205,14 @@ function MistakeChecks(props: { store: Store; enabled: boolean }) {
   const [checking] = createResource(() => props.enabled && suggestionSaves() + 1, () => aiSuggestionsOn(props.store).then((r) => r.on));
   const usable = () => props.enabled && checking() === true;
   return (
-    <CheckItem label="Point out mistakes" disabled={!usable()} checked={usable() && on()}
+    <SwitchRow label="Point out mistakes" disabled={!usable()} checked={usable() && on()}
       title={!props.enabled ? NEEDS_AI : checking() === false ? "Turn on Check with AI first." : undefined}
-      onChange={(input) => { saveMistakeChecks(props.store, input.checked); setOn(input.checked); }} />
+      onChange={(next) => { saveMistakeChecks(props.store, next); setOn(next); }} />
   );
 }
 
 const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People" };
+const AUTONOMY: [Autonomy, string][] = [["off", "Off"], ["suggest", "Suggest"], ["auto", "Auto"]];
 
 function SuggestionKinds(props: { store: Store }) {
   const [autonomy, setAutonomy] = createSignal(savedAutonomy(props.store));
@@ -226,20 +221,15 @@ function SuggestionKinds(props: { store: Store }) {
     setAutonomy(savedAutonomy(props.store));
   }
   return (
-    <Row label="Kinds" hint="Auto applies a kind you rarely undo without asking." block>
-      <div class="suggest-kinds">
-        <For each={POLICY_KINDS}>{(kind) => (
-          <label class="suggest-kind">
-            <span>{KIND_LABEL[kind]}</span>
-            <select aria-label={`${KIND_LABEL[kind]} suggestions`} value={autonomy()[kind]} onChange={(e) => choose(kind, e.currentTarget.value as Autonomy)}>
-              <option value="off">Off</option>
-              <option value="suggest">Suggest</option>
-              <option value="auto">Auto</option>
-            </select>
-          </label>
-        )}</For>
-      </div>
-    </Row>
+    <div class="group">
+      <h2>Suggestion kinds</h2>
+      <p class="group-hint">Auto applies a kind you rarely undo without asking.</p>
+      <For each={POLICY_KINDS}>{(kind) => (
+        <Row label={KIND_LABEL[kind]}>
+          <Segmented label={`${KIND_LABEL[kind]} suggestions`} options={AUTONOMY} value={autonomy()[kind]} onChange={(value) => choose(kind, value)} />
+        </Row>
+      )}</For>
+    </div>
   );
 }
 

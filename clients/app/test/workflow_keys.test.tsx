@@ -35,7 +35,7 @@ function wrapped(request: WorkflowKeyRequest): WorkflowKeyGrant {
 // `calendar`: Calendar is end-to-end encrypted too; `held`: the collections
 // the desktop holds keys for, every one when left out.
 async function open(options: Record<string, unknown> & { desktop?: boolean; dialog?: (r: WorkflowKeyRequest) => Promise<WorkflowKeyGrant>; section?: string; calendar?: boolean; held?: string[] } = {}) {
-  const { desktop, dialog, section = "models-and-tools", calendar, held, ...rest } = options;
+  const { desktop, dialog, section = "models-and-tools/workflows", calendar, held, ...rest } = options;
   const server = fakeServer({ ai: {}, ...rest });
   server.state.encrypted[CORE] = calendar ? { pages: 1, calendar_events: 1 } : { pages: 1 };
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

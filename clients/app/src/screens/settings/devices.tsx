@@ -116,7 +116,7 @@ export function Devices(props: { store: Store }) {
             <Secret value={token()!} />
           </Row>
         </Show>
-        <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens">{(d) => (
+        <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => (
           <Row label={label(d)} hint={meta(props.store, d)}>
             <div class="row">
               <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>

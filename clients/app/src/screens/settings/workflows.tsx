@@ -496,7 +496,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   return (
     <div class="group workflows" ref={group}>
       <h2>Workflows</h2>
-      <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet">{(id) => (
+      <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{(id) => (
         <Show when={byId(id)}>{(w) => (
           <>
             <Row label={w().name} hint={workflowHint(w(), !props.enabled && !w().tool, store().timeFormat, store().timezone)} ref={(el) => rows.set(id, el)}>

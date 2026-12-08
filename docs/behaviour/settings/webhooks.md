@@ -2,13 +2,13 @@
 
 ## Summary
 
-The "Webhooks" group, on the "Developer" tab of Settings, lets an owner or admin tell another server when something happens in the workspace. Each webhook is an address plus a set of events. When an event happens, Aquamarine sends a signed JSON request to the address. The user can add, switch off and on, and remove webhooks. There is no test button and no log of deliveries. Settings and its tabs are described in [preferences](preferences.md).
+The "Webhooks" subpage, on the "Developer" tab of Settings (route `settings/developer/webhooks`), lets an owner or admin tell another server when something happens in the workspace. Each webhook is an address plus a set of events. When an event happens, Aquamarine sends a signed JSON request to the address. The user can add, switch off and on, and remove webhooks. There is no test button and no log of deliveries. Settings and its tabs are described in [preferences](preferences.md).
 
 Webhook changes go straight to the server and wait for its answer; they are not queued. The workspace's webhooks are shared by all members, but a plain member sees the group greyed out under "Only the workspace owner and admins can change these."
 
 ## The simple case
 
-An admin opens Settings, then "Developer", and presses "Add webhook". The form "New webhook" opens. They type `https://hooks.example.com/aq`, leave all six events ticked and press "Add webhook". A row "New secret" appears with a long secret, shown once, and a row for the address with its events. The user copies the secret into their server. From then on each task created, updated or completed, and each other ticked event, sends a request to that address.
+An admin opens Settings, then "Developer", then "Webhooks", and presses "Add webhook". The form "New webhook" opens. They type `https://hooks.example.com/aq`, leave all six events ticked and press "Add webhook". A row "New secret" appears with a long secret, shown once, and a row for the address with its events. The user copies the secret into their server. From then on each task created, updated or completed, and each other ticked event, sends a request to that address.
 
 ## The interaction, event by event
 
@@ -28,7 +28,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the tab reads the webhooks. While the list loads the group shows "Loading". If the read fails it shows "Failed to load" with the error and "Try again". With none, the list reads "No webhooks".
+Opening the tab reads the webhooks. While the list loads the group shows "Loading". If the read fails it shows "Failed to load" with the error and "Try again". With none, the list reads "No webhooks". A list of more than 8 webhooks is paged ([preferences](preferences.md#paging-in-lists)).
 
 Each existing webhook is a row: the address as the label, its events separated by commas as the hint, a switch (labelled "Send to <address>") that is on when the webhook is enabled, and an actions menu (labelled "<address> actions") with "Remove".
 
@@ -85,7 +85,7 @@ The rest of Settings works. The list does not refresh by itself.
 | Deleted elsewhere | The row stays until the tab is reopened. | The action is refused as not found. |
 | Input changes | No effect. | No effect. |
 
-After any of these the user is left on the Developer tab. A secret that was shown is not recoverable; the user removes the webhook and adds it again.
+After any of these the user is left on the "Webhooks" subpage. A secret that was shown is not recoverable; the user removes the webhook and adds it again.
 
 ## Interactions with other systems
 

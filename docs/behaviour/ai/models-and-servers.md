@@ -2,11 +2,11 @@
 
 ## Summary
 
-The "AI" group of Settings has two tabs. "Behaviour" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions, sets the suggestions shown while writing and reads past conversations ([AI history](ai-history.md)). "Models and tools" is where the user says which model answers ("Models"), which web search it may use ("Web search") and which remote tool servers it may call ("MCP servers"). A decision model for paragraph suggestions is on the "Developer" tab ([note suggestions](note-suggestions.md)). The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
+The "AI" group of Settings has two tabs. "Behaviour" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions, sets the suggestions shown while writing and reads past conversations on the "History" subpage ([AI history](ai-history.md)). "Models and tools" shows only rows that each open a subpage: "Models" (which model answers), "Workflows" ([workflows](../workflows.md)), "Web search" (which web search it may use), "MCP servers" (which remote tool servers it may call) and "Search answers" ([ask key](../settings/ask-key.md)). A decision model for paragraph suggestions is on the "Decision model" subpage of the "Developer" tab ([note suggestions](note-suggestions.md)). The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
 
 ## The simple case
 
-The user opens Settings, Behaviour, and switches "Use AI" on (hint: Ctrl+J opens the AI). On "Models and tools" they click "Add model", choose "Anthropic", type a name, model and API key, and click "Add model". They open the row's "<name> actions" menu and choose "Test". Ctrl+J now opens the AI.
+The user opens Settings, Behaviour, and switches "Use AI" on (hint: Ctrl+J opens the AI). On "Models and tools" they open the "Models" subpage, click "Add model", choose "Anthropic", type a name, model and API key, and click "Add model". They open the row's "<name> actions" menu and choose "Test". Ctrl+J now opens the AI.
 
 ## The interaction, event by event
 
@@ -23,9 +23,9 @@ stateDiagram-v2
 ### Starting
 
 - **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Layout" ("Beside changes", "In place", "Command box", "Docked panel"; saved on this device only) and "Instructions".
-- **"Add model"** (Models and tools): choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL, optional" and "API key". An empty list reads "No models yet. Add one to use AI."
-- **Web search**: "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key".
-- **MCP servers**: "Add MCP server" with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".
+- **"Add model"** (Models and tools, "Models" subpage): choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL, optional" and "API key". An empty list reads "No models yet. Add one to use AI."
+- **Web search** (its own subpage): "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key".
+- **MCP servers** (its own subpage): "Add MCP server" with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".
 
 ### Ending at once
 
@@ -41,7 +41,7 @@ Saving sends the form to the server and waits; these settings are not queued ([r
 - "Use" on a model row makes it the one used and shows "In use" there instead, and the others get "Use". Removing a model asks "Remove <name>?" first; removing the one in use selects another.
 - A base URL pasted with the API's request path is saved as the base the client appends to.
 - A private address is refused for a model URL unless the deployment allows private hosts. A host that resolves to a private address after being checked is never connected to.
-- A new OAuth server sends the user to the browser to sign in; the sign-in finishes only in the browser that started it, then returns. A row can show "Needs sign-in" with "Sign in again".
+- A new OAuth server sends the user to the browser to sign in; the sign-in finishes only in the browser that started it, then returns (to the "MCP servers" subpage when the web app started it). A row can show "Needs sign-in" with "Sign in again".
 - Each server lists its tools under its "Tools" button, each with a checkbox: "asks first" or "runs without asking" (and "marked read-only by the server" where it says so). By default every tool asks. The user can allow one tool to run without asking, keeping the others asking.
 - A new server URL clears the server's allowed tools and its OAuth sign-in. "Turn off" and "Turn on" disable and enable a server. "Remove" deletes it and its saved sign-in, after confirmation ("Its saved sign-in is deleted.").
 - Removing web search asks first: "Remove web search?" / "The AI can no longer search the web."

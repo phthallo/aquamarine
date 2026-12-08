@@ -52,7 +52,7 @@ export function CalendarSources(props: { store: Store; onSynced?: () => void; on
   }
   return (
     <div class="stack">
-      <SettingsList items={providers() && calendars()} error={error()} retry={load} empty="This server offers no calendars to connect.">{(p) => (
+      <SettingsList items={providers() && calendars()} error={error()} retry={load} empty="This server offers no calendars to connect." label="Calendars">{(p) => (
         <Row label={p.name} hint={p.connection ? status(p) : p.configured ? "Not connected" : "Not set up on this server"}>
           <Show when={p.connection}>
             <Button size="sm" variant="outline" onClick={() => sync(p)}>Sync now</Button>
@@ -91,7 +91,7 @@ export function Connections(props: { store: Store }) {
     if (await syncNow(props.store, p)) await load();
   }
   return (
-    <SettingsList items={providers()} error={error()} retry={load} empty="This server offers no integrations.">{(p) => (
+    <SettingsList items={providers()} error={error()} retry={load} empty="This server offers no integrations." label="Integrations">{(p) => (
       <>
         <Row label={p.name} hint={p.connection ? status(p) : p.summary}>
           <div class="row">

@@ -155,11 +155,11 @@ pub(crate) async fn callback(
     b.finish(r)
 }
 
-/// Where a sign-in ends: the web app's AI settings when the web app started
-/// it, else the app.
+/// Where a sign-in ends: the web app's MCP server settings when the web app
+/// started it, else the app.
 fn back_to_app(account: Uuid, web: bool) -> String {
     if web {
-        web_app_path(account, "settings/models-and-tools")
+        web_app_path(account, "settings/models-and-tools/mcp-servers")
     } else {
         app_path(account)
     }

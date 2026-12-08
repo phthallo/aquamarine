@@ -1024,7 +1024,10 @@ fn server_oauth_sign_in(env: &Env) -> Outcome {
         )?;
         redirects_to_path(
             &declined,
-            &format!("/{}/app/settings/models-and-tools", ws.account_id),
+            &format!(
+                "/{}/app/settings/models-and-tools/mcp-servers",
+                ws.account_id
+            ),
         )?;
 
         let requests = requests.lock().unwrap();

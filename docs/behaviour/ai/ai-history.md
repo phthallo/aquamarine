@@ -2,13 +2,13 @@
 
 ## Summary
 
-The "History" group at the bottom of Settings, "Behaviour" lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations. Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this tab.
+The "History" subpage of Settings, "Behaviour" (route `settings/behaviour/history`), opened from the "History" row at the bottom of the tab, lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations, 8 to a page, with a pager under it when there are more than 8 ([preferences](../settings/preferences.md#paging-in-lists)). Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this subpage.
 
 Runs of a workflow are not listed here; they are in the workflow's own runs list ([workflows](../workflows.md)).
 
 ## The simple case
 
-The user opens Settings, Behaviour, sees yesterday's conversation under "History", clicks "Show" to read it, then "Hide". They open the "Conversation actions" menu, choose "Delete", confirm "Delete this conversation?" and it goes.
+The user opens Settings, Behaviour, presses the "History" row, sees yesterday's conversation in the list, clicks "Show" to read it, then "Hide". They open the "Conversation actions" menu, choose "Delete", confirm "Delete this conversation?" and it goes.
 
 ## The interaction, event by event
 
@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-The group loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. If the list cannot load, the group shows the error with a retry.
+The subpage loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. If the list cannot load, the group shows the error with a retry.
 
 ### Ending at once
 
@@ -49,7 +49,7 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Show / Hide | Expands or collapses. | No effect. |
-| AI off | The group is on the Behaviour tab with the rest of the AI settings; not confirmed whether the list still loads. | No effect. |
+| AI off | The "History" row is on the Behaviour tab with the rest of the AI settings; not confirmed whether the list still loads. | No effect. |
 | Narrow window, web | Same. | No effect. |
 
 ## Cancel and interrupt

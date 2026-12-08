@@ -115,7 +115,7 @@ The buttons are disabled while the call runs. A dialog is native and modal to th
 
 **Extensions.** An extension's encrypted collection keys are re-keyed with the others; a disabled extension's keys are carried into the new version.
 
-**AI and MCP.** "New MCP token with keys" in Settings, Developer, under "MCP clients", makes a token that carries collection keys. It is offered on the desktop app only. See [encrypt a collection](encrypt-a-collection.md).
+**AI and MCP.** "New MCP token with keys" in Settings, Developer, on the "MCP clients" subpage, makes a token that carries collection keys. It is offered on the desktop app only. See [encrypt a collection](encrypt-a-collection.md).
 
 **Notifications and webhooks.** No interaction.
 
