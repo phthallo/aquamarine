@@ -1197,7 +1197,9 @@ extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
   ended no more than 10 minutes ago or is still running, the block instead
   reads `This starts the workflow "<name>", which already ran after your
   last writes. This may be a loop: stop unless a person asked for this
-  change.` Other members' workflows are started too and are not named.
+  change.` While the workflow's clock conditions hold it back, `"<name>"`
+  is followed by ` when its clock conditions next allow it` in either
+  line. Other members' workflows are started too and are not named.
 - `workflows_list` is a read offered to a token with any `write:` scope or
   `run:workflows` (a token with neither gets 403 "a write scope or
   run:workflows is required"). It answers
@@ -1430,7 +1432,9 @@ A workflow's `conditions` (`workflows.conditions`, migration
 `20261208220000`, in `routes/workflow_conditions.rs`) are null or `{clock,
 match, items}`. `clock` holds at most one `time_between {from, to}` (`HH:MM`
 on the workspace's clock, both included, past midnight when `to` is earlier)
-and one `day_in {days}` (`mon` to `sun`). `match` is `all` or `any`, and
+and one `day_in {days}` (`mon` to `sun`), read against the workspace's
+weekday at that moment: a 22:00 to 02:00 window with `day_in [fri]` lets
+through Friday 00:00 to 02:00 and 22:00 to 23:59, not Saturday 01:00. `match` is `all` or `any`, and
 each item is a condition or a group `{items}` joined by the other word; a
 group holds no group. At most 8 conditions in at most 4 groups, not counting
 the clock. The kinds are `made_by {by: person|client|sync, client?}`, `tag
@@ -1456,8 +1460,16 @@ end-to-end encrypted in this workspace, so the server can't read its
 fields. Use tag instead"), when none of them declares the field ("record_field
 names <field>, which no collection this workflow starts on declares") and
 when none declares it with a type `op` can test ("record_field can't test
-<field> with <op>"). An edit that leaves the starts and conditions alone
-does not check them again. The job reads an extension record's data
+<field> with <op>"). A project or folder that is not there is refused with
+"A condition names a project that no longer exists. Remove it." or "A
+condition names a folder that no longer exists. Remove it.", a tag with
+"There is no tag named <tag> in this workspace". An edit that leaves the
+starts and conditions alone does not check them again. Every workflow
+answers `conditions_gone` (`workflow_conditions::gone`): the places of the
+conditions whose tag, project or note is no longer in the workspace, `[i]`
+for the item at `i` of `conditions.items` and `[i, j]` for member `j` of
+the group at `i`, `[]` when there are none, so that the form can mark them
+before an edit of the starts or conditions is refused. The job reads an extension record's data
 decrypted at rest; a record sealed end-to-end, or one whose data does not
 decrypt, passes no `record_field`, though its tags still count. No
 extension code decides a start or a condition. An extension's workflow keeps
@@ -1617,11 +1629,16 @@ Both apply the same rules, over MCP for a full token too:
   token that carries keys cannot start workflows." An extension cannot
   declare `run:workflows` (`extensions::known_scopes`), so no extension
   token or extension workflow holds it.
-- Only the token owner's own workflow in the token's workspace; another
-  member's answers 404.
-- Only one with a `call` start that is not an extension's and does not run
-  on a device: 422 "This workflow cannot be started from outside. …". A
-  device workflow cannot have a `call` start at all.
+- Only the token owner's own workflow in the token's workspace, with a
+  `call` start, not an extension's, not running on a device and not a
+  proposal (`CALLABLE`). The id or name is looked up among those only, so
+  any other workflow, another member's included, answers the same 404 as
+  one that does not exist: "No workflow of yours with this id or name can
+  be started from outside. Only one with the start "An outside client
+  asks" can, and not a proposal that waits for review, one that an
+  extension made or one that runs on a device." `begin` checks the same
+  again once the row is locked. A device workflow cannot have a `call`
+  start at all.
 - `input`: text of at most 2,000 characters (422 "Input is too long
   (maximum is 2000 characters)", or "Input must be text"); blank is none.
   A workflow that runs one tool or holds a key copy refuses it with 422
@@ -1665,27 +1682,38 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
 - Refused before anything else, with 422: `remote_server_ids` that is not
   empty ("A proposed workflow can't use remote servers"), a `key` ("… can't
   hold a key copy") and a `runs_on` other than "server" ("… runs on the
-  server"). The rest is checked as the member's own save is, AI off
-  included.
+  server"). The shape is checked as the member's own save is (kinds,
+  limits, types, the tool arguments' size), AI off included, but nothing
+  the proposal names is looked up: tags, projects, folders, extension
+  collections and their fields, a tool, and whether notes or events are
+  end-to-end encrypted. A proposal naming a tag that does not exist gets
+  the answer one naming a tag that does gets. The answers to the proposer
+  carry `missing: false` on every start and `conditions_gone: []`. The
+  member's review save looks everything up and refuses with the usual
+  sentence, e.g. "There is no tag named <tag> in this workspace". A
+  `propose:workflows` token reads nothing else: `GET /ai/settings`,
+  `/settings/tags` and `/extensions` answer 403.
 - Saved with `enabled` false, `proposed_by` the token's name,
   `proposed_session_id`, `proposed_at`, and the asked-for `saves` and
   `fetches` in `proposed_saves` and `proposed_fetches`; the workflow's own
-  `saves` and `fetches` are false. `enabled: true` is ignored. Proposals
-  count toward the 20 workflows, on purpose: a client can take up to 10 of
-  them. An 11th waiting proposal answers 422 "10 proposed workflows already
-  wait for review. Withdraw one first."
-- One token makes at most 10 proposals in 24 hours, withdrawn and expired
-  ones counted (`workflow_proposals_made`, one row per proposal made, kept
-  24 hours): the 11th answers 429 "This client proposed 10 workflows in the
-  last 24 hours. Try again later." A replacement does not count.
+  `saves` and `fetches` are false. `enabled: true` is ignored. Waiting
+  proposals do not count toward the member's 20 workflows; the review save
+  that clears the mark does, and answers 422 "You can have at most 20
+  workflows. Delete one first." when the member already has 20. An 11th
+  waiting proposal answers 422 "10 proposed workflows already wait for
+  review. Withdraw one first."
+- The count is per token: one token makes at most 10 attempts in 24 hours,
+  refused, withdrawn and expired ones counted (`workflow_proposals_made`,
+  one row per attempt, written in its own transaction before anything is
+  checked and kept 24 hours): the 11th answers 429 "This client proposed
+  10 workflows in the last 24 hours. Try again later." A replacement does
+  not count. Child tokens each have their own count; the 10 waiting
+  proposals bound what they leave behind.
 - One notification `workflow_proposed` to the member, "<client> proposed a
   workflow: <name>", body "It runs only after you review and save it.",
   path the workflow's. A replacement does not notify again. Deleting the
   workflow, by withdrawal, the 30-day clean-up or the member, deletes that
   notification and logs a `Notification` `deleted` change.
-- Left as they are, on purpose: a validation error tells the client whether
-  a tag name, project, folder, installed extension collection or tool it
-  named exists in the workspace, as the member's own save does.
 - `PATCH` and `DELETE /workflows/:id` with the token reach only a proposal
   that session made (`find` adds `proposed_session_id`); anything else,
   including the proposal once the member saved it, answers 404. A
@@ -1693,8 +1721,8 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   `fetches` into the asked-for columns.
 - It never runs: `begin` refuses a proposal for every trigger (409 "This
   workflow was proposed by an outside client. It runs only after you review
-  and save it." for "Run now" and an outside ask; no run for a due time or a
-  change), and the job's due and change queries, `GET /workflows/due`, the
+  and save it." for "Run now", the outside ask's 404 for an outside ask, and
+  no run for a due time or a change), and the job's due and change queries, `GET /workflows/due`, the
   device claim and `workflows_list` leave proposals out.
 - The member's `PATCH` clears the mark only when it sends every one of
   `name`, `starts`, `conditions`, `saves`, `fetches`, `remote_server_ids`,
