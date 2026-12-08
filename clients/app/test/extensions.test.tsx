@@ -831,6 +831,25 @@ describe("the aquamarine object", () => {
     expect(host.states()[0]).toMatchObject({ running: true, error: null });
   });
 
+  it("never mints a scope an update dropped when it reconnects", async () => {
+    const { call, host, server } = await running("", ["write:tasks", "read:notes"]);
+    const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
+    const updated = { ...MANIFEST, version: "1.1.0", scopes: ["write:tasks"] };
+    host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(updated) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/" }]) : ""))) as typeof fetch;
+    await host.install((await host.index())[0]);
+    await settle();
+    // The server signs the extension's token out.
+    server.state.signedOut = mints().map((_: unknown, i: number) => `tok-d${i + 1}`).concat(["tok-d2"]);
+    await call("tasks.create", { title: "Refused" }).catch(() => {});
+    await settle();
+    expect(host.canReconnect("probe")).toBe(true);
+
+    server.state.signedOut = [];
+    await host.reconnect("probe");
+    await settle();
+    expect(mints().at(-1).body.scopes).toEqual(["write:tasks"]);
+  });
+
   it("keeps per-extension settings and opens routes only from a command", async () => {
     const code = `
       aquamarine.commands.register({ id: "go", name: "Go", run: () => aquamarine.workspace.open("page/abc") });

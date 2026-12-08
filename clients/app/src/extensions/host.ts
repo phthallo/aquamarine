@@ -805,8 +805,9 @@ export class ExtensionHost extends EventTarget {
     return this.ended.has(this.key("ended", id)) && this.list(this.enabledKey).includes(id) && !this.missingScopes(id).length;
   }
 
-  // A new token with the scopes approved for the old one, and the
-  // extension started again.
+  // A new token with the scopes approved for the old one that the current
+  // manifest still declares, and the extension started again. A scope an
+  // update dropped is dropped from the approval too.
   async reconnect(id: string) {
     const ext = this.installed.get(id);
     if (!ext || !this.canReconnect(id)) throw new Error("It can't reconnect. Turn it off and on again.");
@@ -814,9 +815,12 @@ export class ExtensionHost extends EventTarget {
     this.busy.add(id);
     try {
       const old = this.store.read(this.key("ext_device", id));
+      const declared = this.scopesOf(id);
+      const scopes = this.list(this.key("ext_scopes", id)).filter((s) => declared.includes(s));
       const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
-        name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: this.list(this.key("ext_scopes", id))
+        name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
       });
+      this.store.write(this.key("ext_scopes", id), JSON.stringify(scopes));
       this.store.write(this.key("ext_token", id), device.token);
       this.store.write(this.key("ext_device", id), device.id);
       if (old && old !== device.id) this.store.api.deleteDevice(old).catch(() => { /* it is refused already */ });
