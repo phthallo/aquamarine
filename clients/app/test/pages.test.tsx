@@ -1137,3 +1137,36 @@ describe("a keystroke while an encrypted note is being saved", () => {
     expect(source(screen.el).state.doc.toString()).toBe(`${first}- call Bo\n`);
   });
 });
+
+describe("a note typed while the keys of an encrypted workspace are still loading", () => {
+  it("queues the text, held on this device without its plain text, when the keys then fail to load", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    await encryptPages(server, first, "Lunch with Anna");
+    await first.saveNow();
+    first.stop();
+    // Restarted with no network; the key load takes a while to fail.
+    let fail!: () => void;
+    const failed = new Promise<void>((r) => { fail = r; });
+    const fetch = async (input: unknown) => {
+      if (new URL(String(input)).pathname.endsWith("/extensions")) await failed;
+      throw new TypeError("fetch failed");
+    };
+    const store = Store.load(storage, { fetch: fetch as typeof globalThis.fetch });
+    onTestFinished(() => store.stop());
+    const screen = pageScreen(store, nav, null, "Plans");
+    document.body.append(screen.el);
+    await showMode(screen, "Source");
+    typeSource(screen.el, "Dinner with Bob");
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    fail();
+    await vi.waitFor(() => expect(screen.el.textContent).toContain("Go online to unlock your notes."));
+    screen.dispose!();
+    await store.saveNow();
+    expect(store.pending).toBe(1);
+    expect(store.unsaved).toBe(true);
+    expect(JSON.stringify(Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i)!)))).not.toContain("Dinner");
+  });
+});

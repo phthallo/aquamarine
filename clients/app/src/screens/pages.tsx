@@ -238,10 +238,13 @@ function PageEditor(props: PageViewProps) {
     setState("Saving");
     saving = (async () => {
       // Refused later, the write would be undone and the typed text lost;
-      // refused here, it stays in the editor.
+      // refused here, it stays in the editor. Text typed before the keys
+      // failed to load is queued all the same: the store holds it in memory,
+      // never plain on this device, warns, and sends it sealed once they
+      // load. Left in the editor, it would go with the next navigation.
       const problem = leaving ? props.store.writeBlockedNow("pages") : await props.store.writeBlocked("pages");
       setBlocked(problem ?? "");
-      if (problem) { base ??= { body: started }; return false; }
+      if (problem && !waitingFor(problem)) { base ??= { body: started }; return false; }
       return attempt(async () => {
         const id = serverId();
         // Text typed since the save began was typed on the body handed over here.
