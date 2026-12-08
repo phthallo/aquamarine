@@ -111,9 +111,10 @@ describe("start without the server", () => {
   // `fromBefore`: the device copy was made by a version that recorded no
   // encryption state for a plain workspace. `failing`: the server answers
   // every request with an error instead of being out of reach.
-  async function restartOffline(encrypt: boolean, { fromBefore = false, failing = false } = {}) {
+  // `preferences`: the workspace's, which the device copy holds too.
+  async function restartOffline(encrypt: boolean, { fromBefore = false, failing = false, preferences = {} } = {}) {
     const storage = memoryStorage(signedIn);
-    const server = fakeServer();
+    const server = fakeServer({ preferences });
     const first = new Store(storage, { fetch: server.fetch });
     await first.refresh();
     if (encrypt) await encryptPages(server, first, "Lunch with Anna");
@@ -136,13 +137,36 @@ describe("start without the server", () => {
       ["encrypted, server failing", await restartOffline(true, { failing: true }), SERVER_ERROR],
       ["never opened online", Store.load(memoryStorage(signedIn), { fetch: unseen.fetch }), NOT_SET_UP],
       ["seen plain", await restartOffline(false), null],
-      ["plain, copy from an earlier version", await restartOffline(false, { fromBefore: true }), null]
+      ["plain, copy from an earlier version", await restartOffline(false, { fromBefore: true }), null],
+      ["plain, copy from an earlier version, a preference reading locked", await restartOffline(false, { fromBefore: true, preferences: { reader: { locked: true } } }), null]
     ] as const;
     for (const [name, store, expected] of cases) {
       expect(await store.writeBlocked("pages"), name).toBe(expected);
       expect(store.writeBlockedNow("pages"), name).toBe(expected);
       store.stop();
     }
+  });
+});
+
+describe("daily note on resume", () => {
+  it("finds the day's encrypted note among notes restored sealed instead of making a second one", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    await encryptPages(server, store, "Lunch with Anna");
+    const date = store.today!.date;
+    await store.dailyPage();
+    await store.flush();
+    const [daily] = store.pageList.filter((p) => p.title === date);
+    await store.saveNow();
+    // Read back as a resume does, with the notes as the device copy holds them.
+    store.restore();
+    expect(store.pages.get(daily.id)?.title).not.toBe(date);
+
+    expect((await store.dailyPage()).id).toBe(daily.id);
+    await store.flush();
+    expect(server.state.pages.filter((p: { kind?: string }) => p.kind !== "folder")).toHaveLength(3);
+    store.stop();
   });
 });
 

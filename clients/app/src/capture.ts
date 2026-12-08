@@ -688,7 +688,9 @@ export class CaptureChat {
       message.failed = null;
       await queued;
     } catch (e) {
-      if (e instanceof Superseded) return;
+      // This tab left the workspace or gave the write up, and kept the
+      // message itself. Any other refusal fails it, so it is kept here.
+      if (e instanceof Superseded && (store.stale(generation) || this.abandoned.has(message.id))) return;
       // Only a message not in the note is written here.
       message.pageId = null;
       message.written = null;

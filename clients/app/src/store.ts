@@ -2663,9 +2663,7 @@ export class Store extends EventTarget {
     if (date && (await this.encryptsPages())) {
       this.current(generation);
       if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
-      // Titles are only known once the encrypted pages are open here.
-      await this._encryptedLoad;
-      this.current(generation);
+      await this.titlesOpen(date, generation);
       const known = this.pageByTitle(date);
       return known && !known.template ? known : this.makeDailyPage(date);
     }
@@ -2691,6 +2689,24 @@ export class Store extends EventTarget {
     if (this.stale(generation)) throw new Superseded();
   }
 
+  // Encrypted notes: titles are only known once the notes are open here.
+  // Notes restored sealed are opened, and notes whose title is still
+  // unread loaded again. While one stays unopened it may be the note for
+  // `date`, so a daily note is neither found nor made.
+  private async titlesOpen(date: string, generation: number) {
+    await this.openSaved();
+    this.current(generation);
+    await this._encryptedLoad;
+    this.current(generation);
+    const unopened = () => [...this.pages.values()].filter((p) => isNote(p) && (p.locked || p.title == null || this._unopened.has(p)));
+    if (unopened().some((p) => !p.locked)) await this.loadEncryptedBodies(generation).catch(() => {});
+    this.current(generation);
+    if (this.dailyNoteOf(date)) return;
+    const left = unopened();
+    if (left.some((p) => p.locked)) throw new Error("Unlock your notes to try again.");
+    if (left.length) throw new Error(`The note for ${date} isn't on this device yet.`);
+  }
+
   // The daily note for any date. The server only finds today's, so another
   // day's is made here when there is none on this device. With `sure` it is
   // made only when this device has every note, with a title it can read, as
@@ -2701,7 +2717,7 @@ export class Store extends EventTarget {
     if (await this.encryptsPages()) {
       this.current(generation);
       if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
-      await this._encryptedLoad;
+      await this.titlesOpen(date, generation);
     }
     this.current(generation);
     const known = this.dailyNoteOf(date);
