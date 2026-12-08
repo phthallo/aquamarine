@@ -24,7 +24,7 @@
 // them: they become pages and stay at their paths.
 
 import { isLocal, isNote, type Store } from "./store";
-import type { LocalFs } from "./platform";
+import type { DirEntry, LocalFs } from "./platform";
 import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 
@@ -305,6 +305,8 @@ export class Vault extends EventTarget {
   // the watcher, which would start another run.
   private written = new Map<string, string>();
   private writtenIndex: string | null = null;
+  // Each directory's entries as first listed in this run, for writeWhole.
+  private listed = new Map<string, Promise<DirEntry[]>>();
   // Task lists read back from the folder this run; the mirror rewrites them.
   private editedTasks = new Set<string>();
   // Set while this vault's own change event is out, so the store change it
@@ -424,6 +426,7 @@ export class Vault extends EventTarget {
     this.busy = true;
     this.error = this.watchError;
     this.root = this.path;
+    this.listed.clear();
     const generation = this.store.generation;
     const account = this.account;
     const switched = () => this.store.stale(generation) || this.store.accountId !== account;
@@ -537,13 +540,30 @@ export class Vault extends EventTarget {
 
   // Writes a copy beside `path` and renames it over, so a crash or a full
   // disk mid-write leaves the old file instead of a cut-off one. The copy's
-  // name does not end in ".md", so it is never read as a note.
+  // name does not end in ".md", so it is never read as a note. The copy is
+  // made with the file's mode. A link is written through, since a rename
+  // would put a plain file in its place.
   async writeWhole(path: string, text: string) {
     const fs = this.fs!;
     if (!fs.rename) return fs.writeText(path, text);
+    const slash = path.lastIndexOf("/");
+    const dir = path.slice(0, slash);
+    if (!this.listed.has(dir)) this.listed.set(dir, fs.readDir(dir).catch(() => []));
+    const entry = (await this.listed.get(dir)!).find((e) => e.name === path.slice(slash + 1));
+    if (entry?.isSymlink) return fs.writeText(path, text);
+    const mode = entry && fs.mode ? await fs.mode(path).catch(() => null) : null;
     const temp = `${path}${TEMP_SUFFIX}`;
-    await fs.writeText(temp, text);
-    await fs.rename(temp, path);
+    await fs.writeText(temp, text, mode ?? undefined);
+    try {
+      await fs.rename(temp, path);
+    } catch {
+      // Windows refuses to replace a file another program has open.
+      try {
+        await fs.writeText(path, text);
+      } finally {
+        await fs.remove(temp).catch(() => {});
+      }
+    }
   }
 
   // Writes a file when its content differs from the last write: the page's

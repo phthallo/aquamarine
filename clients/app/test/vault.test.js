@@ -524,6 +524,65 @@ describe("vault", () => {
     expect(store.pages.get("p1").body).toBe("# Plan\nDay one: the coast\n");
   });
 
+  // Files with a mode, links that readDir does not follow, and a rename
+  // that can be refused, as on a real disk.
+  function diskFs({ refuseRename = false } = {}) {
+    const fs = memoryFs();
+    const { files } = fs;
+    const modes = new Map();
+    const links = new Map();
+    const at = (p) => links.get(p) ?? p;
+    const readDir = fs.readDir;
+    Object.assign(fs, {
+      modes,
+      links,
+      readText: async (p) => { if (!files.has(at(p))) throw new Error(`No such file: ${p}`); return files.get(at(p)); },
+      writeText: async (p, t, mode) => {
+        if (!files.has(at(p))) modes.set(at(p), mode ?? 0o644);
+        files.set(at(p), t);
+      },
+      mode: async (p) => modes.get(at(p)) ?? null,
+      rename: async (from, to) => {
+        if (refuseRename) throw new Error("The process cannot access the file because it is being used by another process.");
+        files.set(to, files.get(from));
+        modes.set(to, modes.get(from));
+        files.delete(from);
+        links.delete(to);
+      },
+      readDir: async (p) => [
+        ...(await readDir(p)).filter((e) => !links.has(`${p}/${e.name}`)),
+        ...[...links.keys()].filter((l) => l.startsWith(`${p}/`) && !l.slice(p.length + 1).includes("/")).map((l) => ({ name: l.slice(p.length + 1), isDirectory: false, isSymlink: true }))
+      ]
+    });
+    return fs;
+  }
+
+  it.each([
+    ["keeps the mode of a note file", {}, (fs) => fs.modes.set("/v/Trip.md", 0o600), (fs) => expect(fs.modes.get("/v/Trip.md")).toBe(0o600)],
+    ["writes through a link instead of replacing it", {}, (fs) => {
+      fs.files.set("/elsewhere/Trip.md", fs.files.get("/v/Trip.md"));
+      fs.files.delete("/v/Trip.md");
+      fs.links.set("/v/Trip.md", "/elsewhere/Trip.md");
+    }, (fs) => {
+      expect(fs.links.get("/v/Trip.md")).toBe("/elsewhere/Trip.md");
+      expect(fs.files.get("/elsewhere/Trip.md")).toContain("Day one");
+    }],
+    ["writes in place when the rename is refused", { refuseRename: true }, () => {}, (fs, vault) => {
+      expect(vault.error).toBeNull();
+      expect([...fs.files.keys()].filter((p) => p.endsWith(".aquamarine-tmp"))).toEqual([]);
+    }]
+  ])("%s", async (_, options, prepare, check) => {
+    const { store, vault } = await setup();
+    const fs = diskFs(options);
+    vault.fs = fs;
+    await vault.run();
+    prepare(fs);
+    await store.updatePage("p1", { body: "# Plan\nDay one: the coast\n" });
+    await vault.run();
+    expect(await fs.readText("/v/Trip.md")).toContain("Day one");
+    check(fs, vault);
+  });
+
   it("keeps a note's earlier text as a note of its own when its file comes back emptied or cut short", async () => {
     const long = "# Plan\n" + "- walk the coast path, then the ferry\n".repeat(12);
     const variants = [
