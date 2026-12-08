@@ -402,6 +402,9 @@ export function WorkflowBlocksForm(props: Props) {
   const startAt = (key: number) => draft().starts.findIndex((s) => s.key === key);
   // The start cards edited since the form opened.
   const [touched, setTouched] = createSignal<ReadonlySet<number>>(new Set());
+  // The saved warning is about the clock conditions as saved too.
+  const clockText = () => JSON.stringify(draft().clock.map((x) => x.c));
+  const savedClock = clockText();
   const touch = (key: number) => { if (!touched().has(key)) setTouched(new Set([...touched(), key])); };
   const setStart = <K extends "on_action" | "days" | "run_at" | "every_hours">(key: number, field: K, value: WorkflowStart[K]) => {
     touch(key);
@@ -650,8 +653,8 @@ export function WorkflowBlocksForm(props: Props) {
           {props.noInput === "tool" ? " It can't send text, because this workflow runs one tool." : props.noInput === "key" ? " It can't send text, because this workflow holds a key copy." : ""}
         </div>
       </Show>
-      {/* The saved warning is about the start as saved, so an edit clears it. */}
-      <Show when={s.start.id && props.warning?.starts.includes(s.start.id) && !touched().has(s.key)}>
+      {/* The saved warning is about the start and clock as saved, so an edit to either clears it. */}
+      <Show when={s.start.id && props.warning?.starts.includes(s.start.id) && !touched().has(s.key) && clockText() === savedClock}>
         <div class="hint">Never falls within the clock conditions.</div>
       </Show>
       {remove(`Remove start: ${capital(startPhrase(s.start, props.store.timeFormat, records()))}`, () => removeStart(s.key))}

@@ -956,6 +956,25 @@ describe("settings sections", () => {
     }
   });
 
+  it("clears a start's clock warning once the clock conditions change", async () => {
+    vi.useFakeTimers();
+    try {
+      const night = daily("23:00");
+      const warning = { message: "The 23:00 start never falls within the clock conditions.", starts: [night.id] };
+      const { wait, pick, card, inCard } = await workflows({
+        workflows: [{ ...saved, id: "c1", name: "Late", starts: [night], conditions: { clock: [{ kind: "time_between", from: "09:00", to: "17:00" }], match: "all", items: [] }, warning }]
+      });
+      await pick("Late", "Edit");
+      const notes = () => [...card("Start 1").querySelectorAll(":scope > .hint")].map((h) => h.textContent);
+      expect(notes()).toEqual(["Never falls within the clock conditions."]);
+      type(inCard<HTMLInputElement>("Clock condition 1", "To"), "23:30");
+      await wait();
+      expect(notes()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says a workflow paused as a possible loop may be in one, until it is resumed", async () => {
     vi.useFakeTimers();
     try {
