@@ -15,10 +15,9 @@ const EXPIRY_DAYS = [7, 30, 90, 365];
 const FAMILIES = [["notes", "Notes"], ["calendar", "Calendar"], ["extensions", "Extensions"]] as const;
 type Family = typeof FAMILIES[number][0];
 const familyScopes = (family: Family, write: boolean) => write ? [`read:${family}`, `write:${family}`] : [`read:${family}`];
-// Workflow scopes a limited token can be given, each on its own.
-const WORKFLOW_SCOPES = [["run:workflows", "Run"], ["propose:workflows", "Propose"]] as const;
-// The same scopes as the server's MCP consent page names them; opt in only.
-const MCP_WORKFLOW_SCOPES = [["run:workflows", "Start workflows that allow it"], ["propose:workflows", "Propose workflows for you to review"]] as const;
+// Workflow scopes a limited token can be given, each on its own, worded as
+// the server's MCP consent page words them.
+const WORKFLOW_SCOPES = [["run:workflows", "Start workflows that allow it"], ["propose:workflows", "Propose workflows for you to review"]] as const;
 
 // "notes (read and change), calendar (read)".
 function scopeSummary(scopes: string[]) {
@@ -148,8 +147,7 @@ export function Devices(props: { store: Store }) {
                       <label class="row"><input type="checkbox" checked={level(f) === 2} onChange={(e) => setLevel(f, e.currentTarget.checked ? 2 : 1)} /> Change</label>
                     </div>
                   )}</For>
-                  <div class="row" role="group" aria-label="Workflows">
-                    <span style={{ "min-width": "6rem" }}>Workflows</span>
+                  <div class="check-list" role="group" aria-label="Workflows">
                     <For each={WORKFLOW_SCOPES}>{([scope, title]) => (
                       <label class="row"><input type="checkbox" checked={workflowScopes().includes(scope)} onChange={(e) => setWorkflowScopes(e.currentTarget.checked ? [...workflowScopes(), scope] : workflowScopes().filter((s) => s !== scope))} /> {title}</label>
                     )}</For>
@@ -192,7 +190,6 @@ export function McpAccess(props: { store: Store }) {
   const [chosen, setChosen] = createSignal<string[]>([]);
   const [writes, setWrites] = createSignal(false);
   const [days, setDays] = createSignal(30);
-  const [outside, setOutside] = createSignal<string[]>([]);
   const loadChanges = () => attempt(async () => setChanges(await api().mcpChanges()));
   const loadKeys = async () => {
     try { await keys().ready(true); setEncrypted(keys().encryptedCollections().filter(([e, c]) => keys().holds(e, c))); } catch { setEncrypted([]); }
@@ -214,11 +211,11 @@ export function McpAccess(props: { store: Store }) {
     const ok = await attempt(async () => {
       // Pages and calendar events are reached through the notes and calendar scopes.
       const families = [...new Set(collections.map(([ext, c]): Family => ext !== CORE ? "extensions" : c === "pages" ? "notes" : "calendar"))];
-      const scopes = [...families.flatMap((f) => familyScopes(f, writes())), ...MCP_WORKFLOW_SCOPES.map(([s]) => s).filter((s) => outside().includes(s))];
+      const scopes = families.flatMap((f) => familyScopes(f, writes()));
       const made = await keys().createKeyToken(keyName().trim() || "MCP client", collections, scopes, new Date(Date.now() + days() * 86_400_000));
       setToken(made.token);
     });
-    if (ok) { setKeyName(""); setChosen([]); setOutside([]); setAdding(false); }
+    if (ok) { setKeyName(""); setChosen([]); setAdding(false); }
   }
 
   const address = () => new URL("/mcp", props.store.server || location.origin).href;
@@ -252,12 +249,6 @@ export function McpAccess(props: { store: Store }) {
                   </label>
                 )}</For>
                 <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>
-                <For each={MCP_WORKFLOW_SCOPES}>{([scope, label]) => (
-                  <label class="row">
-                    <input type="checkbox" checked={outside().includes(scope)}
-                      onChange={(e) => setOutside(e.currentTarget.checked ? [...outside(), scope] : outside().filter((x) => x !== scope))} /> {label}
-                  </label>
-                )}</For>
                 <label class="row">Expires in
                   <select value={days()} onChange={(e) => setDays(Number(e.currentTarget.value))}>
                     <For each={EXPIRY_DAYS}>{(n) => <option value={n}>{n} days</option>}</For>

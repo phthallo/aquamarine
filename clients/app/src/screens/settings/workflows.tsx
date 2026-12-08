@@ -58,18 +58,29 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
   if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return [`Paused after ${w.failures.toLocaleString()} failures`, key].filter((p): p is string => !!p);
   const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
+  // How the last run went: one that needs the member, or just when it ran.
   const status = !w.enabled ? "paused"
     : !run ? null
     : run.status === "running" ? "running"
     : run.status === "failed" ? `failed ${at()}`
     : run.status === "cancelled" ? `stopped ${at()}`
     : run.waiting ? `${run.waiting.toLocaleString()} ${run.waiting === 1 ? "change" : "changes"} to review`
-    : `ran ${at()}`;
+    : null;
+  const ran = w.enabled && run && !status ? `ran ${at()}` : null;
+  const starts = w.starts ?? [];
   // A start that is due stays in `next_run_at` until the server's job takes it.
-  const upcoming = w.enabled && w.starts.length > 0 && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
-  const next = needsAi && w.enabled ? "Use AI is off" : upcoming && `next ${when(w.next_run_at!)}`;
-  const gone = w.starts.some((s) => s.missing) && "a start's extension is no longer installed";
-  return [...blocksHint(w, names, timeFormat), status, next, key, gone, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
+  const upcoming = w.enabled && starts.length > 0 && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
+  const aiOff = needsAi && w.enabled ? "Use AI is off" : null;
+  const missing = starts.find((s) => s.missing);
+  const gone = missing && (names.records?.some((r) => r.extension_id === missing.extension_id) ? "a start's collection is gone" : "a start's extension is no longer installed");
+  // What needs the member goes first, so the two-line clamp never hides it.
+  const first = [status, aiOff, gone, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
+  const blocks = blocksHint({ ...w, starts }, names, timeFormat);
+  if (first.length) {
+    first[0] = first[0].charAt(0).toUpperCase() + first[0].slice(1);
+    blocks[0] = blocks[0].replace(/^(When|Every|Only when)\b/, (word) => word.toLowerCase());
+  }
+  return [...first, ...blocks, ran, !aiOff && upcoming && `next ${when(w.next_run_at!)}`, key].filter((p): p is string => !!p);
 }
 
 // Where a device workflow runs, as a sentence after the hint.
@@ -403,7 +414,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       show();
     };
     held.set(w.id, commit);
+    // A discarded proposal hands focus to the next proposal's Review, else
+    // the one before, else Add workflow.
+    const proposals = proposalIds();
+    const after = w.proposed_by ? proposals[proposals.indexOf(w.id) + 1] ?? proposals[proposals.indexOf(w.id) - 1] : undefined;
     setHidden(toggled(hidden(), w.id, true));
+    if (w.proposed_by) requestAnimationFrame(() => (after ? rows.get(after)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
     void undoWindow().then(commit);
     const discarded = !waitingWrites ? ""
       : waitingWrites === 1 ? " Its change waiting for one of your devices is discarded."
@@ -420,8 +436,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
   onCleanup(() => { for (const commit of [...held.values()]) void commit(); });
 
-  // The server runs only timed or hand-started instructions on a device.
-  const deviceOffered = () => !owned() && !fixed() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
+  // The server runs only timed or hand-started instructions on a device, and
+  // a proposal on the server.
+  const deviceOffered = () => !owned() && !reviewing() && !fixed() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
   const names: Names = {
     project: (id) => props.store.projects.get(id)?.name,
     note: (id) => { const p = props.store.pages.get(id); return p && (p.title || "Untitled"); },

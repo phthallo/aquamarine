@@ -76,7 +76,11 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
     const clock = c?.clock ?? [];
     if (clock.some((/** @type {any} */ x, /** @type {number} */ i) => clock.findIndex((/** @type {any} */ y) => y.kind === x.kind) !== i)) add("Clock can have one time_between and one day_in");
     if (clock.some((/** @type {any} */ x) => x.kind === "time_between" && x.from === x.to)) add("time_between needs two different times");
-    if (JSON.stringify(c ?? null) !== JSON.stringify(known.before ?? null)) {
+    // Checked again when the conditions or the starts change (`reconditioned`).
+    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection"];
+    const restarted = "starts" in body && !(known.starts && body.starts?.length === known.starts.length
+      && body.starts.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null))));
+    if (restarted || JSON.stringify(c ?? null) !== JSON.stringify(known.before ?? null)) {
       for (const x of conditions) {
         if (x.kind === "tag" && !known.tags.includes(x.tag)) add(`There is no tag named ${x.tag} in this workspace`);
         const record = x.kind === "event_title_contains" ? "CalendarEvent" : x.kind === "note_title_contains" ? "Page" : null;

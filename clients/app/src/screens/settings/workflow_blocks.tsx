@@ -31,6 +31,8 @@ const ACTIONS: Record<string, [string, string]> = {
   created: ["is added", "add"], updated: ["is changed", "change"], deleted: ["is deleted", "delete"], completed: ["is completed", "complete"]
 };
 const START_LABELS: Record<string, string> = { schedule: "On days at a time", interval: "Every few hours", call: "An outside client asks" };
+const START_KINDS: string[] = ["schedule", "interval", "change", "call"];
+const NEVER_ON_DELETE = "Never passes: a deleted record passes only Made by.";
 const PRIORITIES = ["No priority", "Low priority", "Medium priority", "High priority"];
 const MAKERS = [["person", "A person or API client"], ["client", "An outside client"], ["sync", "A sync"]] as const;
 const SOURCES = [["google", "Google"], ["aquamarine", "Aquamarine"]] as const;
@@ -145,6 +147,7 @@ function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
   if (s.kind === "schedule") return `${daysText(s.days)} at ${fmtTime(`2000-01-01T${s.run_at}`, timeFormat)}`;
   if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
   if (s.kind === "call") return "an outside client asks";
+  if (s.kind !== "change") return "a start this app version doesn't show";
   const action = ACTIONS[s.on_action ?? ""]?.[0] ?? "changes";
   if (s.on_record === EXTENSION) {
     const entry = records.find((r) => kindKey(r) === watchKey(s));
@@ -236,9 +239,10 @@ export function draftOf(w: Pick<Workflow, "starts" | "conditions"> | null): Bloc
 
 export const createBlocksDraft = () => createStore<BlocksDraft>(draftOf(null));
 
-// The starts as a write sends them: no ids, and null for what a kind does not use.
+// The starts as a write sends them: no ids, and null for what a kind does not
+// use. A kind this client does not know goes back as the server sent it.
 export function startsOf(draft: BlocksDraft): WorkflowStart[] {
-  return unwrap(draft).starts.map(({ start: s }) => ({
+  return unwrap(draft).starts.map(({ start: s }) => (!START_KINDS.includes(s.kind) ? (({ id: _id, missing: _missing, ...rest }) => structuredClone(rest))(s) : {
     kind: s.kind, days: s.days ?? null, run_at: s.run_at ?? null, every_hours: s.every_hours ?? null, on_record: s.on_record ?? null, on_action: s.on_action ?? null,
     ...(s.extension_id ? { extension_id: s.extension_id, collection: s.collection ?? null } : {})
   }));
@@ -379,7 +383,15 @@ export function WorkflowBlocksForm(props: Props) {
     focusCard(key);
   }
   const startAt = (key: number) => draft().starts.findIndex((s) => s.key === key);
+  // The start cards edited since the form opened.
+  const [touched, setTouched] = createSignal<ReadonlySet<number>>(new Set());
+  const touch = (key: number) => { if (!touched().has(key)) setTouched(new Set([...touched(), key])); };
+  const setStart = <K extends "on_action" | "days" | "run_at" | "every_hours">(key: number, field: K, value: WorkflowStart[K]) => {
+    touch(key);
+    set("starts", startAt(key), "start", field, value);
+  };
   function chooseStart(key: number, value: string) {
+    touch(key);
     const at = startAt(key);
     const before = draft().starts[at].start;
     const next = fresh(value);
@@ -426,7 +438,13 @@ export function WorkflowBlocksForm(props: Props) {
     return all.filter((f, i) => all.findIndex((g) => g.field === f.field) === i);
   });
   const fieldOf = (name: unknown) => fields().find((f) => f.field === name);
-  const recordKinds = () => KINDS.filter((k) => !k.clock && offered().has(k.kind) && !(isTitle(k) && sealed(k.record)) && (k.kind !== "record_field" || fields().length > 0));
+  // Every change start is on a deletion: the server passes no record
+  // condition for a deleted record, only "Made by".
+  const deletedOnly = () => {
+    const changes = draft().starts.filter((s) => s.start.kind === "change");
+    return changes.length > 0 && changes.every((s) => s.start.on_action === "deleted");
+  };
+  const recordKinds = () => KINDS.filter((k) => !k.clock && offered().has(k.kind) && !(isTitle(k) && sealed(k.record)) && (k.kind !== "record_field" || fields().length > 0) && (!deletedOnly() || k.value === "maker"));
   const conditionable = () => recordKinds().length > 0 || clockFree().length > 0;
   const initial = (k: Kind): WorkflowCondition => (k.kind === "record_field" && fields()[0]
     ? { kind: k.kind, field: fields()[0].field, ...fieldStart(fields()[0].type) }
@@ -537,8 +555,8 @@ export function WorkflowBlocksForm(props: Props) {
     const record = own[0];
     const watched = changeRecords();
     if (!watched.length) return null;
-    if (!watched.includes(record)) return `Not checked: no start is on ${article(recordLabel(record))}`;
-    return watched.length > 1 ? `Applies to ${startWord(record)} only` : null;
+    if (!watched.includes(record)) return `Not checked: no start is on ${article(recordLabel(record))}.`;
+    return watched.length > 1 ? `Applies to ${startWord(record)} only.` : null;
   }
   // Time starts and outside asks change no record, so record conditions pass for them.
   const unchecked = () => {
@@ -547,10 +565,14 @@ export function WorkflowBlocksForm(props: Props) {
     if (draft().starts.some((s) => s.start.kind === "call")) parts.push("when an outside client asks");
     return parts.length ? `Not checked for ${either(parts)}.` : null;
   };
+  // A condition on the record itself, not on who made the change.
+  const recordConditions = () => conditionsIn(draft()).some((x) => x.c.kind !== "made_by");
   const hasTimed = () => draft().starts.some((s) => timed(s.start));
   const hasEvent = () => draft().starts.some((s) => !timed(s.start));
 
   // ---- Cards ----
+  // Each remove button names what it removes: "Remove condition: Tagged work".
+  const removeLabel = (x: ConditionCard) => `Remove condition: ${capital(conditionPhrase(x.c, names(), props.store.timeFormat))}`;
   const remove = (label: string, run: () => void) => <IconButton size="sm" label={label} class="wf-remove" onClick={run}><X size={16} aria-hidden="true" /></IconButton>;
 
   const startCard = (s: StartCard, i: () => number) => (
@@ -569,31 +591,31 @@ export function WorkflowBlocksForm(props: Props) {
         </Field>
         <Show when={s.start.kind === "change"}>
           <Field label="Change">
-            <select value={s.start.on_action ?? ""} disabled={s.start.missing} onChange={(e) => set("starts", startAt(s.key), "start", "on_action", e.currentTarget.value)}>
+            <select value={s.start.on_action ?? ""} disabled={s.start.missing} onChange={(e) => setStart(s.key, "on_action", e.currentTarget.value)}>
               <For each={entryOf(s.start)?.actions ?? [s.start.on_action ?? ""]}>{(a) => <option value={a} selected={a === s.start.on_action}>{ACTIONS[a]?.[0] ?? a}</option>}</For>
             </select>
           </Field>
         </Show>
         <Show when={s.start.kind === "schedule"}>
           <Field label="Days">
-            <select value={s.start.days === "daily" || s.start.days === "weekdays" ? s.start.days : "chosen"} onChange={(e) => set("starts", startAt(s.key), "start", "days", e.currentTarget.value === "chosen" ? "" : e.currentTarget.value)}>
+            <select value={s.start.days === "daily" || s.start.days === "weekdays" ? s.start.days : "chosen"} onChange={(e) => setStart(s.key, "days", e.currentTarget.value === "chosen" ? "" : e.currentTarget.value)}>
               <option value="daily">Every day</option>
               <option value="weekdays">Weekdays</option>
               <option value="chosen">Chosen days</option>
             </select>
           </Field>
           <Field label="Time">
-            <input type="time" required value={s.start.run_at ?? ""} onInput={(e) => set("starts", startAt(s.key), "start", "run_at", e.currentTarget.value)} />
+            <input type="time" required value={s.start.run_at ?? ""} onInput={(e) => setStart(s.key, "run_at", e.currentTarget.value)} />
           </Field>
         </Show>
         <Show when={s.start.kind === "interval"}>
           <Field label="Hours">
-            <input type="number" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => set("starts", startAt(s.key), "start", "every_hours", e.currentTarget.valueAsNumber)} />
+            <input type="number" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => setStart(s.key, "every_hours", e.currentTarget.valueAsNumber)} />
           </Field>
         </Show>
       </div>
       <Show when={s.start.kind === "schedule" && s.start.days !== "daily" && s.start.days !== "weekdays"}>
-        <DayChecks codes={(s.start.days || "").split(",").filter(Boolean)} onChange={(codes) => set("starts", startAt(s.key), "start", "days", DAYS.map(([code]) => code as string).filter((code) => codes.includes(code)).join(","))} values={DAYS.map(([code, label]) => [code, label])} />
+        <DayChecks codes={(s.start.days || "").split(",").filter(Boolean)} onChange={(codes) => setStart(s.key, "days", DAYS.map(([code]) => code as string).filter((code) => codes.includes(code)).join(","))} values={DAYS.map(([code, label]) => [code, label])} />
       </Show>
       <Show when={s.start.kind === "change" && s.start.on_record === "Page" && s.start.on_action === "updated"}>
         <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
@@ -602,18 +624,19 @@ export function WorkflowBlocksForm(props: Props) {
         <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "This extension no longer has this collection" : "This extension is no longer installed"}, so this start does nothing. Remove it to change the starts or conditions.</div>
       </Show>
       <Show when={s.start.on_record === EXTENSION && entryOf(s.start)?.sealed}>
-        <div class="hint">Encrypted, so conditions can check only its tags</div>
+        <div class="hint">Encrypted, so conditions can check only its tags and who made the change.</div>
       </Show>
       <Show when={s.start.kind === "call"}>
         <div class="hint">
-          A token or MCP client allowed to run workflows can ask.
+          A token or MCP client allowed to run workflows can ask. Asks count toward the 5-minute gap and the limit of 24 runs in 24 hours.
           {props.noInput === "tool" ? " It can't send text, because this workflow runs one tool." : props.noInput === "key" ? " It can't send text, because this workflow holds a key copy." : ""}
         </div>
       </Show>
-      <Show when={s.start.id && props.warning?.starts.includes(s.start.id)}>
-        <div class="hint">Never falls within the clock conditions</div>
+      {/* The saved warning is about the start as saved, so an edit clears it. */}
+      <Show when={s.start.id && props.warning?.starts.includes(s.start.id) && !touched().has(s.key)}>
+        <div class="hint">Never falls within the clock conditions.</div>
       </Show>
-      {remove("Remove start", () => removeStart(s.key))}
+      {remove(`Remove start: ${capital(startPhrase(s.start, props.store.timeFormat, records()))}`, () => removeStart(s.key))}
     </div>
   );
 
@@ -645,7 +668,7 @@ export function WorkflowBlocksForm(props: Props) {
       <Show when={x.c.kind === "day_in" && !["weekdays", "weekends"].includes(clockDays(x.c.days))}>
         <DayChecks codes={(x.c.days as string[] | undefined) ?? []} values={DAYS.map(([, label, name]) => [name, label])} onChange={(days) => patch(x.key, { days: DAY_NAMES_IN_ORDER.filter((d) => days.includes(d)) })} />
       </Show>
-      {remove("Remove condition", () => removeCondition(x.key))}
+      {remove(removeLabel(x), () => removeCondition(x.key))}
     </div>
   );
 
@@ -659,12 +682,14 @@ export function WorkflowBlocksForm(props: Props) {
   function valueField(x: ConditionCard, k: Kind, off: boolean) {
     const key = k.key!;
     const v = () => x.c[key];
+    // The visible label is only the comparison ("Is"); the name adds the field ("Tag is").
+    const named = `${k.label} ${(k.compare ?? "").toLowerCase()}`;
     // `required`: it starts blank, to be chosen. A saved choice missing from
     // the options (a tag still loading, a deleted project) stays chosen under
     // `missing`. Accessors, so a choice made or a list that arrives keeps the
     // select in place.
     const pick = (options: () => [string, string][], required = false, missing?: () => string) => (
-      <select required={required} value={String(v() ?? "")} onChange={(e) => patch(x.key, { [key]: e.currentTarget.value })}>
+      <select required={required} aria-label={named} value={String(v() ?? "")} onChange={(e) => patch(x.key, { [key]: e.currentTarget.value })}>
         <Show when={required}><option value="" /></Show>
         <For each={options()}>{([value, label]) => <option value={value} selected={value === String(v() ?? "")}>{label}</option>}</For>
         <Show when={v() && !options().some(([value]) => value === v())}><option value={String(v())} selected>{missing?.() ?? String(v())}</option></Show>
@@ -674,7 +699,7 @@ export function WorkflowBlocksForm(props: Props) {
       case "maker": return (
         <>
           <Field label={k.compare!}>
-            <select value={String(v())} onChange={(e) => patch(x.key, { by: e.currentTarget.value, client: undefined })}>
+            <select aria-label={named} value={String(v())} onChange={(e) => patch(x.key, { by: e.currentTarget.value, client: undefined })}>
               <For each={MAKERS}>{([value, label]) => <option value={value} selected={value === v()}>{label}</option>}</For>
             </select>
           </Field>
@@ -690,14 +715,14 @@ export function WorkflowBlocksForm(props: Props) {
       case "note": return <Field label={k.compare!}>{pick(() => folders().map((p) => [p.id, p.title || "Untitled"]), true, () => names().note(String(v())) ?? "Deleted folder")}</Field>;
       case "priority": return (
         <Field label={k.compare!}>
-          <select value={String(v())} onChange={(e) => patch(x.key, { priority: Number(e.currentTarget.value) })}>
+          <select aria-label={named} value={String(v())} onChange={(e) => patch(x.key, { priority: Number(e.currentTarget.value) })}>
             <For each={PRIORITIES}>{(label, i) => <option value={i()} selected={i() === v()}>{label}</option>}</For>
           </select>
         </Field>
       );
       case "bool": return (
         <Field label={k.compare!}>
-          <select value={v() === false ? "no" : "yes"} onChange={(e) => patch(x.key, { is: e.currentTarget.value === "yes" })}>
+          <select aria-label={named} value={v() === false ? "no" : "yes"} onChange={(e) => patch(x.key, { is: e.currentTarget.value === "yes" })}>
             <option value="yes">Yes</option>
             <option value="no">No</option>
           </select>
@@ -709,10 +734,12 @@ export function WorkflowBlocksForm(props: Props) {
         const type = () => fieldOf(x.c.field)?.type ?? "text";
         const ops = () => FIELD_OPS[type()];
         const compare = () => ops().find(([op]) => op === x.c.op)?.[1] ?? String(x.c.op);
+        const fieldName = () => fieldOf(x.c.field)?.label ?? String(x.c.field);
+        const valueName = () => `${fieldName()} ${compare().toLowerCase()}`;
         const valueInput = () => {
           if (type() === "bool") return (
             <Field label={compare()}>
-              <select value={v() === false ? "no" : "yes"} onChange={(e) => patch(x.key, { value: e.currentTarget.value === "yes" })}>
+              <select aria-label={valueName()} value={v() === false ? "no" : "yes"} onChange={(e) => patch(x.key, { value: e.currentTarget.value === "yes" })}>
                 <option value="yes">Yes</option>
                 <option value="no">No</option>
               </select>
@@ -720,17 +747,17 @@ export function WorkflowBlocksForm(props: Props) {
           );
           if (x.c.op === "within_days") return (
             <Field label={compare()}>
-              <span class="wf-unit"><input type="number" required min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />days</span>
+              <span class="wf-unit"><input type="number" required aria-label={`${valueName()} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />days</span>
             </Field>
           );
           if (type() === "number") return (
             <Field label="Value">
-              <input type="number" required step="any" value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />
+              <input type="number" required aria-label={valueName()} step="any" value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />
             </Field>
           );
           return (
             <Field label={ops().length > 1 ? "Value" : compare()}>
-              <input type="text" required maxLength={MAX_TEXT} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.value })} />
+              <input type="text" required aria-label={valueName()} maxLength={MAX_TEXT} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.value })} />
             </Field>
           );
         };
@@ -738,7 +765,7 @@ export function WorkflowBlocksForm(props: Props) {
           <>
             <Show when={ops().length > 1}>
               <Field label="Comparison">
-                <select value={String(x.c.op)} onChange={(e) => patch(x.key, { op: e.currentTarget.value })}>
+                <select aria-label={`${fieldName()} comparison`} value={String(x.c.op)} onChange={(e) => patch(x.key, { op: e.currentTarget.value })}>
                   <For each={ops()}>{([op, label]) => <option value={op} selected={op === x.c.op}>{label}</option>}</For>
                 </select>
               </Field>
@@ -749,12 +776,12 @@ export function WorkflowBlocksForm(props: Props) {
       }
       case "days": return (
         <Field label={k.compare!}>
-          <span class="wf-unit"><input type="number" required min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: e.currentTarget.valueAsNumber })} />days</span>
+          <span class="wf-unit"><input type="number" required aria-label={`${named} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: e.currentTarget.valueAsNumber })} />days</span>
         </Field>
       );
       default: return (
         <Field label={k.compare!}>
-          <input type="text" required disabled={off} maxLength={MAX_TEXT} value={String(v() ?? "")} onInput={(e) => patch(x.key, { [key]: e.currentTarget.value })} />
+          <input type="text" required aria-label={named} disabled={off} maxLength={MAX_TEXT} value={String(v() ?? "")} onInput={(e) => patch(x.key, { [key]: e.currentTarget.value })} />
         </Field>
       );
     }
@@ -765,7 +792,7 @@ export function WorkflowBlocksForm(props: Props) {
     const k = () => kindOf(x.c.kind);
     // A title the server can't read: kept as saved, but it never passes.
     const off = () => isTitle(k()) && sealed(k()!.record);
-    const fieldKinds = () => KINDS.filter((kind) => kind.kind !== "record_field" && (kind.kind === x.c.kind || (offered().has(kind.kind) && (!kind.clock || (!inGroup && clockFree().includes(kind))))));
+    const fieldKinds = () => KINDS.filter((kind) => kind.kind !== "record_field" && (kind.kind === x.c.kind || (offered().has(kind.kind) && (kind.clock ? !inGroup && clockFree().includes(kind) : !deletedOnly() || kind.value === "maker"))));
     const group = (record: string | null) => fieldKinds().filter((kind) => !kind.clock && kind.record === record);
     const option = (kind: Kind) => <option value={kind.kind} selected={kind.kind === x.c.kind} disabled={kind.kind !== x.c.kind && isTitle(kind) && sealed(kind.record)}>{kind.label}</option>;
     // Each field of the watched collections is its own entry; a saved field
@@ -777,7 +804,9 @@ export function WorkflowBlocksForm(props: Props) {
       return list;
     };
     const fieldGroup = () => (watchedCollections().length === 1 ? titleAndExtension(watchedCollections()[0])[0] : "Extension records");
-    const note = () => (off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read` : !inGroup && k() ? applies([x.c.kind]) : null);
+    const note = () => (off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read.`
+      : !inGroup && deletedOnly() && x.c.kind !== "made_by" ? NEVER_ON_DELETE
+      : !inGroup && k() ? applies([x.c.kind]) : null);
     return (
       <div class="wf-card" data-card={x.key} role="group" aria-label={`Condition ${i() + 1}`}>
         <Show when={k()} fallback={<div class="hint">{conditionPhrase(x.c, names())}</div>}>
@@ -804,14 +833,14 @@ export function WorkflowBlocksForm(props: Props) {
           </div>
         </Show>
         <Show when={note()}><div class="hint">{note()}</div></Show>
-        {remove("Remove condition", () => removeCondition(x.key))}
+        {remove(removeLabel(x), () => removeCondition(x.key))}
       </div>
     );
   };
 
   const groupCard = (g: GroupCard) => {
     const word = () => (draft().match === "any" ? "All of" : "Any of");
-    const note = () => applies(g.items.map((x) => x.c.kind));
+    const note = () => (deletedOnly() && g.items.some((x) => x.c.kind !== "made_by") ? NEVER_ON_DELETE : applies(g.items.map((x) => x.c.kind)));
     const number = () => draft().items.filter(isGroup).indexOf(g) + 1;
     return (
       <div class="wf-card wf-group" data-card={g.key} role="group" aria-label={`Group ${number()}, ${word().toLowerCase()}`}>
@@ -828,7 +857,7 @@ export function WorkflowBlocksForm(props: Props) {
         <div class="wf-adds">
           <Button size="sm" variant="ghost" type="button" disabled={full()} onClick={() => addToGroup(g.key)}>Add condition</Button>
         </div>
-        {remove("Remove group", () => removeGroup(g.key))}
+        {remove(`Remove group ${number()}`, () => removeGroup(g.key))}
       </div>
     );
   };
@@ -843,7 +872,7 @@ export function WorkflowBlocksForm(props: Props) {
         <For each={draft().starts}>{(s) => (
           <Show when={s.start.kind === "schedule"}>
             <Field label="Time">
-              <input type="time" required value={s.start.run_at ?? ""} onInput={(e) => set("starts", startAt(s.key), "start", "run_at", e.currentTarget.value)} />
+              <input type="time" required value={s.start.run_at ?? ""} onInput={(e) => setStart(s.key, "run_at", e.currentTarget.value)} />
             </Field>
           </Show>
         )}</For>
@@ -882,7 +911,7 @@ export function WorkflowBlocksForm(props: Props) {
           <div class="hint">{writersHint(writers()[record], record, draft().starts.filter((s) => s.start.kind === "change" && s.start.on_record === record).map((s) => s.start.on_action!))}</div>
         )}</For>
         <Show when={hasTimed() && hasEvent()}>
-          <div class="hint">Time starts don't count toward the 5-minute gap or the limit of 24 runs a day.</div>
+          <div class="hint">Time starts don't count toward the 5-minute gap or the limit of 24 runs in 24 hours.</div>
         </Show>
       </div>
       <Show when={hasConditions()}>
@@ -899,13 +928,16 @@ export function WorkflowBlocksForm(props: Props) {
             </div>
           </Show>
           <Show when={draft().clock.length && draft().items.length}><div class="wf-join">and</div></Show>
+          <Show when={recordConditions()}><div class="hint">Conditions check the record as it is when the workflow starts, not what the change did.</div></Show>
           <Show when={unchecked()}><div class="hint">{unchecked()}</div></Show>
           <Show when={draft().items.length > 1}>
-            <div>
-              <select aria-label="Match" value={draft().match} onChange={(e) => set("match", e.currentTarget.value as "all" | "any")}>
-                <option value="all">All of</option>
-                <option value="any">Any of</option>
-              </select>
+            <div class="wf-fields">
+              <Field label="Conditions that must hold">
+                <select value={draft().match} onChange={(e) => set("match", e.currentTarget.value as "all" | "any")}>
+                  <option value="all">All of</option>
+                  <option value="any">Any of</option>
+                </select>
+              </Field>
             </div>
           </Show>
           <Show when={draft().items.length}>
