@@ -1850,6 +1850,9 @@ span.ai-due { cursor: default; line-height: 22px; }
    Mod+J and Tab still reach it. */
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); transition: width 160ms var(--ease-out); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+/* Today's write box sits at the bottom right of its pane: the pill goes
+   above its send button. */
+body:has(.today-tray:not(.docked) .composer) .ai-pill-ask { bottom: 104px; }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); } }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
@@ -2768,6 +2771,10 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
   /* Today's timeline has its own write box; an open AI panel or card sits
      where the button would cover its reply box and links. */
   body:has(.today-tray, .ai-bar, .ai-card) .capture-fab { display: none; }
+  /* It would cover the last field or button of a form, and of a dialog or
+     sheet; while typing, the keyboard toolbar is there instead. */
+  body:has(.settings, [role="dialog"], [role="alertdialog"],
+    :is(input, textarea, select, [contenteditable]):not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="range"], [contenteditable="false"]):focus) .capture-fab { display: none; }
   /* The command box's result line, beside the capture button. */
   .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
   /* Room to scroll the last row above the capture button. */
