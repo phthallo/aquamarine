@@ -2269,6 +2269,14 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ext-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
 .ext-toolbar .ext-search { flex: 1 1 220px; margin: 0; }
 .ext-toolbar select { flex: 0 0 auto; width: auto; }
+/* An extension tab in a compact pane drops its page title, as Lists does,
+   since the pane's header names it; its actions stay at the end. The search
+   takes its own row and the filter menus share the one under it. */
+[data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) { margin-bottom: 12px; }
+[data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > h1 { display: none; }
+[data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > .actions { margin-left: auto; }
+[data-tile="compact"] .ext-toolbar .ext-search { flex-basis: 100%; }
+[data-tile="compact"] .ext-toolbar select { flex: 1 1 0; min-width: 0; }
 
 .ext-rows { list-style: none; margin: 0; padding: 0; }
 .ext-rows > li { border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
