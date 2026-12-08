@@ -3509,6 +3509,8 @@ export class Store extends EventTarget {
   snapshot(): Promise<void> {
     const seq = ++this._saveSeq;
     const generation = this._generation;
+    // Only the events kept here, or still to send, are restored with their mark.
+    const kept = new Set([...this.cachedEvents().map((e) => e.id), ...this.outbox.flatMap((e) => ("id" in e ? [e.id] : []))]);
     const data = {
       me: this.me,
       today: this.today,
@@ -3521,7 +3523,7 @@ export class Store extends EventTarget {
       notifications: [...this.notifications.values()],
       calendars: [...this.calendars],
       adopted: [...this.adopted],
-      sealedEvents: [...this._sealedEvents]
+      sealedEvents: [...this._sealedEvents].filter((id) => kept.has(id))
     };
     const outbox = [...this.outbox];
     // Where to keep it, fixed now: a switch or sign-out may come before a

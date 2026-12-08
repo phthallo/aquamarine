@@ -1,4 +1,4 @@
-import { ApiError, type SealedNote, type SealedRecord } from "./api";
+import { ApiError, Superseded, type SealedNote, type SealedRecord } from "./api";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import { SEALED_NOTE_WRITES, type Store } from "./store";
@@ -290,7 +290,8 @@ export class AiSession {
       const done = verb === "apply" && action.auto_apply && now?.status === "applied";
       if (now && verb === "apply" && (done || NOTE_EDITS.has(action.tool))) await this.reload([action]);
       if (done) return true;
-      note((e as Error).message || "That didn't work. Try again.", "error");
+      // This tab left the workspace meanwhile; the change stays proposed there.
+      if (!(e instanceof Superseded)) note((e as Error).message || "That didn't work. Try again.", "error");
       return false;
     }
     if (verb !== "reject" && !action.remote) await this.reload([action]);
@@ -324,7 +325,7 @@ export class AiSession {
     const generation = store.generation;
     const seal = async () => {
       const sealed = await store.sealedNote(action, waiting);
-      if (store.stale(generation)) throw new ApiError(0, "The workspace changed while this request was out.");
+      if (store.stale(generation)) throw new Superseded();
       return sealed;
     };
     const send = async (sealed: SealedNote) => {
@@ -551,6 +552,7 @@ export class AiSession {
     this.bulks.clear();
     this.notePages.clear();
     this.parked.clear();
+    this.sentWith.clear();
   }
 }
 
