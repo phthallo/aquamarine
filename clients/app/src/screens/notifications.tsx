@@ -1,9 +1,10 @@
-import { For, Show } from "solid-js";
+import { For, type JSX, Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Notification } from "../types";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 
@@ -37,13 +38,12 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     read(n);
     follow(props.nav, n.path);
   }
-  const text = (n: Notification) => (
+  // Title, body and time on lines of their own, the full width of the popover.
+  const text = (n: Notification, action?: JSX.Element) => (
     <>
-      <span class="body">
-        <span class="title">{n.title}</span>
-        <Show when={n.body}><span class="muted"> {n.body}</span></Show>
-      </span>
-      <span class="when">{fmtRelative(n.created_at)}</span>
+      <span class="title">{n.title}</span>
+      <Show when={n.body}><span class="text"> {n.body}</span></Show>
+      <span class="meta"><span class="when">{fmtRelative(n.created_at)}</span>{action}</span>
     </>
   );
   return (
@@ -54,15 +54,14 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>
       </div>
-      <For each={store().notificationList} fallback={<div class="empty">No notifications</div>}>{(n) => (
+      <For each={store().notificationList} fallback={<EmptyState size="line" title="No notifications" />}>{(n) => (
         // A notification with nowhere to go is text with its own "Mark read",
         // not a button that opens nothing.
         <Show
           when={target(n.path)}
           fallback={
             <div class={n.read_at ? "notif plain" : "notif plain unread"}>
-              {text(n)}
-              <Show when={!n.read_at}><Button size="sm" variant="ghost" onClick={() => read(n)}>Mark read</Button></Show>
+              {text(n, <Show when={!n.read_at}><Button size="sm" variant="ghost" class="h-6 px-1 py-0" onClick={() => read(n)}>Mark read</Button></Show>)}
             </div>
           }
         >

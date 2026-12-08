@@ -365,11 +365,11 @@ export function PageTree(props: TreeProps) {
           </ContextMenu>
           <Show when={isOpen(section)}>
             <Nodes list={children(section.id)} depth={0} />
-            <Show when={!children(section.id).length}><EmptyState size="line" title="Drag pages or folders here" /></Show>
+            <Show when={!children(section.id).length}><EmptyState size="line" title="Drag notes or folders here" /></Show>
           </Show>
         </section>
       )}</For>
-      <Show when={!top().length}><EmptyState size="line" title="No pages yet" /></Show>
+      <Show when={!top().length}><EmptyState size="line" title="No notes yet" /></Show>
     </div>
   );
 }

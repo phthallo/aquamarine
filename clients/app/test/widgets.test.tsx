@@ -9,14 +9,14 @@ import type { Nav } from "../src/screens/shell";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}) {
+async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}, size: "compact" | "medium" | "full" = "full") {
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer(options).fetch });
   await store.refresh();
   const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
   const head = document.body.appendChild(document.createElement("header"));
   const { container, unmount } = render(() => (
     <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={{ kind, ...config }}
-      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => head} />
+      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => size} head={() => head} />
   ));
   await wait();
   return { store, nav, container, head, done: () => { unmount(); store.stop(); } };
@@ -60,6 +60,24 @@ describe("week widgets", () => {
     await wait(50);
     const titles = [...container.querySelector(".wday")!.querySelectorAll(".witem .title")].map((t) => t.textContent);
     expect(titles).toEqual(["Holiday", "Tax", "Lunch", "Dig"]);
+    done();
+  });
+
+  it.each([
+    ["compact", ["Away 1", "Away 2", "+2 more", "Lunch"]],
+    ["full", ["Away 1", "Away 2", "Away 3", "Away 4", "Lunch"]]
+  ] as const)("in a %s tile, shows a day's all-day events as %j", async (size, lines) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const away = (n: number) => ({ id: `a${n}`, title: `Away ${n}`, starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true, tags: [] });
+    const { container, nav, done } = await mountWidget("week", {
+      preferences: { timezone: "UTC", time_format: "24h" },
+      events: [away(1), away(2), away(3), away(4), { id: "e1", title: "Lunch", starts_at: "2026-11-03T12:30:00.000Z", ends_at: "2026-11-03T13:30:00.000Z", all_day: false, tags: [] }]
+    }, {}, size);
+    await wait(50);
+    const day = container.querySelector(".wday")!;
+    expect([...day.querySelectorAll(".witem")].map((li) => li.querySelector(".title")?.textContent ?? li.textContent)).toEqual(lines);
+    day.querySelector<HTMLButtonElement>(".wmore button")?.click();
+    if (size === "compact") expect(nav.open).toHaveBeenCalledWith("calendar", { filter: { date: "2026-11-03" } });
     done();
   });
 

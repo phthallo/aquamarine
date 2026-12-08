@@ -6,6 +6,7 @@ import { screenFor } from "../src/screens/routes";
 import { tagScreen } from "../src/screens/tag";
 import { projectEditor } from "../src/screens/projects";
 import type { Nav, Screen } from "../src/screens/shell";
+import { knownTags } from "../src/screens/shared_fields";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
@@ -157,27 +158,63 @@ describe("tag screen", () => {
     expect(nav.replace).toHaveBeenCalledWith("tag/house");
   });
 
-  it("deletes the tag only once the confirm is accepted", async () => {
-    const { store, server } = await storeWith({ tasks }, withTags);
-    const nav = { replace: vi.fn(), go: vi.fn() } as unknown as Nav;
-    const el = show(tagScreen(store, nav, "home"));
-    await wait();
+  it("deletes the tag only once the confirm is accepted and its Undo window has passed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    try {
+      const { store, server } = await storeWith({ tasks }, withTags);
+      const nav = { replace: vi.fn(), go: vi.fn() } as unknown as Nav;
+      const el = show(tagScreen(store, nav, "home"));
+      await wait();
+      const accept = async () => {
+        button(el, "Delete tag").click();
+        await wait(0);
+        button(document.querySelector<HTMLElement>(".confirm")!, "Delete").click();
+        await wait();
+      };
 
-    button(el, "Delete tag").click();
-    await wait(0);
-    let ask = document.querySelector<HTMLElement>(".confirm")!;
-    expect(ask.textContent).toContain("Delete #home from 2 items?");
-    button(ask, "Cancel").click();
-    await wait();
-    expect(sent(server, "DELETE")).toEqual([]);
+      button(el, "Delete tag").click();
+      await wait(0);
+      const ask = document.querySelector<HTMLElement>(".confirm")!;
+      expect(ask.textContent).toContain("Delete #home from 2 items?");
+      button(ask, "Cancel").click();
+      await wait();
+      expect(sent(server, "DELETE")).toEqual([]);
 
-    button(el, "Delete tag").click();
-    await wait(0);
-    ask = document.querySelector<HTMLElement>(".confirm")!;
-    button(ask, "Delete").click();
+      await accept();
+      expect(nav.go).toHaveBeenCalledWith("today");
+      button(document.getElementById("note")!, "Undo").click();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sent(server, "DELETE")).toEqual([]);
+
+      await accept();
+      expect(sent(server, "DELETE")).toEqual([]);
+      expect(knownTags(store)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await wait();
+      expect(sent(server, "DELETE").length).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends a held tag delete once when the page closes, and puts the tag back naming it when the delete fails", async () => {
+    const { store, server } = await storeWith({ tasks }, (server) => {
+      const answer = withTags(server);
+      return (async (url: string, init: RequestInit = {}) => {
+        const answered = await answer(url, init);
+        return init.method === "DELETE" ? new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 }) : answered;
+      }) as typeof server.fetch;
+    });
+    const tag = { id: "tg1", name: "home" };
+    const first = store.holdTagDelete(tag, new Promise(() => {}));
+    expect(store.holdTagDelete(tag, new Promise(() => {}))).toBe(first);
+    expect(knownTags(store)).toEqual([]);
+
+    await store.saveNow();
     await wait();
     expect(sent(server, "DELETE").length).toBe(1);
-    expect(nav.go).toHaveBeenCalledWith("today");
+    expect(document.getElementById("note")!.textContent).toContain("#home wasn't deleted: The server had a problem.");
+    expect(knownTags(store)).toEqual(["home"]);
   });
 
   it("shows a failed tag load with a retry, not the hint for an unused tag", async () => {

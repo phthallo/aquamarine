@@ -71,7 +71,7 @@ The run ends when the assistant gives its answer. The answer is a list of blocks
 
 A block type the app does not know shows its text, if it has any. Tab moves through the record rows, the card's fields and buttons, the question's choices and "Other", then the next steps, then the input; Enter activates the focused button.
 
-The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error. A run whose job never finished is marked failed 15 minutes after it started. A reply from the model provider that sends no data for 60 seconds, or runs longer than 15 minutes, fails the run.
+The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error; when it is the latest and nothing is running, "Try again" after the error sends the same message again. Once an answer finishes, a screen reader reads it out once (its reply, its question, or "N changes proposed"); answers already shown and the words as they stream are not read. A run whose job never finished is marked failed 15 minutes after it started. A reply from the model provider that sends no data for 60 seconds, or runs longer than 15 minutes, fails the run.
 
 After a reload the conversations are gone. The proposals still waiting, and changes applied in the last 24 hours that can be undone, come back from the server and show where they apply.
 

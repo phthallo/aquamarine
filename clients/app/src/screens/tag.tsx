@@ -3,7 +3,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { CalendarEvent, TagUse } from "../types";
-import { attempt } from "../notify";
+import { attempt, deleteNote } from "../notify";
 import { CalendarDays, FileText } from "lucide-solid";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
@@ -65,14 +65,11 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     });
     if (!ok) input.value = t.name;
   }
+  // The delete is sent once its Undo window ends (Store.holdTagDelete).
   async function remove(t: TagUse) {
     if (!(await confirmTagDelete(t))) return;
-    await attempt(async () => {
-      await props.store.api.deleteTag(t.id);
-      props.store.setTagColor(t.name, null);
-      await props.store.refresh();
-      props.nav.go("today");
-    });
+    deleteNote(`Deleted #${t.name}`, props.store.holdTagDelete(t));
+    props.nav.go("today");
   }
 
   const openEvent = (event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
@@ -80,7 +77,8 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   return (
     <>
       <header>
-        <h1><span class={tagChipClass(store().tagColors[props.name])} data-tag-menu={props.name}>#{props.name}</span></h1>
+        {/* The chip's ::before adds the "#". */}
+        <h1><span class={tagChipClass(store().tagColors[props.name])} data-tag-menu={props.name}>{props.name}</span></h1>
         <Show when={found()}>{(t) => (
           <div class="actions">
             <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={(c) => recolor(t(), c)} />
@@ -100,7 +98,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
       }>{(t) => (
         <div class="row tag-edit">
           <input type="text" maxlength={40} aria-label="Name" value={t().name} onChange={(e) => rename(t(), e.currentTarget)} />
-          <Button size="sm" variant="destructive" onClick={() => remove(t())}>Delete tag</Button>
+          <Button size="sm" variant="danger-quiet" onClick={() => remove(t())}>Delete tag</Button>
         </div>
       )}</Show>
       <Show when={total() === 0 && !events.loading && !records.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>

@@ -242,7 +242,7 @@ function TagsWidget(props: WidgetProps) {
     const counts = new Map<string, number>();
     for (const t of store().tasks.values()) for (const name of t.tags || []) counts.set(name, (counts.get(name) || 0) + 1);
     for (const p of store().pages.values() as Iterable<Page>) for (const name of p.tags || []) counts.set(name, (counts.get(name) || 0) + 1);
-    return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
+    return [...counts.entries()].filter(([name]) => !store().heldTags.has(name)).sort(([a], [b]) => a.localeCompare(b));
   });
   // A compact tile lists tags by name; a wider one puts the most used first,
   // larger, in three steps of size.
@@ -421,17 +421,28 @@ function WeekWidget(props: WidgetProps) {
   const items = (ymd: string): Item[] =>
     [...(events().get(ymd) || []).map((event) => ({ event })), ...(tasks().get(ymd) || []).map((task) => ({ task }))]
       .sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
+  // A compact tile shows two all-day events a day; the rest count as one
+  // "+N more" line in their place, above the timed items.
+  const compact = () => props.size() === "compact";
+  const ALL_DAY_SHOWN = 2;
+  const shown = (ymd: string): (Item | { more: number })[] => {
+    const all = items(ymd);
+    const allDay = all.filter((item) => item.event?.all_day).length;
+    if (!compact() || allDay <= ALL_DAY_SHOWN) return all;
+    return [...all.slice(0, ALL_DAY_SHOWN), { more: allDay - ALL_DAY_SHOWN }, ...all.slice(allDay)];
+  };
+  const openDay = (ymd: string) => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } });
   return (
     <WidgetBody>
     <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
-    <div class="this-week">
+    <div class="this-week" classList={{ compact: compact() }}>
       <For each={dates()}>{(ymd) => (
         <section class="wday" classList={{ today: ymd === today(), free: empty(ymd) }}>
           <button
             type="button"
             class="wday-head"
             aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
-            onClick={() => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } })}
+            onClick={() => openDay(ymd)}
             {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
           >
             <span class="dow">{label(ymd).dow}</span>
@@ -439,7 +450,9 @@ function WeekWidget(props: WidgetProps) {
           </button>
           <Show when={!empty(ymd)}>
           <ul class="witems">
-            <For each={items(ymd)}>{(item) => (
+            <For each={shown(ymd)}>{(entry) => "more" in entry ? (
+              <li class="witem wmore"><button type="button" onClick={() => props.nav.open("calendar", { filter: { date: ymd } })}>+{entry.more} more</button></li>
+            ) : ((item) => (
               <Show when={item.event} fallback={(() => { const t = item.task!; return (
                 <li class="witem wtask">
                   <button type="button" onClick={() => props.nav.task(t.id)} {...draggable({ type: "task", task_id: t.id }, t.title)}>
@@ -455,7 +468,7 @@ function WeekWidget(props: WidgetProps) {
                   </button>
                 </li>
               )}</Show>
-            )}</For>
+            ))(entry)}</For>
           </ul>
           </Show>
         </section>
@@ -814,7 +827,7 @@ function RecentWidget(props: WidgetProps) {
     <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />
       <For each={pages()} fallback={<WidgetEmpty text="No notes yet" />}>{(p) => (
-        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title)}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
+        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title || "Untitled")}><span>{p.title || "Untitled"}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
       )}</For>
     </WidgetBody>
   );

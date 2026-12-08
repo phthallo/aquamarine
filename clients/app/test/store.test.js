@@ -1125,11 +1125,22 @@ describe("outbox", () => {
       { id: "n1", kind: "page", title: "Daily notes", body: "How I keep my days", updated_at: "2026-11-03T10:00:00Z" }
     ] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
-    const daily = store.dailyPageFor("2026-11-04");
+    const daily = await store.dailyPageFor("2026-11-04");
     const parent = store.pages.get(daily.parent_id);
     expect(parent.kind).toBe("folder");
     expect(parent.id).not.toBe("n1");
-    expect(store.dailyPageFor("2026-11-05").parent_id).toBe(parent.id);
+    expect((await store.dailyPageFor("2026-11-05")).parent_id).toBe(parent.id);
+    store.stop();
+  });
+
+  it("makes no note for another day while it may exist but isn't here, or is archived", async () => {
+    const { store } = make({ pages: [
+      { id: "n1", kind: "page", title: "2026-11-01", body: "", archived_at: "2026-11-02T10:00:00Z", updated_at: "2026-11-02T10:00:00Z" }
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await expect(store.dailyPageFor("2026-11-02", { sure: true })).rejects.toThrow("The note for 2026-11-02 isn't on this device yet.");
+    await store.refresh();
+    await expect(store.dailyPageFor("2026-11-01")).rejects.toThrow("The note for 2026-11-01 is archived.");
+    expect(store.pageList.filter((p) => p.title.startsWith("2026-11-0"))).toEqual([]);
     store.stop();
   });
 
@@ -1222,7 +1233,7 @@ describe("outbox", () => {
     await store.sync();
     expect(store.pending).toBe(0);
     expect(store.pages.get("p1").archived_at).toBeFalsy();
-    expect(refusals).toEqual(["Not archived: this page was published from another device."]);
+    expect(refusals).toEqual(["Not archived: this note was published from another device."]);
 
     await store.archivePage("p1", { confirmTakedown: true });
     await store.flush();
@@ -1237,7 +1248,7 @@ describe("outbox", () => {
     server.state.down = true;
     await store.updatePage("p1", { body: "latest" });
     await store.flush();
-    await expect(store.publish("p1", {}, false)).rejects.toThrow("Not published: this page has edits that haven't synced yet.");
+    await expect(store.publish("p1", {}, false)).rejects.toThrow("Not published: this note has edits that haven't synced yet.");
     expect(server.state.pages.find((p) => p.id === "p1").published_body).toBeUndefined();
 
     server.state.down = false;

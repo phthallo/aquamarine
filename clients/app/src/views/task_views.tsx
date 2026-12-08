@@ -48,6 +48,8 @@ export interface ViewOptions {
   onNavigate?: (day: string) => void;
   // Drawn under a card's details, such as changes proposed to that task.
   cardExtra?: (task: Task) => JSX.Element;
+  // Drawn under every card, compact ones too, such as "Not saved".
+  cardNotice?: (task: Task) => JSX.Element;
   // A note's title, for the journal link on tasks made from a journal entry.
   pageTitle?: (id: string) => string | undefined;
   onSource?: (task: Task) => void;
@@ -76,6 +78,7 @@ interface Ctx {
   onAdd?: (patch: Patch) => void;
   onNavigate?: (day: string) => void;
   cardExtra?: (task: Task) => JSX.Element;
+  cardNotice?: (task: Task) => JSX.Element;
   pageTitle?: (id: string) => string | undefined;
   onSource?: (task: Task) => void;
   filtered: boolean;
@@ -111,6 +114,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       onAdd: props.onAdd,
       onNavigate: props.onNavigate,
       cardExtra: props.cardExtra,
+      cardNotice: props.cardNotice,
       pageTitle: props.pageTitle,
       onSource: props.onSource,
       filtered: !!props.filtered,
@@ -370,7 +374,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);
-  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id}>{project.name}</span>);
+  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id} title={project.name}>{project.name}</span>);
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
   if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);
@@ -406,6 +410,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
         </button>
         <Show when={meta.length}><div class="vmeta">{meta}</div></Show>
         <Show when={!compact && ctx.cardExtra}><div class="vextra" onClick={(e) => e.stopPropagation()}>{ctx.cardExtra!(task)}</div></Show>
+        {ctx.cardNotice?.(task)}
       </div>
     </div>
   );

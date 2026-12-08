@@ -87,10 +87,15 @@ export function offsetOf(at: Date, hours: number[], hourHeight = HOUR_HEIGHT, tz
 }
 
 // The workday hours widened to cover every block, so nothing is drawn
-// outside the column.
-export function visibleHours(hours: number[], blocks: Timed<unknown>[], tz?: string): number[] {
+// outside the column, and to the hour of `now` when the days shown include it.
+export function visibleHours(hours: number[], blocks: Timed<unknown>[], tz?: string, now?: Date): number[] {
   let first = hours[0] ?? 8;
   let last = hours[hours.length - 1] ?? 18;
+  if (now) {
+    const { hour } = clock(now, tz);
+    first = Math.min(first, hour);
+    last = Math.max(last, hour);
+  }
   for (const b of blocks) {
     first = Math.min(first, clock(b.start, tz).hour);
     // The last row is the hour the block ends in; an end on the hour is

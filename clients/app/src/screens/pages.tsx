@@ -427,11 +427,11 @@ function PageEditor(props: PageViewProps) {
         { label: "Unpublish page", glyph: Globe, aliases: ["take down"], run: () => unpublish(p) }
       ] : []),
       { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
-      { label: "Duplicate page", glyph: Copy, aliases: ["copy page"], run: duplicate },
+      { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
       { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
       p.archived_at
-        ? { label: "Restore page", glyph: ArchiveRestore, run: () => attempt(() => props.store.restorePage(p.id)) }
-        : { label: "Archive page", glyph: Archive, aliases: ["delete", "trash"], run: archive }
+        ? { label: "Restore note", glyph: ArchiveRestore, run: () => attempt(() => props.store.restorePage(p.id)) }
+        : { label: "Archive note", glyph: Archive, aliases: ["delete", "trash", "archive page"], run: archive }
     ];
   }
 
@@ -506,6 +506,7 @@ function PageEditor(props: PageViewProps) {
         maxlength={200}
         value={title()}
         placeholder="Untitled"
+        aria-label="Title"
         spellcheck={true}
         readOnly={mode() === "read" || !!page()?.locked}
         ref={(el) => {

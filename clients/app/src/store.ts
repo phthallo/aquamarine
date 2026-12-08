@@ -18,7 +18,7 @@ import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
-import { undoWindow } from "./notify";
+import { errorText, note, undoWindow } from "./notify";
 import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
@@ -453,6 +453,11 @@ export class Store extends EventTarget {
   private draftOf(id: string) {
     return this.outbox.find((e): e is Extract<Entry, { uid: string }> => isCreate(e) && e.refused != null && madeIds(e).includes(id));
   }
+  // The records whose create the server refused, by the id each is shown under.
+  get notSaved(): { id: string; kind: "task" | "page" }[] {
+    return this.outbox.flatMap((e) => (isCreate(e) && e.refused != null ? [{ id: e.id, kind: e.kind === "page.create" ? "page" as const : "task" as const }] : []));
+  }
+
   // Why the server refused to make this record, while it is a draft.
   draftError(id: string): string | null {
     return this.draftOf(id)?.refused ?? null;
@@ -590,7 +595,9 @@ export class Store extends EventTarget {
         if (!kept) continue;
         const savedAt = Number(kept.saved_at);
         if (!savedAt) await this._outboxDb.write(key, JSON.stringify({ ...kept, saved_at: Date.now() }));
-        else if (Date.now() - savedAt > KEPT_FOR) await this.dropOutboxes(key);
+        // This key only: a person's kept text shares the outbox key's prefix
+        // and has its own age.
+        else if (Date.now() - savedAt > KEPT_FOR) await this.dropOutboxes(key, true);
       }
     } catch (e) {
       console.warn("Old unsent changes could not be cleared", e);
@@ -598,12 +605,14 @@ export class Store extends EventTarget {
   }
 
   // Drops the kept outboxes whose key starts with `prefix`: one person's, or
-  // with `server|workspace|`, every person's for a workspace.
-  private async dropOutboxes(prefix: string) {
+  // with `server|workspace|`, every person's for a workspace. `exact` drops
+  // only the key `prefix`.
+  private async dropOutboxes(prefix: string, exact = false) {
+    const matches = (key: string) => (exact ? key === prefix : key.startsWith(prefix));
     const held = this.held;
-    if (held?.key.startsWith(prefix)) this.write("held_writes", null);
-    for (const key of this._unkept.keys()) if (key.startsWith(prefix)) this._unkept.delete(key);
-    for (const key of await this._outboxDb.keys()) if (key.startsWith(prefix)) await this._outboxDb.write(key, null);
+    if (held && matches(held.key)) this.write("held_writes", null);
+    for (const key of this._unkept.keys()) if (matches(key)) this._unkept.delete(key);
+    for (const key of await this._outboxDb.keys()) if (matches(key)) await this._outboxDb.write(key, null);
   }
 
   // The writes a session that ended left unsent, and the workspace they go
@@ -647,6 +656,19 @@ export class Store extends EventTarget {
     this._flushHalted = true;
     if (this._flushing) await within(this._flushing, SEND_WAIT);
   }
+
+  // Text kept beside the outbox for the open workspace and person under
+  // `name`, which a reload must not lose but which is not a write to send.
+  // It expires and is dropped with the outbox (dropOldOutboxes,
+  // forgetWorkspace), so it holds an object with `saved_at`. The key names
+  // the workspace open now; callers fix it before any await, so a write
+  // after a switch still lands in the workspace it belongs to.
+  keptKey(name: string) {
+    const user = this.me?.user?.id;
+    return user && this.hasWorkspace ? `${this.server}|${this.accountId}|${user}|${name}` : null;
+  }
+  readKept(key: string): Promise<string | null> { return this._outboxDb.read(key); }
+  writeKept(key: string, text: string | null): Promise<void> { return this._outboxDb.write(key, text); }
 
   // Resolves once a sign-out in progress, if any, has finished.
   whenSignedOut() { return this._signingOut ?? Promise.resolve(); }
@@ -853,6 +875,7 @@ export class Store extends EventTarget {
       const server = this.server;
       this.commitHolds();
       if (this.outbox.length) await this.holdWrites();
+      if (this.captureChat.keepsPending) await within(this.captureChat.keeping, HOLD_WAIT);
       this.dropSession();
       this.changed();
       try {
@@ -905,6 +928,8 @@ export class Store extends EventTarget {
     this.stop();
     this.commitHolds();
     if (this.outbox.length) await this.keepWrites();
+    // Capture messages being kept land in this workspace before the chat is cleared.
+    if (this.captureChat.keepsPending) await within(this.captureChat.keeping, HOLD_WAIT);
     this.chooseWorkspace(id);
   }
 
@@ -1348,6 +1373,58 @@ export class Store extends EventTarget {
     return handle;
   }
 
+  // Tags whose delete waits out its Undo window; tag lists leave them out.
+  readonly heldTags = new Set<string>();
+
+  // A tag's delete, held like holdDelete's. The server cannot bring a tag
+  // back (the delete also takes the "#" out of titles and bodies), and it
+  // has no outbox entry, so it is sent when the window ends; a failure puts
+  // the tag back and says which one.
+  holdTagDelete(tag: { id: string; name: string }, until: Promise<unknown> = undoWindow()) {
+    const key = `tag:${tag.id}`;
+    const already = this.holds.get(key);
+    if (already) return already.handle;
+    const generation = this._generation;
+    let settle!: () => void;
+    const settled = new Promise<void>((done) => (settle = done));
+    const current = () => this.holds.get(key)?.commit === commit;
+    const putBack = () => {
+      if (this.stale(generation)) return;
+      this.heldTags.delete(tag.name);
+      this.changed();
+    };
+    const commit = () => {
+      settle();
+      if (!current()) return;
+      this.holds.delete(key);
+      if (this.stale(generation)) return;
+      void this.api.deleteTag(tag.id).then(async () => {
+        if (this.stale(generation)) return;
+        this.setTagColor(tag.name, null);
+        // Items still carry the tag until the refresh brings them back without it.
+        await this.refresh().catch(() => {});
+        putBack();
+      }, (e) => {
+        putBack();
+        note(`#${tag.name} wasn't deleted: ${errorText(e)}`, "error");
+      });
+    };
+    const handle = {
+      undo: () => {
+        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
+        this.holds.delete(key);
+        settle();
+        putBack();
+      },
+      settled
+    };
+    this.holds.set(key, { commit, handle });
+    this.heldTags.add(tag.name);
+    void until.then(commit, commit);
+    this.changed();
+    return handle;
+  }
+
   // Takes a record out of the maps as its delete would, and answers how to
   // put it back under its id at that time.
   private removeForHold(kind: "task" | "project" | "routine", id: string): (now: string) => void {
@@ -1518,7 +1595,7 @@ export class Store extends EventTarget {
         }
         // Published from another device after this one queued the archive.
         const refusal = e.status === 409 && entry.kind === "page.archive"
-          ? new ApiError(409, "Not archived: this page was published from another device.") : e;
+          ? new ApiError(409, "Not archived: this note was published from another device.") : e;
         this.fail(refusal);
         // A timeout or a rate limit says nothing about the write itself: it
         // stays queued for the next sync.
@@ -1526,8 +1603,12 @@ export class Store extends EventTarget {
           this.changed();
           return;
         }
-        this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
-        if (isCreate(entry) && this.keepsDraft(entry)) {
+        // A draft says "Not saved" where it is shown and in the sync status,
+        // so only a refusal that wants the encryption settings is also told.
+        const draft = isCreate(entry) && this.keepsDraft(entry);
+        if (refusal.data?.locked) this.dispatchEvent(new CustomEvent("refused-locked", { detail: refusal.message }));
+        else if (!draft) this.dispatchEvent(new CustomEvent("refused", { detail: refusal.message }));
+        if (draft) {
           entry.refused = refusal.message;
           this.snapshot();
           this.changed();
@@ -2197,7 +2278,7 @@ export class Store extends EventTarget {
   // first so the snapshot has them.
   async publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
     await this.flush();
-    if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this page has edits that haven't synced yet.");
+    if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this note has edits that haven't synced yet.");
     return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm, await this.textToPublish(pageId)));
   }
 
@@ -2309,10 +2390,24 @@ export class Store extends EventTarget {
     }
   }
 
-  // The daily note for any date, made on this device when there is none.
-  dailyPageFor(date: string) {
-    const known = this.pageByTitle(date);
-    return known && !known.template ? known : this.makeDailyPage(date);
+  // The daily note for any date. The server only finds today's, so another
+  // day's is made here when there is none on this device. With `sure` it is
+  // made only when this device has every note, with a title it can read, as
+  // a message kept from an earlier day must not make a second note.
+  // An archived one is not used.
+  async dailyPageFor(date: string, { sure = false } = {}): Promise<Page> {
+    if (date === this.today?.date) return this.dailyPage();
+    if (await this.encryptsPages()) {
+      if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+      await this._encryptedLoad;
+    }
+    const wanted = date.toLowerCase();
+    const named = [...this.pages.values()].filter((p) => isNote(p) && !p.template && p.title?.toLowerCase() === wanted);
+    const open = named.find((p) => !p.archived_at);
+    if (open) return open;
+    if (named.length) throw new Error(`The note for ${date} is archived.`);
+    if (sure && (!this.syncedAt || [...this.pages.values()].some((p) => p.locked))) throw new Error(`The note for ${date} isn't on this device yet.`);
+    return this.makeDailyPage(date);
   }
 
   // A template whose body was never fetched to this device starts the note blank.
@@ -3242,8 +3337,9 @@ export class Store extends EventTarget {
   // A sealed save is still running, so closing now would lose the latest
   // changes. An outbox write already started finishes after the page goes.
   // Writes queued with nowhere yet to keep them count too, as do writes
-  // that could not be sealed for keeping.
-  get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0; }
+  // that could not be sealed for keeping, and capture messages held only in
+  // memory (CaptureChat.unkept).
+  get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0 || this.captureChat.unkept; }
 
   // Asks open editors for drafts still waiting on their timers ("save-drafts"
   // event), then resolves once the newest state is in storage.
@@ -3253,7 +3349,8 @@ export class Store extends EventTarget {
     this.commitHolds();
     if (this._batching) this.snapshot();
     // A load of the kept outbox in progress saves it with the queued writes.
-    return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites);
+    return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites)
+      .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
   }
 
   // The snapshot's JSON with each record in `swaps` written as its sealed
@@ -3422,6 +3519,7 @@ export class Store extends EventTarget {
     this.attachments.clear();
     this.ai.clear();
     this.captureChat.clear();
+    this.heldTags.clear();
     this.today = null;
     this.outbox = [];
     this._outboxKey = null;

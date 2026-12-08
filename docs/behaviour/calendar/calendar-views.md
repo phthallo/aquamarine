@@ -45,8 +45,8 @@ Moving the arrows, "Today", or the view switch asks for events and tasks for the
 
 - The range asked for is at most 31 days. A longer range is cut by the server.
 - Blocks are drawn on quarter-hour rows. Blocks that overlap share the width in lanes; short blocks are widened so their title is readable, and a free strip is left on the right so a new block can still be started there.
-- The visible hours cover the workday set in preferences, widened to include any block outside it.
-- A line marks the current time, only when it falls inside the rows shown.
+- The visible hours cover the workday set in preferences, widened to include any block outside it and, when today is among the days shown, the current hour.
+- A line marks the current time on today's column.
 - Weeks start on the workspace's week start preference.
 
 ### Finishing
@@ -126,6 +126,6 @@ After an interrupt the user is left on the same range, or on the screen they wen
 ## Open questions and verification
 
 - Not confirmed: how events that cannot be decrypted are drawn.
-- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "places clicks, blocks, the current time and a parsed date on the wall clock of the zone shown"; "finds the week start by the workspace's week start preference". Server contract cases `calendar/show` and `calendar/show-range`.
+- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "widens the visible hours to the current hour %s" (late at night, early in the morning, inside the workday, in the zone shown); "places clicks, blocks, the current time and a parsed date on the wall clock of the zone shown"; "finds the week start by the workspace's week start preference". Server contract cases `calendar/show` and `calendar/show-range`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

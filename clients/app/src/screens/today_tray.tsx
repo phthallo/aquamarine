@@ -42,16 +42,18 @@ export function DayTray(props: {
   const isToday = () => props.offset === 0;
   const chat = () => (store(), props.store.captureChat);
   const live = () => (isToday() ? chat().messages : []);
-  const byAnchor = createMemo(() => new Map(live().filter((m) => m.written).map((m) => [entryAnchor(m.written!), m] as const)));
+  // Only messages written to this note: an earlier day's entry can share a time.
+  const byAnchor = createMemo(() => new Map(live().filter((m) => m.written && m.pageId === page()?.id).map((m) => [entryAnchor(m.written!), m] as const)));
   // Messages that never reached the note or left it, such as a failed write
   // or a message that was only tasks.
   const unwritten = () => live().filter((m) => !m.written && !m.chip);
-  // Note entries and unwritten messages in time order. Stamps are local
-  // HH:MM or HH:MM:SS, as journalEntry writes them.
+  // Note entries and unwritten messages in time order, a message kept from
+  // an earlier day first. Stamps are local HH:MM or HH:MM:SS, as
+  // journalEntry writes them.
   const entries = createMemo(() => [
-    ...journalEntries(page()?.body || "").map((e) => ({ ...e, message: byAnchor().get(e.anchor) })),
-    ...unwritten().map((m) => ({ anchor: `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, text: m.text, message: m as CaptureMessage | undefined }))
-  ].sort((a, b) => a.anchor.localeCompare(b.anchor)));
+    ...journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) })),
+    ...unwritten().map((m) => ({ anchor: `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, day: m.day || props.date, text: m.text, message: m as CaptureMessage | undefined }))
+  ].sort((a, b) => a.day.localeCompare(b.day) || a.anchor.localeCompare(b.anchor)));
   const last = () => live()[live().length - 1];
   // The newest run answers its own message; one with nothing to show takes no room.
   const reply = () => {
@@ -86,6 +88,8 @@ export function DayTray(props: {
     if (props.docked) { before = document.activeElement; input.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
   });
+  // Messages a reload left unwritten; read once the workspace's person is known.
+  createEffect(() => { if (store().me && isToday()) void props.store.captureChat.restore(); });
   onCleanup(() => {
     const now = document.activeElement;
     if (!(before instanceof HTMLElement) || !before.isConnected || tray.contains(before)) return;
@@ -95,7 +99,7 @@ export function DayTray(props: {
   async function writeTo(text: string) {
     const date = props.date;
     const ok = await attempt(async () => {
-      const known = props.store.dailyPageFor(date);
+      const known = await props.store.dailyPageFor(date);
       const current = known.body == null ? await props.store.loadPage(known.id) : known;
       const body = current.body || "";
       await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body)) }, { base: body });
@@ -110,7 +114,7 @@ export function DayTray(props: {
     if (isToday()) void props.store.captureChat.send(text);
     else void writeTo(text);
   }
-  const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : props.store.dailyPageFor(props.date)).id));
+  const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id));
 
   return (
     <aside class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
@@ -202,15 +206,22 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   const [open, setOpen] = createSignal(false);
   const [tip, setTip] = createSignal(false);
   const m = () => props.message;
+  // A message kept from an earlier day goes to that day's note.
+  const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
   return (
-    <div class="tray-entry" classList={{ open: open() }}>
-      <time>{clock(props.anchor, store().timeFormat)}</time>
+    <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed, earlier: !!earlier() }}>
+      <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
       <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text}</button>
       <span class="tray-meta">
         <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
-        <Show when={m()?.plain && !m()!.chip && !m()!.tasks}>
+        <Show when={m()?.plain && !m()!.chip && !m()!.tasks && !m()!.failed}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
+        <Show when={m()?.failed}>{(failed) => <>
+          <span class="error">Not in {earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}: {failed()}</span>
+          <Button variant="link" size="sm" class="h-auto p-0" disabled={m()!.retrying} onClick={() => props.store.captureChat.retry(m()!.id)}>Try again</Button>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
+        </>}</Show>
         <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
         <Show when={m()?.leftOut}>
           <span>Not in today's note</span>

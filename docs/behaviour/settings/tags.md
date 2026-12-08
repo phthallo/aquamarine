@@ -52,6 +52,8 @@ Typing edits the field. Single-letter shortcuts do not act. Colour swatches move
 
 **Delete.** Asks `Delete #<name> from <N> items?` (or "1 item") with "Delete" and "Cancel". On accepting, the row disappears when the server accepts, and the app syncs at once. Deleting removes the tag and its links to tasks and notes.
 
+The tag's own page ("Delete tag") holds the delete instead: it goes to Today and shows "Deleted #<name>" with Undo for 10 seconds, and the tag leaves the Tags widget, the tag pickers and the tag filters of Search and Tasks meanwhile; chips on tasks and notes keep it until the delete is sent. The delete is sent when the window ends, or earlier on a workspace switch, sign-out or page close; a second delete of the same tag in the window sends nothing more. If the server refuses, the tag comes back and the app says "#<name> wasn't deleted: <reason>".
+
 Renaming or deleting also rewrites note bodies and task titles (`crates/aquamarine-server/src/routes/settings_tags.rs`, `retag`). A rename from `reading` to `books` turns `#reading` into `#books`; a delete drops the `#` and leaves the word. In a note this covers inline tags and the frontmatter `tags:` list, where a delete removes the item. Tags inside code spans and code blocks are left alone. Encrypted notes are skipped because the server can't read them: they keep the old `#name`, and the next save of such a note from a device with the key makes the old tag again.
 
 ## Modifiers
@@ -121,6 +123,6 @@ After any of these the user is left on the Tags tab, with the list as the last a
 
 ## Open questions and verification
 
-- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/tags" and "settings/tags-rename-and-refusals". No client test covers this tab; `clients/app/test/tag_menu.test.tsx` "recolours a tag inside an editor without marking the editor as edited" covers recolouring from a note.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/tags" and "settings/tags-rename-and-refusals". No client test covers this tab; `clients/app/test/tag_menu.test.tsx` "recolours a tag inside an editor without marking the editor as edited" covers recolouring from a note. `clients/app/test/task_screens.test.tsx` "deletes the tag only once the confirm is accepted and its Undo window has passed" and "sends a held tag delete once when the page closes, and puts the tag back naming it when the delete fails" cover the tag page's held delete.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

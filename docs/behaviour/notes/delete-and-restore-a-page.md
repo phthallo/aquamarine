@@ -26,8 +26,8 @@ stateDiagram-v2
 
 ### Starting
 
-- **Archive** is the last item of a note row's context menu, where it is labelled "Archive". On a folder or section the same item is labelled "Delete". The page editor's "Note options" area has no archive button; the palette has "Archive page" (also found by "delete" or "trash") while a note is open.
-- **Restore** is a button on each row of the "Archived" section of the Notes screen, a "Restore" button in the toolbar of an archived note that is open, and "Restore page" in the palette.
+- **Archive** is the last item of a note row's context menu, where it is labelled "Archive". On a folder or section the same item is labelled "Delete". The page editor's "Note options" area has no archive button; the palette has "Archive note" (also found by "delete", "trash" or "archive page") while a note is open.
+- **Restore** is a button on each row of the "Archived" section of the Notes screen, a "Restore" button in the toolbar of an archived note that is open, and "Restore note" in the palette.
 - **Delete for good** is the "Delete" button on each archived row, and the trash button (titled "Delete for good") in the toolbar of an archived note that is open. It asks "Delete <title> for good?" with the buttons "Delete" and Cancel. Only archived pages can be erased; the server refuses an active page with "Archive the page first".
 - **Published notes.** Archiving a note that is published first asks "Archive “<title>” and unpublish it?" and says that its public address stops working, that links to it from published notes turn grey, and that restoring it from Archived puts it back online. The buttons are "Archive and unpublish" and Cancel ([actions and input](../foundations/actions-and-input.md#starting)). Escape and clicking outside mean Cancel.
 
@@ -49,7 +49,7 @@ While the archive write waits, the page stays archived on this device. The chang
 
 **Delete for good.** After the confirmation the app asks the server to erase the page. When the server accepts, the row leaves the Archived list at once, and from an open archived note the app goes to the Notes screen. Notes under the page move to the top level, tasks that pointed at it keep their text and lose the link, and links to the page become missing. There is no Undo. If the server cannot be reached or refuses, an error note shows and the row stays.
 
-**The server refuses.** If the note was published from another device since this device last read it, the archive is refused with "Not archived: this page was published from another device." and the page returns to the tree. Other refusals show the server's message the same way.
+**The server refuses.** If the note was published from another device since this device last read it, the archive is refused with "Not archived: this note was published from another device." and the page returns to the tree. Other refusals show the server's message the same way.
 
 **Restore.** The page returns to the tree in its old place if the parent is still active, otherwise at the top level. Its title, text, tags and favorite are as they were. A folder's former contents are not moved back.
 

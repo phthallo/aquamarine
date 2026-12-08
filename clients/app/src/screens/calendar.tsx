@@ -254,7 +254,15 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
     onCleanup(() => observer.disconnect());
   };
   const items = createMemo(() => (data()?.days || []).map((day) => ({ day, timed: timed(day) })));
-  const hours = createMemo(() => visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone()));
+  const [now, setNow] = createSignal(new Date());
+  const clock = setInterval(() => setNow(new Date()), 30000);
+  onCleanup(() => clearInterval(clock));
+  // A new list only when the hours change, so the rows aren't redrawn as the clock moves.
+  const hours = createMemo(() => {
+    const today = dayIn(now(), zone());
+    const shown = items().some(({ day }) => day.date === today);
+    return visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone(), shown ? now() : undefined);
+  }, [], { equals: (a, b) => a.length === b.length && a.every((h, i) => h === b[i]) });
   const hourHeight = createMemo(() => {
     const n = hours().length;
     if (!fit() || !n || hoursSpace() <= 0) return HOUR_HEIGHT;
@@ -283,9 +291,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
   const firstHour = () => hours()[0] ?? 8;
   const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
-  const [now, setNow] = createSignal(new Date());
-  const clock = setInterval(() => setNow(new Date()), 30000);
-  onCleanup(() => clearInterval(clock));
   const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), hours(), hourHeight(), zone()) : null);
   const timeOf = (at: Date) => fmtTime(at.toISOString(), store().timeFormat, zone());
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
@@ -362,6 +367,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
   // Events from a connected calendar stay where that calendar put them, and
   // an extension's event follows its record.
   const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id;
+  // A task the server refused to make; its editor offers Try again and Discard.
+  const notSaved = (item: Item) => (item.kind === "task" ? store().draftError(item.task.id) : null);
   const eventDrag = (event: CalendarEvent) => {
     const length = (parseTime(event.ends_at)?.getTime() ?? 0) - (parseTime(event.starts_at)?.getTime() ?? 0);
     return draggable({ type: "event", event_id: event.id, starts_at: event.starts_at, minutes: Math.max(15, Math.round(length / 60000)) }, event.title);
@@ -644,17 +651,18 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
                       + tagClass(blockTags(block.item), store().tagColors)
                       + (isShort(block, hourHeight()) ? " short" : "")
-                      + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")}
+                      + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")
+                      + (notSaved(block.item) ? " not-saved" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={style(block)}
-                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${timeOf(block.start)}`}
+                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
                       : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
                   >
                     <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
-                    <span class="t">{timeOf(block.start)}</span>
+                    <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>
                     <Show when={block.item.kind === "event" && movable(block.item.event) && block.item.event}>{(event) => (
                       <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event(), date)} onclick={(e) => e.stopPropagation()} />
                     )}</Show>
