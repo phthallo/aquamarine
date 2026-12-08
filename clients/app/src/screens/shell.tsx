@@ -313,6 +313,12 @@ export function Shell(props: { store: Store }) {
       else void undoLast();
       return;
     }
+    if (mod && e.key.toLowerCase() === "j" && !e.altKey && !e.shiftKey && !s.aiEnabled) {
+      // With AI off the AI key opens search, as the palette key does.
+      e.preventDefault();
+      setPaletteOpen(true);
+      return;
+    }
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
@@ -528,6 +534,7 @@ export function Shell(props: { store: Store }) {
   // The app-wide shortcuts, from the palette's own entries so the two agree.
   const shortcuts = () => [
     { label: "Search and commands", keys: paletteKeys() },
+    ...(s.aiEnabled ? [] : [{ label: "Search and commands", keys: "Mod+J" }]),
     { label: "Undo", keys: "Mod+Z" },
     { label: "Redo", keys: "Mod+Shift+Z" },
     { label: "Insert link (editor)", keys: "Mod+Shift+K" },
