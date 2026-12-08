@@ -226,6 +226,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261209050000",
         include_str!("../migrations/20261209050000_backfill_created_by_kind_on_tasks.sql"),
     ),
+    (
+        "20261209060000",
+        include_str!("../migrations/20261209060000_add_mail_columns_to_invitations.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

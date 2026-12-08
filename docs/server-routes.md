@@ -487,8 +487,13 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 - [x] GET /api/v1/settings/export (also `.json`, `.zip` and `?format=zip`)
 - [x] POST /api/v1/settings/import
 
-An invitation for an address with no account enqueues
-`InvitationMailer.invite` (unit 25). Adding an existing user sends no mail.
+Every address that is not a member yet gets a pending invitation and an
+`InvitationMailer.invite` job (unit 25), people with a profile included;
+an address that is already a member gets no mail. A pending address is
+mailed again only 10 minutes after its last mail (`invitations.mailed_at`),
+and a member creates or mails at most 20 invitations an hour, counted from
+`invitations.created_by`/`created_at` and `mailed_by`/`mailed_at` inside the
+invite's transaction, so both rules hold across restarts and processes.
 
 An import sends `page.updated` through `webhooks.rs` for each existing note
 whose body it changes. Creates send no webhook.

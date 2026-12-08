@@ -1007,8 +1007,9 @@ fn invitations(env: &Env) -> Outcome {
         .same("/invitations/1", Value::Null)
 }
 
-/// Inviting a pending address again within 10 minutes mails it nothing new,
-/// and a member sends at most 20 invitations an hour.
+/// Inviting a pending address again within 10 minutes mails it nothing new
+/// and counts nothing; after that it is mailed again. A member creates or
+/// mails at most 20 invitations an hour, each counted once.
 fn invitations_limited(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let address = format!("zoe-{}@contract.test", Uuid::new_v4().simple());
@@ -1028,7 +1029,15 @@ fn invitations_limited(env: &Env) -> Outcome {
     if queued != 0 || std::path::Path::new(&dir).join(&address).exists() {
         return Err("inviting the address again mailed it again".into());
     }
-    for _ in 2..20 {
+    env.exec(
+        sqlx::query(
+            "UPDATE invitations SET mailed_at = mailed_at - interval '11 minutes' WHERE id = $1",
+        )
+        .bind(Uuid::parse_str(&invitation).map_err(|e| e.to_string())?),
+    )?;
+    invite(&address)?.same("/invitations/0/id", json!(invitation))?;
+    mail::to(&address)?;
+    for _ in 1..20 {
         invite(&format!("cy-{}@contract.test", Uuid::new_v4().simple()))?.status(201)?;
     }
     invite(&format!("dee-{}@contract.test", Uuid::new_v4().simple()))?

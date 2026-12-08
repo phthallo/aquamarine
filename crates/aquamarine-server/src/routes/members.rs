@@ -1,17 +1,16 @@
 //! `/settings/members` and `/settings/invitations`
 //! (`Api::V1::Settings::MembersController` and `InvitationsController`).
 //! Both answer the whole member and invitation list.
-use std::sync::LazyLock;
-use std::time::Duration;
-
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use chrono::NaiveDateTime;
 use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 use super::{ADMIN, OWNER, ROLES, require_manager};
@@ -20,8 +19,13 @@ use crate::params::{self, Params};
 use crate::queue::{self, Job};
 use crate::{ApiError, AppState, jobs, time};
 
-/// Per user, in any workspace, counted in process memory.
-const INVITATIONS_PER_HOUR: u32 = 20;
+/// Per user, in any workspace: invitations they created or mailed in the
+/// last hour, each counted once.
+const INVITATIONS_PER_HOUR: i64 = 20;
+
+/// Inviting the same address again within this answers as usual but mails
+/// nothing.
+const REMAIL_GAP: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 pub struct MembersController;
 
@@ -350,18 +354,6 @@ async fn invite(
         let mut conn = state.pool.acquire().await?;
         require_manager(&mut conn, &ctx).await?;
     }
-    if state.rate_limits.exceeded_for(
-        "settings/invitations",
-        None,
-        Some(ctx.user.id),
-        INVITATIONS_PER_HOUR,
-        Duration::from_secs(3600),
-    ) {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "You can send 20 invitations an hour. Try again later.",
-        ));
-    }
     // Rails reads the body only once the manager check has passed.
     let params = Params::from_request(request, &state).await?;
     // `params.require`: absent or blank is a 400, but `false` passes.
@@ -389,39 +381,74 @@ async fn invite(
                 "That email address does not look right.",
             ));
         }
-        let pending: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM invitations \
+        let pending: Option<(Uuid, Option<NaiveDateTime>)> = sqlx::query_as(
+            "SELECT id, mailed_at FROM invitations \
              WHERE account_id = $1 AND email_address = $2 AND accepted_at IS NULL",
         )
         .bind(account)
         .bind(&normalized)
         .fetch_optional(&mut *tx)
         .await?;
+        let now = time::now();
+        let mails = match pending {
+            Some((_, Some(mailed))) => mailed + REMAIL_GAP <= now,
+            _ => true,
+        };
+        if mails {
+            // Two invites at once from one member are counted one after
+            // the other, whichever workspaces they are in.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext('invitations:' || $1::text))")
+                .bind(ctx.user.id)
+                .execute(&mut *tx)
+                .await?;
+            let sent: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM invitations WHERE id IS DISTINCT FROM $3 \
+                 AND ((created_by = $1 AND created_at > $2) OR (mailed_by = $1 AND mailed_at > $2))",
+            )
+            .bind(ctx.user.id)
+            .bind(now - chrono::TimeDelta::hours(1))
+            .bind(pending.map(|(id, _)| id))
+            .fetch_one(&mut *tx)
+            .await?;
+            if sent >= INVITATIONS_PER_HOUR {
+                return Err(ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    format!(
+                        "You can send {INVITATIONS_PER_HOUR} invitations an hour. Try again later."
+                    ),
+                ));
+            }
+        }
         let invitation = match pending {
-            Some(id) => id,
+            Some((id, _)) => {
+                if mails {
+                    sqlx::query(
+                        "UPDATE invitations SET mailed_by = $2, mailed_at = $3 WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(ctx.user.id)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                id
+            }
             None => {
-                let stamp = time::now();
                 sqlx::query_scalar(
-                    "INSERT INTO invitations (account_id, email_address, token, created_at, updated_at) \
-                     VALUES ($1, $2, $3, $4, $4) RETURNING id",
+                    "INSERT INTO invitations (account_id, email_address, token, created_at, \
+                     updated_at, created_by, mailed_by, mailed_at) \
+                     VALUES ($1, $2, $3, $4, $4, $5, $5, $4) RETURNING id",
                 )
                 .bind(account)
                 .bind(&normalized)
                 .bind(crate::token::secure_token(24)?)
-                .bind(stamp)
+                .bind(now)
+                .bind(ctx.user.id)
                 .fetch_one(&mut *tx)
                 .await?
             }
         };
-        // Inviting the same address again within 10 minutes answers as
-        // usual but sends no second mail.
-        if !state.rate_limits.exceeded_for(
-            "settings/invitations/mail",
-            None,
-            Some(invitation),
-            1,
-            Duration::from_secs(600),
-        ) {
+        if mails {
             let job = Job::new(
                 jobs::INVITATION_MAIL,
                 json!({ "invitation_id": invitation }),

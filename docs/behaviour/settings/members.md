@@ -67,7 +67,8 @@ When a request is refused, an error note shows the server's message for 6 second
 | Admin | Sees "Remove", "Withdraw" and the "Invite" row. | A role changed elsewhere shows only after the tab is opened again. |
 | Member | Sees the list only. | Same. |
 | Address already has a profile | A pending invitation and an email, as for any address; the person sees "Join" and "Decline" in their workspace menu. | Not applicable. |
-| Address already invited | The pending invitation is reused and the email is sent again; no second row. | Not applicable. |
+| Address already invited | The pending invitation is reused and the email is sent again, unless it was sent in the last 10 minutes; no second row. | Not applicable. |
+| 20 invitations in an hour | The member has created or emailed 20 other invitations in the last hour, in any workspace: the server refuses with "You can send 20 invitations an hour. Try again later." and an error note shows it. Each invitation counts once however often it is emailed. | Not applicable. |
 | Address already a member | Nothing changes and no email is sent. | Not applicable. |
 | Narrow window | Same. | No effect. |
 | Web app or desktop app | Same. | No effect. |
@@ -124,7 +125,7 @@ After any of these the user is left on the Members and folder tab, with the list
 
 - **The only owner.** The owner row has no "Remove". The server refuses to remove an owner.
 - **Own row.** The user's own row has no "Remove" even for an admin.
-- **Same address twice.** Inviting an address that already has a pending invitation shows one row and sends the email again.
+- **Same address twice.** Inviting an address that already has a pending invitation shows one row and sends the email again, unless it was sent in the last 10 minutes.
 - **Invitation accepted.** An accepted invitation leaves the pending list and the person shows as a member the next time the tab is opened.
 - **Email delivery.** The invitation row appears whether or not the email is delivered. The client cannot tell.
 
