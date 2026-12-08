@@ -8418,6 +8418,16 @@ fn workflow_proposed(env: &Env) -> Outcome {
         }),
     )?
     .refused(422, every_setting)?;
+    // Null instructions do not review a step the proposal keeps.
+    ws.patch(
+        &path,
+        json!({
+            "name": "Tidy the list", "instructions": null, "starts": starts,
+            "conditions": null, "saves": false, "fetches": true, "remote_server_ids": [],
+            "enabled": true,
+        }),
+    )?
+    .refused(422, every_setting)?;
     ws.patch(&path, json!({ "key": { "keys": [] } }))?.refused(
         422,
         "A proposed workflow can't hold a key copy. Review and save it first.",

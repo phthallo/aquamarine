@@ -748,7 +748,7 @@ fn proposal_refusals(params: &Params) -> Vec<String> {
 
 /// Whether a member's save of a proposal sends every setting, so that they
 /// have seen each one: only such a save clears the mark.
-fn reviewed(params: &Params) -> bool {
+fn reviewed(params: &Params, after: &Workflow) -> bool {
     [
         "name",
         "starts",
@@ -759,11 +759,14 @@ fn reviewed(params: &Params) -> bool {
     ]
     .iter()
     .all(|field| params.get(field).is_some())
-        && match params.get("tool") {
-            // The client may have replaced the arguments since the member
-            // read them.
-            Some(tool) if !tool.is_null() => params.get("tool_arguments").is_some(),
-            _ => params.get("instructions").is_some(),
+        // Decided from the workflow the save leaves, so that the step it
+        // ends with was sent by the member and not kept from the proposal.
+        && match &after.tool {
+            Some(_) => params.get("tool").is_some() && params.get("tool_arguments").is_some(),
+            None => params
+                .get("instructions")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !params::strip(text).is_empty()),
         }
 }
 
@@ -1059,7 +1062,7 @@ async fn update_once<C>(
         workflow.fetches = false;
         workflow.enabled = false;
     } else if before.proposal.is_some() {
-        if reviewed(params) {
+        if reviewed(params, &workflow) {
             workflow.proposal = None;
         } else if workflow.enabled {
             return Err(params::invalid(&[REVIEW_EVERY_SETTING.to_string()]));
