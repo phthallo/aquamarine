@@ -35,9 +35,9 @@ pub(super) struct Reply {
 pub(super) struct Writes {
     pub(super) changes: Changes,
     pub(super) announce: Vec<Uuid>,
-    /// The MCP client the writes are for, named on the tasks it makes;
-    /// `None` for the app's own AI.
-    pub(super) author: Option<String>,
+    /// The MCP client or workflow the writes are for, named on the tasks
+    /// they make; `None` for the app's own AI.
+    pub(super) author: Option<tasks::Creator>,
 }
 
 impl Writes {

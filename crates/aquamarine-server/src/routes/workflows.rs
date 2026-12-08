@@ -1230,13 +1230,13 @@ async fn writers(
     let now = time::now();
     // As `Session::agent_name` tells a client's token from the person's own
     // sessions: limited to scopes or to a workspace, and not an extension's.
-    let names: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT COALESCE(NULLIF(btrim(name), ''), 'MCP client') FROM sessions \
+    let stored: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT name FROM sessions \
          WHERE identity_id = $1 AND extension_id IS NULL \
          AND (scopes IS NOT NULL OR account_id IS NOT NULL) \
          AND (scopes IS NULL OR $2 = ANY(scopes)) \
          AND (account_id IS NULL OR account_id = $3) \
-         AND last_used_at >= $4 AND (expires_at IS NULL OR expires_at > $5) ORDER BY 1",
+         AND last_used_at >= $4 AND (expires_at IS NULL OR expires_at > $5)",
     )
     .bind(ctx.session.identity_id)
     .bind(scope)
@@ -1245,6 +1245,14 @@ async fn writers(
     .bind(now)
     .fetch_all(&state.pool)
     .await?;
+    // Named as the session reads them, which is what its changes carry.
+    let names: std::collections::BTreeSet<String> = stored
+        .into_iter()
+        .map(|name| {
+            name.and_then(|name| crate::auth::token_name(&name).ok())
+                .unwrap_or_else(|| "MCP client".to_string())
+        })
+        .collect();
     Ok(Json(json!({ "mcp_writers": names })))
 }
 

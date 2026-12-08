@@ -987,27 +987,38 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    match create_once(&ctx, &state, &params).await {
+        Err(error) if error.deadlock() => create_once(&ctx, &state, &params).await,
+        done => done,
+    }
+}
+
+async fn create_once(
+    ctx: &PageCtx,
+    state: &AppState,
+    params: &Params,
+) -> Result<Response, ApiError> {
     let account = ctx.account.id;
-    let id = client_ids::requested(&params)?;
+    let id = client_ids::requested(params)?;
     if id.is_none() && params.present("ciphertext") {
         return Err(params::bad_request());
     }
     let mut tx = state.pool.begin().await?;
-    let keys = ring(&mut tx, &ctx).await?;
+    let keys = ring(&mut tx, ctx).await?;
     if let Some(id) = id
         && client_ids::made(&mut tx, "pages", account, id).await?
     {
-        let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id.to_string()).await?;
+        let page = find_opened(&mut tx, ctx, keys.as_ref(), &id.to_string()).await?;
         let out = serialize(&mut tx, &page, ctx.zone).await?;
         return Ok(json_response(StatusCode::OK, out));
     }
     let mut changes = Changes::new(account);
     let mut save = Save::create(PageRow::new());
-    save.assign(&mut tx, account, &params, true).await?;
+    save.assign(&mut tx, account, params, true).await?;
     if let Some(id) = id {
         save.page.id = id;
     }
-    save.assign_sealed(&params)?;
+    save.assign_sealed(params)?;
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;
@@ -1201,6 +1212,21 @@ async fn update(
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    match update_once(&ctx, &state, &id, &params).await {
+        Err(error) if error.deadlock() => update_once(&ctx, &state, &id, &params).await,
+        done => done,
+    }
+}
+
+/// A save takes the note and its tags in one order, and a tag rename or
+/// delete (`settings_tags`) can take them in the other, so `create` and
+/// `update` try once more when Postgres ends a deadlock between the two.
+async fn update_once(
+    ctx: &PageCtx,
+    state: &AppState,
+    id: &str,
+    params: &Params,
+) -> Result<Response, ApiError> {
     let account = ctx.account.id;
     let base = match params.get("base_updated_at").filter(|v| params::present(v)) {
         Some(value) => Some(
@@ -1212,9 +1238,9 @@ async fn update(
         None => None,
     };
     let mut tx = state.pool.begin().await?;
-    let keys = ring(&mut tx, &ctx).await?;
+    let keys = ring(&mut tx, ctx).await?;
     if base.is_some()
-        && let Ok(uuid) = Uuid::parse_str(&id)
+        && let Ok(uuid) = Uuid::parse_str(id)
     {
         sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
             .bind(account)
@@ -1222,7 +1248,7 @@ async fn update(
             .execute(&mut *tx)
             .await?;
     }
-    let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
+    let page = find_opened(&mut tx, ctx, keys.as_ref(), id).await?;
     if let Some(base) = base
         && changed_since(page.updated_at, base)
     {
@@ -1238,8 +1264,8 @@ async fn update(
     let mut changes = Changes::new(account);
     let saved_at = page.updated_at;
     let mut save = Save::update(page);
-    save.assign(&mut tx, account, &params, false).await?;
-    save.assign_sealed(&params)?;
+    save.assign(&mut tx, account, params, false).await?;
+    save.assign_sealed(params)?;
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;

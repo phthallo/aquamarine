@@ -1076,9 +1076,14 @@ fn passkey_other_identity(env: &Env) -> Outcome {
 /// scopes were required, reaches nothing beyond its own records.
 fn old_extension_token(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    let person = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee" } }),
+    )?;
     let token = Uuid::new_v4().simple().to_string();
     env.exec(
-        sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, account_id, extension_id, created_at, updated_at) VALUES ($1, $2, 'extension', 'Tally (extension)', $3, 'tally', now(), now())")
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, account_id, extension_id, created_at, updated_at) VALUES ($1, $2, 'extension', 'People (extension)', $3, 'people', now(), now())")
             .bind(ws.identity_id)
             .bind(aquamarine_contract::token_digest(&token))
             .bind(ws.account_id),
@@ -1086,6 +1091,18 @@ fn old_extension_token(env: &Env) -> Outcome {
     let (token, account) = (Some(token.as_str()), Some(ws.account()));
     env.call("GET", "/tasks", token, account.as_deref(), Body::None)?
         .status(403)?;
+    // Its own extension's records it still reaches.
+    let own = env.call(
+        "GET",
+        "/extensions/people/records/people",
+        token,
+        account.as_deref(),
+        Body::None,
+    )?;
+    own.status(200)?;
+    if own.pluck("", "id") != vec![json!(person)] {
+        return Err(format!("own records: {:?}", own.pluck("", "id")));
+    }
     // Nor can it make a token with more than it has.
     for child in [
         json!({ "name": "Child" }),
@@ -1166,6 +1183,8 @@ fn device_refusals(env: &Env) -> Outcome {
         json!({ "kind": "extension", "extension_id": "people" }),
     )?
     .refused(422, unscoped)?;
+    ws.post("/settings/devices", json!({ "extension_id": "people" }))?
+        .refused(422, unscoped)?;
     ws.post(
         "/settings/devices",
         json!({ "kind": "extension", "scopes": ["read:notes"] }),

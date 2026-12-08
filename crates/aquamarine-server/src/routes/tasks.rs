@@ -58,7 +58,50 @@ pub(crate) const REF_LIMIT: usize = 20;
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
-    source_anchor, created_by, repeat_from_completion, repeat_day";
+    source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day";
+
+/// Who made a task, when not the person in the app. The kind is kept in
+/// `tasks.created_by_kind`, so that whether a workflow made a task never
+/// depends on the name: a token's name is free text.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Creator {
+    /// An API or MCP client, by its token's name.
+    Client(String),
+    /// A workflow's run, by the workflow's name.
+    Workflow(String),
+}
+
+impl Creator {
+    /// The row's `created_by` and `created_by_kind`. A row with no kind is
+    /// read as a client's.
+    fn read(name: Option<String>, kind: Option<&str>) -> Option<Self> {
+        name.map(|name| match kind {
+            Some("workflow") => Self::Workflow(name),
+            _ => Self::Client(name),
+        })
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Client(name) | Self::Workflow(name) => name,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Client(_) => "client",
+            Self::Workflow(_) => "workflow",
+        }
+    }
+
+    /// The label the task shows.
+    fn label(&self) -> String {
+        match self {
+            Self::Client(name) => name.clone(),
+            Self::Workflow(name) => format!("Workflow: {name}"),
+        }
+    }
+}
 
 /// The workspace a request writes in, with what the task model reads from it.
 pub(crate) struct Ws {
@@ -114,9 +157,9 @@ pub(crate) struct Fields {
     pub(crate) record_refs: Vec<String>,
     /// The `HH:MM` stamp of the journal entry in `page_id` the task came from.
     pub(crate) source_anchor: Option<String>,
-    /// The name of the agent's token that made the task; kept as text, so
-    /// it outlives the token. Set once, on create.
-    pub(crate) created_by: Option<String>,
+    /// The client or workflow that made the task; kept as text, so it
+    /// outlives the token or workflow. Set once, on create.
+    pub(crate) created_by: Option<Creator>,
 }
 
 impl Default for Fields {
@@ -192,7 +235,10 @@ impl Stored {
                 duration_before_focus: row.try_get("duration_before_focus")?,
                 record_refs: row.try_get("record_refs")?,
                 source_anchor: row.try_get("source_anchor")?,
-                created_by: row.try_get("created_by")?,
+                created_by: Creator::read(
+                    row.try_get("created_by")?,
+                    row.try_get::<Option<&str>, _>("created_by_kind")?,
+                ),
             },
             resizing_for_focus: false,
         })
@@ -250,7 +296,8 @@ impl Stored {
             parent_id: id(f.parent_id),
             page_id: id(f.page_id),
             source_anchor: f.source_anchor.clone(),
-            created_by: f.created_by.clone(),
+            created_by: f.created_by.as_ref().map(Creator::label),
+            created_by_kind: f.created_by.as_ref().map(|by| by.kind().to_string()),
             subtasks_done,
             subtasks_total,
             completed_at: at(f.completed_at),
@@ -556,8 +603,8 @@ pub(crate) async fn insert(
         "INSERT INTO tasks (id, account_id, project_id, parent_id, page_id, title, notes, status, priority, \
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
-         created_by, repeat_from_completion, repeat_day, created_at, updated_at) \
-         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25) \
+         created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind) \
+         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -581,11 +628,12 @@ pub(crate) async fn insert(
     .bind(f.duration_before_focus)
     .bind(&f.record_refs)
     .bind(&f.source_anchor)
-    .bind(&f.created_by)
+    .bind(f.created_by.as_ref().map(Creator::name))
     .bind(f.repeat_from_completion)
     .bind(f.repeat_day)
     .bind(now)
     .bind((!task.id.is_nil()).then_some(task.id))
+    .bind(f.created_by.as_ref().map(Creator::kind))
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
@@ -1184,7 +1232,10 @@ async fn create(
         task.id = id;
     }
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
-    task.f.created_by = ctx.session.agent_name("API client").map(str::to_string);
+    task.f.created_by = ctx
+        .session
+        .agent_name("API client")
+        .map(|name| Creator::Client(name.to_string()));
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;

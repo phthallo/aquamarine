@@ -86,7 +86,10 @@ fn serialize(
     Ok(Session {
         id: id.to_string(),
         kind: row.try_get("kind")?,
-        name: row.try_get("name")?,
+        // As the session reads it (`auth::session_from`).
+        name: row
+            .try_get::<Option<String>, _>("name")?
+            .and_then(|name| crate::auth::token_name(&name).ok()),
         user_agent: row.try_get("user_agent")?,
         ip_address: row.try_get("ip_address")?,
         last_used_at: at("last_used_at")?,
@@ -268,8 +271,11 @@ async fn create(
         requested_kind,
         requested_extension,
     )?;
-    // Without scopes an extension's token would be a full one.
-    if kind == "extension" && (scopes.is_none() || extension_id.is_none()) {
+    // Without scopes a token made for an extension would be a full one,
+    // whatever its kind.
+    if (kind == "extension" || extension_id.is_some())
+        && (scopes.is_none() || extension_id.is_none())
+    {
         return Err(params::invalid(&[
             "An extension's token needs its scopes and extension_id".to_string(),
         ]));

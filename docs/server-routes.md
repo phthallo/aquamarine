@@ -139,10 +139,13 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/web/token
 - [x] POST /api/v1/profile
 - [x] POST /api/v1/accounts
-- [x] DELETE /api/v1/accounts/:id (once deleted, and after its files are
-  deleted, revokes each connection's grant at its provider as
-  `DELETE /settings/connections/:provider` does, in a task off the request
-  that has 10 seconds for all of them and ignores failures)
+- [x] DELETE /api/v1/accounts/:id (once the delete commits, one task off
+  the request deletes the workspace's files and revokes each connection's
+  grant at its provider as `DELETE /settings/connections/:provider` does,
+  all at once, each grant with its own 10 seconds, ignoring failures. A
+  server that stops before the task ends leaves the rest: the daily file
+  sweep deletes leftover files in production, and nothing revokes a grant
+  later)
 - [x] GET /api/v1/onboarding
 - [x] PATCH and PUT /api/v1/onboarding
 
@@ -398,8 +401,12 @@ Cases: `settings/tags`, `settings/tags-rename-and-refusals`,
 delivery happens from the record callbacks described above.
 
 - [x] GET /api/v1/settings/tags
-- [x] PATCH and PUT /api/v1/settings/tags/:id
-- [x] DELETE /api/v1/settings/tags/:id
+- [x] PATCH and PUT /api/v1/settings/tags/:id (409 and nothing kept when
+  the tag was renamed or deleted since it was read, or a note or task that
+  holds it was saved again on each of three tries. A deadlock with a note
+  save is tried once more, then answers 409; `POST` and `PATCH /pages`
+  try once more after one too, so the note save goes through)
+- [x] DELETE /api/v1/settings/tags/:id (the same 409s and retry)
 - [x] GET /api/v1/settings/webhooks
 - [x] POST /api/v1/settings/webhooks
 - [x] PATCH and PUT /api/v1/settings/webhooks/:id
@@ -1353,7 +1360,9 @@ Differences from Rails:
   sends for that slot, and record each report email and Slack plan in
   `report_deliveries` (one per member, workspace, local day and kind) in
   the transaction that queues or posts it, so that a second job or a change
-  of time zone sends nothing twice. Rails decides from the clock and
+  of time zone sends nothing twice. The weekly report is kept by its local
+  Sunday, not by the week's last day, so a `week_start` changed between two
+  slots of that Sunday does not send it again. Rails decides from the clock and
   records nothing.
 - `Ai::RunJob` marks a run failed when its job fails, goes stale or is
   running at shutdown, and is never run twice (see unit 16).
@@ -1622,13 +1631,18 @@ guess. Only changes logged as `mcp` are counted: a loop through the REST API
 or a webhook is not flagged, only held to 24 runs in 24 hours. In a shared
 workspace another member's change starts the workflow too, so the
 notification and `may_loop` can name that member's token; and a task a
-workflow made shows `created_by` `Workflow: <name>` to every member.
+workflow made shows `created_by` `Workflow: <name>` and `created_by_kind`
+`workflow` to every member. A task a token made has `created_by_kind`
+`client` whatever its name, so clients tell the two apart by the kind.
 `GET /workflows/writers?record=Task` answers `{"mcp_writers":
 [names]}`: the member's own tokens that are limited to scopes or to a
 workspace, are not an extension's, may write that record kind in this
 workspace, have not expired and were used in the last 30 days. The server
 does not record whether a token was used over `/mcp`, so a scoped REST token
-is listed too. A token with no name is listed as "MCP client".
+is listed too. Names are cleaned as a session reads them (`auth::token_name`),
+so they match what `may_loop` and the change log carry; a token with no
+name, or one named before names were checked whose name is refused now, is
+listed as "MCP client". Settings → Devices shows the same cleaned names.
 
 A run is an `ai_runs` row with `workflow_id`, made by `start` in
 `routes/workflows.rs` and driven by the agent's unattended mode

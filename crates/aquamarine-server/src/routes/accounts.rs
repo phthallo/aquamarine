@@ -367,22 +367,28 @@ async fn destroy(
     .await?;
     delete_account(&mut tx, account).await?;
     tx.commit().await?;
-    super::attachments::delete_workspace_files(&state.files, account).await;
-    // Off the request, so that a client that goes away cannot stop it.
+    // Off the request, so that a client that goes away cannot stop it. A
+    // server that stops now leaves the rest: the daily file sweep removes
+    // the files in production, and nothing revokes the grants later.
+    let files = state.files.clone();
     tokio::spawn(async move {
-        let revoked = async {
-            for (provider, access, refresh) in grants {
-                super::integrations::oauth::revoke(&provider, access, refresh).await;
-            }
-        };
-        if tokio::time::timeout(REVOKE_TIMEOUT, revoked).await.is_err() {
-            tracing::info!(%account, "revoking a deleted workspace's grants timed out");
+        let mut revoking = tokio::task::JoinSet::new();
+        for (provider, access, refresh) in grants {
+            revoking.spawn(async move {
+                let revoke = super::integrations::oauth::revoke(&provider, access, refresh);
+                if tokio::time::timeout(REVOKE_TIMEOUT, revoke).await.is_err() {
+                    tracing::info!(%account, %provider, "revoking a deleted workspace's grant timed out");
+                }
+            });
         }
+        super::attachments::delete_workspace_files(&files, account).await;
+        // Dropping the set would abort the revocations still running.
+        while revoking.join_next().await.is_some() {}
     });
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// How long a deleted workspace's grants have, in all, to be revoked.
+/// How long each of a deleted workspace's grants has to be revoked.
 const REVOKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// `Publication.guard!(account.publications.to_a, confirm_takedown)`.

@@ -462,8 +462,20 @@ fn calendar_range(env: &Env) -> Outcome {
     ws.get("/calendar?from=2026-01-01&to=2026-12-31")?
         .same("/to", json!("2026-01-31"))?;
 
-    let monday = today() - chrono::Days::new(u64::from(today().weekday().num_days_from_monday()));
+    // Read on both sides of the request, so that a week that turns over
+    // during it still matches.
+    let this_monday = || {
+        let day = today();
+        day - chrono::Days::new(u64::from(day.weekday().num_days_from_monday()))
+    };
+    let before = this_monday();
     let current = ws.get("/calendar")?;
+    let after = this_monday();
+    let monday = if current.at("/from") == &json!(before.to_string()) {
+        before
+    } else {
+        after
+    };
     current.same("/from", json!(monday.to_string()))?;
     current.same("/to", json!((monday + chrono::Days::new(6)).to_string()))?;
 

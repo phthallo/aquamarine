@@ -207,11 +207,13 @@ fn writes_by(account: Uuid, session: Option<&Session>, workflow: Option<&str>) -
     match session {
         Some(session) => {
             writes.changes.by_mcp_client(session.client_name());
-            writes.author = session.agent_name("MCP client").map(str::to_string);
+            writes.author = session
+                .agent_name("MCP client")
+                .map(|name| tasks::Creator::Client(name.to_string()));
         }
         None => {
             writes.changes.by_agent();
-            writes.author = workflow.map(|name| format!("Workflow: {name}"));
+            writes.author = workflow.map(|name| tasks::Creator::Workflow(name.to_string()));
         }
     }
     writes
