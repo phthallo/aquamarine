@@ -454,11 +454,11 @@ describe("app", () => {
     expect(tabs()).toEqual(["Lists", "*Calendar"]);
 
     // A second click after the wait ran is not a double click.
-    click(link("pages"), 1);
+    click(link("today"), 1);
     await settle();
-    click(link("pages"), 2);
+    click(link("today"), 2);
     await settle();
-    expect(tabs()).toEqual(["Lists", "*Notes"]);
+    expect(tabs()).toEqual(["Lists", "*Today"]);
 
     // Switching tabs during the wait opens the link in the tab it was clicked from.
     click(link("calendar"), 1);
@@ -540,13 +540,13 @@ describe("app", () => {
     window.dispatchEvent(pointer("pointerup", 10));
     expect(links(root).slice(0, 3)).toEqual(["calendar", "today", "tasks"]);
 
-    fireEvent.contextMenu(link(root, "pages"));
+    fireEvent.contextMenu(link(root, "tasks"));
     await wait();
     const hide = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.trim() === "Hide")!;
     hide.focus();
     fireEvent.keyDown(hide, { key: "Enter" });
     // A menu item runs once the menu has closed, which jsdom never reports.
-    await vi.waitFor(() => expect(links(root)).not.toContain("pages"));
+    await vi.waitFor(() => expect(links(root)).not.toContain("tasks"));
     store.stop();
     first.unmount();
 
@@ -554,7 +554,7 @@ describe("app", () => {
     const second = render(() => <App store={again} />);
     await again.refresh();
     await wait();
-    expect(links(second.container)).toEqual(["calendar", "today", "tasks"]);
+    expect(links(second.container)).toEqual(["calendar", "today"]);
     again.stop();
   });
 

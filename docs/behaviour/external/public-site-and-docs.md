@@ -36,7 +36,7 @@ Leaving the page. Nothing is stored on the server. The visitor's theme choice an
 
 The home page has four interactive parts, all on sample data. Nothing is sent to the server or saved. After two changes, the next change replaces the control with "Sign in to keep going with your own notes, tasks and calendar." and the same "Sign in" and "Host your own" buttons.
 
-- **App window.** A sample window with Today, Calendar, Lists, Notes and People tabs and four sample notes in a tree. Today is drawn by the web app's own Today screen code.
+- **App window.** A sample window with Today, Calendar, Lists and People tabs and four sample notes in a tree; a note in the tree opens the Notes screen. At 1100px wide or less the tree is hidden and a Notes tab takes its place. Today is drawn by the web app's own Today screen code.
 - **Ask strip.** Four example questions, such as "What did Priya say about the deck?". Choosing one shows an answer. An answer that proposes a task has an "Accept" button, which puts the task in the app window ("Added") and an "Undo" button.
 - **Quick add.** The input "Try a task" starts as "Write the report 45m !! #work tomorrow", with two example buttons ("Call Mum every sunday 7pm" and "Dentist friday 3pm @ High Street"). Typing or choosing an example shows how the text is read: title, due, duration, priority and tags. "Add task" puts the task in the app window and the status reads "Added to <screens> in the app above". The demo is a copy of the app's title parser that runs in the page; it reads every `#word` as a tag.
 - **Markdown sheet.** A sample note "Garden/Garden plan.md" shown rendered and as source. A checkbox on one side and its `- [ ]` on the other are one task; ticking either changes both.
