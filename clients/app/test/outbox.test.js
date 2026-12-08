@@ -8,6 +8,11 @@ import { encryptPages } from "./account_key_fixture";
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const DAY = 24 * 60 * 60 * 1000;
 const signedIn = { server: "https://s", token: "tok", account: "a1" };
+// The outbox this tab keeps for workspace a1 and person u1, under a key that ends with the tab's id.
+const ownOutbox = (store) => {
+  const key = Array.from({ length: store.storage.length }, (_, i) => store.storage.key(i)).find((k) => k.startsWith("outbox:https://s|a1|u1|tab-"));
+  return key ? store.read(key) : null;
+};
 
 afterEach(() => {
   delete globalThis.indexedDB;
@@ -34,7 +39,7 @@ describe("kept outbox", () => {
     server.state.down = true;
     await store.capture("Call mum");
     await store.saveNow();
-    expect(JSON.parse(store.read("outbox:https://s|a1|u1")).outbox.map((e) => e.text)).toEqual(["Call mum"]);
+    expect(JSON.parse(ownOutbox(store)).outbox.map((e) => e.text)).toEqual(["Call mum"]);
 
     server.state.down = false;
     await store.flush();
@@ -221,7 +226,7 @@ describe("kept outbox", () => {
     release();
     await store.saveNow();
     vi.restoreAllMocks();
-    return { server, store, id, kept: store.read("outbox:https://s|a1|u1") };
+    return { server, store, id, kept: ownOutbox(store) };
   }
 
   it("seals an encrypted edit with its own workspace's keys when the save outlasts a switch, and sends it on the way back", async () => {

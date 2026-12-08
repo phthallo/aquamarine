@@ -73,6 +73,30 @@ function memoryStorage(): Storage {
 const COPY = ["snapshot", "cursor", "refreshed_at", "link_index"] as const;
 type CopyPart = (typeof COPY)[number];
 
+// Each tab keeps its outbox under `server|workspace|person|tab-<id>` and
+// holds the lock TAB_LOCK + id while it is open. An outbox whose tab holds
+// no lock is left over from a closed tab; the next tab for the same
+// workspace and person takes it over. One without a tab part is from a
+// version before.
+const TAB_LOCK = "aquamarine:tab:";
+const baseOf = (key: string) => key.replace(/\|tab-[^|]*$/, "");
+interface Locks {
+  request(name: string, options: { ifAvailable?: boolean }, run: (lock: unknown) => Promise<unknown>): Promise<unknown>;
+  query(): Promise<{ held?: { name?: string }[] }>;
+}
+// Without the Web Locks API this is taken to be the only tab.
+function webLocks(): Locks | null {
+  return (typeof navigator !== "undefined" && (navigator as { locks?: Locks }).locks) || null;
+}
+function keptEntries(text: string | null): unknown[] | null {
+  try {
+    const list = JSON.parse(text || "null")?.outbox;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
 // Why a tab leaves its workspace. Only a switch and a sign-out can still
 // reach the server for it.
 type Leave = "switch" | "signout" | "unauthenticated" | "gone" | "token";
@@ -397,6 +421,9 @@ export class Store extends EventTarget {
   private _account: string | null;
   private _token: string | null;
   private _cursor = 0;
+  // This tab's id in outbox keys, and the wait for its lock.
+  private _tab: string;
+  private _tabHeld: Promise<void> | null = null;
   private _outboxDb: OutboxDb;
   // Where the outbox in memory is kept, once what was kept there has been
   // read into it; null before, when writing would replace that.
@@ -424,6 +451,66 @@ export class Store extends EventTarget {
     this.deviceName = deviceName;
     this._token = storage.getItem("token");
     this._account = session.getItem("account") ?? storage.getItem("account");
+    this._tab = session.getItem("tab") ?? this.newTab();
+  }
+
+  private newTab() {
+    const id = crypto.randomUUID();
+    this.remember("tab", id);
+    return id;
+  }
+
+  // Holds this tab's lock for as long as the page lives. A duplicated tab
+  // starts with this one's session storage, id included, and takes another.
+  private holdTab(): Promise<void> {
+    this._tabHeld ??= (async () => {
+      const locks = webLocks();
+      if (!locks) return;
+      for (;;) {
+        const got = await new Promise<boolean>((resolve) => {
+          locks.request(TAB_LOCK + this._tab, { ifAvailable: true }, (lock) => {
+            resolve(lock != null);
+            return lock == null ? Promise.resolve() : new Promise(() => {});
+          }).catch(() => resolve(true));
+        });
+        if (got) return;
+        this._tab = this.newTab();
+      }
+    })();
+    return this._tabHeld;
+  }
+
+  // Reads this tab's kept outbox, after taking over those of closed tabs
+  // for the same workspace and person: theirs first, as they are older.
+  private async readOutbox(key: string): Promise<string | null> {
+    await this.holdTab();
+    const base = baseOf(key);
+    const run = async () => {
+      const own = await this._outboxDb.read(key);
+      const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`));
+      let left = (await this._outboxDb.keys()).filter(ours);
+      const locks = webLocks();
+      if (locks && left.length) {
+        const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
+        left = left.filter((k) => k === base || !held.has(TAB_LOCK + k.slice(base.length + "|tab-".length)));
+      }
+      const taken: string[] = [];
+      const entries: unknown[] = [];
+      for (const k of left) {
+        const list = keptEntries(await this._outboxDb.read(k));
+        // Unreadable: left where it is.
+        if (!list) continue;
+        taken.push(k);
+        entries.push(...list);
+      }
+      if (!taken.length) return own;
+      const text = JSON.stringify({ outbox: [...entries, ...(keptEntries(own) ?? [])] });
+      await this._outboxDb.write(key, text);
+      for (const k of taken) await this._outboxDb.write(k, null);
+      return text;
+    };
+    const locks = webLocks();
+    return locks ? ((await locks.request(`aquamarine:outbox:${base}`, {}, run)) as string | null) : run();
   }
 
   // Storage ----------------------------------------------------------------
@@ -733,7 +820,7 @@ export class Store extends EventTarget {
   private async dropOutboxes(prefix: string, exact = false) {
     const matches = (key: string) => (exact ? key === prefix : key.startsWith(prefix));
     const held = this.held;
-    if (held && matches(held.key)) this.write("held_writes", null);
+    if (held && (matches(held.key) || held.key === baseOf(prefix))) this.write("held_writes", null);
     for (const key of this._unkept.keys()) if (matches(key)) this._unkept.delete(key);
     for (const key of await this._outboxDb.keys()) if (matches(key)) await this._outboxDb.write(key, null);
   }
@@ -803,16 +890,26 @@ export class Store extends EventTarget {
     if (!keep) this.commitHolds();
     this.clearRecords();
     await within(Promise.all([saved, online ? sent : null]), HOLD_WAIT);
-    if (keep && reason !== "switch" && key != null) this.holdWrites(key, unsent - (this._unkept.get(key)?.length ?? 0));
+    if (keep && reason !== "switch" && key != null) await this.holdWrites(baseOf(key), key, unsent - (this._unkept.get(key)?.length ?? 0));
     return unsent;
   }
 
-  // Counts the writes a session that ended left on this device, for the
-  // next sign-in. Not over another person's session.
-  private holdWrites(key: string, count: number) {
-    if (count <= 0 || (this.read("token") != null && !this.sessionCurrent)) return;
+  // Counts the writes a session that ended left on this device for the
+  // workspace and person `base`, in every tab's outbox, for the next
+  // sign-in. `unsent` and `own`: this tab's, when its save may still be
+  // running. Not over another person's session.
+  private async holdWrites(base: string, own?: string, unsent = 0) {
+    let count = unsent;
+    const held = this.held;
+    const workspace = held?.key === base ? held.workspace : this.workspaceName;
     try {
-      this.write("held_writes", JSON.stringify({ count, key, workspace: this.workspaceName }));
+      for (const k of await this._outboxDb.keys()) {
+        if (k !== own && (k === base || k.startsWith(`${base}|tab-`))) count += keptEntries(await this._outboxDb.read(k))?.length ?? 0;
+      }
+    } catch { /* counted from this tab's alone */ }
+    if (this.read("token") != null && !this.sessionCurrent) return;
+    try {
+      this.write("held_writes", count > 0 ? JSON.stringify({ count, key: base, workspace }) : null);
     } catch (e) {
       console.warn("The count of unsent changes could not be saved", e);
     }
@@ -3508,8 +3605,6 @@ export class Store extends EventTarget {
     if (cut >= 0) {
       this._unkept.set(key, outbox.slice(cut));
       outbox = outbox.slice(0, cut);
-      const held = this.held;
-      if (held?.key === key) this.write("held_writes", outbox.length ? JSON.stringify({ ...held, count: outbox.length }) : null);
       this.atRisk();
     } else if (this._unkept.delete(key)) {
       if (this._unkept.size === 0 && !this._outboxUnread) this.outboxAtRisk = false;
@@ -3522,6 +3617,8 @@ export class Store extends EventTarget {
     const db = this._outboxDb;
     this._outboxWrites = this._outboxWrites
       .then(() => db.write(key, value))
+      // A save that lands after the session ended changes what it left.
+      .then(() => (this.held?.key === baseOf(key) ? this.holdWrites(baseOf(key)) : undefined))
       .then(() => {
         // Kept writes that could not be read stay at risk all session, and
         // writes that could not be sealed until they are sent.
@@ -3556,14 +3653,15 @@ export class Store extends EventTarget {
       // Unreachable, the read waits for the next sync.
       const user = knownUser ?? this.me?.user?.id ?? (this.keychainLocked ? null : (await this.api.me().catch(() => null))?.user?.id);
       if (this.stale(generation) || !user) return;
-      const key = `${this.server}|${this.accountId}|${user}`;
+      const base = `${this.server}|${this.accountId}|${user}`;
+      const key = `${base}|tab-${this._tab}`;
       // A save started before a switch away and back may still be writing
       // it. One that hangs (keys that never load) is not waited for.
       await within(this._saving.then(() => this._outboxWrites), HOLD_WAIT);
       if (this.stale(generation)) return;
       let text: string | null;
       try {
-        text = await this._outboxDb.read(key);
+        text = await this.readOutbox(key);
       } catch (e) {
         // What IndexedDB holds stays there for a later session; this one
         // keeps its writes in localStorage, which that session reads too.
@@ -3577,7 +3675,7 @@ export class Store extends EventTarget {
       this._outboxKey = key;
       this._outboxText = text;
       this._forgotten.delete(`${this.server}|${this.accountId}|`);
-      if (this.held?.key === key) this.write("held_writes", null);
+      if (this.held?.key === base) this.write("held_writes", null);
       let kept: Entry[] = [];
       try {
         kept = JSON.parse(text || "null")?.outbox ?? [];

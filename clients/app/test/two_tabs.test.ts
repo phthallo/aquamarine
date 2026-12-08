@@ -1,0 +1,121 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+
+// Tabs of one browser: localStorage shared, sessionStorage each their own.
+type Shared = ReturnType<typeof memoryStorage>;
+const open = (storage: Shared, fetch: typeof globalThis.fetch) => Store.open(storage as never, { fetch, session: memoryStorage() as never });
+
+// What the browser tells every other tab after one of them writes `key`.
+const heard = (storage: Shared, key: string) => window.dispatchEvent(Object.assign(new Event("storage"), { key, storageArea: storage }));
+
+// The Web Locks API as a browser gives it to tabs of one origin. jsdom has
+// none. `close` lets go of the locks a tab held, as closing it does.
+function webLocks() {
+  const held = new Map<string, () => void>();
+  const waiting: (() => void)[] = [];
+  const grant = async (name: string, run: (lock: unknown) => Promise<unknown>) => {
+    let release!: () => void;
+    const gone = new Promise<void>((r) => { release = r; });
+    held.set(name, release);
+    try {
+      return await Promise.race([run({ name }), gone]);
+    } finally {
+      held.delete(name);
+      waiting.splice(0).forEach((w) => w());
+    }
+  };
+  const locks = {
+    async request(name: string, options: { ifAvailable?: boolean }, run: (lock: unknown) => Promise<unknown>) {
+      if (options.ifAvailable && held.has(name)) return run(null);
+      while (held.has(name)) await new Promise<void>((r) => waiting.push(r));
+      return grant(name, run);
+    },
+    async query() { return { held: [...held.keys()].map((name) => ({ name })) }; }
+  };
+  Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+  return {
+    tabs: () => [...held.keys()].filter((n) => n.startsWith("aquamarine:tab:")),
+    close: (name: string) => held.get(name)?.()
+  };
+}
+
+const stores: Store[] = [];
+afterEach(() => {
+  for (const s of stores.splice(0)) s.stop();
+  delete (navigator as { locks?: unknown }).locks;
+});
+
+async function twoTabs() {
+  const server = fakeServer();
+  server.me.accounts.push({ id: "a2", name: "Work" });
+  const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+  const a = await open(storage, server.fetch);
+  const b = await open(storage, server.fetch);
+  stores.push(a, b);
+  await vi.waitFor(() => expect([a.syncedAt, b.syncedAt]).not.toContain(null));
+  return { server, storage, a, b };
+}
+
+const made = (server: ReturnType<typeof fakeServer>, title: string) => server.state.tasks.filter((t: { title: string }) => t.title === title);
+
+describe("two tabs", () => {
+  it("keeps and sends once the writes both tabs queued offline in one workspace, after one of them closes", async () => {
+    const locks = webLocks();
+    const { server, storage, a, b } = await twoTabs();
+    const [lockA] = locks.tabs();
+    server.state.down = true;
+    await a.capture("Call mum");
+    await b.capture("Pack bags");
+    await a.saveNow();
+    await b.saveNow();
+
+    a.stop();
+    locks.close(lockA);
+    server.state.down = false;
+    const c = await open(storage, server.fetch);
+    stores.push(c);
+    await b.flush();
+    await vi.waitFor(() => expect([c.pending, b.pending]).toEqual([0, 0]));
+    await vi.waitFor(() => expect(made(server, "Call mum")).toHaveLength(1));
+    expect(made(server, "Pack bags")).toHaveLength(1);
+  });
+
+  it("stays on its workspace, with its own records and change feed, when another tab switches", async () => {
+    const { server, storage, a, b } = await twoTabs();
+    const cursor = storage.getItem("cursor:https://s|a1");
+    const tasks = a.tasks.size;
+
+    await b.switchWorkspace("a2");
+    heard(storage, "account");
+    await vi.waitFor(() => expect(b.syncedAt).not.toBeNull());
+    await a.refresh();
+
+    expect(a.accountId).toBe("a1");
+    expect(a.tasks.size).toBe(tasks);
+    expect(storage.getItem("cursor:https://s|a1")).toBe(cursor);
+    const fromA = server.state.requests.filter((r) => r.path === "/me").at(-1)!;
+    expect(fromA.headers["X-Aquamarine-Account"]).toBe("a1");
+  });
+
+  it("signs out and holds its unsent write for its own person when another tab signs in as someone else", async () => {
+    const { server, storage, a } = await twoTabs();
+    server.state.down = true;
+    await a.capture("Call mum");
+    await a.saveNow();
+
+    // The other tab signed out, then in as another person.
+    storage.setItem("token", "tok2");
+    server.me.user = { id: "u2", name: "Bo", ai_enabled: false };
+    server.state.down = false;
+    heard(storage, "token");
+    await vi.waitFor(() => expect(a.signedIn).toBe(false));
+    await a.flush();
+
+    expect(server.state.requests.filter((r) => r.headers?.Authorization === "Bearer tok2")).toEqual([]);
+    expect(made(server, "Call mum")).toEqual([]);
+    expect(storage.getItem("token")).toBe("tok2");
+    const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a1|u1|"));
+    expect(kept.map((k) => storage.getItem(k)).join()).toContain("Call mum");
+  });
+});

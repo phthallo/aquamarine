@@ -22,8 +22,12 @@ async function sealedWorkspace() {
 
 // Where a store without IndexedDB keeps the outbox of "https://s", workspace a1, person u1.
 const keptOutbox = (text: string | null | undefined) => JSON.parse(text ?? "null")?.outbox;
-const OUTBOX = "outbox:https://s|a1|u1";
 const SNAPSHOT = "snapshot:https://s|a1";
+// This tab's: each tab keeps its own, under a key that ends with its id.
+const OUTBOX = (store: Store) => {
+  const key = Array.from({ length: store.storage.length! }, (_, i) => store.storage.key!(i)!).find((k) => k.startsWith("outbox:https://s|a1|u1|tab-"));
+  return key ? store.read(key) : null;
+};
 
 const leave = () => {
   const e = new Event("beforeunload", { cancelable: true });
@@ -52,7 +56,7 @@ describe("saving on close", () => {
     await store.saveNow();
     expect(store.unsaved).toBe(false);
     expect(store.read(SNAPSHOT)).not.toMatch(/Dinner|Lunch|Diary/);
-    const kept = store.read(OUTBOX)!;
+    const kept = OUTBOX(store)!;
     expect(kept).not.toMatch(/Dinner|Lunch|Diary/);
     expect(keptOutbox(kept)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
@@ -79,14 +83,14 @@ describe("saving on close", () => {
     await store.createPage("Plain", "Typed offline", null);
     expect(leave()).toBe(false);
     await store.saveNow();
-    expect(keptOutbox(store.read(OUTBOX))).toEqual([expect.objectContaining({ kind: "page.create" })]);
+    expect(keptOutbox(OUTBOX(store))).toEqual([expect.objectContaining({ kind: "page.create" })]);
   });
 
   it("closes the desktop window after the edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
     let closedWith: string | null | undefined;
     mockWindows("main");
-    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closedWith = store.read(OUTBOX); }, { shouldMockEvents: true });
+    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closedWith = OUTBOX(store); }, { shouldMockEvents: true });
     stop = await saveOnClose(store);
 
     await store.updatePage(id, { body: "Dinner with Bob" });
@@ -118,7 +122,7 @@ describe("saving on close", () => {
 
       store.createPage("Plans", "Dinner with Bob");
       await store.saveNow();
-      expect(JSON.stringify([store.read(SNAPSHOT), store.read(OUTBOX)])).not.toContain("Dinner");
+      expect(JSON.stringify([store.read(SNAPSHOT), OUTBOX(store)])).not.toContain("Dinner");
       expect(warned).toBe(1);
       await emit("tauri://close-requested");
       await vi.waitFor(() => expect(asked).toBe(1));
