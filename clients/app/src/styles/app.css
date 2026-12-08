@@ -993,10 +993,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 3px 4px; margin: 0 -4px; border-radius: var(--radius); font-size: var(--text-base); }
 @media (hover: hover) and (pointer: fine) { .tray-entry:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } }
 .tray-entry time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-@container not (min-width: 1000px) { .tray-log > .tray-entry:not(:last-child) { display: none; } }
+@container not (min-width: 1000px) { .tray-log > .tray-entry:not(:last-child, .failed) { display: none; } }
 .tray-said { padding: 0; border: 0; background: none; font: inherit; text-align: left; color: var(--ink); line-height: 1.5; cursor: pointer; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .tray-entry.open .tray-said { -webkit-line-clamp: unset; }
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
+/* A failed entry keeps its words on their own line, with the reason and actions below. */
+.tray-entry.failed .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
 .tray-saved { position: relative; display: flex; }
 .tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
 .tray-saved:hover .tray-check, .tray-check:focus-visible { background: var(--state-hover); color: var(--ink); }

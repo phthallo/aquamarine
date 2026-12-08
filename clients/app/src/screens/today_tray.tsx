@@ -205,12 +205,12 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   const [tip, setTip] = createSignal(false);
   const m = () => props.message;
   return (
-    <div class="tray-entry" classList={{ open: open() }}>
+    <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed }}>
       <time>{clock(props.anchor, store().timeFormat)}</time>
       <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text}</button>
       <span class="tray-meta">
         <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
-        <Show when={m()?.plain && !m()!.chip && !m()!.tasks}>
+        <Show when={m()?.plain && !m()!.chip && !m()!.tasks && !m()!.failed}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
         <Show when={m()?.failed}>{(failed) => <>
