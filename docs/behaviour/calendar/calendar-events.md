@@ -125,7 +125,7 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 
 **Permissions.** Needs the calendar write scope for a token. Any member can edit any event.
 
-**Encryption.** Sealed text for an encrypted calendar; Google events stay plain. An event whose text ever reached this device sealed is sealed on every later save, even when the server later names another source for it.
+**Encryption.** Sealed text for an encrypted calendar; Google events stay plain. An event whose text reached this device sealed since this device last opened the workspace is sealed on every later save, even when the server later names another source for it.
 
 **Offline and sync.** Create, update and delete are queued and shown at once; reads are layered with them.
 

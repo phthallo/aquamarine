@@ -414,7 +414,7 @@ export class Store extends EventTarget {
 
   // The shared "account" key names another workspace than the one this
   // tab's requests go to: another tab opened it. Until this tab follows
-  // (followOtherTabs), the keys loaded are not this tab's workspace's.
+  // (otherTabChanged), the keys loaded are not this tab's workspace's.
   private get otherTab() { return this._api != null && this._api.account !== this.accountId; }
 
   // See KeyOwner.deviceCopy.
@@ -1110,8 +1110,9 @@ export class Store extends EventTarget {
       this.offline = false;
       this.syncedAt = new Date();
       this.snapshot();
-      // Records which collections are encrypted on this device, so a later
-      // start with no network knows what it may write. Retried on each sync.
+      // Loading the keys stores this workspace's encrypted collections on
+      // this device (CollectionKeys.pin) for a later start with no network.
+      // A load that fails is tried again on the next sync.
       void keysFor(this).ready().catch(() => {});
       // Best effort: pages open one at a time without it.
       this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
@@ -1370,8 +1371,8 @@ export class Store extends EventTarget {
   }
 
   // A connected calendar's event, whose text stays plain. One whose text
-  // ever arrived sealed is not, so a server that relabels it cannot have
-  // its next edit sent in plain.
+  // arrived sealed since this device last opened the workspace is not, so a
+  // server that relabels it cannot have its next edit sent in plain.
   private plainEvent(event: CalendarEvent) {
     return event.source != null && event.source !== "aquamarine" && !this._sealedEvents.has(event.id);
   }

@@ -66,6 +66,9 @@ describe("workspace switch and encryption keys", () => {
       .filter((k) => k === "snapshot" || k.startsWith("outbox:"))
       .map((k) => storage.getItem(k));
     expect(JSON.stringify(kept)).not.toContain("Dinner with Bob");
+    // Held in memory until the keys load, not dropped.
+    expect(store.pending).toBe(1);
+    expect(store.withheld).toBe(true);
     store.stop();
   });
 
@@ -259,7 +262,12 @@ describe("sealed calendar events", () => {
         expect(JSON.stringify(sent.map((r) => r.body)), label).not.toContain("ada-1");
         // A browser's device key lives only as long as the page here, so after
         // the restart this device has no key and the edit is refused instead.
-        if (!restart) expect(sent[0]?.body.ciphertext, label).toEqual(expect.any(String));
+        if (restart) {
+          expect(sent, label).toEqual([]);
+          expect(String(store.error), label).toContain("This device doesn't have the key");
+        } else {
+          expect(sent[0]?.body.ciphertext, label).toEqual(expect.any(String));
+        }
         store.stop();
       }
     }
