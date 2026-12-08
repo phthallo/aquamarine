@@ -133,7 +133,12 @@ A published page is public by design. Unpublishing empties the snapshot's
 `src/routes/pages/publications.rs`), and the daily clean-up empties them for
 an expired page that is not archived (`clear_expired`). Deleting the note
 empties them too and leaves the page unpublished (`forget_page`, called from
-`destroy` in `src/routes/pages.rs`). Archiving the note keeps the snapshot,
+`destroy` in `src/routes/pages.rs`). In every one of these cases the page's
+`slug`, made from the title when it was published, stays in `publications`
+and `published_slugs`. It is kept so that the address stays held: for 30
+days (`HOLD`) it answers "no longer shared" and no other page can take it,
+so links to it do not reach another page's content. The slug can therefore
+repeat words of a deleted note's title. Archiving the note keeps the snapshot,
 so restoring the note puts the page back. Copies in backups and the
 write-ahead log are not covered (see 5).
 
