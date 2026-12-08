@@ -9,9 +9,15 @@ import type { Nav } from "../src/screens/shell";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}, size: "compact" | "medium" | "full" = "full") {
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer(options).fetch });
+async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}, size: "compact" | "medium" | "full" = "full",
+  before?: (store: Store) => Promise<void>) {
+  const server = fakeServer(options);
+  // A create the server refuses, for a draft made in `before`.
+  const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => (init.method === "POST" && new URL(String(url)).pathname.endsWith("/tasks")
+    ? new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 }) : server.fetch(url, init));
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
   await store.refresh();
+  await before?.(store);
   const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
   const head = document.body.appendChild(document.createElement("header"));
   const { container, unmount } = render(() => (
@@ -33,6 +39,20 @@ describe("week widgets", () => {
     expect(days.map((d) => d.querySelector(".witems")?.textContent ?? null)).toEqual([null, "Dig", null, null, null, null, null]);
     expect(container.textContent).not.toContain("Week of");
     expect(container.textContent).not.toContain("Nothing planned this week");
+    done();
+  });
+
+  it.each([
+    ["This week", "week", ".witem.wtask"],
+    ["Task list", "tasks", ".simple-tasks .task"]
+  ])("says Not saved on a task row in %s when the server refused the task", async (_name, kind, row) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { container, done } = await mountWidget(kind, { tasks: [] }, {}, "full", async (store) => {
+      await store.createTask({ title: "Dig", status: "planned", due_on: "2026-11-04" }).catch(() => {});
+      await store.flush();
+    });
+    await wait();
+    expect(container.querySelector(row)!.textContent).toContain("Not saved");
     done();
   });
 

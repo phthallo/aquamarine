@@ -120,7 +120,7 @@ describe("views screen filters", () => {
 });
 
 describe("a task the server refused after reconnecting", () => {
-  async function refusedOnce() {
+  async function refusedOnce(text = "Pick up the dry cleaning") {
     const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })) });
     let refuse = true;
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
@@ -134,22 +134,27 @@ describe("a task the server refused after reconnecting", () => {
     await store.refresh();
     const told: string[] = [];
     store.addEventListener("refused", (e) => told.push((e as CustomEvent<string>).detail));
+    const errors = new Set<string>();
+    store.addEventListener("change", () => { if (store.error) errors.add(store.error); });
     server.state.down = true;
-    await store.capture("Pick up the dry cleaning").catch(() => {});
+    await store.capture(text).catch(() => {});
     server.state.down = false;
+    errors.clear();
     await store.sync();
     await store.flush();
     const screen = viewsScreen(store, nav, "list");
     document.body.append(screen.el);
     const card = () => [...screen.el.querySelectorAll<HTMLElement>(".vcard")].find((c) => c.textContent?.includes("Pick up the dry cleaning"));
-    return { server, store, screen, card, told };
+    return { server, store, screen, card, told, errors };
   }
   const button = (el: HTMLElement, label: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === label)!;
 
   it("says Not saved on its card, once, and Try again sends it", async () => {
-    const { server, store, screen, card, told } = await refusedOnce();
+    const { server, store, screen, card, told, errors } = await refusedOnce();
     expect(card()!.querySelector(".draft-error")!.textContent).toContain("Not saved: Title is too long");
     expect(told).toEqual([]);
+    // The card says it; the sync is not failed with a Retry that only refreshes.
+    expect([...errors]).toEqual([]);
     expect(store.notSaved).toHaveLength(1);
     button(card()!, "Try again").click();
     await wait(50);
@@ -166,6 +171,15 @@ describe("a task the server refused after reconnecting", () => {
     expect(card()).toBeUndefined();
     expect(store.notSaved).toEqual([]);
     expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Pick up the dry cleaning");
+    screen.el.remove();
+  });
+
+  it("points Show at a line of a refused capture that is still here once its first line is deleted", async () => {
+    const { store, screen } = await refusedOnce("- Pick up the dry cleaning\n- Call the plumber");
+    const id = (title: string) => [...store.tasks.values()].find((t) => t.title === title)!.id;
+    const second = id("Call the plumber");
+    await store.deleteTask(id("Pick up the dry cleaning"));
+    expect(store.notSaved).toEqual([{ id: second, kind: "task" }]);
     screen.el.remove();
   });
 });

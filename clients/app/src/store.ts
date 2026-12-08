@@ -453,9 +453,16 @@ export class Store extends EventTarget {
   private draftOf(id: string) {
     return this.outbox.find((e): e is Extract<Entry, { uid: string }> => isCreate(e) && e.refused != null && madeIds(e).includes(id));
   }
-  // The records whose create the server refused, by the id each is shown under.
+  // The records whose create the server refused and that are still on this
+  // device, by the id each is shown under. A capture made several tasks,
+  // and its first may since have been deleted here.
   get notSaved(): { id: string; kind: "task" | "page" }[] {
-    return this.outbox.flatMap((e) => (isCreate(e) && e.refused != null ? [{ id: e.id, kind: e.kind === "page.create" ? "page" as const : "task" as const }] : []));
+    return this.outbox.flatMap((e): { id: string; kind: "task" | "page" }[] => {
+      if (!isCreate(e) || e.refused == null) return [];
+      if (e.kind === "page.create") return this.pages.has(e.id) ? [{ id: e.id, kind: "page" as const }] : [];
+      const id = madeIds(e).find((i) => this.tasks.has(i) || [...this.subtasks.values()].some((list) => list.some((t) => t.id === i)));
+      return id ? [{ id, kind: "task" as const }] : [];
+    });
   }
 
   // Why the server refused to make this record, while it is a draft.
@@ -1606,16 +1613,18 @@ export class Store extends EventTarget {
         // Published from another device after this one queued the archive.
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not archived: this note was published from another device.") : e;
-        this.fail(refusal);
         // A timeout or a rate limit says nothing about the write itself: it
         // stays queued for the next sync.
         if (e.unreachable || e.unauthenticated || [408, 425, 429].includes(e.status)) {
+          this.fail(refusal);
           this.changed();
           return;
         }
         // A draft says "Not saved" where it is shown and in the sync status,
-        // so only a refusal that wants the encryption settings is also told.
+        // so only a refusal that wants the encryption settings is also told,
+        // and the sync is not failed: its Retry would only refresh.
         const draft = isCreate(entry) && this.keepsDraft(entry);
+        if (!draft) this.fail(refusal);
         if (refusal.data?.locked) this.dispatchEvent(new CustomEvent("refused-locked", { detail: refusal.message }));
         else if (!draft) this.dispatchEvent(new CustomEvent("refused", { detail: refusal.message }));
         if (draft) {

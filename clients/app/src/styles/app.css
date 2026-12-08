@@ -349,6 +349,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 @media (hover: hover) and (pointer: fine) { .this-week .witem.wtask > button:hover { background: var(--state-hover); color: var(--ink); } }
 .this-week .witem .time { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .this-week .witem .time:empty { display: none; }
+.this-week .witem .time.not-saved { color: var(--danger); }
 .this-week .witem .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .this-week .witem.wmore > button { color: var(--ink-3); }
 /* A compact tile has no room for the day column: the day sits above its items. */

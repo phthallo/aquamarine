@@ -11,7 +11,7 @@ import { draggable } from "../dnd";
 import { fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
 import { wallClock } from "../zone";
 import { render, outline } from "../markdown";
-import { byDue } from "./tasks";
+import { byDue, DraftNotice } from "./tasks";
 import { filterTasks } from "../views/task_filters";
 import { ArrowUpRight, List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
@@ -455,8 +455,8 @@ function WeekWidget(props: WidgetProps) {
             ) : ((item) => (
               <Show when={item.event} fallback={(() => { const t = item.task!; return (
                 <li class="witem wtask">
-                  <button type="button" onClick={() => props.nav.task(t.id)} {...draggable({ type: "task", task_id: t.id }, t.title)}>
-                    <span class="time">{taskTime(t)}</span>
+                  <button type="button" onClick={() => props.nav.task(t.id)} title={store().draftError(t.id) ? `Not saved: ${store().draftError(t.id)}` : undefined} {...draggable({ type: "task", task_id: t.id }, t.title)}>
+                    <span class="time" classList={{ "not-saved": !!store().draftError(t.id) }}>{store().draftError(t.id) ? "Not saved" : taskTime(t)}</span>
                     <span class="title">{t.title}</span>
                   </button>
                 </li>
@@ -556,7 +556,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   const Row = (p: { row: ReturnType<typeof rows>[number]; when: string }) => (
     <div class="task" tabIndex={-1} data-task-id={p.row.task.id} onClick={() => props.nav.task(p.row.task.id)} {...draggable({ type: "task", task_id: p.row.task.id }, p.row.task.title)}>
       <CheckButton done={false} onCheck={(e) => toggle(e, p.row.task)} />
-      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button></div>
+      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button><DraftNotice store={props.store} id={p.row.task.id} /></div>
       <span class="when" classList={{ overdue: !!p.row.day && p.row.day < today() }}>{p.when}</span>
     </div>
   );
