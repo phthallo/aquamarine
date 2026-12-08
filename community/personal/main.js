@@ -244,7 +244,7 @@ async function move() {
     try {
       const text = String(brief.data.body || "").trim();
       const memory = memoryNote(notes);
-      if (!memory) await aquamarine.notes.create({ title: MEMORY, body: `${text}\n` });
+      if (!memory) notes.push(await aquamarine.notes.create({ title: MEMORY, body: `${text}\n` }));
       else {
         const current = await aquamarine.notes.get(memory.id);
         if (current.body == null) throw new Error("locked");
@@ -298,6 +298,13 @@ aquamarine.views.register({
     }
     if (name === "remove_relationship" && data.value) {
       const rel = await aquamarine.records.get(RELATIONSHIPS, String(data.value));
+      // Where notes are end-to-end encrypted the server takes no new plain
+      // record, so a removal it would refuse to put back is not made.
+      try {
+        await aquamarine.records.update(RELATIONSHIPS, rel.id, {});
+      } catch (e) {
+        throw new Error(`Not removed, because it could not be put back: ${e?.message || e}`);
+      }
       await aquamarine.records.delete(RELATIONSHIPS, rel.id);
       removed = rel;
       return { go: "relationships", toast: { text: "Removed relationship", undo: { action: "undo_remove", value: "", label: "Undo" } } };

@@ -20,6 +20,8 @@ export function fakeServer(options = {}) {
     // id, newest first.
     workflows: options.workflows || [],
     workflowRuns: /** @type {Record<string, any[]>} */ (options.workflowRuns || {}),
+    // By workflow id, the scopes an extension's workflow was given for its member.
+    workflowScopes: /** @type {Record<string, string[]>} */ ({}),
     // By record kind, the MCP clients GET /workflows/writers names, or
     // "fails" for a 500.
     workflowWriters: /** @type {Record<string, string[] | "fails">} */ (options.workflowWriters || {}),
@@ -655,7 +657,11 @@ export function fakeServer(options = {}) {
     // An extension's workflows, from the manifest it registered.
     const extensionWorkflow = path.match(/^\/workflows\/extensions\/([^/]+)(?:\/([^/]+))?$/);
     if (extensionWorkflow && method === "PATCH") {
-      for (const w of state.workflows) if (w.extension?.id === extensionWorkflow[1]) Object.assign(w, { enabled: false, next_run_at: null });
+      for (const w of state.workflows) {
+        if (w.extension?.id !== extensionWorkflow[1]) continue;
+        if (body?.scopes) state.workflowScopes[w.id] = body.scopes;
+        if (body?.enabled === false) Object.assign(w, { enabled: false, next_run_at: null });
+      }
       return json(null, 204);
     }
     if (extensionWorkflow?.[2] && method === "PUT") {
@@ -663,13 +669,17 @@ export function fakeServer(options = {}) {
       const declared = state.extensions[extensionId]?.workflows?.find((/** @type {any} */ w) => w.id === key);
       if (!declared) return json({ error: "Not found" }, 404);
       const found = state.workflows.find((w) => w.extension?.id === extensionId && w.extension.key === key);
-      if (found) return json(Object.assign(found, { enabled: true, failures: 0 }));
+      if (found) {
+        if (body?.scopes) state.workflowScopes[found.id] = body.scopes;
+        return json(Object.assign(found, { enabled: true, failures: 0 }));
+      }
       const { id: _id, purpose, ...fields } = declared;
       const workflow = {
         id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, saves: false, runs_on: "server", ...fields,
         extension: { id: extensionId, key, name: extensionId, purpose }
       };
       state.workflows.push(workflow);
+      if (body?.scopes) state.workflowScopes[workflow.id] = body.scopes;
       return json(workflow, 201);
     }
     const keyMatch = path.match(/^\/workflows\/([^/]+)\/key$/);

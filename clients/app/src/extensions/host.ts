@@ -23,7 +23,7 @@ import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
 import { Api, ApiError, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
-import type { Store } from "../store";
+import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
@@ -646,11 +646,12 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Changes the scope option the person picked: a new token with its
-  // scopes, the declaration sent again so the server limits the
-  // extension's workflows to them, and the approval for the other devices.
+  // scopes, the person's own workflows of the extension limited to them, the
+  // declaration sent again, and the approval for the other devices.
   async setScopeChoice(id: string, choice: string) {
     if (!this.list(this.enabledKey).includes(id)) throw new Error("Turn it on to change what it can reach");
     await this.regrant(id, choice, false);
+    if (this.installed.get(id)?.manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(id, this.scopesOf(id, choice));
   }
 
   private async regrant(id: string, choice: string | null, followed = true) {
@@ -1182,7 +1183,9 @@ export class ExtensionHost extends EventTarget {
   // An update, which only a workflow run on a device proposes, is merged
   // here into the record as it is now, as the server merges a plain one, and
   // sealed under its id; the server refuses it when the record changed since.
-  async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = []) {
+  // `readAt`: for a device run's update, the record's updated_at as the
+  // device sent it, which it must still have.
+  async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = [], readAt?: string) {
     const found = [...this.installed.values()].flatMap(({ manifest }) =>
       manifest.tools
         .filter((t) => (t.action === "create" || t.action === "update") && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
@@ -1198,6 +1201,7 @@ export class ExtensionHost extends EventTarget {
     const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
     if (action === "update") {
       const row = await HANDLERS["records.get"].call(this, ext, [collection, args.id]) as StoredRecord;
+      if (readAt && !sameInstant(readAt, row.updated_at)) throw new ApiError(409, RECORD_READ_STALE, { read_stale: true });
       const merged = Object.fromEntries(Object.entries({ ...row.data, ...values }).filter(([, v]) => v != null));
       return { ...(await keys.seal(manifest.id, collection, row.id, merged)), base_updated_at: row.updated_at };
     }
@@ -1207,8 +1211,9 @@ export class ExtensionHost extends EventTarget {
   }
 
   // People's people as a device workflow run is sent them, decrypted here:
-  // each one's id, name and `close`. Null unless People runs here and its
-  // people are end-to-end encrypted, which is when the server cannot read them.
+  // each one's id, name, `close` and updated_at. Null unless People runs here
+  // and its people are end-to-end encrypted, which is when the server cannot
+  // read them.
   async sealedPeople() {
     const ext = this.running.get("people");
     const keys = ext && await this.collectionKeys(ext, "people");
@@ -1219,7 +1224,8 @@ export class ExtensionHost extends EventTarget {
       return {
         id: row.id,
         name: typeof name === "string" ? name : "",
-        close: close && typeof close === "object" && !Array.isArray(close) ? close as Record<string, unknown> : null
+        close: close && typeof close === "object" && !Array.isArray(close) ? close as Record<string, unknown> : null,
+        updated_at: row.updated_at
       };
     });
   }
@@ -1345,7 +1351,7 @@ const HANDLERS: Record<string, Handler> = {
   async "workflows.ensure"(ext, [key]) {
     if (!ext.commandsRunning) throw new Error("workflows.ensure only works while one of the extension's commands or a view's action runs");
     const declared = manifestWorkflow(ext, key);
-    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id));
+    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id, this.scopesOf(ext.manifest.id)));
   },
   async "workflows.status"(ext, [key]) {
     const found = await extensionWorkflow(this, ext, key);

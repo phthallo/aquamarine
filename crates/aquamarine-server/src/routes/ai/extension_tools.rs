@@ -401,6 +401,12 @@ pub(super) async fn update_sealed(
                 "Sealed is not the record this change updates".to_string(),
             ]));
         }
+        // `changed_since_sealed` checked the base without a lock.
+        let base = sealed
+            .page
+            .base_updated_at
+            .as_deref()
+            .and_then(|base| crate::time::parse_time(base, zone));
         let record = extension_records::save_sealed(
             conn,
             &records,
@@ -408,6 +414,7 @@ pub(super) async fn update_sealed(
             record,
             &sealed.ciphertext,
             i64::from(sealed.key_version),
+            base,
         )
         .await?;
         let names = args.get("tags").map(tag_names);
@@ -415,7 +422,12 @@ pub(super) async fn update_sealed(
             .await?
             .json(&records)
     };
-    workspace::reply(updated.await)
+    // A record saved since the device read it leaves the change waiting,
+    // where a failure would drop it.
+    match updated.await {
+        Err(error) if error.status() == axum::http::StatusCode::CONFLICT => Err(error),
+        updated => workspace::reply(updated),
+    }
 }
 
 /// `Ai::Summary.extension`: the record's name or title when it names one,

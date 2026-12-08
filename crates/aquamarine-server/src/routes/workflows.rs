@@ -630,6 +630,9 @@ impl Workflow {
             "device" if self.trigger == "change" || self.tool.is_some() => {
                 errors.push(DEVICE_ONLY_TIMED.to_string());
             }
+            "device" if self.fetches || !self.remote_server_ids.is_empty() => {
+                errors.push(DEVICE_NO_OUTBOUND.to_string());
+            }
             "device" => {}
             _ => errors.push("Runs on must be server or device".to_string()),
         }
@@ -639,6 +642,8 @@ impl Workflow {
 
 const DEVICE_ONLY_TIMED: &str =
     "Only a workflow with instructions that starts at a time or by hand can run on a device";
+const DEVICE_NO_OUTBOUND: &str =
+    "A workflow that runs on a device can't fetch web pages or use remote servers.";
 
 const NOT_OWN_SERVER: &str = "Remote servers can only name your own MCP servers";
 const NOT_A_RECORD: &str = "On record must be Task, CalendarEvent or Page";
@@ -1238,7 +1243,7 @@ impl DeviceNotes {
                 .get("more")
                 .and_then(params::boolean)
                 .unwrap_or(false),
-            context: DeviceContext::parse(params.get("context"))?,
+            context: DeviceContext::parse(params.get("context"), zone)?,
         }))
     }
 
@@ -1504,14 +1509,17 @@ fn declared(declaration: &Value, key: &str) -> Option<Workflow> {
 /// `PUT /workflows/extensions/:extension_id/:key`: sets up the workflow an
 /// installed extension's manifest declares for the member, or resumes it.
 /// The extension asks through `aquamarine.workflows.ensure` while the
-/// member uses it; the app sends this with the member's own session. 201
-/// when it was made.
+/// member uses it; the app sends this with the member's own session, and
+/// `scopes`, those of the scope option the member picked. 201 when it was
+/// made.
 async fn ensure(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
     Path((extension_id, key)): Path<(String, String)>,
+    params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     require_ai_enabled(&ctx.user)?;
+    let scopes = member_scopes(&params)?;
     let mut tx = state.pool.begin().await?;
     let install = super::extensions::find(&mut tx, ctx.account.id, &extension_id)
         .await?
@@ -1522,9 +1530,9 @@ async fn ensure(
     let made: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
          trigger, days, run_at, every_hours, next_run_at, on_record, on_action, runs_on, \
-         extension_id, extension_key, created_at, updated_at) \
+         extension_id, extension_key, created_at, updated_at, extension_scopes) \
          VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-         $17, $17) \
+         $17, $17, $18) \
          ON CONFLICT (account_id, user_id, extension_id, extension_key) \
          WHERE extension_id IS NOT NULL DO NOTHING RETURNING id",
     )
@@ -1545,6 +1553,7 @@ async fn ensure(
     .bind(&extension_id)
     .bind(&key)
     .bind(now)
+    .bind(&scopes)
     .fetch_optional(&mut *tx)
     .await?;
     let id = match made {
@@ -1565,6 +1574,13 @@ async fn ensure(
             .bind(&key)
             .fetch_one(&mut *tx)
             .await?;
+            if let Some(scopes) = &scopes {
+                sqlx::query("UPDATE workflows SET extension_scopes = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(scopes)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             let (mut stored, _) = find(&mut tx, &ctx, &id.to_string()).await?;
             if !stored.enabled {
                 stored.enabled = true;
@@ -1596,13 +1612,31 @@ async fn ensure(
 
 /// `PATCH /workflows/extensions/:extension_id` with `{ "enabled": false }`:
 /// pauses the member's workflows of an extension they turned off. Turning
-/// it on again resumes none: the extension asks with `ensure`.
+/// it on again resumes none: the extension asks with `ensure`. With
+/// `{ "scopes": [...] }`: the member picked another scope option, so their
+/// workflows of the extension run with its scopes.
 async fn pause_extension(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
     Path(extension_id): Path<String>,
     params: Params,
 ) -> Result<StatusCode, ApiError> {
+    if let Some(scopes) = member_scopes(&params)? {
+        sqlx::query(
+            "UPDATE workflows SET extension_scopes = $4, updated_at = $5 \
+             WHERE account_id = $1 AND user_id = $2 AND extension_id = $3",
+        )
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .bind(&extension_id)
+        .bind(&scopes)
+        .bind(time::now())
+        .execute(&state.pool)
+        .await?;
+        if params.get("enabled").is_none() {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
     if params.get("enabled").and_then(params::boolean) != Some(false) {
         return Err(params::invalid(&[
             "Enabled must be false: an extension resumes its own workflows".to_string(),
@@ -1622,15 +1656,36 @@ async fn pause_extension(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `scopes`, when sent: a list of known scopes, stored as sent.
+fn member_scopes(params: &Params) -> Result<Option<Value>, ApiError> {
+    let Some(scopes) = params.get("scopes") else {
+        return Ok(None);
+    };
+    let known = scopes.as_array().is_some_and(|scopes| {
+        scopes
+            .iter()
+            .all(|s| s.as_str().is_some_and(crate::auth::known_scope))
+    });
+    if !known {
+        return Err(params::invalid(&[
+            "Scopes must be a list of known scopes".to_string()
+        ]));
+    }
+    Ok(Some(scopes.clone()))
+}
+
 /// After an extension's declaration is saved: every member's workflow of
 /// it takes the instructions and the start its manifest now declares, and
 /// one the manifest no longer declares is deleted. What the member may
 /// change stays: "Ask first", the time of day and whether it is paused.
+/// `scopes`: the member who sent the declaration with the scopes of the
+/// option they picked, which only their own workflows take.
 pub(crate) async fn redeclare(
     conn: &mut PgConnection,
     account: Uuid,
     extension_id: &str,
     declaration: &Value,
+    scopes: Option<(Uuid, &Value)>,
 ) -> Result<(), ApiError> {
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS}, a.preferences FROM workflows w JOIN accounts a ON a.id = w.account_id \
@@ -1694,6 +1749,18 @@ pub(crate) async fn redeclare(
         if retimed && after.watched().is_some() {
             read_from_now(conn, after.id).await?;
         }
+    }
+    if let Some((user, scopes)) = scopes {
+        sqlx::query(
+            "UPDATE workflows SET extension_scopes = $4 \
+             WHERE account_id = $1 AND user_id = $2 AND extension_id = $3",
+        )
+        .bind(account)
+        .bind(user)
+        .bind(extension_id)
+        .bind(scopes)
+        .execute(&mut *conn)
+        .await?;
     }
     delete(conn, &gone).await?;
     Ok(())
@@ -1922,12 +1989,23 @@ async fn begin(
     });
     if let Some(notes) = notes.filter(|_| tool.is_none()) {
         context["device_notes"] = json!(true);
+        // Kept after `forget_device_notes`, so that the run's changes, which
+        // may hold the decrypted notes and records, are cleaned up as a keyed
+        // run's are (`actions::forget_keyed`).
+        context["device_read"] = json!(true);
         if let Some(sent) = notes.context.as_ref() {
             context["device_context"] = sent.stored();
-            // Kept after `forget_device_notes`, so that the run's changes,
-            // which may hold the decrypted records, are cleaned up as a
-            // keyed run's are (`actions::forget_keyed`).
-            context["device_read"] = json!(true);
+        }
+        // Where notes are sealed the server can't read their titles, so the
+        // ids of the memory notes sent let `agent` refuse writes to them.
+        let memory: Vec<String> = notes
+            .notes
+            .iter()
+            .filter(|note| super::ai::is_memory(&note.title))
+            .map(|note| note.id.to_string())
+            .collect();
+        if !memory.is_empty() {
+            context["memory_notes"] = json!(memory);
         }
         // Only a claimed due run moves where the next one reads from, so a
         // "Run now" in between skips no notes.

@@ -273,16 +273,20 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 
 "Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours. It is not offered for "When something changes" or "Run one tool", and the server refuses `runs_on: "device"` with either.
 
+A run on a device reads notes the app decrypted, so it can't send them out. While "Run on this device when the app is open" is ticked, "Fetch web pages" and the remote servers are unticked and disabled, with the line "Off while this workflow runs on this device." The server refuses `runs_on: "device"` with `fetches` or a remote server with 422 "A workflow that runs on a device can't fetch web pages or use remote servers.", and a run sent notes by a device gets neither, whatever the workflow's row says.
+
 - When such a workflow is due, the server's job does not start it. The row's hint ends "Runs the next time the app is open." (otherwise "Runs when the app is open."), and the workflow is listed by `GET /workflows/due`.
 - An open app that is signed in, has synced, has "Use AI" on and, in an encrypted workspace, holds the notes key, checks on its first sync and every 15 minutes. For each due workflow it claims it (`POST /workflows/<id>/claim`). A claim lasts 10 minutes; a second device gets 409 and skips it.
 - The app sends the notes changed since the last successful run, oldest first: at most 40 notes, each cut to 20,000 characters and 300,000 in all. The first run reads the last 30 days. When notes are left over, the next start stays due and the next run starts after the last note sent.
-- The notes go into that run's prompt only. When the run ends, they are cut from the stored prompt and the transcript is cleared.
+- The notes go into that run's prompt only. When the run ends, they are cut from the stored prompt and the transcript is cleared. A change of such a run that is skipped, replaced, failed or undone keeps only the ids it named, as a keyed run's does.
 - After the run, the app seals what it wrote to encrypted notes, as for any agent write.
 - For an extension's workflow, the app also sends that extension's context, when the run's tools reach it:
   - where notes are encrypted, the notes tagged with the extension's id, newest first: at most 40, each cut to 20,000 characters;
   - where People is encrypted and running, each person's id, name and `close`, close people first: at most 500;
   - at most 100,000 characters in all. A note that does not fit is left out, and a note cut short is marked so in the prompt.
-- With that context the run may propose `notes_replace_section` and `notes_update` on the notes it was sent, and People's update on the people it was sent. Its People reads are answered from what was sent. A note sent in part gets section edits only. Each change waits under the workflow's changes, and the app seals it when the member accepts it.
+  - each note and person with its `updated_at`. The server refuses context without it with 422 "Each context item needs its updated_at".
+- With that context the run may propose `notes_replace_section` and `notes_update` on the notes it was sent, and People's update on the people it was sent. Its People reads are answered from what was sent. A note sent in part gets section edits only. A write to the note titled "memory" is refused, as it is for every run of an extension's workflow. Each change waits under the workflow's changes, and the app seals it when the member accepts it.
+- Accepting such a change after its note or person was saved again since the run read it is refused with "This note changed after the update read it." or "This record changed after the update read it.", by the app and by the server, and it stays waiting to be skipped. Accepting an earlier change of the same run to the same note does not count, except for a `notes_update` with a new body, which would undo that change and can then only be skipped. In "Save at once" a device does not apply such a change without asking; it shows among the changes waiting.
 - The context is cut from the stored prompt and the run's `context` when the run ends, with the notes.
 - "Run now" on a device workflow sends this device's notes the same way, from its last successful run. It does not move where the next due run starts reading.
 - A live key copy makes the workflow run on the server as before, also while the devices are off. The form says so under "Encrypted data".
@@ -291,7 +295,7 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 
 An extension can declare up to 5 workflows in its manifest's `workflows` and set one up for the member with `aquamarine.workflows.ensure(id)` while one of its commands or view actions runs. The server checks a manifest workflow as it checks a member's. `aquamarine.workflows.run(id)`, also only from a command or view action, starts a run as "Run now" does.
 
-- A run of an extension's workflow gets only the tools the scopes in its manifest allow, the extension's own manifest tools, and other extensions' tools with `read:extensions` or `write:extensions`. It gets no remote servers, web search or web pages. `search` needs all of `read:notes`, `read:tasks`, `read:projects` and `read:routines`. The app sends the scopes when it registers the extension; an unknown scope is refused with 422.
+- A run of an extension's workflow gets only the tools the scopes in its manifest allow, the extension's own manifest tools, and other extensions' tools with `read:extensions` or `write:extensions`. It gets no remote servers, web search or web pages. `search` needs all of `read:notes`, `read:tasks`, `read:projects` and `read:routines`. The scopes are each member's own: those of the scope option the member picked, which the app sends with `ensure` and again when the member picks another option (`PATCH /workflows/extensions/<id>` with `scopes`). A workflow with none stored for its member uses the scopes the app sent when it registered the extension. An unknown scope is refused with 422.
 
 - Settings lists them under "Set up by extensions", below the member's own under "Yours". The headings show only when an extension has set one up. The row's hint starts "From <extension>." and they do not count toward the member's 20.
 - The member can change only "Ask me first" or "Save at once", and the time of a workflow that starts on days at a time. Other changes are refused with 422. There is no Delete.
@@ -310,8 +314,8 @@ An extension can declare up to 5 workflows in its manifest's `workflows` and set
 | "Run one tool" | Works with "Use AI" off. | No effect. |
 | "Ask me first" | Every write waits. | No effect. |
 | "Save at once" | Saves what can be undone. | No effect. |
-| "Fetch web pages" | At most 8 pages a run. Not possible with a key copy. | Ticking it while a copy exists, or while one is being given, is refused. |
-| Remote server ticked | Its tools are available. Not possible with a key copy. | A tool not marked "allow without asking" waits even in "Save at once". |
+| "Fetch web pages" | At most 8 pages a run. Not possible with a key copy or on a device. | Ticking it while a copy exists, or while one is being given, is refused. |
+| Remote server ticked | Its tools are available. Not possible with a key copy or on a device. | A tool not marked "allow without asking" waits even in "Save at once". |
 | Encrypted workspace | Notes cannot be read unless the workflow holds a key copy. Writes wait for a device. | No effect. |
 | Key copy | The runs read the chosen collections, with no fetching and no remote servers. | Editing the instructions or "Changes", or switching to "Run one tool", removes it unless confirmed again in the same save. |
 | Paused workflow | Starts only on "Run now". | Resume. |

@@ -10,7 +10,7 @@ const signedIn = { server: "https://s", token: "tok", account: "a1" };
 const TEXT = "News: rain all week";
 const DAY = "2026-12-07";
 
-type Proposed = Pick<AiAction, "id" | "tool" | "arguments"> & { auto_apply?: boolean; created_at?: string };
+type Proposed = Pick<AiAction, "id" | "tool" | "arguments"> & { auto_apply?: boolean; created_at?: string; read_updated_at?: string };
 
 // A workspace whose notes are end-to-end encrypted, on a device that holds
 // their key. The server has the encrypted note "Diary" ("Lunch with Anna").
@@ -323,6 +323,31 @@ describe("an agent's note writes in an encrypted workspace", () => {
 
     expect(await store.ai.decide(action("u1"), "apply")).toBe(true);
     expect(await opened(accepts()[1].sealed)).toEqual({ title: "My life", body: "All new" });
+    store.stop();
+  });
+
+  it("refuses a device run's change to a note saved after the run read it, and leaves one that saves at once waiting", async () => {
+    const { server, store, propose, start, accepts, rejects, pass, action, seal } = await workspace();
+    const id = crypto.randomUUID();
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "Life", body: "## Health\nOld text" }), key_version: 1, tags: ["personal"], links: [], updated_at: "2026-11-02T10:00:00.000Z" });
+    await store.refresh();
+    const earlier = "2026-11-02T09:00:00.000Z";
+    propose({ id: "s1", tool: "notes_replace_section", arguments: { id, heading: "Health", text: "Runs" }, read_updated_at: earlier });
+    propose({ id: "s2", tool: "notes_replace_section", arguments: { id, heading: "Health", text: "Walks" }, auto_apply: true, read_updated_at: earlier });
+    // The same instant as the note's, written with an offset.
+    propose({ id: "s3", tool: "notes_replace_section", arguments: { id, heading: "Health", text: "Swims" }, read_updated_at: "2026-11-02T21:00:00+11:00" });
+    await start();
+    await vi.waitFor(() => expect(store.ai.proposals.map((a) => a.id).sort()).toEqual(["s1", "s3"]));
+    await pass();
+    expect(action("s2").status).toBe("proposed");
+
+    expect(await store.ai.decide(action("s1"), "apply")).toBe(false);
+    expect(errorShown()).toBe("This note changed after the update read it.");
+    expect(accepts()).toEqual([]);
+    expect(rejects()).toEqual([]);
+
+    expect(await store.ai.decide(action("s3"), "apply")).toBe(true);
+    expect(accepts()).toHaveLength(1);
     store.stop();
   });
 });

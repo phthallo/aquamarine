@@ -557,10 +557,7 @@ impl Toolbox {
     ) -> Result<(), ApiError> {
         self.reads = Some(workflow);
         self.after_read = held.after_read;
-        self.remote.clear();
-        self.loaded.clear();
-        self.tools
-            .retain(|t| t.name != WEB_FETCH && t.server.is_none());
+        self.no_outbound();
         let same_search = match &self.search {
             Some(search) => {
                 search.host().as_deref() == Some(held.search_host.as_str())
@@ -612,6 +609,15 @@ impl Toolbox {
             self.tools.push(tool);
         }
         Ok(())
+    }
+
+    /// Drops the remote servers' tools and `web_fetch`, for a run that reads
+    /// decrypted text: keyed, or sent notes by a device.
+    pub(super) fn no_outbound(&mut self) {
+        self.remote.clear();
+        self.loaded.clear();
+        self.tools
+            .retain(|t| t.name != WEB_FETCH && t.server.is_none());
     }
 
     /// The tools sent to the model: `ask_user`, the answer's lists and
@@ -701,7 +707,8 @@ impl Toolbox {
     }
 
     /// For a run of a workflow an extension's manifest declares: only the
-    /// tools the extension's declared scopes allow, as its own token would,
+    /// tools the scopes stored for its member allow, or else the scopes of
+    /// the extension's declaration, as its own token would,
     /// with no remote servers, web search or fetching, whatever the run's
     /// context asked for. A workflow the member made is left as it is.
     pub(super) async fn for_extension_workflow(
@@ -710,7 +717,8 @@ impl Toolbox {
         workflow: Uuid,
     ) -> Result<(), ApiError> {
         let row: Option<(Option<String>, Option<Value>)> = sqlx::query_as(
-            "SELECT w.extension_id, ei.declaration->'scopes' FROM workflows w \
+            "SELECT w.extension_id, COALESCE(w.extension_scopes, ei.declaration->'scopes') \
+             FROM workflows w \
              LEFT JOIN extension_installs ei ON ei.account_id = w.account_id \
              AND ei.extension_id = w.extension_id WHERE w.id = $1",
         )

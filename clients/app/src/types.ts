@@ -594,6 +594,9 @@ export interface AiAction {
   auto_apply?: boolean;
   // The workflow whose run made the change; left out for any other run.
   workflow_name?: string;
+  // A device run's change made from a note or record its device sent: that
+  // one's updated_at as it was read. Accepting it after it changed is refused.
+  read_updated_at?: string;
 }
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
@@ -848,8 +851,8 @@ export interface DeviceNote { id: string; title: string; body: string; updated_a
 // What else a device sends with an extension workflow's run. `cut`: the
 // body was longer than was sent.
 export interface DeviceContext {
-  notes?: { id: string; title: string; body: string; cut: boolean }[];
-  people?: { id: string; name: string; close: Record<string, unknown> | null }[];
+  notes?: { id: string; title: string; body: string; cut: boolean; updated_at: string }[];
+  people?: { id: string; name: string; close: Record<string, unknown> | null; updated_at: string }[];
 }
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the

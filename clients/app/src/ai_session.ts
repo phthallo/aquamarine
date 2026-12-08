@@ -1,7 +1,7 @@
 import { ApiError, type SealedNote, type SealedRecord } from "./api";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
-import type { Store } from "./store";
+import { SEALED_NOTE_WRITES, type Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
 import { note } from "./notify";
 
@@ -22,10 +22,6 @@ const BATCH = 100;
 // Tools that change a note's body, which a sync does not bring.
 const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_replace_section"]);
 
-// The only changes a device applies without asking: note writes it has to
-// encrypt itself. A workflow run on a device also proposes section edits
-// and updates of the notes it was sent.
-const SEALED_NOTE_TOOLS = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
 // How long a waiting change the server refused is left before it is tried again.
 const PARKED_RETRY_MS = 5 * 60 * 1000;
 
@@ -292,7 +288,22 @@ export class AiSession {
   // encrypted again, once. `waiting`: the device applies it without being
   // asked. An error with `final` in its data means the change can never be
   // applied.
+  // A device run's change refused here because its note or record changed
+  // after the run read it is asked for again once: accepting an earlier
+  // change of the same run moves the time the server keeps for it.
   private async accept(action: AiAction, earlier: ProposedRecord[] = [], waiting = false): Promise<AiAction> {
+    try {
+      return await this.acceptOnce(action, earlier, waiting);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.data?.read_stale)) throw e;
+      const fresh = (await this.store.api.aiProposals().catch(() => [] as AiAction[])).find((a) => a.id === action.id);
+      if (!fresh?.read_updated_at || fresh.read_updated_at === action.read_updated_at) throw e;
+      this.set(fresh);
+      return this.acceptOnce(fresh, earlier, waiting);
+    }
+  }
+
+  private async acceptOnce(action: AiAction, earlier: ProposedRecord[], waiting: boolean): Promise<AiAction> {
     const { store } = this;
     const generation = store.generation;
     const seal = async () => {
@@ -346,7 +357,8 @@ export class AiSession {
     try {
       for (const action of await store.api.aiAutoApply()) {
         if (store.stale(generation) || !store.holdsNotesKey) return;
-        if (action.status !== "proposed" || !SEALED_NOTE_TOOLS.has(action.tool) || (this.parked.get(action.id) ?? 0) > Date.now()) continue;
+        // The only changes a device applies without asking: note writes it has to encrypt itself.
+        if (action.status !== "proposed" || !SEALED_NOTE_WRITES.has(action.tool) || (this.parked.get(action.id) ?? 0) > Date.now()) continue;
         const park = () => this.parked.set(action.id, Date.now() + PARKED_RETRY_MS);
         try {
           this.set(await this.accept(action, [], true));
@@ -355,9 +367,11 @@ export class AiSession {
           if (store.stale(generation)) return;
           const refusal = e instanceof ApiError ? e : null;
           const now: AiAction | undefined = refusal?.status === 409 ? refusal.data?.action : undefined;
-          // Another of the member's devices applied or dismissed it first.
-          if (now && now.status !== "proposed") this.set(now);
-          else if (refusal?.data?.final) await store.api.rejectAiAction(action.id).then((rejected) => this.set(rejected), park);
+          // Another of the member's devices applied or dismissed it first,
+          // or its note changed after the run read it, so it waits for the member.
+          if (now) this.set(now);
+          if (now && (now.status !== "proposed" || !now.auto_apply)) continue;
+          if (refusal?.data?.final) await store.api.rejectAiAction(action.id).then((rejected) => this.set(rejected), park);
           else if (refusal?.status !== 0) park();
         }
       }
@@ -376,7 +390,7 @@ export class AiSession {
   // the same bulk accept.
   private async sealedRecord(action: AiAction, earlier: ProposedRecord[] = []): Promise<SealedRecord | null> {
     if (action.remote) return null;
-    return (await hostFor(this.store)?.sealProposedRecord(action.tool, action.arguments, earlier)) ?? null;
+    return (await hostFor(this.store)?.sealProposedRecord(action.tool, action.arguments, earlier, action.read_updated_at)) ?? null;
   }
 
   // A proposal with changed arguments, then accepted: a note edit with

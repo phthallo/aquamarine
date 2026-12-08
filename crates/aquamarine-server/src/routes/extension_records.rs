@@ -814,7 +814,8 @@ pub(crate) async fn create_sealed(
 }
 
 /// Replaces `record`'s data with a ciphertext a device sealed under the
-/// collection's current key.
+/// collection's current key. With `base`, the `updated_at` the device merged
+/// on, a record saved since then is refused with 409.
 pub(crate) async fn save_sealed(
     conn: &mut PgConnection,
     records: &Records,
@@ -822,6 +823,7 @@ pub(crate) async fn save_sealed(
     record: Record,
     ciphertext: &str,
     key_version: i64,
+    base: Option<chrono::NaiveDateTime>,
 ) -> Result<Record, ApiError> {
     if let Some(error) = ciphertext_problems(records, ciphertext, key_version) {
         return Err(params::invalid(&[error]));
@@ -835,14 +837,23 @@ pub(crate) async fn save_sealed(
         match_current_key(conn, records, Some(key_version)).await?;
         let row = sqlx::query(&format!(
             "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
-             updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
+             updated_at = $4 WHERE id = $1 AND ($5::timestamp IS NULL \
+             OR date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $5::timestamp)) \
+             RETURNING {COLUMNS}"
         ))
         .bind(record.id)
         .bind(ciphertext)
         .bind(key_version_column(key_version)?)
         .bind(time::now())
-        .fetch_one(&mut *conn)
-        .await?;
+        .bind(base)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "This record changed since your device read it. Read it again and retry.",
+            )
+        })?;
         Record::from(&row)?
     };
     changes.updated(RECORD, record.id);
@@ -1018,6 +1029,7 @@ async fn update(
             record,
             &ciphertext,
             key_version,
+            None,
         )
         .await?
     } else {

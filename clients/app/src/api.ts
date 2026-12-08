@@ -589,7 +589,9 @@ export class Api {
   // workflow claimed, it is its due start.
   runWorkflow(id: string, notes?: { notes: DeviceNote[]; since: string | null; through: string | null; more: boolean; context?: DeviceContext }) { return this.post<{ run_id: string }>(`/workflows/${id}/run`, notes); }
   // Sets up the workflow an extension's manifest declares, or resumes it.
-  ensureWorkflow(extensionId: string, key: string) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, {}); }
+  // `scopes`: those of the scope option this member picked, which the member's runs of the extension's workflows get.
+  ensureWorkflow(extensionId: string, key: string, scopes: string[]) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, { scopes }); }
+  setExtensionWorkflowScopes(extensionId: string, scopes: string[]) { return this.patch<void>(`/workflows/extensions/${encodeURIComponent(extensionId)}`, { scopes }); }
   // Pauses the member's workflows of an extension they turned off.
   pauseExtensionWorkflows(extensionId: string) { return this.patch<void>(`/workflows/extensions/${encodeURIComponent(extensionId)}`, { enabled: false }); }
   // Device workflows whose time has come and that no device has claimed.

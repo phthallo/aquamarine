@@ -4,10 +4,13 @@
 //! sends the decrypted text with the run; every change to them is proposed,
 //! and a device applies it to the text it decrypts and seals the result
 //! when the change is accepted.
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use aquamarine_core::messages::AfterRead;
 use axum::http::StatusCode;
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -16,7 +19,7 @@ use super::{Author, DEVICE_NOTE_TOOLS, Tool, Toolbox, from_workspace};
 use crate::routes::ai::extension_tools::{self, Declared};
 use crate::routes::ai::workspace;
 use crate::routes::sealed;
-use crate::{ApiError, params};
+use crate::{ApiError, params, time};
 
 /// At most this many notes, each body cut to `NOTE_CHARS`; with the people,
 /// at most `CONTEXT_CHARS` in all. Apart from the changed notes' own limit,
@@ -44,7 +47,8 @@ fn is_people(declared: &Declared) -> bool {
 }
 
 /// The `context` a device sends with a run: `{ notes: [{ id, title, body,
-/// cut }], people: [{ id, name, close }] }`. Either may be left out.
+/// cut, updated_at }], people: [{ id, name, close, updated_at }] }`. Either
+/// may be left out. `updated_at` is the record's as the device decrypted it.
 pub(crate) struct Context {
     notes: Vec<Note>,
     people: Option<Vec<Person>>,
@@ -56,17 +60,31 @@ struct Note {
     body: String,
     /// The device sent the whole body.
     whole: bool,
+    updated_at: NaiveDateTime,
 }
 
 struct Person {
     id: Uuid,
     name: String,
     close: Value,
+    updated_at: NaiveDateTime,
+}
+
+/// The note a device run never writes: its owner's own memory note, which
+/// the assistant reads in every run.
+const MEMORY_TITLE: &str = "memory";
+
+pub(crate) const MEMORY_REFUSED: &str =
+    "The note titled \"memory\" is the owner's own: this workflow never changes it.";
+
+/// Whether `title` names the memory note, as the Personal extension finds it.
+pub(crate) fn is_memory(title: &str) -> bool {
+    title.trim().eq_ignore_ascii_case(MEMORY_TITLE)
 }
 
 impl Context {
     /// `None` when the request sends no `context`.
-    pub(crate) fn parse(sent: Option<&Value>) -> Result<Option<Self>, ApiError> {
+    pub(crate) fn parse(sent: Option<&Value>, zone: Tz) -> Result<Option<Self>, ApiError> {
         let Some(sent) = sent.filter(|v| !v.is_null()) else {
             return Ok(None);
         };
@@ -91,6 +109,11 @@ impl Context {
             Uuid::parse_str(&text(item, "id"))
                 .map_err(|_| refused("Each context item needs its id"))
         };
+        // Accepting a change compares it with the record as it is then.
+        let updated_at = |item: &Value| {
+            time::parse_time(&text(item, "updated_at"), zone)
+                .ok_or_else(|| refused("Each context item needs its updated_at"))
+        };
         let mut total = 0;
         let mut notes = Vec::new();
         if let Some(items) = list("notes")? {
@@ -110,6 +133,7 @@ impl Context {
                     title,
                     body,
                     whole: !cut && item.get("cut").and_then(params::boolean) != Some(true),
+                    updated_at: updated_at(item)?,
                 });
             }
         }
@@ -133,6 +157,7 @@ impl Context {
                         id: id(item)?,
                         name,
                         close,
+                        updated_at: updated_at(item)?,
                     });
                 }
                 Some(people)
@@ -197,16 +222,34 @@ impl Context {
         let notes: Vec<Value> = self
             .notes
             .iter()
-            .map(|n| json!({ "id": n.id.to_string(), "body": n.body, "whole": n.whole }))
+            .map(|n| {
+                json!({
+                    "id": n.id.to_string(), "title": n.title, "body": n.body, "whole": n.whole,
+                    "updated_at": stamp(n.updated_at),
+                })
+            })
             .collect();
         let people = self.people.as_ref().map(|people| {
             people
                 .iter()
-                .map(|p| json!({ "id": p.id.to_string(), "name": p.name, "close": p.close }))
+                .map(|p| {
+                    json!({
+                        "id": p.id.to_string(), "name": p.name, "close": p.close,
+                        "updated_at": stamp(p.updated_at),
+                    })
+                })
                 .collect::<Vec<Value>>()
         });
         json!({ "notes": notes, "people": people })
     }
+}
+
+fn stamp(at: NaiveDateTime) -> String {
+    time::json(at, Tz::UTC)
+}
+
+fn unstamp(value: Option<&Value>) -> Option<NaiveDateTime> {
+    time::parse_time(value?.as_str()?, Tz::UTC)
 }
 
 /// What a device run's context lets it reach: notes to edit, and People.
@@ -277,41 +320,79 @@ pub(crate) async fn reach(
 
 /// A device run's context as its toolbox reads it from the run's row.
 pub(crate) struct Sent {
-    /// By id: the body as sent, and whether it was sent whole.
-    notes: Vec<(String, String, bool)>,
+    notes: Vec<SentNote>,
+    /// As the read tool answers them, without `updated_at`.
     people: Option<Vec<Value>>,
+    /// By lowercase id, the `updated_at` of each note and person as sent.
+    read_at: HashMap<String, NaiveDateTime>,
     /// The tools `on_device` added, which `check` applies to.
     added: Vec<String>,
+}
+
+struct SentNote {
+    /// Lowercase.
+    id: String,
+    title: String,
+    body: String,
+    /// The device sent the whole body.
+    whole: bool,
 }
 
 impl Sent {
     /// From the run's `context.device_context`, which only `begin` writes.
     pub(crate) fn from_context(context: &Map<String, Value>) -> Option<Self> {
         let stored = context.get("device_context")?.as_object()?;
+        let mut read_at = HashMap::new();
         let notes = stored
             .get("notes")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|n| {
-                Some((
-                    n.get("id")?.as_str()?.to_lowercase(),
-                    n.get("body")?.as_str()?.to_string(),
-                    n.get("whole").and_then(Value::as_bool).unwrap_or(false),
-                ))
+                let id = n.get("id")?.as_str()?.to_lowercase();
+                if let Some(at) = unstamp(n.get("updated_at")) {
+                    read_at.insert(id.clone(), at);
+                }
+                Some(SentNote {
+                    id,
+                    title: n.get("title").and_then(Value::as_str).unwrap_or("").into(),
+                    body: n.get("body")?.as_str()?.to_string(),
+                    whole: n.get("whole").and_then(Value::as_bool).unwrap_or(false),
+                })
             })
             .collect();
-        let people = stored.get("people").and_then(Value::as_array).cloned();
+        let people = stored
+            .get("people")
+            .and_then(Value::as_array)
+            .map(|people| {
+                people
+                    .iter()
+                    .cloned()
+                    .map(|mut person| {
+                        if let Some(fields) = person.as_object_mut() {
+                            let at = unstamp(fields.get("updated_at"));
+                            fields.remove("updated_at");
+                            if let (Some(at), Some(id)) =
+                                (at, fields.get("id").and_then(Value::as_str))
+                            {
+                                read_at.insert(id.to_lowercase(), at);
+                            }
+                        }
+                        person
+                    })
+                    .collect()
+            });
         Some(Self {
             notes,
             people,
+            read_at,
             added: Vec::new(),
         })
     }
 
-    fn note(&self, id: &str) -> Option<&(String, String, bool)> {
+    fn note(&self, id: &str) -> Option<&SentNote> {
         let id = id.trim().to_lowercase();
-        self.notes.iter().find(|(known, _, _)| *known == id)
+        self.notes.iter().find(|note| note.id == id)
     }
 
     fn person(&self, id: &str) -> Option<&Value> {
@@ -414,13 +495,19 @@ impl Toolbox {
                 ),
             };
         }
-        let Some((_, body, whole)) = sent.note(&id) else {
+        let Some(SentNote {
+            title, body, whole, ..
+        }) = sent.note(&id)
+        else {
             return Check::Refused(
                 "You can change only the notes inside <device_context>: the others are \
                  end-to-end encrypted and were not sent."
                     .to_string(),
             );
         };
+        if is_memory(title) {
+            return Check::Refused(MEMORY_REFUSED.to_string());
+        }
         if tool.name == "notes_update" && args.get("body").is_some_and(|b| !b.is_null()) && !whole {
             return Check::Refused(
                 "This note was sent only in part, so a new body would drop the rest. Use \
@@ -435,6 +522,16 @@ impl Toolbox {
             }
         }
         Check::Sealed
+    }
+
+    /// For a write `check_device` answered `Sealed`: the `updated_at` of
+    /// its note or person as the device sent it.
+    pub(in crate::routes::ai) fn device_read_at(
+        &self,
+        args: &Map<String, Value>,
+    ) -> Option<NaiveDateTime> {
+        let id = args.get("id").map(params::to_s)?.trim().to_lowercase();
+        self.device.as_ref()?.read_at.get(&id).copied()
     }
 
     /// A read of People's people answered from what the device sent, as
@@ -481,7 +578,10 @@ mod tests {
     use super::*;
 
     fn note(id: Uuid, body: &str, cut: bool) -> Value {
-        json!({ "id": id.to_string(), "title": "Say \"hi\"", "body": body, "cut": cut })
+        json!({
+            "id": id.to_string(), "title": "Say \"hi\"", "body": body, "cut": cut,
+            "updated_at": "2026-12-08T09:30:15.123+11:00",
+        })
     }
 
     #[test]
@@ -492,7 +592,8 @@ mod tests {
             note(cut, "## Health\nRuns", true),
             note(long, &"é".repeat(NOTE_CHARS + 1), false),
         ] });
-        let context = Context::parse(Some(&sent)).unwrap().unwrap();
+        let parse = |sent: &Value| Context::parse(Some(sent), Tz::UTC);
+        let context = parse(&sent).unwrap().unwrap();
         let prompt = context.prompt();
         assert!(prompt.contains(&format!(
             "<note id=\"{whole}\" title=\"Say 'hi'\">\n## Health"
@@ -511,30 +612,59 @@ mod tests {
                 .count(),
             NOTE_CHARS
         );
-        assert!(Context::parse(Some(&Value::Null)).unwrap().is_none());
+        // Kept to the millisecond the device sent, on the server's clock.
+        let read_at = Sent::from_context(
+            json!({ "device_context": context.stored() })
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap()
+        .read_at;
+        assert_eq!(
+            read_at[&whole.to_string()].to_string(),
+            "2026-12-07 22:30:15.123"
+        );
+        assert!(
+            Context::parse(Some(&Value::Null), Tz::UTC)
+                .unwrap()
+                .is_none()
+        );
 
         let many = json!({ "notes": (0..=MAX_NOTES).map(|_| note(Uuid::new_v4(), "", false)).collect::<Vec<_>>() });
-        assert_eq!(
-            Context::parse(Some(&many)).err().unwrap().status(),
-            StatusCode::UNPROCESSABLE_ENTITY
-        );
+        let mut unstamped = note(Uuid::new_v4(), "", false);
+        unstamped.as_object_mut().unwrap().remove("updated_at");
+        for refused in [many, json!({ "notes": [unstamped] })] {
+            assert_eq!(
+                parse(&refused).err().unwrap().status(),
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
         let people: Vec<Value> = (0..MAX_PEOPLE)
-            .map(|_| json!({ "id": Uuid::new_v4().to_string(), "name": "n".repeat(NAME_CHARS) }))
+            .map(|_| {
+                json!({
+                    "id": Uuid::new_v4().to_string(), "name": "n".repeat(NAME_CHARS),
+                    "updated_at": "2026-12-08T09:30:15Z",
+                })
+            })
             .collect();
         let large = json!({ "people": people });
         assert_eq!(
-            Context::parse(Some(&large)).err().unwrap().status(),
+            parse(&large).err().unwrap().status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
     }
 
     #[tokio::test]
-    async fn a_device_run_keeps_the_rest_of_a_note_it_was_sent_in_part() {
-        let id = Uuid::new_v4().to_string();
+    async fn a_device_run_keeps_the_rest_of_a_note_it_was_sent_in_part_and_never_writes_the_memory_note()
+     {
+        let (id, memory) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
         let mut context = Map::new();
         context.insert(
             "device_context".into(),
-            json!({ "notes": [{ "id": id, "body": "Intro\n\n## Health\nRuns", "whole": false }] }),
+            json!({ "notes": [
+                { "id": id, "title": "Health", "body": "Intro\n\n## Health\nRuns", "whole": false },
+                { "id": memory, "title": " Memory ", "body": "## Health\nI run.", "whole": true },
+            ] }),
         );
         let mut sent = Sent::from_context(&context).unwrap();
         sent.added = DEVICE_NOTE_TOOLS.iter().map(|t| t.to_string()).collect();
@@ -589,5 +719,17 @@ mod tests {
             check("notes_append", json!({ "id": id, "text": "Walks" })),
             Check::Other
         );
+        for (name, change) in [
+            ("notes_update", json!({ "id": memory, "title": "Me" })),
+            (
+                "notes_replace_section",
+                json!({ "id": memory, "heading": "Health", "text": "Walks" }),
+            ),
+        ] {
+            assert_eq!(
+                check(name, change),
+                Check::Refused(MEMORY_REFUSED.to_string())
+            );
+        }
     }
 }

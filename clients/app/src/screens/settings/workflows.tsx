@@ -477,7 +477,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const deviceOffered = () => !owned() && !fixed() && trigger() !== "change";
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
   const keyLive = () => (!!copy() && !copy()!.expired) || granting();
-  const risky = () =>!fixed() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
+  const risky = () =>!fixed() && !runsOnDevice() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
   // The server's copies for the workflow being edited.
   const copy = () => editing()?.key ?? null;
   // The collection choices show on a desktop that holds keys, for a new grant or a renewal.
@@ -488,9 +488,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const granting = () => keyed().length > 0;
   // What a run of the grant being given stops doing once it reads encrypted data.
   const stopsAfterRead = () => listed([keySearch() && props.webSearch && "searching the web", saves() && "saving without asking"].filter((s): s is string => !!s));
-  // The server refuses a workflow that reads encrypted data and can send it out.
-  const outboundLocked = () => !fixed() && (!!copy() || granting());
-  const outboundChosen = () => fetches() || servers().some((id) => props.servers.some((s) => s.id === id));
+  // The server refuses a workflow that reads encrypted data, or decrypted notes from a device, and can send it out.
+  const outboundLocked = () => !fixed() && (!!copy() || granting() || runsOnDevice());
+  const outboundChosen = () => !runsOnDevice() && (fetches() || servers().some((id) => props.servers.some((s) => s.id === id)));
   // Saving without a fresh grant deletes the copies when what they were given for changes.
   const dropsCopy = () => {
     const w = editing();
@@ -683,7 +683,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                   </label>
                 )}</For>
               </div>
-              <Show when={outboundLocked()}><div class="hint">Off while this workflow reads encrypted data.</div></Show>
+              <Show when={outboundLocked()}><div class="hint">{runsOnDevice() && !copy() && !granting() ? "Off while this workflow runs on this device." : "Off while this workflow reads encrypted data."}</div></Show>
             </div>
             </Show>
             <Show when={encrypted().length}>
