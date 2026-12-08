@@ -1319,22 +1319,9 @@ export class ExtensionHost extends EventTarget {
     if (!ext) throw new Error(`Turn on ${manifest.name} to accept this. Its records are end-to-end encrypted, and the running extension encrypts them.`);
     const declared = (manifest.collections[collection]?.schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
     const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
-    const others = earlier.filter((r) => r.extension === manifest.id && r.collection === collection).map((r) => r.values);
-    if (manifest.id === PERSONAL) await this.refusePersonalDuplicate(ext, collection, values, others);
     const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
     earlier.push({ extension: manifest.id, collection, values });
     return record;
-  }
-
-  // The assistant cannot read encrypted Personal records, so it may propose
-  // one that is already there.
-  private async refusePersonalDuplicate(ext: Running, collection: string, values: Record<string, unknown>, others: Record<string, unknown>[]) {
-    const rows = await (HANDLERS["records.list"].call(this, ext, [collection, { limit: 200 }]) as Promise<StoredRecord[]>);
-    const data = [...rows.map((row) => row.data || {}), ...others];
-    const same = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
-    if (collection === "briefing" && data.length) throw new Error("Personal already has a briefing. Skip this change and edit the briefing in Personal.");
-    if (collection === "relationships" && data.some((d) => d.ref === values.ref)) throw new Error("Personal already has a relationship with this person. Skip this change.");
-    if (collection === "pages" && data.some((d) => same(d.title, values.title))) throw new Error(`Personal already has a page called "${String(values.title).trim()}". Skip this change.`);
   }
 
   // Storage helpers ----------------------------------------------------------
@@ -1350,11 +1337,27 @@ export class ExtensionHost extends EventTarget {
   }
 }
 
+// Stores with a render queued for note bodies that `notes.get` fetched.
+const bodiesArriving = new WeakSet<Store>();
+const BODIES_SETTLE = 50;
+
 // One handler per method in spec.json; `this` is the host. The check after
 // the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
   "notes.list"() { return this.store.pageList.map(withoutBody); },
-  "notes.get"(ext, [pageId]) { return this.fetchPage(ext, id(pageId)); },
+  async "notes.get"(ext, [pageId]) {
+    const known = this.store.pages.get(id(pageId))?.body != null;
+    const page = await this.fetchPage(ext, id(pageId));
+    // A view drawn before this body arrived renders again with it, once for
+    // the bodies that arrive together. Reads from commands and actions, such
+    // as a count over every note, do not. Deferred so the answer reaches the
+    // extension before the render asks for it.
+    if (!known && page.body != null && ext.views.size && !ext.commandsRunning && !bodiesArriving.has(this.store)) {
+      bodiesArriving.add(this.store);
+      setTimeout(() => { bodiesArriving.delete(this.store); this.store.extensionRecordsVersion++; this.changed(); }, BODIES_SETTLE);
+    }
+    return page;
+  },
   "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
   async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
