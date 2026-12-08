@@ -1008,6 +1008,15 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
 /* A failed entry keeps its words on their own line, with the reason and actions below. */
 .tray-entry.failed .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
+/* Narrow, the words keep the whole line: the status and actions go under
+   them, smaller, and an earlier day's date gets its own line above. The
+   entry is the container so its children can query its width. */
+.tray-entry { container: tray-entry / inline-size; }
+@container tray-entry (max-width: 520px) {
+  .tray-entry > .tray-said { grid-column: 2 / -1; }
+  .tray-entry > .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; min-height: 0; font-size: var(--text-xs); }
+  .tray-entry.earlier > time { grid-column: 1 / -1; }
+}
 .tray-saved { position: relative; display: flex; }
 .tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
 .tray-saved:hover .tray-check, .tray-check:focus-visible { background: var(--state-hover); color: var(--ink); }

@@ -208,7 +208,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
   return (
-    <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed }}>
+    <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed, earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
       <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text}</button>
       <span class="tray-meta">
