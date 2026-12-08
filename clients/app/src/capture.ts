@@ -329,7 +329,9 @@ export class CaptureChat {
           const saved_at = Date.now();
           if (sealed) {
             const { ciphertext, key_version } = await keysFor(store).seal(CORE, "pages", KEPT_ID, list);
-            text = JSON.stringify({ saved_at, sealed: { ciphertext, key_version } });
+            // The count is plain so a drop after losing access can say how
+            // many went without the key.
+            text = JSON.stringify({ saved_at, count: captures.length, sealed: { ciphertext, key_version } });
           } else {
             text = JSON.stringify({ saved_at, ...list });
           }

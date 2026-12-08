@@ -81,8 +81,6 @@ const HOLD_WAIT = 3000;
 // sent. A write still unanswered then is kept and sent again later, which
 // repeats a stretch or a completion the server did take.
 const SEND_WAIT = 10000;
-// A kept outbox no session has written for this long is dropped on start.
-const KEPT_FOR = 30 * 24 * 60 * 60 * 1000;
 // Marks a queued write that had to be sealed to be kept and could not be.
 const WITHHELD = Symbol("withheld");
 const SWITCHED = "Not saved: the workspace changed.";
@@ -655,39 +653,51 @@ export class Store extends EventTarget {
 
   private begin() {
     this.restore();
-    void this.dropOldOutboxes();
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
       this.start();
     }
   }
 
-  // Outboxes kept after a sign-out or switch that no session has written
-  // for KEPT_FOR. The open workspace's own are kept however old. One left
-  // without a time (a session that ended without keeping it) gets one now.
-  private async dropOldOutboxes() {
-    const open = this.signedIn && this.hasWorkspace ? `${this.server}|${this.accountId}|` : null;
-    try {
+  // Unsent changes are kept, however old, while their workspace is still
+  // this person's. Once the server's workspace list for the person leaves
+  // one out (they left or were removed, or it was deleted), the outboxes
+  // and capture lists kept for it on this device go, and the loss is said
+  // once per workspace. Other people's and other servers' are left alone.
+  private dropLeftWorkspaces(me: Me, known: Account[]) {
+    const server = this.server;
+    const user = me.user?.id;
+    if (!server || !user) return;
+    const mine = new Set(me.accounts.map((a) => a.id));
+    // The open workspace's own are left to leaveIfGone, which also stops
+    // the writes still in memory.
+    if (this.accountId) mine.add(this.accountId);
+    // In the outbox chain, so two answers close together, or a leave that
+    // already dropped them, do not drop and report the same writes twice.
+    this._outboxWrites = this._outboxWrites.then(async () => {
+      const lost = new Map<string, number>();
+      const names = new Map(known.map((a) => [a.id, a.name]));
+      const held = this.held;
+      const heldAccount = held?.key.split("|")[1];
+      if (held && heldAccount && !names.get(heldAccount)) names.set(heldAccount, held.workspace);
       for (const key of await this._outboxDb.keys()) {
-        if (open && key.startsWith(open)) continue;
-        const text = await this._outboxDb.read(key);
-        let kept: { saved_at?: number } | null = null;
-        try {
-          kept = JSON.parse(text || "null");
-        } catch {
-          // Unreadable: no session could send it.
-          await this._outboxDb.write(key, null);
-        }
-        if (!kept) continue;
-        const savedAt = Number(kept.saved_at);
-        if (!savedAt) await this._outboxDb.write(key, JSON.stringify({ ...kept, saved_at: Date.now() }));
-        // This key only: a person's kept text shares the outbox key's prefix
-        // and has its own age.
-        else if (Date.now() - savedAt > KEPT_FOR) await this.dropOutboxes(key, true);
+        const [s, account, person] = key.split("|");
+        if (s !== server || person !== user || !account || mine.has(account)) continue;
+        let kept: { outbox?: unknown[]; captures?: unknown[]; count?: unknown } | null = null;
+        try { kept = JSON.parse((await this._outboxDb.read(key)) || "null"); } catch { /* unreadable: nothing to count */ }
+        const count = Array.isArray(kept?.outbox) ? kept.outbox.length : Array.isArray(kept?.captures) ? kept.captures.length : Number(kept?.count) || 0;
+        lost.set(account, (lost.get(account) ?? 0) + count);
+        await this.dropOutboxes(key, true);
       }
-    } catch (e) {
-      console.warn("Old unsent changes could not be cleared", e);
-    }
+      for (const [account, count] of lost) if (count > 0) this.saidDropped(count, names.get(account) ?? "");
+    }).catch((e) => {
+      console.warn("Unsent changes for a workspace you left could not be cleared", e);
+    });
+  }
+
+  private saidDropped(count: number, name: string) {
+    const changes = count === 1 ? "1 unsent change" : `${count} unsent changes`;
+    this.dispatchEvent(new CustomEvent("refused", { detail: `${changes} for ${name || "a workspace"} ${count === 1 ? "was" : "were"} dropped because you no longer have access.` }));
   }
 
   // Drops the kept outboxes whose key starts with `prefix`: one person's, or
@@ -745,8 +755,8 @@ export class Store extends EventTarget {
 
   // Text kept beside the outbox for the open workspace and person under
   // `name`, which a reload must not lose but which is not a write to send.
-  // It expires and is dropped with the outbox (dropOldOutboxes,
-  // forgetWorkspace), so it holds an object with `saved_at`. The key names
+  // It is dropped with the outbox (dropLeftWorkspaces, forgetWorkspace),
+  // which counts `captures`, or `count` where they are sealed. The key names
   // the workspace open now; callers fix it before any await, so a write
   // after a switch still lands in the workspace it belongs to.
   keptKey(name: string) {
@@ -1143,6 +1153,7 @@ export class Store extends EventTarget {
       this.replaceRecords(this.notifications, notifications);
       this.write("cursor", me.cursor);
       this.write("refreshed_at", Date.now());
+      this.dropLeftWorkspaces(me, this.accounts);
       this.accounts = me.accounts;
       this.offline = false;
       this.syncedAt = new Date();
@@ -1204,9 +1215,11 @@ export class Store extends EventTarget {
     if (!(e instanceof ApiError) || !account || !(e.status === 404 || (e.status === 403 && !e.data?.locked))) return false;
     const mine = await new Api({ server: this.server!, token: this.token, fetch: this.fetchFn }).me().catch(() => null);
     if (!mine || mine.accounts.some((a) => a.id === account) || account !== this.accountId) return false;
-    const name = this.accounts.find((a) => a.id === account)?.name || "This workspace";
+    const known = this.accounts.find((a) => a.id === account)?.name ?? "";
+    const unsent = this.outbox.length;
     this.leaveWorkspace(account, mine.accounts);
-    this.dispatchEvent(new CustomEvent("refused", { detail: `${name} was deleted, or you no longer have access to it.` }));
+    if (unsent) this.saidDropped(unsent, known);
+    else this.dispatchEvent(new CustomEvent("refused", { detail: `${known || "This workspace"} was deleted, or you no longer have access to it.` }));
     return true;
   }
 
@@ -1261,6 +1274,7 @@ export class Store extends EventTarget {
       ]);
       if (this.stale(generation)) return;
       if (me) {
+        this.dropLeftWorkspaces(me, this.accounts);
         this.takeMe(me);
         this.accounts = me.accounts;
       }
