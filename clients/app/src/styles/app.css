@@ -680,7 +680,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* An extension view draws its header inside its frame, which gets this
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
-:where(.ext-view-body > :not(.ext-frame-slot, .ext-html), .ext-view-body > .ext-html > :not(header)) { max-width: var(--reading-max); }
+:where(.ext-view-body > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
