@@ -26,7 +26,7 @@ stateDiagram-v2
 
 - **Sign-in code.** The visitor enters an address on the sign-in screen and asks for a code. The server answers 202 and queues the email. If mail is not set up the server says "Emailed codes are not set up on this server."; an address that is not valid gives "That email address does not look right."
 - **Invitation.** An owner or admin adds an address under Settings, Members and folder, Members. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join when they accept the invitation in the app ([members](../settings/members.md)).
-- **Daily report.** A check every 15 minutes. It runs once the workspace's end of workday has passed in the workspace's time zone, at the first check at or after that time, and queues one email for each member whose own "Today's summary, at the end of the workday" setting is on (Settings, Workday, "Email me"; default off).
+- **Daily report.** A check every 15 minutes. It runs once the workspace's end of workday has passed in the workspace's time zone, at the first check at or after that time, and queues one email for each member whose own "Today's summary, at the end of the workday" setting is on (Settings, Workday, "Email"; default off).
 - **Weekly report.** An hourly check, at ten past the hour. On Sundays at 18:00 in the workspace's time zone it queues one email for each member whose own "Weekly report, on Sunday" setting is on (default on). The email therefore goes out at about 18:10.
 
 Both settings belong to each member, not to the workspace: a member's choice never changes what another member gets. Only workspaces whose owner has finished onboarding are checked.
@@ -112,7 +112,7 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 
 **Notifications and webhooks.** No webhook fires for emails.
 
-**Preferences.** Two per-member settings under "Email me" on the Workday tab: "Today's summary, at the end of the workday" and "Weekly report, on Sunday". The workday's end, the time zone and the week start are workspace settings that only owners and admins change.
+**Preferences.** Two per-member switches in the group "Email" on the Workday tab: "Today's summary at the end of the workday" and "Weekly report on Sunday". The workday's end, the time zone and the week start are workspace settings that only owners and admins change.
 
 ## Edge cases
 

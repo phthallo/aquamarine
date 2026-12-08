@@ -62,7 +62,7 @@ A failed request shows the server's message in place of "Loading" until the next
 
 ## Weekly email
 
-On Sundays, in each workspace that has finished onboarding, the server sends an email to each member who has "Weekly report, on Sunday" on (under "Email me" in settings; each member sets their own, and it is on by default). It is sent once, in the hour starting at 18:00 in the workspace's timezone. The job runs every hour at minute 10. The subject is "Your week: <n> flow sessions, <n> tasks done". The body gives the week's first day, the flow session, focused minute and task counts, a line per project, and a link that opens Today.
+On Sundays, in each workspace that has finished onboarding, the server sends an email to each member who has "Weekly report on Sunday" on (under "Email" on the Workday tab in settings; each member sets their own, and it is on by default). It is sent once, in the hour starting at 18:00 in the workspace's timezone. The job runs every hour at minute 10. The subject is "Your week: <n> flow sessions, <n> tasks done". The body gives the week's first day, the flow session, focused minute and task counts, a line per project, and a link that opens Today.
 
 The email covers the week that ends on the sending Sunday. With "Week starts" on Monday, that is the week containing the sending date; with Sunday, it is the week that ended the day before (`crates/aquamarine-server/src/reports.rs`, `ending_week_day`).
 

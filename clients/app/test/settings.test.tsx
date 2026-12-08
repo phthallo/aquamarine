@@ -33,14 +33,21 @@ const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
 const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
 
 describe("settings", () => {
-  it("gives every preference a control on some tab", async () => {
+  it("gives every preference a control on some tab or one of its subpages", async () => {
     const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
     const shown = new Set<string>();
+    const collect = () => { for (const n of el.querySelectorAll("[id^=pref-]")) shown.add(n.id.slice("pref-".length)); };
     for (const tab of SETTINGS_TABS) {
       show(tab);
       await tick();
-      for (const n of el.querySelectorAll("[id^=pref-]")) shown.add(n.id.slice("pref-".length));
+      collect();
+      for (let i = 0; i < el.querySelectorAll(".subpage-link").length; i++) {
+        el.querySelectorAll<HTMLElement>(".subpage-link")[i].click();
+        await tick();
+        collect();
+        el.querySelector<HTMLElement>(".settings-crumb")!.click();
+      }
     }
     // The presets and colour overrides on the Theme tab set these.
     const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => key !== "theme" && key !== "accent" && !shown.has(key));
@@ -154,10 +161,13 @@ describe("settings", () => {
     expect(store.preferences.theme_tokens).toEqual({ light: paper.tokens });
     expect(button("Paper").getAttribute("aria-pressed")).toBe("true");
 
+    button("Colours and shape").click();
     change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Background"]')!, { value: "#000000" });
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light).toEqual({ ...paper.tokens, bg: "#000000" });
+    button("Appearance").click();
     expect(button("Paper").getAttribute("aria-pressed")).toBe("false");
 
+    button("Colours and shape").click();
     button("Reset Background").click();
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
   });
@@ -180,14 +190,16 @@ describe("settings", () => {
   });
 
   it("saves the look under a name, brings it back, exports it and imports a file", async () => {
-    const { store, el, button, rowOf } = await open({ theme: "dark", font: "mono", custom_css: ".a { }" }, "appearance");
+    const { store, el, button, rowOf } = await open({ theme: "dark", font: "mono", custom_css: ".a { }" }, "appearance/saved-themes");
     type(el.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!, "Night");
     button("Save current").click();
     expect(Object.keys(store.preferences.themes as object)).toEqual(["Night"]);
     expect(rowOf("Night").querySelector(".hint")!.textContent).toBe("dark · orange");
 
+    button("Appearance").click();
     button("System").click();
     expect(store.preferences.theme).toBe("system");
+    button("Saved themes").click();
     rowOf("Night").querySelector<HTMLButtonElement>("button")!.click();
     expect(store.preferences.theme).toBe("dark");
     expect(store.preferences.font).toBe("mono");
@@ -334,7 +346,7 @@ describe("settings lists", () => {
 
   it("shows a webhook's last answer", async () => {
     const webhook = { id: "w1", url: "https://hooks.test/a", events: ["task.created"], enabled: true, last_delivered_at: new Date().toISOString(), last_status: 500, created_at: "2026-11-01T10:00:00Z" };
-    const { el, rowOf } = await open({}, "developer", { webhooks: [webhook] });
+    const { el, rowOf } = await open({}, "developer/webhooks", { webhooks: [webhook] });
     await tick();
     expect(rowOf("https://hooks.test/a").querySelector(".hint")!.textContent).toBe("task.created. Last answer 500, just now");
     el.remove();
@@ -347,6 +359,58 @@ describe("settings lists", () => {
     change(field, { value: "job" });
     await tick(); await tick();
     expect(field.value).toBe("work");
+    el.remove();
+  });
+
+  it("shows eight entries a page and pages through the rest", async () => {
+    const tags = Array.from({ length: 10 }, (_, i) => `tag${i}`);
+    const { el, button } = await open({}, "tags", { tasks: tags.map((t, i) => ({ id: `t${i}`, title: t, status: "inbox", position: i, tags: [t] })) });
+    await tick();
+    const names = () => [...el.querySelectorAll<HTMLInputElement>('input[aria-label^="Rename #"]')].map((f) => f.value);
+    const range = () => el.querySelector(".pager-range")!.textContent;
+    expect(names()).toEqual(tags.slice(0, 8));
+    expect(range()).toBe("1–8 of 10");
+    expect(button("Previous page").disabled).toBe(true);
+    button("Next page").click();
+    expect(names()).toEqual(tags.slice(8));
+    expect(range()).toBe("9–10 of 10");
+    expect(button("Next page").disabled).toBe(true);
+    el.remove();
+  });
+});
+
+describe("settings subpages", () => {
+  // Focus moves on the next animation frame.
+  const frame = () => new Promise((r) => setTimeout(r, 50));
+
+  it("opens a subpage from its tab, and goes back by the breadcrumb or Escape to the row that opened it", async () => {
+    const { el, button } = await open({}, "developer");
+    const title = () => el.querySelector(".settings-title")!.textContent;
+    const crumb = () => el.querySelector<HTMLButtonElement>(".settings-crumb")!;
+    button("Webhooks").click();
+    await frame();
+    expect(title()).toBe("DeveloperWebhooks");
+    expect(button("Add webhook")).toBeDefined();
+    expect(document.activeElement).toBe(crumb());
+
+    crumb().click();
+    await frame();
+    expect(title()).toBe("Developer");
+    expect(document.activeElement).toBe(button("Webhooks"));
+
+    button("Diagnostics").click();
+    await frame();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(title()).toBe("Developer");
+    await vi.waitFor(() => expect(document.activeElement).toBe(button("Diagnostics")));
+    el.remove();
+  });
+
+  it("opens on the subpage named in the route, and on its tab's page when another tab is picked", async () => {
+    const { el, show } = await open({}, "models-and-tools/mcp-servers");
+    expect(el.querySelector(".settings-title")!.textContent).toBe("Models and toolsMCP servers");
+    show("Developer");
+    expect(el.querySelector(".settings-title")!.textContent).toBe("Developer");
     el.remove();
   });
 });

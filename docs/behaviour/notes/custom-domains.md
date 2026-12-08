@@ -28,7 +28,7 @@ stateDiagram-v2
 
 ### Starting
 
-The user types a host and presses "Add domain" or Enter. The field is required, so an empty field does not submit. The text is trimmed.
+The user types a host and presses "Add domain" or Enter. The field is required, so an empty field does not submit. The text is trimmed. The list of domains shows 8 entries a page, with a pager under it when there are more ([preferences](../settings/preferences.md#paging-in-lists)).
 
 ### Ending at once
 

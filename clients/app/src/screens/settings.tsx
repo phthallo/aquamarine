@@ -14,7 +14,7 @@ import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
 import { Row } from "./settings/row";
-import { ManagersOnly, Pref, PrefCheck, PrefRow } from "./settings/prefs";
+import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
 import { AccountKey } from "./settings/account_key";
@@ -24,7 +24,8 @@ import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
 import { Import } from "./settings/import";
 import { AskKey } from "./settings/ask_key";
-import { AiSettingsPanel, DecisionModelPanel, ModelsPanel } from "./settings/ai";
+import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } from "./settings/ai";
+import { AiHistory } from "./settings/ai_history";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
 import { ExtensionSources, Extensions } from "./settings/extensions";
@@ -43,8 +44,58 @@ export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g)
 // The tab's name in a route and in an element id.
 export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
 
+// Panels too long or busy for one page open from a row on their tab, as a
+// page of their own. The id is the last part of `settings/<tab>/<id>`.
+export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string }[]>> = {
+  Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
+  Behaviour: [{ id: "history", label: "History" }],
+  "Models and tools": [
+    { id: "models", label: "Models" }, { id: "workflows", label: "Workflows" }, { id: "web-search", label: "Web search" },
+    { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
+  ],
+  Developer: [
+    { id: "webhooks", label: "Webhooks" }, { id: "mcp-clients", label: "MCP clients" }, { id: "decision-model", label: "Decision model" },
+    { id: "extension-sources", label: "Extension sources" }, { id: "diagnostics", label: "Diagnostics" }
+  ]
+};
+
 // Module-level so the chosen tab survives leaving and reopening Settings.
-const [tab, setTab] = createSignal<SettingsTab>("General");
+const [tab, setTabOnly] = createSignal<SettingsTab>("General");
+const [sub, setSub] = createSignal<string | null>(null);
+const setTab = (name: SettingsTab) => {
+  setTabOnly(name);
+  setSub(null);
+};
+const subLabel = () => SUBPAGES[tab()]?.find((s) => s.id === sub())?.label;
+// Focus goes to the way back when a subpage opens, and to the row that
+// opened it when it closes. Several Settings panes share the open subpage,
+// so each looks only inside the pane `from` is in.
+function openSub(id: string, from: Element) {
+  const pane = from.closest(".page.settings");
+  setSub(id);
+  focusOnceShown(() => pane?.querySelector<HTMLElement>(".settings-crumb, .settings-back") ?? undefined);
+}
+function closeSub(from: Element) {
+  const pane = from.closest(".page.settings");
+  const id = sub();
+  setSub(null);
+  focusOnceShown(() => pane?.querySelector<HTMLElement>(`[data-subpage="${id}"]`) ?? undefined);
+}
+
+// The rows that open this tab's subpages.
+function SubpageLinks(props: { title?: string }) {
+  return (
+    <div class="group">
+      <Show when={props.title}><h2>{props.title}</h2></Show>
+      <For each={SUBPAGES[tab()] || []}>{(page) => (
+        <button type="button" class="row subpage-link" data-subpage={page.id} onClick={(e) => openSub(page.id, e.currentTarget)}>
+          <span class="label">{page.label}</span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      )}</For>
+    </div>
+  );
+}
 // The section opened from the section list, whose row takes focus when the
 // list shows again.
 let returnTo: SettingsTab | null = null;
@@ -105,12 +156,16 @@ function Workday(props: { store: Store }) {
         <PrefRow store={props.store} name="focus_minutes" label="Focus length" />
         <PrefRow store={props.store} name="default_task_minutes" />
       </ManagersOnly>
-      <Row label="Email me">
-        <div class="check-list">
-          <PrefCheck store={props.store} name="daily_report_email" label="Today's summary, at the end of the workday" />
-          <PrefCheck store={props.store} name="weekly_report_email" label="Weekly report, on Sunday" />
-        </div>
-      </Row>
+    </div>
+  );
+}
+
+function Email(props: { store: Store }) {
+  return (
+    <div class="group">
+      <h2>Email</h2>
+      <PrefRow store={props.store} name="daily_report_email" label="Today's summary at the end of the workday" />
+      <PrefRow store={props.store} name="weekly_report_email" label="Weekly report on Sunday" />
     </div>
   );
 }
@@ -120,7 +175,7 @@ function Workday(props: { store: Store }) {
 function SearchAnswers(props: { store: Store }) {
   return (
     <div class="group">
-      <h2>Search answers (separate key)</h2>
+      <p class="group-hint">These use their own Anthropic key, apart from your models.</p>
       <ManagersOnly store={props.store}>
         <PrefRow store={props.store} name="ai_enabled" label="Answer questions typed on the Search page" />
         <PrefRow store={props.store} name="ai_model" label="Model" />
@@ -286,18 +341,29 @@ export function Settings(props: { store: Store; extension?: string; workflow?: s
     setOpen(true);
   }
   function back(e: MouseEvent) {
+    if (sub()) {
+      e.preventDefault();
+      closeSub(e.currentTarget as Element);
+      return;
+    }
     returnTo = tab();
     if (inMain()) return;
     e.preventDefault();
     setOpen(false);
   }
-  function sectionKey(e: KeyboardEvent) {
+  // Escape leaves a subpage for its tab, and a section for the list.
+  function escapeKey(e: KeyboardEvent, leave: () => void) {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     const target = e.target as HTMLElement;
     if (target.closest("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
-    backLink?.click();
+    leave();
   }
+  const sectionKey = (e: KeyboardEvent) => escapeKey(e, () => backLink?.click());
+  const panelKey = (e: KeyboardEvent) => {
+    const panel = e.currentTarget as Element;
+    if (sub()) escapeKey(e, () => closeSub(panel));
+  };
 
   function onKey(e: KeyboardEvent) {
     const i = SETTINGS_TABS.indexOf(tab());
@@ -311,10 +377,10 @@ export function Settings(props: { store: Store; extension?: string; workflow?: s
     <>
       <header ref={head} classList={{ "settings-section-head": listed() && open() }}>
         <Show when={listed() && open()} fallback={<h1>Settings</h1>}>
-          <a class="settings-back" href="#/settings" ref={backRef} onClick={back}>
-            <ChevronLeft size={18} aria-hidden="true" />Settings
+          <a class="settings-back" href={sub() ? `#/settings/${settingsTabSlug(tab())}` : "#/settings"} ref={backRef} onClick={back}>
+            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tab() : "Settings"}
           </a>
-          <h1>{tab()}</h1>
+          <h1>{subLabel() ?? tab()}</h1>
         </Show>
       </header>
       <Show when={listed()} fallback={
@@ -336,8 +402,17 @@ export function Settings(props: { store: Store; extension?: string; workflow?: s
               </div>
             )}</For>
           </div>
-          <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}>
-            <h2 class="settings-title">{tab()}</h2>
+          <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}
+            ref={(el) => el.addEventListener("keydown", panelKey)}>
+            <h2 class="settings-title">
+              <Show when={subLabel()} fallback={tab()}>{(label) => (
+                <>
+                  <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tab()}</button>
+                  <ChevronRight size={18} aria-hidden="true" class="settings-crumb-sep" />
+                  <span>{label()}</span>
+                </>
+              )}</Show>
+            </h2>
             <SectionPanel store={props.store} extension={props.extension} workflow={props.workflow} />
           </div>
         </div>
@@ -353,7 +428,43 @@ export function Settings(props: { store: Store; extension?: string; workflow?: s
   );
 }
 
+// A subpage's own content; the tab's content shows while none is open.
+function SubpageBody(props: { store: Store; workflow?: string }) {
+  return (
+    <div class="settings-subpage">
+      <Switch>
+        <Match when={sub() === "colours"}><div class="group"><ThemeEditor store={props.store} part="colours" /></div></Match>
+        <Match when={sub() === "saved-themes"}><div class="group"><ThemeEditor store={props.store} part="saved" /></div></Match>
+        <Match when={sub() === "custom-css"}>
+          <div class="group">
+            <PrefRow store={props.store} name="custom_css" block label="CSS" hint="Loads after the theme's colours." />
+            <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
+          </div>
+        </Match>
+        <Match when={sub() === "history"}><AiHistory store={props.store} /></Match>
+        <Match when={sub() === "models" || sub() === "workflows" || sub() === "web-search" || sub() === "mcp-servers"}>
+          <ModelsPanel store={props.store} part={sub() as ModelsPart} workflow={props.workflow} />
+        </Match>
+        <Match when={sub() === "search-answers"}><SearchAnswers store={props.store} /></Match>
+        <Match when={sub() === "webhooks"}><ManagersOnly store={props.store}><Webhooks store={props.store} /></ManagersOnly></Match>
+        <Match when={sub() === "mcp-clients"}><McpAccess store={props.store} /></Match>
+        <Match when={sub() === "decision-model"}><DecisionModelPanel store={props.store} /></Match>
+        <Match when={sub() === "extension-sources"}><ExtensionSources store={props.store} /></Match>
+        <Match when={sub() === "diagnostics"}><Diagnostics store={props.store} /></Match>
+      </Switch>
+    </div>
+  );
+}
+
 function SectionPanel(props: { store: Store; extension?: string; workflow?: string }) {
+  return (
+    <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} />}>
+      <SubpageBody store={props.store} workflow={props.workflow} />
+    </Show>
+  );
+}
+
+function SectionBody(props: { store: Store; extension?: string }) {
   const store = useStore(props.store);
   return (
     <Switch>
@@ -365,17 +476,18 @@ function SectionPanel(props: { store: Store; extension?: string; workflow?: stri
           <PrefRow store={props.store} name="panels" />
           <PrefRow store={props.store} name="widget_placement" />
         </div>
-        <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} /></div>
-        <div class="group">
-          <PrefRow store={props.store} name="custom_css" block hint="Loads after the colours above." />
-          <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
-        </div>
+        <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} part="presets" /></div>
+        <SubpageLinks title="Customise" />
       </Match>
-      <Match when={tab() === "Workday"}><Workday store={props.store} /></Match>
-      <Match when={tab() === "Behaviour"}><AiSettingsPanel store={props.store} /></Match>
-      <Match when={tab() === "Models and tools"}>
-        <ModelsPanel store={props.store} workflow={props.workflow}><SearchAnswers store={props.store} /></ModelsPanel>
+      <Match when={tab() === "Workday"}>
+        <Workday store={props.store} />
+        <Email store={props.store} />
       </Match>
+      <Match when={tab() === "Behaviour"}>
+        <AiSettingsPanel store={props.store} />
+        <SubpageLinks />
+      </Match>
+      <Match when={tab() === "Models and tools"}><SubpageLinks /></Match>
       <Match when={tab() === "Members and folder"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
@@ -403,28 +515,27 @@ function SectionPanel(props: { store: Store; extension?: string; workflow?: stri
         <Devices store={props.store} />
       </Match>
       <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
-      <Match when={tab() === "Developer"}>
-        <ManagersOnly store={props.store}><Webhooks store={props.store} /></ManagersOnly>
-        <McpAccess store={props.store} />
-        <DecisionModelPanel store={props.store} />
-        <ExtensionSources store={props.store} />
-        <Diagnostics store={props.store} />
-      </Match>
+      <Match when={tab() === "Developer"}><SubpageLinks /></Match>
       <Match when={tab() === "About"}><About store={props.store} /></Match>
     </Switch>
   );
 }
 
-// `settings/<tab>` opens on that tab, named as settingsTabSlug names it.
+// `settings/<tab>` opens on that tab, named as settingsTabSlug names it, and
+// `settings/<tab>/<subpage id>` on one of its subpages.
 // `settings/extensions/<extension id>` also scrolls to that extension.
-// `settings/models-and-tools?workflow=<id>` also opens that workflow's runs.
+// `settings/models-and-tools?workflow=<id>` opens that workflow's runs.
 export function settingsScreen(store: Store, initial?: string): Screen {
   const [path, query] = (initial || "").split("?");
-  const [name, extension] = path.split("/");
+  const [name, rest] = path.split("/");
   const slug = name?.toLowerCase();
   const match = slug && SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug);
-  if (match) setTab(match);
-  const focus = match === "Extensions" && extension ? decodeURIComponent(extension) : undefined;
   const workflow = (match === "Models and tools" && new URLSearchParams(query).get("workflow")) || undefined;
+  if (match) {
+    setTab(match);
+    const page = workflow ? "workflows" : rest?.toLowerCase();
+    if (SUBPAGES[match]?.some((s) => s.id === page)) setSub(page!);
+  }
+  const focus = match === "Extensions" && rest ? decodeURIComponent(rest) : undefined;
   return mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
 }

@@ -46,14 +46,3 @@ export function PrefRow(props: { store: Store; name: string; label?: string; hin
     </Row>
   );
 }
-
-// A yes/no preference as a labelled checkbox, for lines that list several.
-export function PrefCheck(props: { store: Store; name: string; label: string }) {
-  const store = useStore(props.store);
-  return (
-    <label class="check">
-      <input type="checkbox" id={`pref-${props.name}`} checked={store().preferences[props.name] === true} onChange={(e) => save(props.store, props.name, e.currentTarget.checked)} />
-      {props.label}
-    </label>
-  );
-}

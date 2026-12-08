@@ -29,7 +29,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the Members and folder tab reads the member list. Until it arrives the group shows a "Loading" row and no buttons, because the user's role is not yet known. If the read fails the group shows a "Failed to load" row with the reason and a "Try again" button.
+Opening the Members and folder tab reads the member list. Until it arrives the group shows a "Loading" row and no buttons, because the user's role is not yet known. If the read fails the group shows a "Failed to load" row with the reason and a "Try again" button. The member list shows 8 entries a page, with a pager under it when there are more ([preferences](preferences.md#paging-in-lists)).
 
 Which controls show depends on the user's role, read from the list: with "admin" or "owner" the user sees "Remove" on every other member who is not the owner, "Withdraw" on each invitation, and the "Invite" row. With "member" none of these show.
 

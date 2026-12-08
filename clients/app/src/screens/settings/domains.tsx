@@ -76,7 +76,7 @@ export function Domains(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Custom domains</h2>
-      <SettingsList items={loaded()} error={error()} retry={load} empty="No custom domains">{(d) => (
+      <SettingsList items={loaded()} error={error()} retry={load} empty="No custom domains" label="Custom domains">{(d) => (
         <>
           <Row label={d.host} hint={hint(d)}>
             <div class="row">

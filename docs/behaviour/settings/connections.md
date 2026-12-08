@@ -32,7 +32,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the tab reads the providers. While it loads the tab shows "Loading". If the read fails, it shows "Failed to load" with the error and "Try again". With no providers the list reads "This server offers no integrations."
+Opening the tab reads the providers. While it loads the tab shows "Loading". If the read fails, it shows "Failed to load" with the error and "Try again". With no providers the list reads "This server offers no integrations." The lists of integrations and of calendars show 8 entries a page, with a pager under them when there are more ([preferences](preferences.md#paging-in-lists)).
 
 Each row has the provider's name as its label and a hint. Not connected: the summary. Connected: the account or team name followed by a full stop, then "Synced <time ago>." or "Not synced yet.", then the last error if there is one. A connected row shows a chip: "Connected", "Sync failed" or "Sign-in expired".
 

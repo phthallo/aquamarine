@@ -16,11 +16,11 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
 - **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, and the two report emails.
-- **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Focus length, Default task length), "Tasks from the journal", the integration sync interval and the "Search page answers" settings.
+- **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Focus length, Default task length), "Tasks from the journal", the integration sync interval and the "Search answers" settings.
 
 Every member can change their own. Only the owner and admins can change the workspace's; a plain member sees those controls greyed out under "Only the workspace owner and admins can change these." ([members](members.md) for roles).
 
-Settings is reached from the sidebar's gear (title "Settings"), the palette ("Settings", and "Settings: General", "Settings: Appearance" and so on for each tab), or the route `settings` and `settings/<tab>`. It works offline, because preferences are saved on this device first.
+Settings is reached from the sidebar's gear (title "Settings"), the palette ("Settings", and "Settings: General", "Settings: Appearance" and so on for each tab), or the route `settings`, `settings/<tab>` and `settings/<tab>/<subpage id>`. It works offline, because preferences are saved on this device first.
 
 ## The simple case
 
@@ -44,6 +44,25 @@ stateDiagram-v2
 The user opens Settings. It opens on the tab named in the route (`settings/workday` opens "Workday"; the route is the tab's name in lower case, with spaces as hyphens, so `settings/models-and-tools` opens "Models and tools"). A route with a name that is no tab leaves the tab that was last shown. With no tab in the route it opens on the tab last used since the app started, or "General" the first time. Clicking a tab changes the panel but not the route. Each tab's panel starts with the tab's name as a heading.
 
 The tab list is a vertical set of tabs under the four headings above. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around from the last tab to the first and back. In a narrow window the tabs scroll sideways and the chosen one is kept in view.
+
+### Subpages
+
+Some tabs show rows that each open a subpage, a page of its own inside the Settings panel, for a panel that is too long or busy to sit on the tab. A row reads the subpage's name and ends in a right-pointing chevron.
+
+| Tab | Subpage (route id) |
+|---|---|
+| "Appearance" | "Colours and shape" (`colours`), "Saved themes" (`saved-themes`), "Custom CSS" (`custom-css`) |
+| "Behaviour" | "History" (`history`) |
+| "Models and tools" | "Models" (`models`), "Workflows" (`workflows`), "Web search" (`web-search`), "MCP servers" (`mcp-servers`), "Search answers" (`search-answers`) |
+| "Developer" | "Webhooks" (`webhooks`), "MCP clients" (`mcp-clients`), "Decision model" (`decision-model`), "Extension sources" (`extension-sources`), "Diagnostics" (`diagnostics`) |
+
+The route `settings/<tab>/<subpage id>`, for example `settings/developer/webhooks`, opens the subpage directly. An id that is not one of the tab's subpages opens the tab. `settings/models-and-tools?workflow=<id>` opens the "Workflows" subpage with that workflow's runs open.
+
+In the wide layout, opening a subpage replaces the panel's title with a breadcrumb, "<tab> > <subpage>", and moves focus to the tab's name in it. Pressing the tab's name in the breadcrumb goes back to the tab, as does picking any tab in the list. Going back puts focus on the row that opened the subpage. Escape also goes back, unless focus is in a text field, a drop-down or an editable area, where Escape keeps its own meaning. On a phone or in a compact tile the header's back link reads the tab's name instead of "Settings" while a subpage is open, and the heading is the subpage's name. The back link then returns to the tab, and from the tab to the list of sections.
+
+### Paging in lists
+
+A list of entries on a settings tab or subpage shows 8 entries a page. This covers the lists of members, passkeys, apps and tokens, tags, integrations and calendars, workflows, webhooks and custom domains, and the AI conversations under "History". Under a list longer than 8 entries a pager shows "<first>–<last> of <total>" (for example "9–16 of 20") with the buttons "Previous page" and "Next page". "Previous page" is disabled on the first page and "Next page" on the last. Deleting entries keeps the page in range: removing the only entry on the last page shows the page before it. A workflow named in the route opens on the page that holds it.
 
 ### Ending at once
 
@@ -89,7 +108,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 
 The "Time zone" control is a button that opens a list with a search field. The user types part of a city or region name, or an offset such as "sydney", "new york" or "gmt+10", and the list narrows. Up and Down move through the list and Enter picks the highlighted zone. Zones that Chromium lists by an old name (for example Asia/Calcutta) also match their current name ("Kolkata").
 
-**"Appearance" tab.** Four rows, then the theme, then custom CSS.
+**"Appearance" tab.** Four rows, then the theme presets, then three subpage rows.
 
 | Label | Control | Choices | Default | What it changes |
 |---|---|---|---|---|
@@ -98,7 +117,7 @@ The "Time zone" control is a button that opens a list with a search field. The u
 | Panels | Segments | Flush, Rounded | Flush | Hint: "Rounded draws the sidebar and each pane as a separate card." |
 | Widgets | Segments | Separate panes, Inside the main panel | Separate panes | Inside the main panel keeps the same panes, dividers and drag-to-tile, but draws them on the main panel's background with no borders, gaps or header fills between them, so the widgets read as part of the main panel. Below 768px the panes are shown one at a time either way. The saved layout is the same in both modes. |
 
-Under the heading "Theme" is the theme editor ([theme](theme.md)). There is no control for the "theme" and "accent" preferences themselves: the preset sets the theme and the accent, and the "Accent" colour override changes the accent. A last group holds "Custom CSS" and "Apply it to extension views and widgets"; both are described in [theme](theme.md). Custom CSS is each member's own, and any member can change it.
+Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no control for the "theme" and "accent" preferences themselves: the preset sets the theme and the accent, and the "Accent" colour override, on the "Colours and shape" subpage, changes the accent. A last group headed "Customise" has three subpage rows: "Colours and shape", "Saved themes" and "Custom CSS". The first two hold the rest of the theme editor. "Custom CSS" holds a field labelled "CSS" (hint "Loads after the theme's colours.") and the switch "Apply it to extension views and widgets"; all of these are described in [theme](theme.md). Custom CSS is each member's own, and any member can change it.
 
 **"Workday" tab.** The first four rows are workspace preferences and are greyed out for a plain member.
 
@@ -109,17 +128,22 @@ Under the heading "Theme" is the theme editor ([theme](theme.md)). There is no c
 | Days | Boxes "Mon" to "Sun" | any set | Monday to Friday | The days that count as work days in the week report. |
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
-| Email me | Two boxes | on or off | "Today's summary, at the end of the workday": off; "Weekly report, on Sunday": on | Each member's own choice. |
+| Email: Today's summary at the end of the workday | Switch | on or off | off | Each member's own choice. |
+| Email: Weekly report on Sunday | Switch | on or off | on | Each member's own choice. |
 
-The daily summary goes to each member who ticked it, at the first check at or after "End" in the workspace's time zone. The server checks every 15 minutes, so an "End" of 17:30 sends between 17:30 and 17:45. The weekly report goes to each member who ticked it on Sunday in the 18:00 hour, workspace time. Slack's plan for the next day is posted at the same time as the daily summary, whether or not anyone ticked the box.
+The two "Email" rows sit in their own group headed "Email", below the rows above, and are not greyed out for a plain member. The daily summary goes to each member who switched it on, at the first check at or after "End" in the workspace's time zone. The server checks every 15 minutes, so an "End" of 17:30 sends between 17:30 and 17:45. The weekly report goes to each member who switched it on, on Sunday in the 18:00 hour, workspace time. Slack's plan for the next day is posted at the same time as the daily summary, whether or not anyone ticked the box.
 
 **"Integrations" tab.** The row "Sync every" (number, "min", 5 to 120, default 15) sets how long the server waits before polling a connected provider again ([connections](connections.md)). It is a workspace preference.
 
-**"Behaviour" tab.** The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") sits under "While writing". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
+**"Behaviour" tab.** In order: the AI switch, layout and instructions ([models and servers](../ai/models-and-servers.md)); the group "While writing" (line "Set per device.") with three switch rows, "Underline names and dates", "Check with AI" and "Point out mistakes"; the group "Suggestion kinds" (line "Auto applies a kind you rarely undo without asking.") with one row for each of Links, Tasks, Events, Notes and People, each a segmented control of Off, Suggest and Auto ([note suggestions](../ai/note-suggestions.md)); a group of its own with the row "Tasks from the journal"; and a "History" row that opens the "History" subpage, the past AI conversations ([AI history](../ai/ai-history.md)). The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") is not part of "While writing" or "Suggestion kinds". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
 
-**"Models and tools" tab, "Search page answers" section.** "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
+**"Models and tools" tab.** The tab holds only rows that open subpages: "Models", "Workflows", "Web search", "MCP servers" and "Search answers". Each list is on its own subpage ([models and servers](../ai/models-and-servers.md), [workflows](../workflows.md)).
 
-**"About" tab.** It changes no preference. It shows the "Client" and "Server" versions ("Loading" until the server answers, "Unreachable" if it does not). On the web app, when the server's version differs from the page's, a row "The server has a different version" offers "Reload". On the desktop app, a server newer than the app shows "The server is newer than this app". Under "Sync" a row named after the server's address shows the sync state as its hint ("Offline", "Syncing", or "Synced <time>", with ", N waiting to send" when writes are queued) and a "Sync now" button that reads "Syncing" and is disabled while a sync runs. "Copy diagnostics" and "Recent failures" are on the "Developer" tab.
+**"Models and tools" tab, "Search answers" subpage.** The line "These use their own Anthropic key, apart from your models." comes first. Then "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
+
+**"About" tab.** It changes no preference. It shows the "Client" and "Server" versions ("Loading" until the server answers, "Unreachable" if it does not). On the web app, when the server's version differs from the page's, a row "The server has a different version" offers "Reload". On the desktop app, a server newer than the app shows "The server is newer than this app". Under "Sync" a row named after the server's address shows the sync state as its hint ("Offline", "Syncing", or "Synced <time>", with ", N waiting to send" when writes are queued) and a "Sync now" button that reads "Syncing" and is disabled while a sync runs. "Copy diagnostics" and "Recent failures" are on the "Diagnostics" subpage of the "Developer" tab.
+
+**"Developer" tab.** The tab holds only rows that open subpages: "Webhooks" ([webhooks](webhooks.md)), "MCP clients" ([MCP server](../external/mcp-server.md)), "Decision model" ([note suggestions](../ai/note-suggestions.md)), "Extension sources" ([manage extensions](../extensions/manage-extensions.md)) and "Diagnostics".
 
 ## Modifiers
 
@@ -140,7 +164,7 @@ The daily summary goes to each member who ticked it, at the first check at or af
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | The Settings screen does not handle Escape. A menu or drop-down that is open closes. | A dirty field is not reverted by Escape; its text stays and commits when focus leaves. |
+| Escape | On a subpage, Escape goes back to its tab unless focus is in a text field, drop-down or editable area. Otherwise the Settings screen does not handle Escape. A menu or drop-down that is open closes. | A dirty field is not reverted by Escape; its text stays and commits when focus leaves. |
 | Click outside | No effect. | Commits the field (it loses focus). |
 | Navigate away | By click: focus leaves first, as Click outside. By keyboard shortcut while a field has focus: the screen closes with the field. Whether the text commits is not confirmed. | Same. |
 | Switch workspace | The screen is rebuilt for the other workspace. | The typed text is lost. A change already committed but still queued is kept on this device and sent when that workspace is next opened ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
@@ -176,9 +200,9 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **Extensions.** Extensions can read the workspace's time zone. Font, density, panels and the theme apply to extension views and widgets; custom CSS applies only if the switch "Apply it to extension views and widgets" is on ([theme](theme.md)).
 
-**AI and MCP.** The switch and "Model" under "Search page answers" are what Ask uses. An MCP client with `write:settings` can change any preference its user may change.
+**AI and MCP.** The switch and "Model" on the "Search answers" subpage are what Ask uses. An MCP client with `write:settings` can change any preference its user may change.
 
-**Notifications and webhooks.** The two report emails are switched here, by each member for themselves. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
+**Notifications and webhooks.** The two report emails are switched under "Email" on the "Workday" tab, by each member for themselves. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
 
 **Preferences.** This document is the preferences.
 

@@ -157,7 +157,7 @@ describe("settings sections", () => {
     const server = fakeServer({ ai: {}, ...options });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    const screen = settingsScreen(store, "models-and-tools");
+    const screen = settingsScreen(store, "models-and-tools/workflows");
     const el = screen.el;
     document.body.append(el);
     await wait();
@@ -726,7 +726,7 @@ describe("settings sections", () => {
       failing && new URL(String(input)).pathname.endsWith("/workflows") ? Promise.resolve(new Response("{}", { status: 500 })) : server.fetch(input, init);
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = settingsScreen(store, "models-and-tools").el;
+    const el = settingsScreen(store, "models-and-tools/workflows").el;
     document.body.append(el);
     await vi.waitFor(() => expect(button(el, "Try again")).toBeDefined());
     expect(button(el, "Add workflow")).toBeUndefined();
@@ -738,6 +738,8 @@ describe("settings sections", () => {
   it("shows a new webhook's secret once", async () => {
     const { el, server, show } = await open();
     await show("Developer");
+    button(el, "Webhooks").click();
+    await tick();
     button(el, "Add webhook").click();
     const form = el.querySelector<HTMLFormElement>("form:has(#webhook-url)")!;
     type(form.querySelector("#webhook-url")!, "https://hooks.example.com/a");

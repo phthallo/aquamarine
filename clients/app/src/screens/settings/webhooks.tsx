@@ -48,7 +48,7 @@ export function Webhooks(props: { store: Store }) {
           <Secret value={secret()!} />
         </Row>
       </Show>
-      <SettingsList items={loaded()} error={error()} retry={load} empty="No webhooks">{(w) => {
+      <SettingsList items={loaded()} error={error()} retry={load} empty="No webhooks" label="Webhooks">{(w) => {
         // Moves at once; a failed save puts it back.
         const [enabled, setEnabled] = createSignal(w.enabled);
         const toggle = async (on: boolean) => {

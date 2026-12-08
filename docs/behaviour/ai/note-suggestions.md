@@ -22,7 +22,7 @@ With at least 180 pixels free to the right of the text, each underline has a row
 
 ### Starting
 
-AI must be on and a provider chosen ([models and servers](models-and-servers.md)). "Check with AI" under "While writing" in Settings, Assistant must also be on. It is per device and separate from "Underline names and dates", which works without AI. "Check with AI" is disabled when "Use AI" is off. A second switch, "Point out mistakes", is disabled until "Check with AI" is on; it sends paragraphs to be checked for wrong facts once the caret leaves them, and the underlines it adds can be dismissed like suggestions.
+AI must be on and a provider chosen ([models and servers](models-and-servers.md)). "Check with AI", a switch in the group "While writing" (line "Set per device.") in Settings, Behaviour, must also be on. It is per device and separate from "Underline names and dates", which works without AI. "Check with AI" is disabled when "Use AI" is off. A second switch, "Point out mistakes", is disabled until "Check with AI" is on; it sends paragraphs to be checked for wrong facts once the caret leaves them, and the underlines it adds can be dismissed like suggestions.
 
 The app sends changed paragraphs at settle points: Enter, the end of a sentence, or a 4-second pause. The pause counts only when no match is still being typed at the caret. Dictation is not built, so it has no settle point.
 
@@ -120,7 +120,7 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 ### Becoming extended
 
 - A small, cheap model first scores each paragraph for each kind of record. Only paragraphs that score at least 0.5 for some kind are sent to the user's model, which proposes the records.
-- When the user set a decision model in Settings, Developer, it scores the paragraphs instead, in one request. It is on once the user saves a key or their own base URL. Two API formats are supported:
+- When the user set a decision model in Settings, Developer, "Decision model", it scores the paragraphs instead, in one request. It is on once the user saves a key or their own base URL. Two API formats are supported:
   - TypeSafe System One (default base URL `https://api.typesafe.ai`, model `jev-1.14.0`). Gateways that serve it unchanged work by base URL: OpenRouter `https://openrouter.ai/api`, Vercel AI Gateway `https://ai-gateway.vercel.sh/typesafe`, Pydantic AI Gateway `https://gateway-us.pydantic.dev/proxy/typesafe`.
   - Cloudflare Clef on Workers AI (base URL `https://api.cloudflare.com/client/v4/accounts/<account id>`, model `clef`, a Cloudflare API token as the key).
 - The key is optional, so an endpoint that needs none works. The base URL follows the same rules as a provider's: https only, and no private or local address unless the server allows private hosts. If the decision model fails or takes over 10 seconds, the cheap model scores the paragraphs for that request. If it flags none of the paragraphs, the cheap model scores them too, and its scores are used. In a workspace whose notes are encrypted, the decision model gets text only under the same opt-in as the user's model.
@@ -164,7 +164,7 @@ Dismiss hides a proposal, and the dismissal is stored on the server for that not
 
 ## Autonomy
 
-Settings, Assistant, "While writing", "Kinds" has Off, Suggest or Auto for each kind: Links, Tasks, Events, Notes and People. The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
+Settings, Behaviour, the group "Suggestion kinds" (line "Auto applies a kind you rarely undo without asking.") has one row for each kind: Links, Tasks, Events, Notes and People. Each row is a segmented control of Off, Suggest and Auto. The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
 
 A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind move the likelihood; the counts are read from the server once per session, so they follow the user across devices.
 

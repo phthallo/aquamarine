@@ -2,15 +2,15 @@
 
 ## Summary
 
-The group headed "Theme" on the "Appearance" tab in Settings changes how the whole app looks: a preset (a colour palette or a full style), overrides for individual colours and the corner radius, and saved themes that can be applied, exported and imported. Below it, in the same tab, custom CSS is described under "Custom CSS". Every change is applied on this device as soon as it is made and saved in the background, so the app itself is the preview. There is no Save button for the live theme.
+The "Appearance" tab in Settings changes how the whole app looks. The group headed "Theme" holds the presets (a colour palette or a full style). Below it, the group "Customise" has three rows that each open a subpage: "Colours and shape" (overrides for individual colours and the corner radius), "Saved themes" (themes that can be applied, exported and imported) and "Custom CSS", which is described under "Custom CSS". Subpages are described in [preferences](preferences.md#subpages). Every change is applied on this device as soon as it is made and saved in the background, so the app itself is the preview. There is no Save button for the live theme.
 
 The theme, saved themes and custom CSS are each member's own preferences: a member's choice changes only their app, and any member can change them, not only owners and admins ([preferences](preferences.md)). A page a member publishes takes a copy of that member's look when it is published, and their custom CSS when the page's "Use my custom CSS" box is on ([publishing](../notes/publishing.md)). Settings and its tabs are described in [preferences](preferences.md). Font, density, panels and widgets are the rows above the "Theme" group and are not part of a preset.
 
-The group has four parts: "Preset", "Colours and shape", "Saved themes" (with a row for each saved theme), and a sample card ("Page title", "Muted text and a link", "Button", "Raised surface") that shows the colours.
+The theme has four parts. "Preset" is in the "Theme" group on the tab. "Colours and shape" and "Saved themes" (with a row for each saved theme) are subpages opened from the "Customise" group. A sample card ("Page title", "Muted text and a link", "Button", "Raised surface") on the "Colours and shape" subpage shows the colours.
 
 ## The simple case
 
-The user opens Settings, then "Appearance", and finds the "Theme" group. Under "Preset", in the "Colours" group, they click a palette card. The whole app changes colour at once. A row of variant buttons appears under the groups if the family has more than one. They click "Dark" among the variants and the app switches to the dark variant. Nothing else needs to be done; the choice is saved.
+The user opens Settings, then "Appearance", and finds the "Theme" group. In its "Colours" group of presets they click a palette card. The whole app changes colour at once. A row of variant buttons appears under the groups if the family has more than one. They click "Dark" among the variants and the app switches to the dark variant. Nothing else needs to be done; the choice is saved.
 
 ## The interaction, event by event
 
@@ -70,7 +70,7 @@ When the server refuses the write, the theme goes back to the server's version a
 
 ### Custom CSS
 
-"Custom CSS" is a text area in the group after the "Theme" group on the "Appearance" tab; its hint is "Loads after the colours above. Hover a colour's name for its variable, such as --bg." It commits when focus leaves it, holds at most 20000 characters, and is each member's own: any member can change it, and it does not change for anyone else. It is applied on top of the colours and the preset's style, as a stylesheet attached to the page. Below it, the switch "Apply it to extension views and widgets" decides whether extension views also get it; extension tabs and widgets always follow the theme.
+"Custom CSS" is a subpage of the "Appearance" tab (route `settings/appearance/custom-css`), opened from the "Customise" group. It holds a text area labelled "CSS"; its hint is "Loads after the theme's colours." It commits when focus leaves it, holds at most 20000 characters, and is each member's own: any member can change it, and it does not change for anyone else. It is applied on top of the colours and the preset's style, as a stylesheet attached to the page. Below it, the switch "Apply it to extension views and widgets" decides whether extension views also get it; extension tabs and widgets always follow the theme.
 
 ## Modifiers
 
@@ -102,7 +102,7 @@ When the server refuses the write, the theme goes back to the server's version a
 | Deleted elsewhere | Cannot happen. Saved themes are part of the preferences; deleting one elsewhere removes its row at the next sync. | Same. |
 | Input changes | No effect. | No effect. |
 
-After any of these the user is left on the Appearance tab or the screen they chose, with the theme either as it was or as committed.
+After any of these the user is left on the Appearance tab (or the subpage they were on) or the screen they chose, with the theme either as it was or as committed.
 
 ## Interactions with other systems
 

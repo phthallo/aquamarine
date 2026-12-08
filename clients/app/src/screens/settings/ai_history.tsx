@@ -6,7 +6,7 @@ import { attempt } from "../../notify";
 import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
-import { LoadState, MoreMenu, Row, useLoad } from "./row";
+import { LoadState, MoreMenu, Row, useLoad, usePaging } from "./row";
 
 // The user's past AI conversations, newest first; one opens to show every
 // message and what became of its changes.
@@ -14,6 +14,7 @@ export function AiHistory(props: { store: Store }) {
   const api = () => props.store.api;
   const { value: loaded, setValue: setList, error, load } = useLoad(() => api().aiConversations());
   const list = () => loaded() ?? [];
+  const paging = usePaging(list);
   const [open, setOpen] = createSignal<string | null>(null);
   const [runs, setRuns] = createSignal<AiRun[]>([]);
 
@@ -41,7 +42,7 @@ export function AiHistory(props: { store: Store }) {
       <h2>History</h2>
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
-        <For each={list()}>{(c) => (
+        <For each={paging.shown()}>{(c) => (
           <>
             <Row label={c.prompt} hint={`${when(c.created_at)}${c.runs > 1 ? ` · ${c.runs} messages` : ""}`}>
               <div class="row">
@@ -54,6 +55,7 @@ export function AiHistory(props: { store: Store }) {
             </Show>
           </>
         )}</For>
+        {paging.pager("Conversations")}
       </Show>
     </div>
   );

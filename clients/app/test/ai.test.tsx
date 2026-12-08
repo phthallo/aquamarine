@@ -271,7 +271,7 @@ describe("AI", () => {
     expect(store.aiEnabled).toBe(true);
     assistant.remove();
 
-    const el = await openTab(store, "models-and-tools");
+    const el = await openTab(store, "models-and-tools/mcp-servers");
     fireEvent.click(button(el, "Add MCP server"));
     const form = el.querySelector<HTMLFormElement>("form:has(#ai-server-name)")!;
     fireEvent.input(form.querySelector("#ai-server-name")!, { target: { value: "Notion" } });
@@ -303,7 +303,7 @@ describe("AI", () => {
     const { ai, fetch } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = await openTab(store, "developer");
+    const el = await openTab(store, "developer/decision-model");
     fireEvent.click(button(el, "Set up decision model"));
     const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
     fireEvent.change(form.querySelector('[aria-label="API format"]')!, { target: { value: "cloudflare" } });
@@ -343,7 +343,7 @@ describe("AI", () => {
     keys.ready = async () => {};
     keys.encrypted = () => true;
     let el = await openTab(store, "behaviour");
-    const toggle = () => [...el.querySelectorAll("label.check")].find((l) => l.textContent === "Check with AI")!.querySelector("input")!;
+    const toggle = () => [...el.querySelectorAll(".row")].find((r) => r.querySelector("label")?.textContent === "Check with AI")!.querySelector<HTMLInputElement>('input[role="switch"]')!;
     const agree = async () => {
       const ask = document.querySelector<HTMLElement>(".confirm")!;
       const text = ask.textContent;
@@ -361,7 +361,7 @@ describe("AI", () => {
     expect(await aiSuggestionsOn(store)).toEqual({ on: true, sealed: true });
 
     el.remove();
-    const developer = await openTab(store, "developer");
+    const developer = await openTab(store, "developer/decision-model");
     fireEvent.click(button(developer, "Set up decision model"));
     const form = developer.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
     fireEvent.input(form.querySelector('[aria-label="Decision API key"]')!, { target: { value: "jev-secret" } });
@@ -386,7 +386,7 @@ describe("AI", () => {
     const { ai, fetch } = aiServer([], {}, [provider]);
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = await openTab(store, "models-and-tools");
+    const el = await openTab(store, "models-and-tools/models");
     await pick(el, "Ollama actions", "Edit");
     const form = el.querySelector<HTMLFormElement>("form:has(#ai-provider-name)")!;
     expect(form.querySelector<HTMLInputElement>('[aria-label="Model"]')!.value).toBe("llama3.1");
@@ -411,7 +411,7 @@ describe("AI", () => {
     const { ai, fetch } = aiServer([{ id: "s2", name: "Slack", url: "https://mcp.slack.com/mcp", enabled: true, auth_kind: "header", status: "ready", tools, last_error: null }]);
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = await openTab(store, "models-and-tools");
+    const el = await openTab(store, "models-and-tools/mcp-servers");
     fireEvent.click(button(el, "Tools"));
     await wait();
     const box = (name: string) => [...el.querySelectorAll<HTMLLabelElement>(".ai-tools label")].find((l) => l.textContent!.includes(name))!.querySelector("input")!;

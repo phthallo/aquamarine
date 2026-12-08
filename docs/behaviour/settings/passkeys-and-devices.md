@@ -6,7 +6,7 @@ The "Sign-in and devices" tab of Settings, under the row "Signed in as <name>" w
 
 All three groups belong to the person, not to the workspace: they show the same list in every workspace the person is in. They have no role check, so a member can use them like an admin. Nothing here is queued. Each action goes to the server and waits for its answer.
 
-"Apps and tokens" also shows the account-key controls for encrypted data ("Revoke and re-key" on a token that holds keys). Those are owned by [account key](../encryption/account-key.md) and [approve a device](../encryption/approve-a-device.md); this document only names them. The "MCP clients" group, on the "Developer" tab, lists the changes MCP clients made, with "Undo", and belongs to [MCP server](../external/mcp-server.md).
+"Apps and tokens" also shows the account-key controls for encrypted data ("Revoke and re-key" on a token that holds keys). Those are owned by [account key](../encryption/account-key.md) and [approve a device](../encryption/approve-a-device.md); this document only names them. The "MCP clients" subpage, on the "Developer" tab of Settings, lists the changes MCP clients made, with "Undo", and belongs to [MCP server](../external/mcp-server.md).
 
 ## The simple case
 
@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the tab reads passkeys and devices. Each group shows "Loading" until its answer arrives. If a read fails, the group shows "Failed to load" with the error and "Try again".
+Opening the tab reads passkeys and devices. Each group shows "Loading" until its answer arrives. If a read fails, the group shows "Failed to load" with the error and "Try again". The lists of passkeys and of apps and tokens show 8 entries a page, with a pager under them when there are more ([preferences](preferences.md#paging-in-lists)).
 
 **Passkeys.** One row per passkey: a name field (at most 80 characters, labelled "Rename passkey <name>") with the hint "Added <time ago>", and "Remove". With none: "No passkeys". The last row is "Add a passkey" with the button "Add" in a web browser that supports passkeys, or "Open in browser" in the desktop app and in a browser without passkey support.
 
@@ -121,7 +121,7 @@ After any of these the user is left on the Sign-in and devices tab, with the lis
 
 **Extensions.** The server creates sessions of kind "extension" for extensions. They are listed under "Apps and tokens" and can be signed out there.
 
-**AI and MCP.** A device token pasted into an MCP client is how it signs in ([MCP server](../external/mcp-server.md)). A token that carries keys, made under "MCP clients" on the Developer tab, appears in "Apps and tokens".
+**AI and MCP.** A device token pasted into an MCP client is how it signs in ([MCP server](../external/mcp-server.md)). A token that carries keys, made on the "MCP clients" subpage of the Developer tab, appears in "Apps and tokens".
 
 **Notifications and webhooks.** None.
 

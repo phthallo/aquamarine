@@ -1,6 +1,8 @@
-import { createSignal, onMount, For, Show, type JSX } from "solid-js";
-import { Ellipsis } from "lucide-solid";
+import { createEffect, createSignal, onMount, For, Show, type JSX } from "solid-js";
+import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
+import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
@@ -117,13 +119,66 @@ export function LoadState(props: { error: string | null; retry: () => void }) {
   );
 }
 
+export const PAGE_SIZE = 8;
+
+// One page of `items` at a time. The page stays in range as items are
+// removed, so deleting the last entry of the last page shows the one before.
+export function usePaging<T>(items: () => T[], size = PAGE_SIZE) {
+  const [page, setPage] = createSignal(0);
+  const pages = () => Math.max(1, Math.ceil(items().length / size));
+  const current = () => Math.min(page(), pages() - 1);
+  const shown = () => items().slice(current() * size, (current() + 1) * size);
+  const pager = (label: string) => (
+    <Show when={pages() > 1}>
+      <Pager label={label} page={current()} pages={pages()} size={size} total={items().length} onPage={setPage} />
+    </Show>
+  );
+  return { shown, pager, setPage };
+}
+
+export function Pager(props: { label: string; page: number; pages: number; size: number; total: number; onPage: (page: number) => void }) {
+  const first = () => props.page * props.size + 1;
+  const last = () => Math.min(props.total, (props.page + 1) * props.size);
+  return (
+    <nav class="pager" aria-label={`${props.label} pages`}>
+      <span class="pager-range" aria-live="polite">{first()}–{last()} of {props.total}</span>
+      <IconButton size="sm" label="Previous page" disabled={props.page === 0} onClick={() => props.onPage(props.page - 1)}><ChevronLeft size={16} aria-hidden="true" /></IconButton>
+      <IconButton size="sm" label="Next page" disabled={props.page >= props.pages - 1} onClick={() => props.onPage(props.page + 1)}><ChevronRight size={16} aria-hidden="true" /></IconButton>
+    </nav>
+  );
+}
+
 // A section's list: the load state while `items` is null, the `empty` line
-// when it has none, otherwise one entry per item.
-export function SettingsList<T>(props: { items: T[] | null | undefined; error: string | null; retry: () => void; empty: string; children: (item: T) => JSX.Element }) {
+// when it has none, otherwise one page of entries. `focus` turns to the page
+// holding that item once, when it first appears; later reloads leave the
+// page the person chose.
+export function SettingsList<T>(props: { items: T[] | null | undefined; error: string | null; retry: () => void; empty: string; label: string; focus?: T; children: (item: T) => JSX.Element }) {
+  const paging = usePaging(() => props.items || []);
+  let focused = false;
+  createEffect(() => {
+    const at = props.focus === undefined ? -1 : (props.items || []).indexOf(props.focus);
+    if (focused || at < 0) return;
+    focused = true;
+    paging.setPage(Math.floor(at / PAGE_SIZE));
+  });
   return (
     <Show when={props.items} fallback={<LoadState error={props.error} retry={props.retry} />}>
-      {(items) => <For each={items()} fallback={<div class="row empty">{props.empty}</div>}>{(item) => props.children(item)}</For>}
+      <For each={paging.shown()} fallback={<div class="row empty">{props.empty}</div>}>{(item) => props.children(item)}</For>
+      {paging.pager(props.label)}
     </Show>
+  );
+}
+
+// A yes/no setting on its own line, as a switch.
+export function SwitchRow(props: { label: string; hint?: string | null; checked: boolean; disabled?: boolean; title?: string; onChange: (on: boolean) => void }) {
+  return (
+    <Row label={props.label} hint={props.hint}>
+      <span class="switch-cell" title={props.title}>
+        <Toggle checked={props.checked} disabled={props.disabled} onChange={props.onChange}>
+          <SwitchControl size="sm" label={props.label}><SwitchThumb /></SwitchControl>
+        </Toggle>
+      </span>
+    </Row>
   );
 }
 

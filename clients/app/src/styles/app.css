@@ -1421,9 +1421,6 @@ button.sg-chip { cursor: pointer; }
 .sg-row[data-compact]:not([data-question])::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
 .sg-row[data-compact] .sg-dot { margin: 0; }
 .sg-connector { position: absolute; z-index: calc(var(--z-raised) + 3); height: 0; border-top: 1px dashed var(--accent); pointer-events: none; }
-.suggest-kinds { display: grid; grid-template-columns: max-content minmax(0, 12rem); align-items: center; gap: 8px 16px; }
-.suggest-kind { display: contents; }
-.suggest-kind select { width: 100%; min-width: 0; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
 .prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: 13px; color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 /* Rich editor: a callout's title line holds a type picker over the icon
@@ -1575,7 +1572,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-left: -10px; padding: 0 10px 0 4px; border-radius: var(--radius); color: var(--accent-text); font-size: var(--text-base); text-decoration: none; }
 @media (hover: hover) and (pointer: fine) { .settings-back:hover { background: var(--state-hover); } }
 .settings-back:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.settings .group { margin-top: 24px; }
+/* The kit switch's control also carries Tailwind's `group` class. */
+.settings .group:not(:where(input + .group)) { margin-top: 36px; }
 .settings .about .version { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-2); }
 .settings .about .version, .failure-log { user-select: text; -webkit-user-select: text; }
 .failure-log { list-style: none; margin: 8px 0 0; padding: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--ink-2); max-height: 320px; overflow: auto; overflow-wrap: anywhere; }
@@ -1612,7 +1610,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .theme-sample .preview-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--text-base); }
 .settings .theme-sample .btn-primary { display: inline-block; padding: 4px 10px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-size: var(--text-sm); }
 .settings .theme-sample .preview-raised { align-self: stretch; display: flex; align-items: center; padding: 12px; background: var(--surface-2); border-radius: var(--radius); font-size: var(--text-sm); color: var(--ink-2); }
-.settings .group h2 { font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 8px; font-weight: 600; }
+.settings .group h2 { font-size: var(--text-md); color: var(--ink); margin: 0 0 6px; font-weight: 600; }
 .settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
 .settings .row .row { border: 0; padding: 0; min-height: 0; justify-content: flex-end; }
 .settings .row label, .settings .row .form-title { font-size: var(--text-base); }
@@ -1648,8 +1646,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings input[type="number"] { width: 72px; }
 .settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--text-sm); }
 .settings .unit input { color: var(--ink); }
-.settings .settings-title { font-size: var(--text-xl); font-weight: 600; color: var(--ink); margin: 0 0 12px; }
-.settings .settings-title + .group { margin-top: 0; }
+.settings .settings-title { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); margin: 0 0 16px; }
+.settings .settings-title + .group, .settings-subpage > :first-child, .settings-subpage > :first-child > .group:first-child { margin-top: 0; }
 .settings .row.add { border: 0; min-height: 0; padding: 8px 0 0; justify-content: flex-start; }
 .settings .row.empty { color: var(--ink-3); font-size: var(--text-base); }
 .settings .row .more { padding: 0 6px; }
@@ -1660,9 +1658,27 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .check-list .hint { max-width: 36ch; padding-left: 22px; }
 .settings label.check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .settings label.check:has(input:disabled) { color: var(--ink-3); cursor: default; }
-.settings .suggest-kinds { display: flex; flex-wrap: wrap; gap: 6px 16px; }
-.settings .suggest-kind { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
-.settings .suggest-kind select { min-width: 0; width: auto; height: 28px; padding-block: 0; font-size: var(--text-sm); }
+/* Rank: section title, group heading, row label, hint. Groups are set apart
+   by space, not boxes; a group's last row needs no rule under it. */
+.settings .group > .row:last-child, .settings .group > fieldset > .row:last-child { border-bottom: 0; }
+.settings .switch-cell { display: inline-flex; align-items: center; flex: none; }
+.settings .group-hint { margin: -2px 0 4px; font-size: var(--text-xs); color: var(--ink-3); }
+.settings .row .hint { max-width: 60ch; }
+.settings .settings-title { display: flex; align-items: center; gap: 4px; min-height: 32px; }
+.settings .settings-crumb { border: 0; background: none; padding: 2px 6px; margin-left: -6px; border-radius: var(--radius); font: inherit; color: var(--ink-2); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .settings .settings-crumb:hover { background: var(--state-hover); color: var(--ink); } }
+.settings .settings-crumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.settings .settings-crumb-sep { flex: none; color: var(--ink-3); }
+/* A subpage's title names it, so its first group's heading would repeat it. */
+.settings-subpage > .group:first-child > h2:first-child,
+.settings-subpage > fieldset > .group:first-child > h2:first-child { display: none; }
+.settings button.row.subpage-link { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); text-align: left; cursor: pointer; }
+.settings .group > button.row.subpage-link:last-child { border-bottom: 0; }
+@media (hover: hover) and (pointer: fine) { .settings button.row.subpage-link:hover { background: var(--state-hover); } }
+.settings button.row.subpage-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.settings .subpage-link > svg { flex: none; color: var(--ink-3); }
+.settings .pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
+.settings .pager-range { margin-right: 6px; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 /* Palette dialog */
 

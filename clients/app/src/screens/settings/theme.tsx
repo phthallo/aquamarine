@@ -58,7 +58,7 @@ function describe(snap: ThemeSnapshot) {
 
 // Every change saves as it is made. Dragging a colour picker previews
 // without saving until the picker closes.
-export function ThemeEditor(props: { store: Store }) {
+export function ThemeEditor(props: { store: Store; part: "presets" | "colours" | "saved" }) {
   const store = useStore(props.store);
   const prefs = () => store().preferences;
   const scheme = () => activeScheme(String(prefs().theme || "system"));
@@ -151,92 +151,95 @@ export function ThemeEditor(props: { store: Store }) {
 
   return (
     <>
-      <Row label="Preset" hint="Styles also change the layout. Font, density, panels and custom CSS are kept." block>
-        <For each={GROUPS}>{(g) => (
-          <div class="preset-group">
-            <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>
-            <div class="preset-grid" role="group" aria-labelledby={`preset-group-${g.label}`}>
-              <For each={g.families}>{(f) => (
-                <PresetButton
-                  preset={shownVariant(f)}
-                  label={f.name}
-                  pressed={activeFamily()?.name === f.name}
-                  onClick={() => activeFamily()?.name !== f.name && save(presetPrefs(familyVariant(f, scheme())))}
-                />
-              )}</For>
-            </div>
-          </div>
-        )}</For>
-        <Show when={withVariants()}>{(f) => (
-          <div class="preset-grid variants" role="group" aria-label={`${f().name} variants`}>
-            <For each={f().presets}>{(p) => (
-              <PresetButton preset={p} label={p.variant || p.name} pressed={preset()?.id === p.id} onClick={() => save(presetPrefs(p))} />
-            )}</For>
-          </div>
-        )}</Show>
-      </Row>
-      <div class="row block tokens">
-        <div>
-          <label>Colours and shape</label>
-          <div class="hint">Editing the {scheme()} scheme. A blank field keeps the theme's own value.</div>
-        </div>
-        <div class="token-grid">
-          <For each={TOKENS}>{(t) => (
-            <div class="token-field">
-              <span class="name">{t.label}<code>--{t.key}</code></span>
-              <Show when={t.kind === "color"}>
-                <input
-                  type="color"
-                  value={swatch(t.key)}
-                  aria-label={`${t.label} colour`}
-                  onInput={(e) => previewToken(t.key, e.currentTarget.value)}
-                  onChange={(e) => setToken(t.key, e.currentTarget.value)}
-                />
-              </Show>
-              <input
-                type="text"
-                aria-label={t.label}
-                value={tokens()[t.key] || ""}
-                placeholder={computed(t.key)}
-                spellcheck={false}
-                onChange={(e) => setToken(t.key, e.currentTarget.value)}
-              />
-              <Show when={tokens()[t.key]} fallback={<span class="clear" />}>
-                <IconButton size="sm" class="clear" label={`Reset ${t.label}`} title="Reset" onClick={() => setToken(t.key, "")}><X size={14} /></IconButton>
-              </Show>
+      <Show when={props.part === "presets"}>
+        <Row label="Preset" hint="Styles also change the layout. Font, density, panels and custom CSS are kept." block>
+          <For each={GROUPS}>{(g) => (
+            <div class="preset-group">
+              <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>
+              <div class="preset-grid" role="group" aria-labelledby={`preset-group-${g.label}`}>
+                <For each={g.families}>{(f) => (
+                  <PresetButton
+                    preset={shownVariant(f)}
+                    label={f.name}
+                    pressed={activeFamily()?.name === f.name}
+                    onClick={() => activeFamily()?.name !== f.name && save(presetPrefs(familyVariant(f, scheme())))}
+                  />
+                )}</For>
+              </div>
             </div>
           )}</For>
-        </div>
-        <div class="theme-sample" aria-hidden="true">
-          <div class="preview-page">
-            <div class="preview-card">
-              <b>Page title</b>
-              <span class="muted">Muted text and a <a>link</a></span>
-              <span class="btn-primary">Button</span>
+          <Show when={withVariants()}>{(f) => (
+            <div class="preset-grid variants" role="group" aria-label={`${f().name} variants`}>
+              <For each={f().presets}>{(p) => (
+                <PresetButton preset={p} label={p.variant || p.name} pressed={preset()?.id === p.id} onClick={() => save(presetPrefs(p))} />
+              )}</For>
             </div>
-            <div class="preview-raised">Raised surface</div>
+          )}</Show>
+        </Row>
+      </Show>
+      <Show when={props.part === "colours"}>
+        <div class="row block tokens">
+          <div class="hint">Editing the {scheme()} scheme. A blank field keeps the theme's own value.</div>
+          <div class="token-grid">
+            <For each={TOKENS}>{(t) => (
+              <div class="token-field">
+                <span class="name">{t.label}<code>--{t.key}</code></span>
+                <Show when={t.kind === "color"}>
+                  <input
+                    type="color"
+                    value={swatch(t.key)}
+                    aria-label={`${t.label} colour`}
+                    onInput={(e) => previewToken(t.key, e.currentTarget.value)}
+                    onChange={(e) => setToken(t.key, e.currentTarget.value)}
+                  />
+                </Show>
+                <input
+                  type="text"
+                  aria-label={t.label}
+                  value={tokens()[t.key] || ""}
+                  placeholder={computed(t.key)}
+                  spellcheck={false}
+                  onChange={(e) => setToken(t.key, e.currentTarget.value)}
+                />
+                <Show when={tokens()[t.key]} fallback={<span class="clear" />}>
+                  <IconButton size="sm" class="clear" label={`Reset ${t.label}`} title="Reset" onClick={() => setToken(t.key, "")}><X size={14} /></IconButton>
+                </Show>
+              </div>
+            )}</For>
+          </div>
+          <div class="theme-sample" aria-hidden="true">
+            <div class="preview-page">
+              <div class="preview-card">
+                <b>Page title</b>
+                <span class="muted">Muted text and a <a>link</a></span>
+                <span class="btn-primary">Button</span>
+              </div>
+              <div class="preview-raised">Raised surface</div>
+            </div>
           </div>
         </div>
-      </div>
-      <Row label="Saved themes" hint="A theme keeps the preset, accent, font, density, panels, colours and custom CSS." block>
-        <div class="row">
-          <input type="text" placeholder="Name" aria-label="Theme name" maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && saveCurrent()} />
-          <Button size="sm" variant="outline" onClick={saveCurrent} disabled={!name().trim()}>Save current</Button>
-          <Button size="sm" variant="outline" onClick={() => picker.click()}>Import</Button>
-          <MoreMenu label="Theme files" actions={[
-            { label: "Export current theme…", run: () => exportSnapshot(name().trim() || "Theme", snapshot(prefs())) }
-          ]} />
-          <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Theme file" onChange={(e) => importFile(e.currentTarget.files?.[0])} />
-        </div>
-      </Row>
-      <For each={Object.keys(saved())}>{(n) => (
-        <Row label={n} hint={describe(saved()[n])}>
+      </Show>
+      <Show when={props.part === "saved"}>
+        <Row label="Save the current look" hint="A theme keeps the preset, accent, font, density, panels, colours and custom CSS." block>
           <div class="row">
-            <Button size="sm" variant="outline" onClick={() => apply(n)}>Apply</Button>
-            <MoreMenu label={`${n} actions`} actions={[{ label: "Export…", run: () => exportSnapshot(n, saved()[n]) }, { label: "Delete", run: () => remove(n) }]} />
+            <input type="text" placeholder="Name" aria-label="Theme name" maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && saveCurrent()} />
+            <Button size="sm" variant="outline" onClick={saveCurrent} disabled={!name().trim()}>Save current</Button>
+            <Button size="sm" variant="outline" onClick={() => picker.click()}>Import</Button>
+            <MoreMenu label="Theme files" actions={[
+              { label: "Export current theme…", run: () => exportSnapshot(name().trim() || "Theme", snapshot(prefs())) }
+            ]} />
+            <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Theme file" onChange={(e) => importFile(e.currentTarget.files?.[0])} />
           </div>
         </Row>
-      )}</For>
+        <For each={Object.keys(saved())}>{(n) => (
+          <Row label={n} hint={describe(saved()[n])}>
+            <div class="row">
+              <Button size="sm" variant="outline" onClick={() => apply(n)}>Apply</Button>
+              <MoreMenu label={`${n} actions`} actions={[{ label: "Export…", run: () => exportSnapshot(n, saved()[n]) }, { label: "Delete", run: () => remove(n) }]} />
+            </div>
+          </Row>
+        )}</For>
+      </Show>
     </>
   );
 }

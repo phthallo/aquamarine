@@ -183,7 +183,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         </DropdownMenu>
       </div>
       <Show when={notSetUp()}>
-        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/models-and-tools">Settings, Models and tools</a>.</p>
+        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/models-and-tools/search-answers">Settings, Search answers</a>.</p>
       </Show>
       <Show when={error()}><LoadState error={error()} retry={() => retry()} /></Show>
       <Show when={answer()}>{(a) => (
