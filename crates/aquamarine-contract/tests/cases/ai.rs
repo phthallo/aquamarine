@@ -4490,8 +4490,14 @@ fn workflow_device_changed_notes(env: &Env) -> Outcome {
         made.status(201)?;
         let id = aquamarine_contract::id_of(&made.body)?;
         let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
-        // Claimed when due, then run with a note the device decrypted.
-        let run_claimed = || -> Result<String, String> {
+        // The member's memory note is theirs, not the extension's.
+        ws.create(
+            "/pages",
+            json!({ "title": "memory", "body": "MEMORY-TEXT" }),
+        )?;
+        // Claimed when due, then run with a note the device decrypted. An
+        // old client may say there are more to send.
+        let run_claimed = |more: bool| -> Result<(String, String), String> {
             env.exec(
                 sqlx::query(
                     "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' WHERE id = $1",
@@ -4504,7 +4510,7 @@ fn workflow_device_changed_notes(env: &Env) -> Outcome {
                 &format!("/workflows/{id}/run"),
                 json!({
                     "notes": [{ "id": Uuid::new_v4().to_string(), "title": "secret", "body": "secret", "updated_at": "2026-12-01T09:00:00Z" }],
-                    "since": null, "through": "2026-12-01T09:00:00Z", "more": false,
+                    "since": null, "through": "2026-12-01T09:00:00Z", "more": more,
                 }),
             )?;
             started.status(201)?;
@@ -4515,29 +4521,60 @@ fn workflow_device_changed_notes(env: &Env) -> Outcome {
                 .to_string();
             finished(&ws, &run)?.same("/status", json!("done"))?;
             let sent = requests.lock().map_err(|e| e.to_string())?;
-            Ok(sent.last().ok_or("the run reached no model")?.body.clone())
+            let prompt = sent.last().ok_or("the run reached no model")?.body.clone();
+            if prompt.contains("MEMORY-TEXT") {
+                return Err(format!(
+                    "an extension's run was sent the memory note: {prompt}"
+                ));
+            }
+            Ok((run, prompt))
+        };
+        let refused = |what: &str| -> Outcome {
+            let (_, prompt) = run_claimed(true)?;
+            if prompt.contains("secret") {
+                return Err(format!("a run {what} was sent the notes: {prompt}"));
+            }
+            // The notes it was not sent are not waiting to be sent.
+            let due: bool = env.scalar(
+                sqlx::query_scalar(
+                    "SELECT next_run_at <= now() AT TIME ZONE 'UTC' FROM workflows WHERE id = $1",
+                )
+                .bind(workflow),
+            )?;
+            if due {
+                return Err(format!("a run {what} left the workflow due"));
+            }
+            Ok(())
         };
 
         ws.get("/workflows")?
             .same("/0/device_context/changed_notes", json!(false))?;
-        let prompt = run_claimed()?;
-        if prompt.contains("secret") {
-            return Err(format!(
-                "a run without read:notes was sent the notes: {prompt}"
-            ));
-        }
+        refused("without read:notes")?;
 
         ws.put("/extensions/tally", declared(json!(["read:notes"])))?
             .status(200)?;
         ws.get("/workflows")?
             .same("/0/device_context/changed_notes", json!(true))?;
-        let prompt = run_claimed()?;
+        let (run, prompt) = run_claimed(false)?;
         if !prompt.contains("secret") {
             return Err(format!(
                 "a run with read:notes was not sent the notes: {prompt}"
             ));
         }
-        Ok(())
+        let stored: String = env.scalar(
+            sqlx::query_scalar("SELECT prompt || transcript::text FROM ai_runs WHERE id = $1")
+                .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if stored.contains("secret") {
+            return Err(format!("the run kept the device's notes: {stored}"));
+        }
+
+        // The member narrows the extension's scopes to none.
+        ws.patch("/workflows/extensions/tally", json!({ "scopes": [] }))?
+            .status(204)?;
+        ws.get("/workflows")?
+            .same("/0/device_context/changed_notes", json!(false))?;
+        refused("narrowed to no scopes")
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
