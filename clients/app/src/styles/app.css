@@ -2120,7 +2120,11 @@ span.ai-due { cursor: default; line-height: 22px; }
 /* Reached by keyboard, or where the picker cannot open, the input shows for typing. */
 .erow .when-date:is(.typing, :has(input:focus-visible)) input { opacity: 1; padding: 0 10px; }
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
-.when-date:has(input:disabled) { color: var(--ink-3); }
+.when-date:has(input:disabled), .when-date.blank { color: var(--ink-3); }
+.when-clear { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; }
+.when-clear svg { width: 14px; height: 14px; }
+.when-clear:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+@media (hover: hover) and (pointer: fine) { .when-clear:hover { background: var(--state-hover); color: var(--ink); } }
 .erow .when-date input:disabled { opacity: 0; cursor: default; }
 @media (hover: hover) and (pointer: fine) { .when-date:not(:focus-within):has(input:enabled):hover { background-color: var(--state-hover); } }
 .when-times { display: inline-flex; align-items: center; gap: 2px; }

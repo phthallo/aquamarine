@@ -56,9 +56,9 @@ The fields, in order:
 |---|---|---|
 | Title | Text, placeholder "Add title" | Up to 300 characters. Required. |
 | Notes | Text area, placeholder "Notes" | Grows with its text. |
-| Scheduled | Date and time picker | The task's planned start. Clearing it unschedules the task. |
+| Scheduled | A date as text ("No time" while unset) that opens the browser's date picker, then a typed time and a "Clear" button once a date is set | The task's planned start. Picking a day schedules the task at 09:00 until a time is typed; times are typed as in the event sheet ([calendar events](../calendar/calendar-events.md)). Clearing it unschedules the task. |
 | Duration | Drop-down | "No duration", 15 min, 30 min, 45 min, 1 hr, 1 hr 30 min, 2 hr, 3 hr, 4 hr; a task's own length is added to the list when it is none of these. |
-| Due | Date picker | The task's due date. |
+| Due | A date as text ("No date" while unset) that opens the browser's date picker, with a "Clear" button once set | The task's due date. |
 | Priority | Drop-down | "No priority", "Low", "Medium", "High". |
 | Project | Drop-down | "No project" and each active project ([projects](projects.md)). |
 
