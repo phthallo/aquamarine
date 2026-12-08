@@ -399,7 +399,7 @@ export class CaptureChat {
       }
     } catch (e) {
       if (store.stale(generation)) return;
-      message.error = (e as Error).message || "The AI didn't answer.";
+      message.error = errorText(e);
       return this.update(message);
     }
     await this.settle(message, generation);
