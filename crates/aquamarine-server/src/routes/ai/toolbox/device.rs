@@ -310,6 +310,7 @@ pub(crate) async fn reach(
         read: AtomicBool::new(false),
         after_read: AfterRead::default(),
         device: None,
+        limited: None,
     };
     toolbox.for_extension_workflow(conn, workflow).await?;
     Ok(Reach {
@@ -685,6 +686,7 @@ mod tests {
             read: AtomicBool::new(false),
             after_read: AfterRead::default(),
             device: Some(sent),
+            limited: None,
         };
         let tool = |name: &str| {
             from_workspace(

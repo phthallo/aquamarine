@@ -46,6 +46,10 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/instructions-and-memory", instructions_and_memory),
     case(
+        "ai/system-prompt-lists-enabled-extensions",
+        prompt_lists_extensions,
+    ),
+    case(
         "ai/find-tools-loads-other-services",
         find_tools_loads_other_services,
     ),
@@ -2232,6 +2236,83 @@ fn instructions_and_memory(env: &Env) -> Outcome {
             return Err(format!(
                 "shared workspace prompt: {}",
                 aquamarine_contract::excerpt(&shared)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A run's system prompt lists the extensions the member turned on with
+/// their descriptions, tool-less ones included, and leaves out the rest.
+fn prompt_lists_extensions(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3964, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let declaration = |name: &str, description: Value| {
+            json!({ "name": name, "version": "2.0.3", "collections": {}, "tools": [],
+                "workflows": [], "scopes": ["read:notes"], "description": description })
+        };
+        ws.put(
+            "/extensions/personal",
+            declaration("Personal", json!("Two\nlines")),
+        )?
+        .refused(
+            422,
+            "Declaration description must be plain text of at most 300 characters",
+        )?;
+        ws.put(
+            "/extensions/personal",
+            declaration(
+                "Personal",
+                json!("  A Personal tab over your notes tagged personal.  "),
+            ),
+        )?
+        .status(200)?;
+        // Turning an extension off sends no description, which keeps it.
+        ws.put(
+            "/extensions/personal",
+            json!({ "name": "Personal", "version": "2.0.3", "collections": {}, "tools": [] }),
+        )?
+        .status(200)?;
+        ws.put(
+            "/extensions/hidden",
+            declaration("Hidden", json!("Turned off for this member")),
+        )?
+        .status(200)?;
+        ws.patch(
+            "/me",
+            json!({ "extension_approvals": {
+                "personal": { "scopes": ["read:notes"], "source": "official" } } }),
+        )?
+        .status(200)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3964/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Save my year compass" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent: Value = {
+            let requests = requests.lock().unwrap();
+            serde_json::from_str(&requests.first().ok_or("no request")?.body)
+                .map_err(|e| e.to_string())?
+        };
+        let system = sent["messages"][0]["content"].as_str().unwrap_or_default();
+        if !system.contains(
+            "<installed_extensions>\n- Personal: A Personal tab over your notes tagged personal.\n</installed_extensions>",
+        ) || system.contains("Hidden")
+        {
+            return Err(format!(
+                "system prompt: {}",
+                aquamarine_contract::excerpt(&sent)
             ));
         }
         Ok(())

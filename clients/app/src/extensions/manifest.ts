@@ -244,7 +244,12 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   });
   if (new Set(workflows.map((w) => w.id)).size < workflows.length) throw new Error("manifest.json declares one workflow id twice");
   const scopeChoices = validateScopeChoices(m.scopeChoices);
-  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices };
+  const description = text("description", 300, false);
+  // The server refuses these, because the description goes into the assistant's prompt.
+  if ([...description].some((c) => { const n = c.codePointAt(0)!; return n < 0x20 || (n >= 0x7f && n <= 0x9f) || n === 0x2028 || n === 0x2029; })) {
+    throw new Error('manifest.json "description" must be one line of plain text');
+  }
+  return { id, name, version, minAppVersion, description, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices };
 }
 
 export interface IndexEntry {
