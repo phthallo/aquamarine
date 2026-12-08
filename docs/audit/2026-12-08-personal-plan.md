@@ -172,6 +172,32 @@ Check:
 - a server unit test that the prompt carries the last successful run;
 - a unit test for `notes_list` with `updated_since`.
 
+### Phase 7a: encrypted device runs can edit, and the waiting-changes count (owner, 2026-12-08, about 5 hours)
+
+In an encrypted workspace without a key, a run only gets `notes_create` and `notes_append`. So "Update Personal pages" can't read or edit existing Personal pages, or read People. A device run has the keys, so it can do better:
+
+1. Context. A device run of an extension workflow also sends:
+   - the decrypted notes tagged `personal`, with their titles and bodies;
+   - when the workflow's scopes allow People, each person's name, id and `close`.
+
+   Both go inside `<device_context>` and are removed at the end of the run, as `<device_notes>` already are. Use the same size limits and splitting.
+2. Tools. For a device run only, offer `notes_replace_section` and `notes_update` on the notes sent in step 1, and People's `update`, even where notes or People records are encrypted. Each call becomes a proposed change. On accept, the device that holds the keys encrypts and saves it, using the same path as other encrypted assistant writes.
+3. Waiting changes. `workflows.status` gains `waiting`: the number of that workflow's proposed changes not yet accepted or skipped. The Personal status line adds "3 changes waiting", which opens the workflow's changes in Settings, Workflows.
+
+### Phase 7b: the user picks how much of other extensions Personal may reach (owner, 2026-12-08, about 4 hours)
+
+The owner's words: "user should be able to decide, but they should be made aware of limitations/permissions provided by both".
+
+1. Narrow scopes: `read:extensions:<id>` and `write:extensions:<id>` cover one extension's records. Extension tokens, the record routes and `Toolbox::for_extension_workflow` all enforce them.
+2. A manifest may declare `scopeChoices`: one question with options. Each option has a label, its scopes, and one plain sentence on what it allows and one on what it can't do. Personal's options:
+   - "No other extensions": Personal can't see or change People, so what people are to you is not updated;
+   - "People only": it can read and change People records, and nothing in other extensions;
+   - "All extensions": it can read and change every extension's records, such as Recipes, not only People.
+
+   The default is "People only".
+3. The enable dialog shows the choice with those sentences. Settings, Extensions, Personal can change it later; a change re-mints the token and redeclares the workflow.
+4. The Personal manifest drops the blanket `read:extensions`/`write:extensions` and uses the choice.
+
 ## Orchestration
 
 | Agent | Phases | Owns |
