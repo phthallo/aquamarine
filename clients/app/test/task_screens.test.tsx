@@ -197,12 +197,20 @@ describe("tag screen", () => {
     }
   });
 
-  it("sends a held tag delete once when the page closes, and puts the tag back naming it when the delete fails", async () => {
+  // Each case: the delete's answer, the note after it, and the tags left.
+  it.each([
+    [500, "#home wasn't deleted: The server had a problem.", ["home"]],
+    // Another device deleted it first.
+    [404, "", []]
+  ])("sends a held tag delete once when the page closes, and on a %i says %j and leaves %j", async (status, told, left) => {
     const { store, server } = await storeWith({ tasks }, (server) => {
       const answer = withTags(server);
       return (async (url: string, init: RequestInit = {}) => {
         const answered = await answer(url, init);
-        return init.method === "DELETE" ? new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 }) : answered;
+        if (init.method !== "DELETE") return answered;
+        // The tag is gone from the items either way once the server answers.
+        if (status === 404) for (const t of server.state.tasks) t.tags = [];
+        return new Response(JSON.stringify({ error: status === 404 ? "Not found" : "The server had a problem." }), { status });
       }) as typeof server.fetch;
     });
     const tag = { id: "tg1", name: "home" };
@@ -211,10 +219,19 @@ describe("tag screen", () => {
     expect(knownTags(store)).toEqual([]);
 
     await store.saveNow();
-    await wait();
+    await wait(50);
     expect(sent(server, "DELETE").length).toBe(1);
-    expect(document.getElementById("note")!.textContent).toContain("#home wasn't deleted: The server had a problem.");
-    expect(knownTags(store)).toEqual(["home"]);
+    const shown = document.getElementById("note")?.hidden === false ? document.getElementById("note")!.textContent! : "";
+    if (told) expect(shown).toContain(told);
+    else expect(shown).not.toContain("wasn't deleted");
+    expect(knownTags(store)).toEqual(left);
+  });
+
+  it("refuses to rename a tag whose delete is held, and sends nothing", async () => {
+    const { store, server } = await storeWith({ tasks }, withTags);
+    store.holdTagDelete({ id: "tg1", name: "home" }, new Promise(() => {}));
+    await expect(store.renameTag({ id: "tg1", name: "home" }, "house")).rejects.toThrow("#home was deleted. Undo the delete to rename it.");
+    expect(sent(server, "PATCH")).toEqual([]);
   });
 
   it("shows a failed tag load with a retry, not the hint for an unused tag", async () => {

@@ -90,3 +90,29 @@ describe("the Calendar widget", () => {
     dispose();
   });
 });
+
+describe("a tag chip in the shell", () => {
+  it("opens the tag's page, but not while the tag's delete is held", async () => {
+    const server = fakeServer({ tasks: [{ id: "a", title: "Water the plants", status: "inbox", position: 1, tags: ["home"] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/tasks/list";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const chip = () => root.querySelector<HTMLElement>('[data-tag="home"]')!;
+
+    const held = store.holdTagDelete({ id: "tg1", name: "home" }, new Promise(() => {}));
+    chip().click();
+    await wait(30);
+    expect(location.hash).toBe("#/tasks/list");
+    expect(document.getElementById("note")!.textContent).toBe("#home was deleted.");
+
+    held.undo();
+    chip().click();
+    await wait(30);
+    expect(location.hash).toBe("#/tag/home");
+    dispose();
+  });
+});

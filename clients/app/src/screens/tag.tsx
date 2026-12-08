@@ -57,7 +57,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
       return;
     }
     const ok = await attempt(async () => {
-      const next = await props.store.api.updateTag(t.id, { name });
+      const next = await props.store.renameTag(t, name);
       props.store.setTagColor(t.name, null);
       props.store.setTagColor(next.name, next.color);
       await props.store.refresh();

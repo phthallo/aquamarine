@@ -353,8 +353,13 @@ export function Shell(props: { store: Store }) {
     if (!tag && !project) return;
     e.preventDefault();
     e.stopPropagation();
-    if (tag) nav.go(tagRoute(tag));
+    if (tag) openTag(tag);
     else nav.open("tasks/list", { filter: { project_id: project } });
+  }
+  // A tag whose delete is held has no page to open (Store.holdTagDelete).
+  function openTag(tag: string) {
+    if (s.heldTags.has(tag)) note(`#${tag} was deleted.`);
+    else nav.go(tagRoute(tag));
   }
 
   // Right-clicking a chip opens the tag's colour menu instead of the row's own menu.
@@ -786,7 +791,7 @@ export function Shell(props: { store: Store }) {
         <Palette store={s} nav={nav} commands={commands} onClose={() => setPaletteOpen(false)} />
       </Show>
       <Show when={tagMenu()} keyed>{(m) => (
-        <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); nav.go(tagRoute(m.name)); }} />
+        <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); openTag(m.name); }} />
       )}</Show>
     </div>
   );

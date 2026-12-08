@@ -1393,6 +1393,13 @@ export class Store extends EventTarget {
   // Tags whose delete waits out its Undo window; tag lists leave them out.
   readonly heldTags = new Set<string>();
 
+  // A tag whose delete is held keeps its name: the delete is still sent
+  // when its Undo window ends.
+  async renameTag(tag: { id: string; name: string }, name: string) {
+    if (this.heldTags.has(tag.name)) throw new Error(`#${tag.name} was deleted. Undo the delete to rename it.`);
+    return this.api.updateTag(tag.id, { name });
+  }
+
   // A tag's delete, held like holdDelete's. The server cannot bring a tag
   // back (the delete also takes the "#" out of titles and bodies), and it
   // has no outbox entry, so it is sent when the window ends; a failure puts
@@ -1415,13 +1422,16 @@ export class Store extends EventTarget {
       if (!current()) return;
       this.holds.delete(key);
       if (this.stale(generation)) return;
-      void this.api.deleteTag(tag.id).then(async () => {
+      const done = async () => {
         if (this.stale(generation)) return;
         this.setTagColor(tag.name, null);
         // Items still carry the tag until the refresh brings them back without it.
         await this.refresh().catch(() => {});
         putBack();
-      }, (e) => {
+      };
+      // A 404: another device deleted it first.
+      void this.api.deleteTag(tag.id).then(done, (e) => {
+        if (e instanceof ApiError && e.status === 404) return done();
         putBack();
         note(`#${tag.name} wasn't deleted: ${errorText(e)}`, "error");
       });

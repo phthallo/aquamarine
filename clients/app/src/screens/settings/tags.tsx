@@ -24,7 +24,7 @@ export function Tags(props: { store: Store }) {
     const name = input.value;
     if (name.trim() === tag.name || !name.trim()) return;
     const ok = await attempt(async () => {
-      const next = await props.store.api.updateTag(tag.id, { name: name.trim() });
+      const next = await props.store.renameTag(tag, name.trim());
       replace(next);
       props.store.setTagColor(tag.name, null);
       props.store.setTagColor(next.name, next.color);
