@@ -157,27 +157,42 @@ describe("tag screen", () => {
     expect(nav.replace).toHaveBeenCalledWith("tag/house");
   });
 
-  it("deletes the tag only once the confirm is accepted", async () => {
-    const { store, server } = await storeWith({ tasks }, withTags);
-    const nav = { replace: vi.fn(), go: vi.fn() } as unknown as Nav;
-    const el = show(tagScreen(store, nav, "home"));
-    await wait();
+  it("deletes the tag only once the confirm is accepted and its Undo window has passed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    try {
+      const { store, server } = await storeWith({ tasks }, withTags);
+      const nav = { replace: vi.fn(), go: vi.fn() } as unknown as Nav;
+      const el = show(tagScreen(store, nav, "home"));
+      await wait();
+      const accept = async () => {
+        button(el, "Delete tag").click();
+        await wait(0);
+        button(document.querySelector<HTMLElement>(".confirm")!, "Delete").click();
+        await wait();
+      };
 
-    button(el, "Delete tag").click();
-    await wait(0);
-    let ask = document.querySelector<HTMLElement>(".confirm")!;
-    expect(ask.textContent).toContain("Delete #home from 2 items?");
-    button(ask, "Cancel").click();
-    await wait();
-    expect(sent(server, "DELETE")).toEqual([]);
+      button(el, "Delete tag").click();
+      await wait(0);
+      const ask = document.querySelector<HTMLElement>(".confirm")!;
+      expect(ask.textContent).toContain("Delete #home from 2 items?");
+      button(ask, "Cancel").click();
+      await wait();
+      expect(sent(server, "DELETE")).toEqual([]);
 
-    button(el, "Delete tag").click();
-    await wait(0);
-    ask = document.querySelector<HTMLElement>(".confirm")!;
-    button(ask, "Delete").click();
-    await wait();
-    expect(sent(server, "DELETE").length).toBe(1);
-    expect(nav.go).toHaveBeenCalledWith("today");
+      await accept();
+      expect(nav.go).toHaveBeenCalledWith("today");
+      button(document.getElementById("note")!, "Undo").click();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sent(server, "DELETE")).toEqual([]);
+
+      await accept();
+      expect(sent(server, "DELETE")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await wait();
+      expect(sent(server, "DELETE").length).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a failed tag load with a retry, not the hint for an unused tag", async () => {
