@@ -13,6 +13,9 @@ export interface Task {
   source_anchor?: string | null;
   // The name of the agent's token that made the task, when one did.
   created_by?: string | null;
+  // What made it, as the server knows it: a token's name can't make a
+  // workflow of a client. Missing from an older server: not a workflow.
+  created_by_kind?: "client" | "workflow" | null;
   subtasks_done?: number;
   subtasks_total?: number;
   tags: string[];

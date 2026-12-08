@@ -994,7 +994,8 @@ export function fakeServer(options = {}) {
     if (path === "/tasks" && method === "POST") {
       const known = repeat(state.tasks, body);
       if (known) return json(known);
-      const task = { id: `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, ...body };
+      // A task made with the person's own token names no maker.
+      const task = { id: `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body };
       state.tasks.push(task);
       return json(task, 201);
     }

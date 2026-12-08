@@ -119,6 +119,22 @@ describe("views screen filters", () => {
   });
 });
 
+describe("the made-by chip on a task card", () => {
+  it("marks a workflow only by the kind the server sends, never by the token's name", async () => {
+    const server = fakeServer({ tasks: [
+      { id: "w1", title: "Made by a workflow", status: "inbox", position: 1, tags: [], created_by: "Workflow: Tidy", created_by_kind: "workflow" },
+      { id: "w2", title: "Made by a token named like one", status: "inbox", position: 2, tags: [], created_by: "Workflow: Tidy", created_by_kind: "client" },
+      // An older server sends no kind.
+      { id: "w3", title: "Made before kinds", status: "inbox", position: 3, tags: [], created_by: "Workflow: Tidy" }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = viewsScreen(store, nav, "list");
+    const chip = (id: string) => screen.el.querySelector<HTMLElement>(`.vcard[data-id="${id}"] .chip.agent`)!;
+    expect(["w1", "w2", "w3"].map((id) => chip(id).classList.contains("workflow"))).toEqual([true, false, false]);
+  });
+});
+
 describe("a task the server refused after reconnecting", () => {
   async function refusedOnce(text = "Pick up the dry cleaning") {
     const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })) });

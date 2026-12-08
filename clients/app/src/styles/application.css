@@ -406,6 +406,7 @@ select { appearance: auto; }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
+.chip.agent.workflow { border: 1px dashed var(--line-strong); }
 .chip.tag::before { content: "#"; opacity: 0.6; }
 /* Chip in src/ui/chip.tsx sets data-tone and data-size; the class names are
    for markup outside Solid. */

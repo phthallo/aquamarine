@@ -378,7 +378,11 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
   if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);
-  if (task.created_by && !compact) meta.push(<span class="chip agent" title={`Made by ${task.created_by}`}>{task.created_by}</span>);
+  // Only the server's kind marks a workflow: any token may be named "Workflow: …".
+  if (task.created_by && !compact) {
+    const workflow = task.created_by_kind === "workflow";
+    meta.push(<span class={workflow ? "chip agent workflow" : "chip agent"} title={`Made by ${workflow ? "a workflow, " : ""}${task.created_by}`}>{task.created_by}</span>);
+  }
   const priority = task.priority || 0;
   const movable = Boolean(ctx.onMove || ctx.onReorder);
 
