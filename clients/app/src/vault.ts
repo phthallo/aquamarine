@@ -16,9 +16,11 @@
 //   <vault>/.aquamarine/sections.json sidebar sections and the paths in each
 //   <vault>/.aquamarine/index.json    which file holds which page, the hash
 //                                     of what was written to it, and the
-//                                     body it was written from
+//                                     body it was written from, in plain
+//                                     text; which task each list line is
 //   <vault>/.aquamarine/adopted/      task lists that were in the folder
-//                                     before it joined the workspace
+//                                     before it joined the workspace or
+//                                     its index was lost
 //
 // Each workspace has its own folder. A folder that already has notes keeps
 // them: they become pages and stay at their paths.
@@ -59,9 +61,10 @@ const RESTORED_FIELDS = [
 // on, so a change made elsewhere since then is kept as a conflict copy.
 // `plain`: the file holds `body` as read, with no frontmatter but the id
 // added by the mirror.
-// `hash` "": the file was matched to its note by id alone (adoptIds), and
-// pull has not compared them yet. `held`: one of too many such files that
-// differ from their notes, left as they are until the person imports them.
+// `hash` "": pull matched the file to its note by its `aquamarine-id` line
+// alone, as after the index was lost, and has not compared them yet.
+// `held`: one of too many such files that differ from their notes, left as
+// they are until the person imports them.
 interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean; held?: boolean }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
