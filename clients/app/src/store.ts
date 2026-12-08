@@ -590,7 +590,9 @@ export class Store extends EventTarget {
         if (!kept) continue;
         const savedAt = Number(kept.saved_at);
         if (!savedAt) await this._outboxDb.write(key, JSON.stringify({ ...kept, saved_at: Date.now() }));
-        else if (Date.now() - savedAt > KEPT_FOR) await this.dropOutboxes(key);
+        // This key only: a person's kept text shares the outbox key's prefix
+        // and has its own age.
+        else if (Date.now() - savedAt > KEPT_FOR) await this.dropOutboxes(key, true);
       }
     } catch (e) {
       console.warn("Old unsent changes could not be cleared", e);
@@ -598,12 +600,14 @@ export class Store extends EventTarget {
   }
 
   // Drops the kept outboxes whose key starts with `prefix`: one person's, or
-  // with `server|workspace|`, every person's for a workspace.
-  private async dropOutboxes(prefix: string) {
+  // with `server|workspace|`, every person's for a workspace. `exact` drops
+  // only the key `prefix`.
+  private async dropOutboxes(prefix: string, exact = false) {
+    const matches = (key: string) => (exact ? key === prefix : key.startsWith(prefix));
     const held = this.held;
-    if (held?.key.startsWith(prefix)) this.write("held_writes", null);
-    for (const key of this._unkept.keys()) if (key.startsWith(prefix)) this._unkept.delete(key);
-    for (const key of await this._outboxDb.keys()) if (key.startsWith(prefix)) await this._outboxDb.write(key, null);
+    if (held && matches(held.key)) this.write("held_writes", null);
+    for (const key of this._unkept.keys()) if (matches(key)) this._unkept.delete(key);
+    for (const key of await this._outboxDb.keys()) if (matches(key)) await this._outboxDb.write(key, null);
   }
 
   // The writes a session that ended left unsent, and the workspace they go
@@ -651,20 +655,15 @@ export class Store extends EventTarget {
   // Text kept beside the outbox for the open workspace and person under
   // `name`, which a reload must not lose but which is not a write to send.
   // It expires and is dropped with the outbox (dropOldOutboxes,
-  // forgetWorkspace), so it holds an object with `saved_at`.
-  private keptKey(name: string) {
+  // forgetWorkspace), so it holds an object with `saved_at`. The key names
+  // the workspace open now; callers fix it before any await, so a write
+  // after a switch still lands in the workspace it belongs to.
+  keptKey(name: string) {
     const user = this.me?.user?.id;
     return user && this.hasWorkspace ? `${this.server}|${this.accountId}|${user}|${name}` : null;
   }
-  async readKept(name: string): Promise<string | null> {
-    const key = this.keptKey(name);
-    return key == null ? null : this._outboxDb.read(key);
-  }
-  async writeKept(name: string, text: string | null) {
-    const key = this.keptKey(name);
-    if (key == null) throw new Error("Couldn't keep this on the device.");
-    await this._outboxDb.write(key, text);
-  }
+  readKept(key: string): Promise<string | null> { return this._outboxDb.read(key); }
+  writeKept(key: string, text: string | null): Promise<void> { return this._outboxDb.write(key, text); }
 
   // Resolves once a sign-out in progress, if any, has finished.
   whenSignedOut() { return this._signingOut ?? Promise.resolve(); }
@@ -871,6 +870,7 @@ export class Store extends EventTarget {
       const server = this.server;
       this.commitHolds();
       if (this.outbox.length) await this.holdWrites();
+      if (this.captureChat.keepsPending) await within(this.captureChat.keeping, HOLD_WAIT);
       this.dropSession();
       this.changed();
       try {
@@ -923,6 +923,8 @@ export class Store extends EventTarget {
     this.stop();
     this.commitHolds();
     if (this.outbox.length) await this.keepWrites();
+    // Capture messages being kept land in this workspace before the chat is cleared.
+    if (this.captureChat.keepsPending) await within(this.captureChat.keeping, HOLD_WAIT);
     this.chooseWorkspace(id);
   }
 
@@ -2327,10 +2329,24 @@ export class Store extends EventTarget {
     }
   }
 
-  // The daily note for any date, made on this device when there is none.
-  dailyPageFor(date: string) {
-    const known = this.pageByTitle(date);
-    return known && !known.template ? known : this.makeDailyPage(date);
+  // The daily note for any date. The server only finds today's, so another
+  // day's is made here when there is none on this device. With `sure` it is
+  // made only when this device has every note, with a title it can read, as
+  // a message kept from an earlier day must not make a second note.
+  // An archived one is not used.
+  async dailyPageFor(date: string, { sure = false } = {}): Promise<Page> {
+    if (date === this.today?.date) return this.dailyPage();
+    if (await this.encryptsPages()) {
+      if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+      await this._encryptedLoad;
+    }
+    const wanted = date.toLowerCase();
+    const named = [...this.pages.values()].filter((p) => isNote(p) && !p.template && p.title?.toLowerCase() === wanted);
+    const open = named.find((p) => !p.archived_at);
+    if (open) return open;
+    if (named.length) throw new Error(`The note for ${date} is archived.`);
+    if (sure && (!this.syncedAt || [...this.pages.values()].some((p) => p.locked))) throw new Error(`The note for ${date} isn't on this device yet.`);
+    return this.makeDailyPage(date);
   }
 
   // A template whose body was never fetched to this device starts the note blank.
@@ -3272,7 +3288,8 @@ export class Store extends EventTarget {
     this.commitHolds();
     if (this._batching) this.snapshot();
     // A load of the kept outbox in progress saves it with the queued writes.
-    return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites);
+    return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites)
+      .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
   }
 
   // The snapshot's JSON with each record in `swaps` written as its sealed

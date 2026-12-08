@@ -76,6 +76,152 @@ describe("today's tray when the daily note can't be written", () => {
     store.stop();
   });
 
+  it("writes an entry once for two quick presses of Try again, and not at all when discarded while it waits", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
+    let noteOpens = false;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) =>
+      !noteOpens && new URL(String(url)).pathname.endsWith("/pages/p1") && (init.method ?? "GET") === "GET"
+        ? new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 })
+        : server.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const chat = store.captureChat;
+    await chat.send("lunch with Sam");
+    await chat.send("a walk by the river");
+    await vi.waitFor(() => expect(store.unsaved).toBe(false));
+    noteOpens = true;
+    const [lunch, walk] = chat.messages.map((m) => m.id);
+
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    const tryLunch = (await screen.findAllByRole("button", { name: "Try again" }))[0];
+    // A note write that waits holds the queue, as a slow network would.
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const dailyPage = store.dailyPage.bind(store);
+    store.dailyPage = async () => { await gate; return dailyPage(); };
+    fireEvent.click(tryLunch);
+    fireEvent.click(tryLunch);
+    chat.retry(lunch);
+    chat.retry(walk);
+    chat.discard(walk);
+    open();
+    await vi.waitFor(() => expect(chat.messages.map((m) => [m.text, !!m.written])).toEqual([["lunch with Sam", true]]));
+    await store.flush();
+    const body = server.state.pages.find((p: { id: string }) => p.id === "p1").body as string;
+    expect(body.split("lunch with Sam").length - 1).toBe(1);
+    expect(body).not.toContain("a walk by the river");
+    store.stop();
+  });
+
+  it("keeps nothing in the next workspace, and leaves the last one's list, when the workspace changes while a message is being kept", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    try {
+      const server = fakeServer({});
+      const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+      const store = new Store(storage, { fetch: server.fetch });
+      await store.refresh();
+      store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+      await store.captureChat.send("kept earlier");
+      await store.captureChat.keeping;
+      // The keys answer only after the switch, with the next workspace's state.
+      const keys = keysFor(store);
+      const waiting: (() => void)[] = [];
+      keys.ready = () => new Promise<void>((r) => waiting.push(r));
+      const answer = () => { for (const r of waiting.splice(0)) r(); };
+      keys.encrypted = () => false;
+
+      await store.captureChat.send("a private thought");
+      const switching = store.switchWorkspace("a2");
+      await vi.advanceTimersByTimeAsync(3000);
+      await switching;
+      expect(store.accountId).toBe("a2");
+      // Queued behind the late keep, which must not take it to the first workspace.
+      await store.captureChat.send("in the second workspace");
+      // Each keep waits for its own answer.
+      await vi.waitFor(() => { answer(); expect(store.captureChat.keepsPending).toBe(false); });
+      const kept = Object.fromEntries([...Array(storage.length).keys()].map((i) => storage.key(i)!).filter((key) => key.endsWith("capture_unwritten"))
+        .map((key) => [key.split("|")[1], storage.getItem(key)]));
+      expect(Object.keys(kept).sort()).toEqual(["a1", "a2"]);
+      expect(kept.a1).toContain("kept earlier");
+      expect(kept.a1).not.toContain("a private thought");
+      expect(kept.a1).not.toContain("in the second workspace");
+      expect(kept.a2).toContain("in the second workspace");
+      expect(kept.a2).not.toContain("a private thought");
+      store.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes an entry on Try again when it couldn't be kept on this device", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
+    let noteOpens = false;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) =>
+      !noteOpens && new URL(String(url)).pathname.endsWith("/pages/p1") && (init.method ?? "GET") === "GET"
+        ? new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 })
+        : server.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.captureChat.restore();
+    store.readKept = async () => { throw new Error("unreadable"); };
+    await store.captureChat.send("lunch with Sam");
+    await store.captureChat.keeping;
+    expect(store.unsaved).toBe(true);
+
+    noteOpens = true;
+    await store.captureChat.retry(store.captureChat.messages[0].id);
+    await store.flush();
+    expect(server.state.pages.find((p: { id: string }) => p.id === "p1").body).toContain("lunch with Sam");
+    store.stop();
+  });
+
+  it("keeps the messages of two tabs side by side, and doesn't bring back one discarded in the other", async () => {
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    // Two chats over one device's storage stand in for two tabs.
+    const one = store.captureChat;
+    const two = new CaptureChat(store);
+    await one.restore();
+    await two.restore();
+    await one.send("from the first tab");
+    await two.send("from the second tab");
+    await vi.waitFor(() => expect(store.unsaved).toBe(false));
+    await two.keeping;
+    const reload = async () => { const chat = new CaptureChat(store); await chat.restore(); return chat.messages.map((m) => m.text).sort(); };
+    expect(await reload()).toEqual(["from the first tab", "from the second tab"]);
+
+    one.discard(one.messages[0].id);
+    await one.keeping;
+    await two.send("again from the second tab");
+    await two.keeping;
+    expect(await reload()).toEqual(["again from the second tab", "from the second tab"]);
+    expect(two.messages.map((m) => m.text)).toEqual(["from the second tab", "again from the second tab"]);
+    store.stop();
+  });
+
+  it("can still keep messages after a read started in the last workspace fails", async () => {
+    const server = fakeServer({});
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    let fail!: () => void;
+    const read = store.readKept.bind(store);
+    store.readKept = (key) => (key.includes("|a1|") ? new Promise((_, reject) => (fail = () => reject(new Error("unreadable")))) : read(key));
+    const reading = store.captureChat.restore();
+    await store.switchWorkspace("a2");
+    fail();
+    await reading;
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    await store.captureChat.send("a thought in the second workspace");
+    await vi.waitFor(() => expect(store.unsaved).toBe(false));
+    const restored = new CaptureChat(store);
+    await restored.restore();
+    expect(restored.messages.map((m) => m.text)).toEqual(["a thought in the second workspace"]);
+    store.stop();
+  });
+
   it("keeps the words sealed while notes are encrypted, and opens them after a reload", async () => {
     const server = fakeServer({});
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -96,5 +242,24 @@ describe("today's tray when the daily note can't be written", () => {
     await chat.restore();
     expect(chat.messages.map((m) => [m.text, !!m.failed])).toEqual([["a private thought", true]]);
     first.stop();
+  });
+
+  it("seals a list kept in plain text once notes are encrypted", async () => {
+    const server = fakeServer({});
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    await store.captureChat.send("kept before encrypting");
+    await store.captureChat.keeping;
+    const saved = () => [...Array(storage.length).keys()].map((i) => storage.getItem(storage.key(i)!)).join("\n");
+    expect(saved()).toContain("kept before encrypting");
+
+    await encryptPages(server, store, "");
+    const chat = new CaptureChat(store);
+    await chat.restore();
+    await vi.waitFor(() => expect(saved()).not.toContain("kept before encrypting"));
+    expect(saved()).toContain("ciphertext");
+    store.stop();
   });
 });
