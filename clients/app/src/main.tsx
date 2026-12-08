@@ -21,7 +21,7 @@ fitViewport();
 watchKeyboardInset();
 const store = await Store.open(window.localStorage);
 void saveOnClose(store, () => confirm("Close and lose unsent changes?", {
-  body: "This device couldn't encrypt them to keep them. They sync if the app stays open until you're back online.",
+  body: "Some changes aren't kept on this device yet. Keep the app open until they sync.",
   action: "Close anyway", cancel: "Keep open", danger: true
 }));
 // The local Markdown mirror follows the store; the settings screen reaches

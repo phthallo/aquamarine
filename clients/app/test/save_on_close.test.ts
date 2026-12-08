@@ -131,6 +131,44 @@ describe("saving on close", () => {
     }
   });
 
+  it("asks once, in front, before closing the desktop window while a capture message could not be kept on this device", async () => {
+    const server = fakeServer({});
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = (key: string, value: string) => {
+      if (key.endsWith("capture_unwritten")) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      return setItem(key, value);
+    };
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    await store.captureChat.send("the oldest");
+    await store.captureChat.keeping;
+    expect(store.withheld).toBe(false);
+
+    let closed = false;
+    let focused = false;
+    mockWindows("main");
+    mockIPC((cmd) => {
+      if (cmd === "plugin:window|destroy") closed = true;
+      if (cmd === "plugin:window|set_focus") focused = true;
+    }, { shouldMockEvents: true });
+    let answer!: (close: boolean) => void;
+    let asked = 0;
+    stop = await saveOnClose(store, () => { asked++; return new Promise((r) => { answer = r; }); });
+
+    await emit("tauri://close-requested");
+    await vi.waitFor(() => expect(asked).toBe(1));
+    expect(focused).toBe(true);
+    await emit("tauri://close-requested");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toBe(1);
+    answer(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(closed).toBe(false);
+    store.stop();
+  });
+
   it("closes the desktop window after three seconds when sealing hangs", async () => {
     const { store, id } = await sealedWorkspace();
     let closed = false;
