@@ -950,7 +950,7 @@ export function WorkflowBlocksForm(props: Props) {
           <Show when={recordConditions()}><div class="hint">Conditions check the record as it is when the workflow starts, not what the change did.</div></Show>
           <Show when={unchecked()}><div class="hint">{unchecked()}</div></Show>
           <Show when={draft().items.length > 1}>
-            <div class="wf-fields">
+            <div class="wf-fields wf-match">
               <Field label="Conditions that must hold">
                 <select value={draft().match} onChange={(e) => set("match", e.currentTarget.value as "all" | "any")}>
                   <option value="all">All of</option>

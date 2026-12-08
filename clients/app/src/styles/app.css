@@ -1977,6 +1977,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 .wf-card :is(input, select):disabled { opacity: 0.6; cursor: not-allowed; }
 .wf-fields .field > :is(input, select) { width: 100%; }
 .wf-fields .field input[type="number"] { width: 80px; }
+/* "Conditions that must hold" is wider than one column on a phone. */
+.wf-match .field { grid-column: 1 / -1; justify-self: start; min-width: 150px; }
 .wf-unit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-3); }
 .wf-card .checks { justify-content: flex-start; }
 .wf-card .hint { overflow-wrap: anywhere; }
