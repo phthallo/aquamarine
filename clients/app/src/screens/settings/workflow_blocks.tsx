@@ -838,8 +838,10 @@ export function WorkflowBlocksForm(props: Props) {
     }
   }
 
-  // `inGroup`: clock kinds are not offered, and the group carries the "Applies to" note.
-  const conditionCard = (x: ConditionCard, i: () => number, inGroup: boolean) => {
+  // `groupNumber`: the number of the group it is in, where clock kinds are
+  // not offered and the group carries the "Applies to" note.
+  const conditionCard = (x: ConditionCard, i: () => number, groupNumber: (() => number) | null) => {
+    const inGroup = !!groupNumber;
     const k = () => kindOf(x.c.kind);
     // A title the server can't read: kept as saved, but it never passes.
     const off = () => isTitle(k()) && sealed(k()!.record);
@@ -860,7 +862,7 @@ export function WorkflowBlocksForm(props: Props) {
       : !inGroup && deletedOnly() && x.c.kind !== "made_by" ? NEVER_ON_DELETE
       : !inGroup && k() ? applies([x.c.kind]) : null);
     return (
-      <div class="wf-card" data-card={x.key} role="group" aria-label={`Condition ${i() + 1}`}>
+      <div class="wf-card" data-card={x.key} role="group" aria-label={groupNumber ? `Group ${groupNumber()}, condition ${i() + 1}` : `Condition ${i() + 1}`}>
         <Show when={k()} fallback={<div class="hint">{conditionPhrase(x.c, names())}</div>}>
           <div class="wf-fields wf-pair">
             <Field label="Field">
@@ -903,12 +905,12 @@ export function WorkflowBlocksForm(props: Props) {
           <For each={g.items}>{(x, j) => (
             <>
               <Show when={j() > 0}><div class="wf-join">{draft().match === "any" ? "and" : "or"}</div></Show>
-              {conditionCard(x, j, true)}
+              {conditionCard(x, j, number)}
             </>
           )}</For>
         </div>
         <div class="wf-adds">
-          <Button size="sm" variant="ghost" type="button" disabled={full()} onClick={() => addToGroup(g.key)}>Add condition</Button>
+          <Button size="sm" variant="ghost" type="button" disabled={full()} aria-label={`Add condition to group ${number()}`} onClick={() => addToGroup(g.key)}>Add condition</Button>
         </div>
         {remove(`Remove group ${number()}`, () => removeGroup(g.key))}
       </div>
@@ -998,7 +1000,7 @@ export function WorkflowBlocksForm(props: Props) {
               <For each={draft().items}>{(item, i) => (
                 <>
                   <Show when={i() > 0}><div class="wf-join">{top()}</div></Show>
-                  {isGroup(item) ? groupCard(item) : conditionCard(item, i, false)}
+                  {isGroup(item) ? groupCard(item) : conditionCard(item, i, null)}
                 </>
               )}</For>
             </div>
@@ -1006,9 +1008,11 @@ export function WorkflowBlocksForm(props: Props) {
           <div class="wf-adds">
             <Button size="sm" variant="ghost" type="button" disabled={!newCondition()} onClick={addCondition}>Add condition</Button>
             <Show when={recordKinds().length}>
-              <Button size="sm" variant="ghost" type="button" disabled={full() || groups() >= MAX_GROUPS} title={!full() && groups() >= MAX_GROUPS ? `At most ${MAX_GROUPS} groups` : undefined} onClick={addGroup}>Add group</Button>
+              <Button size="sm" variant="ghost" type="button" disabled={full() || groups() >= MAX_GROUPS} onClick={addGroup}>Add group</Button>
             </Show>
-            <Show when={full()}><span class="quiet">At most {MAX_CONDITIONS} conditions</span></Show>
+            <Show when={full()} fallback={<Show when={recordKinds().length && groups() >= MAX_GROUPS}><span class="quiet">At most {MAX_GROUPS} groups</span></Show>}>
+              <span class="quiet">At most {MAX_CONDITIONS} conditions</span>
+            </Show>
           </div>
         </div>
       </Show>

@@ -966,6 +966,25 @@ describe("settings sections", () => {
     }
   });
 
+  it("says the group limit in words at 4 groups, and names each group's conditions and add button by the group", async () => {
+    vi.useFakeTimers();
+    try {
+      const groups = Array.from({ length: 4 }, (_, n) => ({ items: [{ kind: "tag", tag: `t${n}` }] }));
+      const { wait, form, pick, card, formButton } = await workflows({
+        workflows: [{ ...saved, id: "g4", name: "Four", starts: [taskAdded], conditions: { clock: [], match: "all", items: groups } }]
+      });
+      await pick("Four", "Edit");
+      await wait();
+      expect(formButton("Add group").map((b) => b.disabled)).toEqual([true]);
+      expect(form().textContent).toContain("At most 4 groups");
+      expect(form().textContent).not.toContain("At most 8 conditions");
+      expect(formButton("Add condition").map((b) => b.getAttribute("aria-label"))).toEqual(["Add condition to group 1", "Add condition to group 2", "Add condition to group 3", "Add condition to group 4", null]);
+      expect(card("Group 3, condition 1").querySelector("select")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("clears a start's clock warning once the clock conditions change", async () => {
     vi.useFakeTimers();
     try {
