@@ -614,6 +614,28 @@ describe("vault", () => {
     expect(fs.files.get("/v/Day 1.md")).toContain("Day 1 notes\n");
   });
 
+  it("leaves the notes of held files alone when those files are deleted or fall to five, and never imports them unasked", async () => {
+    for (const change of ["deleted", "five left"]) {
+      const { server, store, fs, vault: first } = await setup();
+      for (let i = 1; i <= 7; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+      await store.refresh();
+      await first.run();
+      fs.files.delete("/v/.aquamarine/index.json");
+      for (let i = 1; i <= 7; i++) fs.files.set(`/v/Day ${i}.md`, fs.files.get(`/v/Day ${i}.md`).replace(`Day ${i} notes`, "From a backup"));
+      const vault = new Vault(store, fs);
+      await vault.run();
+      expect(document.getElementById("note").textContent, change).toContain("7 files in the folder differ from your notes. Nothing was changed.");
+      const gone = change === "deleted" ? [1, 2, 3, 4, 5, 6, 7] : [1, 2];
+      for (const i of gone) fs.files.delete(`/v/Day ${i}.md`);
+      await vault.run();
+      await vault.run();
+      await store.flush();
+      const days = server.state.pages.filter((p) => /^Day \d$/.test(p.title));
+      expect(days.map((p) => [p.title, p.archived_at ?? null, p.body]), change).toEqual([1, 2, 3, 4, 5, 6, 7].map((i) => [`Day ${i}`, null, `Day ${i} notes\n`]));
+      expect(server.state.pages.filter((p) => p.title.endsWith("(from folder)")), change).toEqual([]);
+    }
+  });
+
   it("sends an edit to a file whose index entry, from an earlier version, has no body", async () => {
     const { server, store, fs, vault: first } = await setup();
     await first.run();

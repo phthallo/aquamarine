@@ -915,6 +915,11 @@ export class Vault extends EventTarget {
     let touched = false;
     const onDisk = new Set(files);
     const known = new Set(Object.values(index.pages).map((e) => e.path));
+    // A file matched by id alone (hash "") was never applied to its note, so
+    // its removal says nothing about the note: only the entry goes.
+    for (const [id, e] of Object.entries(index.pages)) {
+      if (e.hash === "" && !onDisk.has(e.path)) { delete index.pages[id]; touched = true; }
+    }
     const missing = Object.keys(index.pages).filter((id) => !onDisk.has(index.pages[id].path));
     const relocated: string[] = [];
     const added: [string, string][] = [];
@@ -993,7 +998,8 @@ export class Vault extends EventTarget {
     // a file is never applied to its note. One that holds what the note
     // holds becomes its file; one that differs is kept as a note of its
     // own, and the note's text then replaces it. Past FROM_FOLDER_UNASKED
-    // differing files, nothing changes until the person asks for the copies.
+    // differing files, and while any is held, nothing changes until the
+    // person asks for the copies.
     const differing: [IndexEntry, Page, string][] = [];
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
@@ -1008,7 +1014,8 @@ export class Vault extends EventTarget {
       }
     }
     let fromFolder = 0;
-    if (differing.length > FROM_FOLDER_UNASKED && !this.importDiffering) {
+    const held = differing.filter(([e]) => e.held).length;
+    if ((differing.length > FROM_FOLDER_UNASKED || held) && !this.importDiffering) {
       const fresh = differing.some(([e]) => !e.held);
       for (const [e] of differing) e.held = true;
       if (fresh || !this.toldDiffering) {
