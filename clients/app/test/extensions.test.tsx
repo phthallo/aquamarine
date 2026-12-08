@@ -827,8 +827,8 @@ describe("the aquamarine object", () => {
     expect(await call("workflows.status", "brief")).toEqual(status);
 
     await host.disable("probe");
-    const pauses = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/extensions/probe");
-    expect(pauses.map((r: { body: unknown }) => r.body)).toEqual([{ enabled: false }]);
+    const patches = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/extensions/probe");
+    expect(patches.map((r: { body: unknown }) => r.body)).toEqual([{ scopes: [] }, { enabled: false }]);
     expect(server.state.workflows[0].enabled).toBe(false);
   });
 
@@ -1616,10 +1616,10 @@ describe("extension tabs", () => {
     expect(opened).toEqual([`page/${post.id}`]);
   });
 
-  it("moves Personal's old pages and briefing into notes, keeps a record whose delete failed without copying it twice, and lists relationships to copy by hand", async () => {
+  it("moves Personal's old pages and briefing into notes with unresolved refs kept as plain source lines, keeps a record whose delete failed without copying it twice, and lists relationships to copy by hand", async () => {
     const [sleep, year, brief, anna, run] = [uuid(21), uuid(22), uuid(23), uuid(24), uuid(25)];
     const records = [
-      { id: sleep, extension_id: "personal", collection: "pages", data: { title: "Sleep", section: "theme", summary: "Sleep keeps slipping.", body: "## Now\nLate nights.", refs: ["people/anna-1"], sources: [`aquamarine/note-${run}`, `aquamarine/note-${uuid(99)}`] } },
+      { id: sleep, extension_id: "personal", collection: "pages", data: { title: "Sleep", section: "theme", summary: "Sleep keeps slipping.", body: "## Now\nLate nights.", refs: ["people/anna-1", "The sleep diary app"], sources: [`aquamarine/note-${run}`, `aquamarine/note-${uuid(99)}`] } },
       { id: year, extension_id: "personal", collection: "pages", data: { title: "2024", section: "year" } },
       { id: brief, extension_id: "personal", collection: "briefing", data: { body: "You climb." } },
       { id: anna, extension_id: "personal", collection: "relationships", data: { ref: "people/anna-1", kind: "best friend", since: "2019", summary: "Met at uni.\nStill close." } }
@@ -1651,7 +1651,7 @@ describe("extension tabs", () => {
     await host.viewAction("personal", "personal", "move", {}, "");
     expect(notesTitled("Sleep").map((p: any) => p.body)).toEqual([
       "My own sleep note.",
-      "---\ntags: [personal]\ncategory: theme\n---\n\nSleep keeps slipping.\n\n## Now\nLate nights.\n\n## About\n\n- [people](aquamarine:people/anna-1)\n\n## Sources\n\n- [[Run log]]\n"
+      `---\ntags: [personal]\ncategory: theme\n---\n\nSleep keeps slipping.\n\n## Now\nLate nights.\n\n## About\n\n- [people](aquamarine:people/anna-1)\n\n## Sources\n\n- [[Run log]]\n- aquamarine/note-${uuid(99)}\n- The sleep diary app\n`
     ]);
     expect(notesTitled("memory").map((p: any) => p.body)).toEqual(["I write code.\n\nYou climb.\n"]);
     expect(server.state.records.map((r: any) => r.id)).toEqual([year, anna]);

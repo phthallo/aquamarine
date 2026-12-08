@@ -40,6 +40,12 @@ const ACTIONS: &[&str] = &["list", "get", "create", "update", "delete"];
 const MAX_COLLECTIONS: usize = 5;
 const MAX_TOOLS: usize = 20;
 const MAX_SCHEMA_BYTES: usize = 32 * 1024;
+const MAX_SCOPE_CHOICES: usize = 5;
+
+/// The declaration's list of the manifest's scope options, each as the
+/// full list of scopes a token gets with it: the manifest's own and the
+/// option's. A member's workflows of the extension take one of them.
+pub(crate) const SCOPE_CHOICES: &str = "scope_choices";
 
 /// The route constraint on `:extension_id`; a path that breaks it matches
 /// no route.
@@ -275,12 +281,23 @@ async fn update(
             .unwrap_or_else(|| json!([])),
         Some(_) => or(key, json!([])),
     };
-    let declaration = json!({
+    let mut declaration = json!({
         "collections": or("collections", json!({})),
         "tools": or("tools", json!([])),
         "workflows": kept("workflows"),
         "scopes": kept("scopes"),
     });
+    // Left out while no write has sent it, so a member's workflow scopes
+    // are checked as they were before options were declared.
+    let choices = match params.get(SCOPE_CHOICES) {
+        None => existing
+            .as_ref()
+            .and_then(|install| install.declaration.get(SCOPE_CHOICES).cloned()),
+        Some(_) => Some(or(SCOPE_CHOICES, json!([]))),
+    };
+    if let Some(choices) = choices {
+        declaration[SCOPE_CHOICES] = choices;
+    }
     let errors = validate(
         &mut tx,
         ctx.account.id,
@@ -315,17 +332,8 @@ async fn update(
             .bind(time::now())
             .fetch_one(&mut *tx)
             .await?;
-            let scopes = params
-                .get("scopes")
-                .map(|_| (ctx.user.id, &declaration["scopes"]));
-            super::workflows::redeclare(
-                &mut tx,
-                ctx.account.id,
-                &extension_id,
-                &declaration,
-                scopes,
-            )
-            .await?;
+            super::workflows::redeclare(&mut tx, ctx.account.id, &extension_id, &declaration)
+                .await?;
             Install::from(&row)?
         }
         None => {
@@ -408,6 +416,15 @@ pub(crate) async fn restored_encryption(
     Ok(Value::Object(versions))
 }
 
+/// Whether `scopes` is a list of known scopes.
+pub(crate) fn known_scopes(scopes: &Value) -> bool {
+    scopes.as_array().is_some_and(|scopes| {
+        scopes
+            .iter()
+            .all(|s| s.as_str().is_some_and(crate::auth::known_scope))
+    })
+}
+
 /// `ExtensionInstall`'s validations, in the order Rails runs them, as full
 /// messages.
 async fn validate(
@@ -446,13 +463,18 @@ async fn validate(
     ));
     // The scopes its workflows' runs are limited to: the manifest's, with
     // those of the person's answer to its scope choice.
-    let known = declaration["scopes"].as_array().is_some_and(|scopes| {
-        scopes
-            .iter()
-            .all(|s| s.as_str().is_some_and(crate::auth::known_scope))
-    });
-    if !known {
+    if !known_scopes(&declaration["scopes"]) {
         problems.push("scopes must be a list of known scopes".to_string());
+    }
+    if let Some(choices) = declaration.get(SCOPE_CHOICES) {
+        let valid = choices.as_array().is_some_and(|choices| {
+            choices.len() <= MAX_SCOPE_CHOICES && choices.iter().all(known_scopes)
+        });
+        if !valid {
+            problems.push(format!(
+                "scope_choices must be a list of at most {MAX_SCOPE_CHOICES} lists of known scopes"
+            ));
+        }
     }
     errors.extend(problems.into_iter().map(|p| format!("Declaration {p}")));
     if !errors.is_empty() {

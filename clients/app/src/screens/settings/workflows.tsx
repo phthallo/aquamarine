@@ -674,7 +674,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <Show when={!owned()}>
             <div class="field" role="group" aria-labelledby="workflow-tools">
               <span class="label" id="workflow-tools">Tools</span>
-              <div class="hint">{props.webSearch ? "Workspace and web search" : "Workspace"}</div>
+              <div class="hint">{props.webSearch && !(runsOnDevice() && !keyLive()) ? "Workspace and web search" : "Workspace"}</div>
               <div class="check-list">
                 <label class="check"><input type="checkbox" checked={!outboundLocked() && fetches()} disabled={outboundLocked()} onChange={(e) => setFetches(e.currentTarget.checked)} />Fetch web pages</label>
                 <For each={props.servers}>{(s) => (

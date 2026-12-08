@@ -1519,11 +1519,11 @@ async fn ensure(
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     require_ai_enabled(&ctx.user)?;
-    let scopes = member_scopes(&params)?;
     let mut tx = state.pool.begin().await?;
     let install = super::extensions::find(&mut tx, ctx.account.id, &extension_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    let scopes = member_scopes(&params, &install.declaration)?;
     let mut workflow = declared(&install.declaration, &key).ok_or_else(ApiError::not_found)?;
     let now = time::now();
     workflow.next_run_at = workflow.next_run(ctx.zone, now);
@@ -1621,7 +1621,12 @@ async fn pause_extension(
     Path(extension_id): Path<String>,
     params: Params,
 ) -> Result<StatusCode, ApiError> {
-    if let Some(scopes) = member_scopes(&params)? {
+    if params.get("scopes").is_some() {
+        let mut conn = state.pool.acquire().await?;
+        let install = super::extensions::find(&mut conn, ctx.account.id, &extension_id)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+        let scopes = member_scopes(&params, &install.declaration)?;
         sqlx::query(
             "UPDATE workflows SET extension_scopes = $4, updated_at = $5 \
              WHERE account_id = $1 AND user_id = $2 AND extension_id = $3",
@@ -1656,19 +1661,36 @@ async fn pause_extension(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `scopes`, when sent: a list of known scopes, stored as sent.
-fn member_scopes(params: &Params) -> Result<Option<Value>, ApiError> {
+/// `scopes`, when sent, stored as sent: the scopes of one of the scope
+/// options `declaration` lists, or its own scopes when it lists none. A
+/// declaration saved before it listed them takes any known scopes.
+fn member_scopes(params: &Params, declaration: &Value) -> Result<Option<Value>, ApiError> {
     let Some(scopes) = params.get("scopes") else {
         return Ok(None);
     };
-    let known = scopes.as_array().is_some_and(|scopes| {
-        scopes
-            .iter()
-            .all(|s| s.as_str().is_some_and(crate::auth::known_scope))
-    });
-    if !known {
+    if !super::extensions::known_scopes(scopes) {
         return Err(params::invalid(&[
             "Scopes must be a list of known scopes".to_string()
+        ]));
+    }
+    let Some(choices) = declaration.get(super::extensions::SCOPE_CHOICES) else {
+        return Ok(Some(scopes.clone()));
+    };
+    let set = |list: &Value| -> HashSet<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect()
+    };
+    let asked = set(scopes);
+    let offered = match choices.as_array() {
+        Some(choices) if !choices.is_empty() => choices.iter().any(|c| set(c) == asked),
+        _ => set(&declaration["scopes"]) == asked,
+    };
+    if !offered {
+        return Err(params::invalid(&[
+            "Scopes must be those of one of the extension's scope options".to_string(),
         ]));
     }
     Ok(Some(scopes.clone()))
@@ -1677,15 +1699,13 @@ fn member_scopes(params: &Params) -> Result<Option<Value>, ApiError> {
 /// After an extension's declaration is saved: every member's workflow of
 /// it takes the instructions and the start its manifest now declares, and
 /// one the manifest no longer declares is deleted. What the member may
-/// change stays: "Ask first", the time of day and whether it is paused.
-/// `scopes`: the member who sent the declaration with the scopes of the
-/// option they picked, which only their own workflows take.
+/// change stays: "Ask first", the time of day, whether it is paused and
+/// its scopes, which the member sets with `pause_extension` or `ensure`.
 pub(crate) async fn redeclare(
     conn: &mut PgConnection,
     account: Uuid,
     extension_id: &str,
     declaration: &Value,
-    scopes: Option<(Uuid, &Value)>,
 ) -> Result<(), ApiError> {
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS}, a.preferences FROM workflows w JOIN accounts a ON a.id = w.account_id \
@@ -1749,18 +1769,6 @@ pub(crate) async fn redeclare(
         if retimed && after.watched().is_some() {
             read_from_now(conn, after.id).await?;
         }
-    }
-    if let Some((user, scopes)) = scopes {
-        sqlx::query(
-            "UPDATE workflows SET extension_scopes = $4 \
-             WHERE account_id = $1 AND user_id = $2 AND extension_id = $3",
-        )
-        .bind(account)
-        .bind(user)
-        .bind(extension_id)
-        .bind(scopes)
-        .execute(&mut *conn)
-        .await?;
     }
     delete(conn, &gone).await?;
     Ok(())
