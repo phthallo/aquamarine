@@ -50,6 +50,9 @@ export interface CaptureMessage {
   failed: string | null;
   // Try again is writing it to the note.
   retrying?: boolean;
+  // Failed and left off the kept list, which holds the newest KEPT_MAX: it
+  // is lost when this tab closes.
+  unkept?: boolean;
 }
 
 // Where the messages not written to the daily note are kept (Store.keptKey),
@@ -243,9 +246,27 @@ export class CaptureChat {
     const generation = this.store.generation;
     this.channel.onmessage = () => {
       void underLock(key, () => this.readKept(key)).then((stored) => {
-        if (!this.store.stale(generation)) this.dropRemoved(new Set(stored.removed));
+        if (this.store.stale(generation)) return;
+        const removed = new Set(stored.removed);
+        this.dropRemoved(removed);
+        // The other tab's list may have left one of this tab's out at the cap.
+        const before = this.onDisk;
+        this.onDisk = new Set(stored.captures.map((k) => k.id));
+        const cut = [...this.live.values()].filter((m) => before.has(this.keepId(m)) && !this.onDisk.has(this.keepId(m)) && !removed.has(this.keepId(m)));
+        if (this.markUnkept(cut, true)) this.notKept = true;
       }, () => {});
     };
+  }
+
+  // Marks the messages past the kept list's cap, or clears the mark. Answers
+  // whether any is marked.
+  private markUnkept(messages: CaptureMessage[], unkept: boolean) {
+    for (const m of messages) {
+      if (!!m.unkept === unkept) continue;
+      m.unkept = unkept || undefined;
+      this.update(m);
+    }
+    return unkept && messages.length > 0;
   }
   private channel: BroadcastChannel | null = null;
   private channelKey: string | null = null;
@@ -275,6 +296,8 @@ export class CaptureChat {
     const store = this.store;
     const generation = store.generation;
     const key = store.keptKey(KEPT);
+    // Some of this tab's messages are past the cap.
+    let full = false;
     this.keepsRunning++;
     const run = this.keeping.then(async () => {
       if (key == null) throw new Error("Couldn't keep this on the device.");
@@ -315,10 +338,13 @@ export class CaptureChat {
         await store.writeKept(key, text);
         this.onDisk = new Set(captures.map((k) => k.id));
         this.channel?.postMessage("changed");
+        const ourMessages = [...this.live.values()].filter((m) => mine.has(this.keepId(m)));
+        this.markUnkept(ourMessages.filter((m) => this.onDisk.has(this.keepId(m))), false);
+        full = this.markUnkept(ourMessages.filter((m) => !this.onDisk.has(this.keepId(m))), true);
         return true;
       });
     }).then((written) => {
-      if (written && !store.stale(generation)) this.notKept = false;
+      if (written && !store.stale(generation)) this.notKept = full;
       return written;
     }, () => {
       if (!store.stale(generation)) this.notKept = true;

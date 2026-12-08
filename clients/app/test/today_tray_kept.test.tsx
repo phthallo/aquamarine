@@ -336,6 +336,36 @@ describe("today's tray when the daily note can't be written", () => {
     store.stop();
   });
 
+  it("marks a message not kept, and warns before closing, once newer ones from another tab fill the list", async () => {
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    const one = store.captureChat;
+    await one.restore();
+    await one.send("the oldest");
+    await one.keeping;
+    expect(store.unsaved).toBe(false);
+    const two = new CaptureChat(store);
+    await two.restore();
+    for (let i = 0; i < 200; i++) await two.send(`newer ${i}`);
+    await two.keeping;
+
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    const row = () => screen.getByText("the oldest").closest(".tray-entry") as HTMLElement;
+    await vi.waitFor(() => expect(row().textContent).toContain("Not kept on this device"));
+    expect(store.unsaved).toBe(true);
+
+    // Room again once the other tab discards two of its own.
+    for (const text of ["newer 0", "newer 1"]) two.discard(two.messages.find((m) => m.text === text)!.id);
+    await two.keeping;
+    await one.send("one more");
+    await one.keeping;
+    await vi.waitFor(() => expect(row().textContent).not.toContain("Not kept on this device"));
+    expect(store.unsaved).toBe(false);
+    store.stop();
+  }, 20_000);
+
   it("drops a row in a second tab once the first tab wrote it, without Try again there", async () => {
     const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
