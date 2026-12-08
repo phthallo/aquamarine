@@ -15,6 +15,7 @@ function memoryFs() {
     writeText: async (p, t) => { files.set(p, t); },
     mkdir: async (p) => { dirs.add(p); },
     remove: async (p) => { files.delete(p); },
+    rename: async (from, to) => { files.set(to, files.get(from)); files.delete(from); },
     readDir: async (p) => {
       const names = new Map();
       for (const f of [...files.keys(), ...dirs]) {
@@ -464,6 +465,58 @@ describe("vault", () => {
     expect(vault.error).toMatch(/no notes in it/);
     expect(store.pages.get("p2").archived_at).toBeFalsy();
     expect(store.pages.get("p3").archived_at).toBeFalsy();
+  });
+
+  it("leaves a note file and the index whole when a write fails part way", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const before = { note: fs.files.get("/v/Trip.md"), index: fs.files.get("/v/.aquamarine/index.json") };
+    const writeText = fs.writeText;
+    fs.writeText = async (p, t) => { fs.files.set(p, t.slice(0, 5)); throw new Error("No space left on device"); };
+    await store.updatePage("p1", { body: "# Plan\nDay one: the coast\n" });
+    await vault.run();
+    expect(vault.error).toMatch(/No space left/);
+    expect(fs.files.get("/v/Trip.md")).toBe(before.note);
+    expect(fs.files.get("/v/.aquamarine/index.json")).toBe(before.index);
+
+    fs.writeText = writeText;
+    await vault.run();
+    expect(vault.error).toBeNull();
+    expect(fs.files.get("/v/Trip.md")).toContain("Day one: the coast");
+    expect(store.pages.get("p1").body).toBe("# Plan\nDay one: the coast\n");
+  });
+
+  it("keeps a note's earlier text as a note of its own when its file comes back emptied or cut short", async () => {
+    const long = "# Plan\n" + "- walk the coast path, then the ferry\n".repeat(12);
+    const variants = [
+      ["emptied", () => ""],
+      ["cut to its first line", () => "# Plan\n"],
+      ["cut part way through a line", (text) => text.slice(0, Math.floor(text.length * 0.15))],
+      ["a short note emptied", () => "", "Short\n"]
+    ];
+    for (const [name, cut, body = long] of variants) {
+      const { server, store, fs, vault } = await setup();
+      await store.updatePage("p1", { body });
+      await store.flush();
+      await vault.run();
+      fs.files.set("/v/Trip.md", cut(fs.files.get("/v/Trip.md")));
+      await vault.run();
+      await store.flush();
+      expect(server.state.pages.find((p) => p.title === "Trip (earlier version)")?.body, name).toBe(body);
+      expect(document.getElementById("note")?.textContent, name).toBe('Trip.md in the workspace folder looks cut off. The note\'s earlier text was kept as "Trip (earlier version)".');
+      expect(store.conflictCopiesOf(store.pages.get("p1")), name).toEqual([]);
+    }
+  });
+
+  it("makes no earlier-version note when a long note is only trimmed", async () => {
+    const { store, fs, vault } = await setup();
+    const long = "# Plan\n" + "- walk the coast path, then the ferry\n".repeat(12);
+    await store.updatePage("p1", { body: long });
+    await store.flush();
+    await vault.run();
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").slice(0, -200));
+    await vault.run();
+    expect([...store.pages.values()].map((p) => p.title)).not.toContain("Trip (earlier version)");
   });
 
   it("removes the file of a page that is gone", async () => {

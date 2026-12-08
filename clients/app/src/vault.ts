@@ -37,6 +37,12 @@ const PRIORITY = ["", "🔽", "🔼", "⏫"];
 // Page bodies fetched at once on the first mirror of a workspace.
 const BODY_FETCHES = 6;
 const SCHEDULE_DELAY = 300;
+const TEMP_SUFFIX = ".aquamarine-tmp";
+// A note file read back with almost nothing of what was last written looks
+// cut off: emptied, or under this share of a body longer than CUT_MIN.
+const CUT_SHARE = 0.2;
+const CUT_MIN = 200;
+export const EARLIER_VERSION = " (earlier version)";
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
   "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
@@ -210,6 +216,12 @@ function sharedLines(a: string, b: string) {
     if (n) { shared++; counts.set(line, n - 1); }
   }
   return shared / longer;
+}
+
+function cutOff(before: string, after: string) {
+  const was = before.trim().length;
+  const now = after.trim().length;
+  return was > 0 && (now === 0 || (was > CUT_MIN && now < was * CUT_SHARE));
 }
 
 export function hash(text: string) {
@@ -453,8 +465,19 @@ export class Vault extends EventTarget {
     const text = JSON.stringify(index, null, 2);
     if (text === this.writtenIndex) return;
     await this.fs!.mkdir(this.file(META));
-    await this.fs!.writeText(this.file(`${META}/index.json`), text);
+    await this.writeWhole(this.file(`${META}/index.json`), text);
     this.writtenIndex = text;
+  }
+
+  // Writes a copy beside `path` and renames it over, so a crash or a full
+  // disk mid-write leaves the old file instead of a cut-off one. The copy's
+  // name does not end in ".md", so it is never read as a note.
+  async writeWhole(path: string, text: string) {
+    const fs = this.fs!;
+    if (!fs.rename) return fs.writeText(path, text);
+    const temp = `${path}${TEMP_SUFFIX}`;
+    await fs.writeText(temp, text);
+    await fs.rename(temp, path);
   }
 
   // Writes a file when its content differs from the last write: the page's
@@ -464,7 +487,7 @@ export class Vault extends EventTarget {
     if (entry ? entry.hash === h : entry === undefined && this.written.get(rel) === h) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
     if (dir) await this.fs!.mkdir(dir);
-    await this.fs!.writeText(this.file(rel), text);
+    await this.writeWhole(this.file(rel), text);
     if (entry === undefined) this.written.set(rel, h);
     return true;
   }
@@ -894,6 +917,14 @@ export class Vault extends EventTarget {
       // mirror made for it, has no edit to send.
       const body = stripId(text);
       if (e.body != null && (body === e.body || body === pageMarkdown({ ...page, body: e.body }))) continue;
+      // The edit still goes on the note; what it held is kept as a note of
+      // its own.
+      const before = page.body ?? e.body;
+      if (before != null && cutOff(before, body)) {
+        const copy = `${page.title || "Untitled"}${EARLIER_VERSION}`;
+        store.createPage(copy, before);
+        note(`${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".`, "warning");
+      }
       await store.updatePage(id, { body }, e.body != null ? { base: e.body } : {});
       e.body = body;
       e.plain = true;

@@ -69,6 +69,8 @@ export interface LocalFs {
   mkdir(path: string): Promise<void>;
   readDir(path: string): Promise<DirEntry[]>;
   remove(path: string): Promise<void>;
+  // Replaces `to` with `from` in one step; both in the same folder.
+  rename?(from: string, to: string): Promise<void>;
   // Calls `fn` after the folder changes settle. `status` gets the error when
   // the watcher fails to start (it is retried) and null once it runs.
   // Returns the unwatch.
@@ -97,6 +99,7 @@ export function localFs(): LocalFs | null {
     mkdir: async (path) => { const m = await fs(); if (!(await m.exists(path))) await m.mkdir(path, { recursive: true }); },
     readDir: async (path) => (await fs()).readDir(path),
     remove: async (path) => { const m = await fs(); if (await m.exists(path)) await m.remove(path); },
+    rename: async (from, to) => (await fs()).rename(from, to),
     watch: (path, fn, status) => {
       let stop: (() => void) | null = null;
       let gone = false;
