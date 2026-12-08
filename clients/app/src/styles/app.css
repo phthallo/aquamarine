@@ -470,7 +470,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .layout-drag, .layout-drag * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .layout-drag iframe { pointer-events: none; }
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: var(--z-toast); pointer-events: none; padding: 4px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; box-shadow: var(--shadow, 0 4px 12px rgba(0, 0, 0, 0.25)); will-change: transform; }
-.drop-overlay { position: absolute; inset: 0; z-index: calc(var(--z-raised) + 2); pointer-events: none; background: var(--accent); opacity: 0.25; border: 1px solid var(--accent); box-sizing: border-box; transition: opacity var(--t-state) var(--ease-out); }
+.drop-overlay { position: absolute; inset: 0; z-index: calc(var(--z-raised) + 2); pointer-events: none; background: var(--accent); opacity: 0.25; transition: opacity var(--t-state) var(--ease-out); }
 .drop-overlay[hidden] { display: none; }
 .drop-overlay.left { right: 50%; }
 .drop-overlay.right { left: 50%; }
@@ -481,6 +481,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .drop-overlay.line.right { left: auto; width: 4px; }
 .drop-overlay.line.top { bottom: auto; height: 4px; }
 .drop-overlay.line.bottom { top: auto; height: 4px; }
+/* Every drop target, and every element the AI marks, shows a tint and never
+   a ring. !important, because each row and chip sets its own background. */
+.drop-into, .ai-drop, .ai-hot { background-color: color-mix(in srgb, var(--accent) 14%, transparent) !important; }
 /* Inset, because the tab lists scroll and clip anything drawn outside a tab. */
 .tabs.drop-active, .leaf-head.drop-active { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .tab.drop-before, .wtab.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
@@ -546,7 +549,6 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side nav { flex: none; padding: 4px 8px; }
 .side nav a.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .side nav a.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
-.side nav a.drop-into { box-shadow: inset 0 0 0 2px var(--accent); background: var(--surface-2); }
 .side nav a, .side nav button.nav {
   display: flex;
   align-items: center;
@@ -596,7 +598,6 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 
 /* Page tree: sections, folders and pages, in the sidebar and on Pages */
 .page-tree { min-height: 48px; border-radius: var(--radius); }
-.page-tree.drop-into { box-shadow: inset 0 0 0 1px var(--accent); }
 .tree-row {
   display: flex;
   align-items: center;
@@ -620,7 +621,6 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .tree-row.note { padding-left: calc(24px + var(--depth, 0) * 14px); }
 .page-tree .chevron { flex: none; color: var(--ink-3); transition: transform 150ms var(--ease-out); }
 .page-tree [aria-expanded="true"] > .chevron { transform: rotate(90deg); }
-.page-tree .drop-into { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink); }
 .page-tree .rename { flex: 1; min-width: 0; font: inherit; padding: 0 4px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); }
 .page-tree .tree-menu {
   display: inline-flex;
@@ -1095,7 +1095,6 @@ button.event:not(.block):hover { background: var(--state-hover); }
 .project-bar .chip:is(.add, .quiet) { background: none; color: var(--ink-3); }
 .project-bar .chip:is(.add, .quiet):hover { color: var(--ink); }
 .project-bar .chip.drag-source { opacity: 0.4; }
-.project-bar .chip.drop-into { box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
 .project-bar .chip.drop-before { box-shadow: -3px 0 0 var(--accent); }
 .project-bar .chip.drop-after { box-shadow: 3px 0 0 var(--accent); }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
@@ -1696,7 +1695,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-wires .branch { stroke-dasharray: 4 4; opacity: 0.45; }
 .ai-wires .dot { fill: var(--accent); stroke: none; opacity: 0.8; }
 .ai-wires .ghost { stroke-dasharray: 5 4; stroke-width: 1.5; opacity: 0.9; }
-.ai-drop { outline: 2px dashed var(--accent) !important; outline-offset: 2px; border-radius: var(--radius-sm); }
 /* A round button in the bottom-right corner until it has focus or text,
    then the full field. The textarea stays focusable while folded so
    Mod+J and Tab still reach it. */
@@ -1775,10 +1773,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 @media (hover: none) { @container (max-width: 110px) { .col .block.ai-pending .ai-decide { display: none; } } }
 .allday .block.ai-pending { position: relative; flex-direction: row; align-items: center; gap: 4px; }
 .allday .block.ai-pending .ai-decide { position: static; margin-left: auto; }
-.ai-hot { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
-/* A one-change group and its row are both marked: draw one ring. */
-.ai-hot .ai-hot { outline: none; }
-:is(.ai-bar, .ai-convo) .ai-group.ai-hot { outline: none; border-style: solid; border-color: var(--accent); }
+/* A one-change group and its row are both marked: tint only the group. */
+.ai-hot .ai-hot { background-color: transparent !important; }
+:is(.ai-bar, .ai-convo) .ai-group.ai-hot { border-style: solid; border-color: var(--accent); }
 .ai-flash { animation: ai-flash 1.2s var(--ease-out); }
 @keyframes ai-flash { from { background-color: color-mix(in srgb, var(--accent) 22%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .ai-flash { animation: none; outline: 2px solid var(--accent); } }

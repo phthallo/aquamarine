@@ -11,7 +11,7 @@ import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
 import { attempt, deleteNote, undoNote } from "../notify";
 import { unsavedGuard } from "./confirm";
-import { draggable, dropTarget, type Payload } from "../dnd";
+import { draggable, dropInto, dropTarget, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, type TaskFilter } from "../views/task_filters";
 import { FileText, Pencil, Plus } from "lucide-solid";
@@ -41,13 +41,9 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
   const pickProject = (id: string) => pick({ project_id: id, status: f().status === "inbox" ? "open" : f().status });
 
   function taskTarget(el: HTMLElement, to: TaskDestination) {
-    const clear = () => el.classList.remove("drop-into");
-    onCleanup(dropTarget(el, {
+    onCleanup(dropInto(el, {
       accepts: (p: Payload) => p.type === "task",
-      over: () => el.classList.add("drop-into"),
-      leave: clear,
       drop: (p) => {
-        clear();
         if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, to));
       }
     }));
