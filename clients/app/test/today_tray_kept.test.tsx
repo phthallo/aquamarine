@@ -284,6 +284,53 @@ describe("today's tray when the daily note can't be written", () => {
     store.stop();
   });
 
+  it.each([
+    ["written by Try again", (chat: CaptureChat, id: string) => chat.retry(id)],
+    ["discarded", (chat: CaptureChat, id: string) => { chat.discard(id); return chat.keeping; }]
+  ])("writes nothing on Try again in a second tab for a message %s in the first, and drops its row there", async (_, first) => {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const dailyPage = store.dailyPage.bind(store);
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    const one = store.captureChat;
+    await one.restore();
+    await one.send("lunch with Sam");
+    await vi.waitFor(() => expect(store.unsaved).toBe(false));
+    const two = new CaptureChat(store);
+    await two.restore();
+    expect(two.messages.map((m) => m.text)).toEqual(["lunch with Sam"]);
+
+    store.dailyPage = dailyPage;
+    // The second tab still shows the row when the first acts.
+    const stale = two.messages[0].id;
+    await first(one, one.messages[0].id);
+    await two.retry(stale);
+    await store.flush();
+    const body = server.state.pages.find((p: { id: string }) => p.id === "p1").body as string;
+    expect(body.split("lunch with Sam").length - 1).toBe(_ === "discarded" ? 0 : 1);
+    await vi.waitFor(() => expect(two.messages).toEqual([]));
+    store.stop();
+  });
+
+  it("drops a row in a second tab once the first tab wrote it, without Try again there", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const dailyPage = store.dailyPage.bind(store);
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    const one = store.captureChat;
+    await one.restore();
+    await one.send("lunch with Sam");
+    await vi.waitFor(() => expect(store.unsaved).toBe(false));
+    const two = new CaptureChat(store);
+    await two.restore();
+    store.dailyPage = dailyPage;
+    await one.retry(one.messages[0].id);
+    await vi.waitFor(() => expect(two.messages).toEqual([]));
+    store.stop();
+  });
+
   it("can still keep messages after a read started in the last workspace fails", async () => {
     const server = fakeServer({});
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });

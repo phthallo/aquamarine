@@ -152,6 +152,9 @@ export class CaptureChat {
     this.writes.clear();
     this.abandoned.clear();
     this.onDisk.clear();
+    this.channel?.close();
+    this.channel = null;
+    this.channelKey = null;
   }
 
   // True while a message not written to the note is not yet kept on this
@@ -196,6 +199,7 @@ export class CaptureChat {
     if (key == null) return Promise.resolve();
     if (this.restoring?.generation === store.generation) return this.restoring.done;
     const generation = store.generation;
+    this.listen(key);
     const done = (async () => {
       let kept: KeptList;
       try {
@@ -220,6 +224,32 @@ export class CaptureChat {
     return done;
   }
 
+  // Messages written or discarded in another tab leave this one.
+  private dropRemoved(removed: Set<string>) {
+    const gone = [...this.live.values()].filter((m) => m.failed && !this.writing.has(m.id) && removed.has(this.keepId(m)));
+    for (const m of gone) this.live.delete(m.id);
+    if (!gone.length) return;
+    this.messages = this.messages.filter((m) => this.live.has(m.id) || !m.failed);
+    this.store.changed();
+  }
+
+  // Another tab changed the kept list: what it wrote or discarded leaves
+  // this tab too. Only read here, so the tabs don't answer each other.
+  private listen(key: string) {
+    if (this.channelKey === key || typeof BroadcastChannel === "undefined") return;
+    this.channel?.close();
+    this.channelKey = key;
+    this.channel = new BroadcastChannel(`aquamarine:${key}`);
+    const generation = this.store.generation;
+    this.channel.onmessage = () => {
+      void underLock(key, () => this.readKept(key)).then((stored) => {
+        if (!this.store.stale(generation)) this.dropRemoved(new Set(stored.removed));
+      }, () => {});
+    };
+  }
+  private channel: BroadcastChannel | null = null;
+  private channelKey: string | null = null;
+
   private async readKept(key: string): Promise<KeptList> {
     const text = await this.store.readKept(key);
     type Saved = { captures?: Kept[]; removed?: string[]; sealed?: { ciphertext: string; key_version: number } };
@@ -238,8 +268,10 @@ export class CaptureChat {
   // The list is read and merged under a lock, so another tab's messages
   // stay and one it wrote or discarded is not kept again. The key and the
   // workspace are fixed here: after a switch nothing is written.
-  // Answers whether the list was written.
-  private persist(): Promise<boolean> {
+  // Answers whether the list was written. `claim`: the message Try again
+  // takes off the list, under the lock; when another tab already wrote or
+  // discarded it, `taken` runs and nothing is written.
+  private persist(claim?: { message: CaptureMessage; taken: () => void }): Promise<boolean> {
     const store = this.store;
     const generation = store.generation;
     const key = store.keptKey(KEPT);
@@ -254,14 +286,15 @@ export class CaptureChat {
       return underLock(key, async () => {
         const stored = await this.readKept(key);
         if (store.stale(generation)) return false;
-        const removed = new Set([...stored.removed, ...this.removed]);
-        // Written or discarded in another tab.
-        const gone = [...this.live.values()].filter((m) => m.failed && !this.writing.has(m.id) && removed.has(this.keepId(m)));
-        for (const m of gone) this.live.delete(m.id);
-        if (gone.length) {
-          this.messages = this.messages.filter((m) => this.live.has(m.id) || !m.failed);
-          store.changed();
+        if (claim) {
+          if (stored.removed.includes(this.keepId(claim.message))) {
+            claim.taken();
+            return false;
+          }
+          this.unkeep(claim.message);
         }
+        const removed = new Set([...stored.removed, ...this.removed]);
+        this.dropRemoved(removed);
         const ours: Kept[] = [...this.live.values()].filter((m) => m.failed && !this.writing.has(m.id))
           .map((m) => ({ id: this.keepId(m), text: m.text, sent: m.sent.toISOString(), day: m.day, failed: m.failed! }));
         const mine = new Set(ours.map((k) => k.id));
@@ -281,6 +314,7 @@ export class CaptureChat {
         if (store.stale(generation)) return false;
         await store.writeKept(key, text);
         this.onDisk = new Set(captures.map((k) => k.id));
+        this.channel?.postMessage("changed");
         return true;
       });
     }).then((written) => {
@@ -312,10 +346,17 @@ export class CaptureChat {
         // Discarded while it waited.
         if (this.store.stale(generation) || this.live.get(id) !== message || !message.failed) return;
         this.writing.add(id);
-        const onDisk = this.onDisk.has(this.keepId(message));
-        this.unkeep(message);
-        if (onDisk && !(await this.persist())) {
-          if (!this.store.stale(generation)) message.failed = "The copy kept on this device couldn't be updated.";
+        let taken = false;
+        if (!this.onDisk.has(this.keepId(message))) this.unkeep(message);
+        else if (!(await this.persist({ message, taken: () => { taken = true; } }))) {
+          if (this.store.stale(generation)) return;
+          // Another tab wrote or discarded it: it leaves this tab too.
+          if (taken) {
+            this.live.delete(id);
+            this.messages = this.messages.filter((m) => m.id !== id);
+            return;
+          }
+          message.failed = "The copy kept on this device couldn't be updated.";
           return;
         }
         if (!this.store.stale(generation)) await this.journal(message, generation);
