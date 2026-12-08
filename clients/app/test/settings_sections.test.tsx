@@ -959,6 +959,39 @@ describe("settings sections", () => {
     }
   });
 
+  it.each([["a person's workflow to an extension's", "Tidy", "Morning brief"], ["an extension's workflow to a person's", "Morning brief", "Tidy"]])("rebuilds the form when Edit moves from %s", async (_case, first, second) => {
+    vi.useFakeTimers();
+    try {
+      const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
+      const { server, el, wait, pick } = await workflows({
+        workflows: [
+          { ...saved, id: "u1", name: "Tidy", starts: [taskAdded] },
+          { ...saved, id: "e1", name: "Morning brief", starts: [daily("06:30")], runs_on: "device", extension }
+        ]
+      });
+      const edit = () => el.querySelector<HTMLFormElement>("form.ai-form")!;
+      const menus = () => edit().querySelectorAll("[role=group][aria-label^='Start'] select").length;
+
+      await pick(first, "Edit");
+      await pick(second, "Edit");
+      expect(edit().querySelector(".form-title")?.textContent).toBe(`Edit ${second}`);
+      if (second === "Tidy") {
+        expect(menus()).toBeGreaterThan(0);
+        return;
+      }
+      // Only the time of its schedule: no start or condition menus, and
+      // only the time is sent.
+      expect(menus()).toBe(0);
+      type(edit().querySelector<HTMLInputElement>("input[type=time]")!, "07:15");
+      submit(edit());
+      await wait();
+      const body = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/e1").map((r: { body: unknown }) => r.body);
+      expect(body).toEqual([{ name: "Morning brief", saves: false, starts: [start("schedule", { days: "daily", run_at: "07:15" })] }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a timed workflow's next start after how its last run went, and not once it is due, running or paused", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 7, 12, 0));

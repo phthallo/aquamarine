@@ -148,7 +148,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     if (focused || !id || !byId(id)) return;
     focused = true;
     // A proposal has no runs: its notification opens the review.
-    if (byId(id)!.proposed_by) return edit(byId(id)!);
+    if (byId(id)!.proposed_by) return untrack(() => edit(byId(id)!));
     void showRuns(id).then(() => requestAnimationFrame(() => rows.get(id)?.scrollIntoView?.({ block: "center" })));
   });
 
@@ -568,7 +568,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               </Field>
             </div>
           </Show>
-          <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} />
+          {/* Made again for each workflow edited: the form reads `owned` and the tags once. */}
+          <Show when={editing()?.id ?? "new"} keyed>{(_edited) => (
+            <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} />
+          )}</Show>
           <Show when={!owned()}>
           <div class="checks" role="radiogroup" aria-label="Step">
             <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>
