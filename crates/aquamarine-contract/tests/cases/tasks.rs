@@ -147,9 +147,9 @@ fn agent_creator(env: &Env) -> Outcome {
         json!({ "title": "Mine", "created_by": "Someone" }),
     )?
     .same("/created_by", json!(null))?;
-    // A combining grapheme joiner gets a name past the "Workflow:" check;
-    // the task still reads as a client's.
-    let look_alike = "Work\u{34f}flow: Tidy";
+    // A Cherokee letter gets a name past the "Workflow:" check; the task
+    // still reads as a client's.
+    let look_alike = "\u{13b3}orkflow: Tidy";
     let sown = env.call(
         "POST",
         "/tasks",

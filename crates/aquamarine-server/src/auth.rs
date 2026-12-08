@@ -120,14 +120,13 @@ pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
 pub(crate) const WEB_APP_NAME: &str = "Web app";
 
 /// A token's name as a device or an MCP client sent it: without control
-/// characters, trimmed and cut to 60 characters. Refused when nothing is
-/// left, or when it starts with "Workflow:", which marks the tasks a
-/// workflow made ([`Session::agent_name`]).
+/// characters, bidi controls and the zero-width space, word joiner and
+/// byte order mark, trimmed and cut to 60 characters. Joiners and emoji tag
+/// characters stay: emoji sequences, flags and Persian and Indic names need
+/// them. Refused when nothing is left, or, as a courtesy, when it reads
+/// "Workflow:"; what marks a workflow's task is `tasks.created_by_kind`.
 pub(crate) fn token_name(raw: &str) -> Result<String, &'static str> {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| !c.is_control() && get_general_category(*c) != GeneralCategory::Format)
-        .collect();
+    let cleaned: String = raw.chars().filter(|c| !stripped(*c)).collect();
     let name: String = cleaned.trim().chars().take(60).collect();
     let name = name.trim_end().to_string();
     if name.is_empty() {
@@ -139,12 +138,36 @@ pub(crate) fn token_name(raw: &str) -> Result<String, &'static str> {
     Ok(name)
 }
 
+/// The characters [`token_name`] takes out of a name.
+fn stripped(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
 /// Whether `name` reads "workflow", optional spaces and a colon once
-/// compatibility-folded (full-width forms), lower-cased and stripped of the
-/// Cyrillic, Greek and other look-alikes in [`look_alike`].
+/// compatibility-folded (full-width forms), lower-cased and stripped of
+/// invisible format characters and marks and of the Cyrillic, Greek and
+/// other look-alikes in [`look_alike`]. Only a courtesy: it cannot know
+/// every look-alike.
 fn passes_for_workflow(name: &str) -> bool {
     let folded: String = name
         .nfkc()
+        .filter(|c| {
+            !matches!(
+                get_general_category(*c),
+                GeneralCategory::Format | GeneralCategory::NonspacingMark
+            ) && !matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{2800}')
+        })
         .flat_map(char::to_lowercase)
         .map(look_alike)
         .collect();
@@ -158,21 +181,26 @@ fn passes_for_workflow(name: &str) -> bool {
 /// full-width and mathematical forms.
 fn look_alike(c: char) -> char {
     match c {
-        // Cyrillic and Greek omega, Cyrillic we.
-        'ѡ' | 'ω' | 'ԝ' => 'w',
-        // Cyrillic, Greek and Armenian o, and the digit zero.
-        'о' | 'ο' | 'օ' | '0' => 'o',
-        // Cyrillic ghe.
-        'г' => 'r',
-        // Cyrillic ka, Greek kappa.
-        'к' | 'κ' => 'k',
-        // Greek digamma.
-        'ϝ' => 'f',
-        // Cyrillic palochka, dental click, dotless i, a capital I lowered,
-        // the digit one and the vertical bar.
-        'ӏ' | 'ǀ' | 'ı' | 'i' | '1' | '|' => 'l',
-        // Ratio, modifier colons, Armenian full stop, Hebrew sof pasuq.
-        '∶' | '꞉' | '˸' | 'ː' | '։' | '׃' => ':',
+        // Cyrillic and Greek omega, Cyrillic we, small capital w.
+        'ѡ' | 'ω' | 'ԝ' | 'ᴡ' => 'w',
+        // Cyrillic, Greek and Armenian o, small capital o, and the zero of
+        // the Latin, Arabic, N'Ko, Indic, Thai, Lao, Tibetan, Myanmar, Khmer
+        // and Mongolian digits.
+        'о' | 'ο' | 'օ' | 'ᴏ' | '0' | '٠' | '۰' | '߀' | '०' | '০' | '੦' | '૦' | '୦' | '௦' | '౦'
+        | '೦' | '൦' | '๐' | '໐' | '༠' | '၀' | '០' | '᠐' => 'o',
+        // Cyrillic ghe, small capital r.
+        'г' | 'ʀ' => 'r',
+        // Cyrillic ka, Greek kappa, small capital k.
+        'к' | 'κ' | 'ᴋ' => 'k',
+        // Greek digamma, small capital f.
+        'ϝ' | 'ꜰ' => 'f',
+        // Cyrillic palochka and i, Greek iota (a capital lowered), dental
+        // click, dotless i, a capital I lowered, small capital l, the digit
+        // one and the vertical bar.
+        'ӏ' | 'і' | 'ι' | 'ǀ' | 'ı' | 'i' | 'ʟ' | '1' | '|' => 'l',
+        // Ratio, modifier colons, Armenian full stop, Hebrew sof pasuq,
+        // Syriac, runic and Ethiopic colons, presentation colon.
+        '∶' | '꞉' | '˸' | 'ː' | '։' | '׃' | '܃' | '܄' | '᛬' | '፥' | '︓' => ':',
         other => other,
     }
 }
@@ -1050,8 +1078,26 @@ mod tests {
             ),
             ("Workflows", Ok("Workflows".to_string())),
             ("My workflow: x", Ok("My workflow: x".to_string())),
-            // Zero-width and bidi format characters go.
-            ("\u{200b}Pho\u{202e}ne\u{feff}", Ok("Phone".to_string())),
+            // Bidi controls, the zero-width space, word joiner and byte
+            // order mark go.
+            (
+                "\u{200b}Pho\u{202e}n\u{2066}e\u{2060}\u{feff}\u{200f}",
+                Ok("Phone".to_string()),
+            ),
+            // Joiners and tag characters stay: a family emoji, the flag of
+            // Scotland and a Persian name with a zero-width non-joiner.
+            (
+                "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} laptop",
+                Ok("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} laptop".to_string()),
+            ),
+            (
+                "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} phone",
+                Ok(
+                    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} phone"
+                        .to_string(),
+                ),
+            ),
+            ("گوشی\u{200c}ام", Ok("گوشی\u{200c}ام".to_string())),
         ] {
             assert_eq!(token_name(raw), name, "{raw:?}");
         }
@@ -1078,6 +1124,20 @@ mod tests {
             "Workflow∶ Tidy",
             "Workflow꞉ Tidy",
             "Workflow\u{fe55} Tidy",
+            "Workflow\u{703} Tidy",
+            "Workflow\u{16ec} Tidy",
+            // Grapheme joiner and variation selector, which stay in the name.
+            "Work\u{34f}flow: Tidy",
+            "Wo\u{fe0f}rkflow: Tidy",
+            // Hangul fillers and the blank braille pattern.
+            "\u{3164}Workflow: Tidy",
+            "Work\u{115f}flow: Tidy",
+            "Workflow\u{2800}: Tidy",
+            // Greek and Cyrillic capital I, small capitals, Arabic zero.
+            "WorkfΙow: Tidy",
+            "WorkfІow: Tidy",
+            "ᴡᴏʀᴋꜰʟᴏᴡ: Tidy",
+            "W٠rkflow: Tidy",
         ] {
             assert_eq!(
                 token_name(raw),
