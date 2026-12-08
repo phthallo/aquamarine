@@ -3,7 +3,8 @@ import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { viewsScreen } from "../src/screens/views";
-import type { Nav } from "../src/screens/shell";
+import { Shell, type Nav } from "../src/screens/shell";
+import { render } from "solid-js/web";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const nav = { task() {}, newTask() {}, capture() {}, replace() {} } as unknown as Nav;
@@ -178,6 +179,24 @@ describe("a task the server refused after reconnecting", () => {
     expect(card()!.querySelector(".draft-error")).toBeNull();
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Pick up the dry cleaning");
     screen.el.remove();
+  });
+
+  it("announces the change not saved once from the shell, not from each row", async () => {
+    const { store, screen } = await refusedOnce();
+    expect(screen.el.querySelector(".draft-error")!.getAttribute("role")).toBeNull();
+    screen.el.remove();
+    location.hash = "#/tasks/list";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    try {
+      const said = [...root.querySelectorAll("[role=status]")].map((s) => s.textContent).filter((t) => t?.includes("not saved"));
+      expect(said).toEqual(["1 change not saved"]);
+    } finally {
+      dispose();
+      root.remove();
+    }
   });
 
   it("drops it from the list on Discard", async () => {

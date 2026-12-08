@@ -590,6 +590,10 @@ export function Shell(props: { store: Store }) {
         {ws.switcher}
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
       </header>
+      {/* The narrow banner below says it there; each row's notice is not a live region. */}
+      <Show when={!narrow()}>
+        <div class="sr-only" role="status">{store().notSaved.length ? `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved` : ""}</div>
+      </Show>
       <Show when={narrow() && (store().offline || syncReason() || store().notSaved.length)}>
         <div class="sync-banner" classList={{ offline: store().offline }} role="status">
           <Switch>

@@ -11,12 +11,13 @@ import { taskEditor } from "./task_editor";
 import { TaskChanges } from "./ai_inline";
 
 // A task the server refused to make: why, with Try again and Discard. Its
-// clicks stay off the row, which opens the task.
+// clicks stay off the row, which opens the task. Not a live region: the
+// shell says once how many changes are not saved.
 export function DraftNotice(props: { store: Store; id: string }) {
   const store = useStore(props.store);
   return (
     <Show when={store().draftError(props.id)}>{(reason) => (
-      <div class="draft-error" role="status" onClick={(e) => e.stopPropagation()}>
+      <div class="draft-error" onClick={(e) => e.stopPropagation()}>
         <span>Not saved: {reason()}</span>
         <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.retryDraft(props.id))}>Try again</Button>
         <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.discardDraft(props.id)}>Discard</Button>
