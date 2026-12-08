@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { deleteNote, note, redoLast, undoLast, undoNote } from "../src/notify";
+import { deleteNote, note, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
 
 const shown = () => document.getElementById("note")!.firstChild!.textContent;
 
@@ -63,6 +63,34 @@ describe("undo list", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(undone).toBe("");
     expect(shown()).toBe("It was already deleted, so it can't be brought back.");
+  });
+
+  it.each([
+    ["the pointer is over it", "pointerenter", "pointerleave"],
+    ["focus is in it", "focusin", "focusout"]
+  ])("holds an Undo note and its delete while %s, and runs on for the time left after", async (_case, enter, leave) => {
+    vi.useFakeTimers();
+    try {
+      let sent = false;
+      const settled = undoWindow();
+      void settled.then(() => { sent = true; });
+      deleteNote("Deleted Pack", { undo: () => {}, settled });
+      const el = document.getElementById("note")!;
+      await vi.advanceTimersByTimeAsync(5000);
+      el.dispatchEvent(new Event(enter));
+      await vi.advanceTimersByTimeAsync(60000);
+      expect([el.hidden, sent]).toEqual([false, false]);
+
+      el.dispatchEvent(new Event(leave));
+      await vi.advanceTimersByTimeAsync(2900);
+      expect([el.hidden, sent]).toEqual([false, false]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(el.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(sent).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a note shown while the tab is hidden, and hides it after its time once the tab shows", () => {

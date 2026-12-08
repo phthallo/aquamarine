@@ -9,7 +9,35 @@ const ACTION_MS = 8000;
 // How long a change that can't be undone for ever stays undoable: past the
 // Undo note's own time, so its button never acts on a change already gone.
 const UNDO_WINDOW_MS = ACTION_MS + 2000;
-export const undoWindow = () => new Promise<void>((done) => setTimeout(done, UNDO_WINDOW_MS));
+
+// While the pointer is over the note or focus is in it, its time and every
+// Undo window stop running, so a held delete is not sent while the person
+// reaches for Undo.
+let paused = false;
+const windows = new Set<{ left: number; started: number; timer?: ReturnType<typeof setTimeout>; done: () => void }>();
+function runWindow(w: { left: number; started: number; timer?: ReturnType<typeof setTimeout>; done: () => void }) {
+  w.started = Date.now();
+  w.timer = setTimeout(() => { windows.delete(w); w.done(); }, w.left);
+}
+export const undoWindow = () => new Promise<void>((done) => {
+  const w = { left: UNDO_WINDOW_MS, started: 0, done };
+  windows.add(w);
+  if (!paused) runWindow(w);
+});
+function pauseNote(on: boolean) {
+  if (on === paused) return;
+  paused = on;
+  for (const w of windows) {
+    if (on) {
+      clearTimeout(w.timer);
+      w.left = Math.max(0, w.left - (Date.now() - w.started));
+    } else runWindow(w);
+  }
+  if (on) {
+    clearTimeout(noteTimer);
+    noteLeft = Math.max(0, noteLeft - (Date.now() - noteStarted));
+  } else startNoteTimer(false);
+}
 
 // `action` adds a button, such as Undo; the line then stays up longer.
 export function note(text: string, kind = "", action?: { label: string; run: () => void }) {
@@ -18,8 +46,13 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     el = document.createElement("div");
     el.id = "note";
     el.setAttribute("role", "status");
+    const box = el;
+    box.addEventListener("pointerenter", () => pauseNote(true));
+    box.addEventListener("pointerleave", () => { if (!box.contains(document.activeElement)) pauseNote(false); });
+    box.addEventListener("focusin", () => pauseNote(true));
+    box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget as Node | null) && !box.matches(":hover")) pauseNote(false); });
     document.body.append(el);
-    document.addEventListener("visibilitychange", startNoteTimer);
+    document.addEventListener("visibilitychange", () => startNoteTimer());
   }
   const shown = el;
   noteChange = null;
@@ -28,7 +61,7 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = action.label;
-    button.addEventListener("click", () => { shown.hidden = true; action.run(); }, { once: true });
+    button.addEventListener("click", () => { hideNote(shown); action.run(); }, { once: true });
     shown.append(button);
   }
   shown.className = `note ${kind}`;
@@ -39,12 +72,23 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
 
 // The note's time on screen does not run while the tab is hidden, so a note
 // shown then is still there to read; it starts over when the tab shows again.
+// After a pause it runs on for what was left.
 let noteMs = 0;
-function startNoteTimer() {
+let noteLeft = 0;
+let noteStarted = 0;
+function startNoteTimer(over = true) {
   clearTimeout(noteTimer);
   const el = document.getElementById("note");
-  if (document.hidden || !el || el.hidden) return;
-  noteTimer = setTimeout(() => { el.hidden = true; }, noteMs);
+  if (over) noteLeft = noteMs;
+  if (document.hidden || !el || el.hidden || paused) return;
+  noteStarted = Date.now();
+  noteTimer = setTimeout(() => hideNote(el), noteLeft);
+}
+
+// A hidden note gets no pointerleave, so hiding it ends a pause.
+function hideNote(el: HTMLElement) {
+  el.hidden = true;
+  pauseNote(false);
 }
 
 // The changes made outside the editor, newest last, for Undo and Redo. The
@@ -82,7 +126,7 @@ export function undoNote(text: string, undo: () => unknown, redo?: () => unknown
     noteChange = null;
     clearTimeout(noteTimer);
     const el = document.getElementById("note");
-    if (el) el.hidden = true;
+    if (el) hideNote(el);
   });
 }
 
