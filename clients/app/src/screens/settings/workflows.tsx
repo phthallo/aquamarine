@@ -13,6 +13,8 @@ import { KeyError, type WorkflowKeyGrant } from "../../account_keys";
 import { AiRunView } from "../ai_bar";
 import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, useLoad } from "./row";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
+import { confirm } from "../confirm";
+import { runOnDevice } from "../../device_workflows";
 
 const STARTS: { value: WorkflowTrigger; label: string }[] = [
   { value: "manual", label: "Only when I run it" },
@@ -53,11 +55,33 @@ const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(
 // workflow follows instructions and AI is off, so its next start would fail.
 // A failed run's error is shown in the runs list, not here.
 function workflowHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string) {
+  const hint = hintParts(w, needsAi, timeFormat, tz).join(" · ");
+  const device = deviceSentence(w);
+  return device ? `${hint.replace(/\.$/, "")}. ${device}` : hint;
+}
+
+// An extension's workflow names the extension first, in sentences.
+function extensionHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string) {
+  const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, needsAi, timeFormat, tz), deviceSentence(w)].filter((p): p is string => !!p);
+  return parts.map((p) => p.replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, "")).join(". ") + ".";
+}
+
+// Whether a run starts on one of the member's devices: a live key copy on the server runs it there.
+export const onDevice = (w: Workflow) => w.runs_on === "device" && !(w.key && !w.key.expired);
+
+// Asks before pausing a workflow an extension set up, which the extension needs.
+export function confirmPause(w: Workflow) {
+  const ext = w.extension?.name ?? w.extension?.id ?? "An extension";
+  const purpose = w.extension?.purpose ? ` uses it to ${w.extension.purpose.replace(/\.$/, "")}.` : " uses it.";
+  return confirm(`Pause ${w.name}?`, { body: `${ext}${purpose} It stops until you resume it.`, action: "Pause", danger: true, cancel: "Keep running" });
+}
+
+function hintParts(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string): string[] {
   const run = w.last_run;
   const loop = !w.enabled && w.may_loop?.client;
   const key = w.key && keyHint(w.key, tz).replace(/^./, (c) => c.toLowerCase());
-  if (loop) return `Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`;
-  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return [`Paused after ${w.failures.toLocaleString()} failures`, key].filter(Boolean).join(" · ");
+  if (loop) return [`Paused: may be in a loop with ${loop}. Its last 5 runs each started from a change ${loop} made minutes after the previous run.`];
+  if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return [`Paused after ${w.failures.toLocaleString()} failures`, key].filter((p): p is string => !!p);
   const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
   const status = !w.enabled ? "paused"
@@ -70,7 +94,13 @@ function workflowHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: s
   // A start that is due stays in `next_run_at` until the server's job takes it.
   const upcoming = w.enabled && w.trigger !== "manual" && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
   const next = needsAi && w.enabled ? "Use AI is off" : upcoming && `next ${when(w.next_run_at!)}`;
-  return [startText(w, timeFormat), status, next, key].filter(Boolean).join(" · ");
+  return [startText(w, timeFormat), status, next, key].filter((p): p is string => !!p);
+}
+
+// Where a device workflow runs, as a sentence after the hint.
+function deviceSentence(w: Workflow) {
+  if (!w.enabled || !onDevice(w)) return null;
+  return w.due && w.last_run?.status !== "running" ? "Runs the next time the app is open." : "Runs when the app is open.";
 }
 
 // "Claude", "Claude and Cursor", "Claude, Cursor and Zed".
@@ -101,7 +131,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
   const list = () => (loaded() ?? []).filter((w) => !hidden().has(w.id));
   // Rows are kept by id, so a list read again leaves an open menu open.
-  const ids = () => loaded() && list().map((w) => w.id);
+  const ids = () => loaded() && list().filter((w) => !w.extension).map((w) => w.id);
+  const extensionIds = () => list().filter((w) => w.extension).map((w) => w.id);
   const byId = (id: string) => list().find((w) => w.id === id);
   const replace = (w: Workflow) => setList((loaded() ?? []).map((x) => (x.id === w.id ? w : x)));
 
@@ -163,6 +194,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [fetches, setFetches] = createSignal(false);
   const [servers, setServers] = createSignal<string[]>([]);
   const [saves, setSaves] = createSignal(false);
+  const [device, setDevice] = createSignal(false);
+  // An extension's workflow takes only "Ask first" and the time of day from the form.
+  const owned = () => !!editing()?.extension;
 
   // Encrypted data: the workspace's end-to-end encrypted collections, those
   // this device holds, and whether it can give the server a copy of them.
@@ -233,6 +267,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setRecord(w?.on_record ?? "Task"); setAction(w?.on_action ?? "created");
       setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
       setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
+      setDevice(w?.runs_on === "device");
       setChosenKeys(new Set<string>()); setKeyDays(30); setKeySearch(false); setRenewing(false);
       setSearchAfter(false); setSaveAfter(false);
       chooseTool(w?.tool ?? "");
@@ -278,7 +313,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       run_at: schedule ? runAt() : null,
       every_hours: t === "interval" ? hours() : null,
       on_record: change ? record() : null,
-      on_action: change ? action() : null
+      on_action: change ? action() : null,
+      runs_on: deviceOffered() && device() ? "device" : "server"
     };
   }
   // True while the native dialog that gives the server a key is open.
@@ -294,15 +330,18 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       if ("error" in read) return note(read.error, "error");
       step = { tool: chosenTool, arguments: read.arguments };
     }
-    const sent = attrs(step);
     const current = editing();
+    const full = attrs(step);
+    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean } = current?.extension
+      ? { name: current.name, saves: saves(), ...(current.trigger === "schedule" ? { run_at: runAt() } : {}) }
+      : full;
     // Read now: closing the form clears them.
     const search = !!props.webSearch && keySearch();
     const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
     if (!scope.collections.length) {
       const ok = await attempt(async () => {
         if (current) replace(await api().updateWorkflow(current.id, sent));
-        else setList([...(loaded() ?? []), await api().createWorkflow(sent)]);
+        else setList([...(loaded() ?? []), await api().createWorkflow(full)]);
       });
       if (ok) reset();
       return;
@@ -325,7 +364,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       if (!holder) return;
       let created: Workflow;
       try {
-        created = await api().createWorkflow(sent);
+        created = await api().createWorkflow(full);
       } catch (e) {
         return note(errorText(e), "error");
       }
@@ -383,7 +422,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
 
   async function run(w: Workflow) {
-    if (await attempt(() => api().runWorkflow(w.id))) note(`Started ${w.name}`);
+    // A device workflow's run gets the notes this device decrypted since its last successful run.
+    const since = w.last_run?.status === "done" ? w.last_run.at : null;
+    const started = onDevice(w) ? () => runOnDevice(props.store, w.id, since) : () => api().runWorkflow(w.id);
+    if (await attempt(started)) note(`Started ${w.name}`);
     // A run that could not start is saved as failed.
     await refresh();
   }
@@ -394,6 +436,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     await refresh();
   }
   const setEnabled = (w: Workflow, enabled: boolean) => attempt(async () => replace(await api().updateWorkflow(w.id, { enabled })));
+  async function pause(w: Workflow) {
+    if (!w.extension || await confirmPause(w)) await setEnabled(w, false);
+  }
 
   // The row goes at once and the DELETE is sent when the Undo window ends,
   // so Undo brings the workflow back with its runs.
@@ -434,7 +479,11 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
 
   // The kind of the workflow being edited stays, so the form shows it.
   const starts = () => STARTS.filter((s) => (props.triggers ?? ["manual"]).includes(s.value) || s.value === editing()?.trigger);
-  const risky = () => !fixed() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
+  // The server runs only timed or hand-started instructions on a device.
+  const deviceOffered = () => !owned() && !fixed() && trigger() !== "change";
+  const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
+  const keyLive = () => (!!copy() && !copy()!.expired) || granting();
+  const risky = () =>!fixed() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
   // The server's copies for the workflow being edited.
   const copy = () => editing()?.key ?? null;
   // The collection choices show on a desktop that holds keys, for a new grant or a renewal.
@@ -493,67 +542,79 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const toolHint = () => (tools() && toolName() && !tool() ? "This tool is no longer available." : tool()?.description);
   const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 
+  // An extension's workflow has no Delete: it goes when the extension is uninstalled.
+  const workflowRow = (id: string) => (
+    <Show when={byId(id)}>{(w) => (
+      <>
+        <Row label={w().name} hint={(w().extension ? extensionHint : workflowHint)(w(), !props.enabled && !w().tool, store().timeFormat, store().timezone)} ref={(el) => rows.set(id, el)}>
+          <div class="row">
+            <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
+            <MoreMenu label={`${w().name} actions`} actions={[
+              w().last_run?.status === "running"
+                ? { label: "Run now", run: () => {}, disabled: true, title: "It is running now." }
+                : { label: "Run now", run: () => run(w()), ...needsAi(w()) },
+              w().last_run?.status === "running" && { label: "Stop", run: () => stop(w()) },
+              { label: "Edit", run: () => edit(w()) },
+              w().enabled
+                ? { label: "Pause", run: () => pause(w()) }
+                : { label: "Resume", run: () => setEnabled(w(), true), ...needsAi(w()) },
+              !w().extension && { label: "Delete", run: () => remove(w()) }
+            ]} />
+          </div>
+        </Row>
+        <Show when={open() === id}>
+          <div class="ai-history-thread">
+            <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} />}</For>
+          </div>
+        </Show>
+      </>
+    )}</Show>
+  );
+
   return (
     <div class="group workflows" ref={group}>
       <h2>Workflows</h2>
-      <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{(id) => (
-        <Show when={byId(id)}>{(w) => (
-          <>
-            <Row label={w().name} hint={workflowHint(w(), !props.enabled && !w().tool, store().timeFormat, store().timezone)} ref={(el) => rows.set(id, el)}>
-              <div class="row">
-                <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
-                <MoreMenu label={`${w().name} actions`} actions={[
-                  w().last_run?.status === "running"
-                    ? { label: "Run now", run: () => {}, disabled: true, title: "It is running now." }
-                    : { label: "Run now", run: () => run(w()), ...needsAi(w()) },
-                  w().last_run?.status === "running" && { label: "Stop", run: () => stop(w()) },
-                  { label: "Edit", run: () => edit(w()) },
-                  w().enabled
-                    ? { label: "Pause", run: () => setEnabled(w(), false) }
-                    : { label: "Resume", run: () => setEnabled(w(), true), ...needsAi(w()) },
-                  { label: "Delete", run: () => remove(w()) }
-                ]} />
-              </div>
-            </Row>
-            <Show when={open() === id}>
-              <div class="ai-history-thread">
-                <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} />}</For>
-              </div>
-            </Show>
-          </>
-        )}</Show>
-      )}</SettingsList>
+      <Show when={extensionIds().length}><h3>Yours</h3></Show>
+      <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
+      <Show when={extensionIds().length}>
+        <h3>Set up by extensions</h3>
+        <For each={extensionIds()}>{workflowRow}</For>
+      </Show>
       {/* A workflow added to a list that failed to load would show as the only one. */}
       <Show when={loaded()}><AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
         <form class="row block ai-form" onSubmit={save}>
           <Show when={editing()}>{(w) => <div class="form-title">Edit {w().name}</div>}</Show>
           <div class="ai-fields">
-            <Field label="Name">
-              <input type="text" id="workflow-name" required maxLength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-            </Field>
-            <Field label="Starts">
-              <select value={trigger()} onChange={(e) => setTrigger(e.currentTarget.value as WorkflowTrigger)}>
-                <For each={starts()}>{(s) => <option value={s.value}>{s.label}</option>}</For>
-              </select>
-            </Field>
-            <Show when={trigger() === "schedule"}>
-              <Field label="Days">
-                <select value={days()} onChange={(e) => setDays(e.currentTarget.value as "daily" | "weekdays" | "chosen")}>
-                  <option value="daily">Every day</option>
-                  <option value="weekdays">Weekdays</option>
-                  <option value="chosen">Chosen days</option>
+            <Show when={!owned()}>
+              <Field label="Name">
+                <input type="text" id="workflow-name" required maxLength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+              </Field>
+              <Field label="Starts">
+                <select value={trigger()} onChange={(e) => setTrigger(e.currentTarget.value as WorkflowTrigger)}>
+                  <For each={starts()}>{(s) => <option value={s.value}>{s.label}</option>}</For>
                 </select>
               </Field>
+            </Show>
+            <Show when={trigger() === "schedule"}>
+              <Show when={!owned()}>
+                <Field label="Days">
+                  <select value={days()} onChange={(e) => setDays(e.currentTarget.value as "daily" | "weekdays" | "chosen")}>
+                    <option value="daily">Every day</option>
+                    <option value="weekdays">Weekdays</option>
+                    <option value="chosen">Chosen days</option>
+                  </select>
+                </Field>
+              </Show>
               <Field label="Time">
                 <input type="time" required value={runAt()} onInput={(e) => setRunAt(e.currentTarget.value)} />
               </Field>
             </Show>
-            <Show when={trigger() === "interval"}>
+            <Show when={trigger() === "interval" && !owned()}>
               <Field label="Hours">
                 <input type="number" required min={1} max={168} value={hours()} onInput={(e) => setHours(e.currentTarget.valueAsNumber)} />
               </Field>
             </Show>
-            <Show when={trigger() === "change"}>
+            <Show when={trigger() === "change" && !owned()}>
               <Field label="Record">
                 <select value={record()} onChange={(e) => setRecord(e.currentTarget.value)}>
                   <For each={RECORDS}>{([value, label]) => <option value={value}>{label}</option>}</For>
@@ -566,7 +627,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               </Field>
             </Show>
           </div>
-          <Show when={trigger() === "schedule" && days() === "chosen"}>
+          <Show when={trigger() === "schedule" && days() === "chosen" && !owned()}>
             <div class="checks" role="group" aria-label="Days">
               <For each={DAYS}>{([code, label]) => (
                 <label><input type="checkbox" checked={chosen().has(code)} onChange={(e) => setChosen(toggled(chosen(), code, e.currentTarget.checked))} />{label}</label>
@@ -577,6 +638,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
           </Show>
           <Show when={writers().length}><div class="hint">{writersHint(writers(), record(), action())}</div></Show>
+          <Show when={!owned()}>
           <div class="checks" role="radiogroup" aria-label="Step">
             <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>
               <input type="radio" name="workflow-step" checked={!fixed()} disabled={instructionsOff()} onChange={() => setFixed(false)} />Instructions
@@ -602,10 +664,20 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </div>
             <Show when={tool()}>{(t) => <ToolFields tool={t()} values={values()} onChange={(key, value) => setValues({ ...values(), [key]: value })} />}</Show>
           </Show>
-          <Show when={sealed() && !(!fixed() && ((copy() && !copy()!.expired) || granting()))}>
+          <Show when={deviceOffered()}>
+            <div class="check-list">
+              <label class="check"><input type="checkbox" checked={device()} onChange={(e) => setDevice(e.currentTarget.checked)} />Run on this device when the app is open</label>
+            </div>
+          </Show>
+          </Show>
+          <Show when={sealed() && !runsOnDevice() && !(!fixed() && ((copy() && !copy()!.expired) || granting()))}>
             <div class="hint">Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app.</div>
           </Show>
+          <Show when={runsOnDevice() && !keyLive()}>
+            <div class="hint">Each run gets the notes changed since the last one from an open app, which decrypts them and sends them to your AI model.</div>
+          </Show>
           <Show when={!fixed()}>
+            <Show when={!owned()}>
             <div class="field" role="group" aria-labelledby="workflow-tools">
               <span class="label" id="workflow-tools">Tools</span>
               <div class="hint">{props.webSearch ? "Workspace and web search" : "Workspace"}</div>
@@ -619,9 +691,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               </div>
               <Show when={outboundLocked()}><div class="hint">Off while this workflow reads encrypted data.</div></Show>
             </div>
+            </Show>
             <Show when={encrypted().length}>
               <div class="field" role="group" aria-labelledby="workflow-encrypted">
                 <span class="label" id="workflow-encrypted">Encrypted data</span>
+                <Show when={runsOnDevice()}>
+                  <div class="hint">{keyLive() ? "It runs on the server while the key is there, also when your devices are off." : "Giving the server a key lets it run while your devices are off."}</div>
+                </Show>
                 <Show when={copy()}>{(key) => (
                   <div class="row key-status">
                     <div class="hint">{keyHint(key(), props.store.timezone)}</div>

@@ -117,6 +117,15 @@ server refuses the same writes to a plain collection.
 | `settings.get()` | none | object | The extension's own saved settings, kept on this device for the open workspace. |
 | `settings.set(values)` | none | object | Replaces the extension's saved settings on this device for the open workspace. Signing out removes them. |
 
+### `aquamarine.workflows`
+
+For the workflows the manifest declares in `workflows` (see the [guide](guide.md#11-set-up-a-workflow)). `WorkflowStatus` is `{ enabled, runs_on, due, last_run: { at, status, error } | null }`. `runs_on` is where runs happen now: `server` while the person has given the server a key for it, even when the manifest says `device`. `due` is true when a device run is waiting for an open app.
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `workflows.ensure(id)` | none | WorkflowStatus | Sets up the workflow with this id from the manifest for the person, or resumes it when paused. Only works while one of the extension's commands or a view's `action` runs, so the person started it. Needs Use AI on. |
+| `workflows.status(id)` | none | WorkflowStatus or null | How the person's copy of the workflow stands, or null before `ensure` set it up. |
+
 ### `aquamarine.records`
 
 | Method | Scope | Returns | Description |

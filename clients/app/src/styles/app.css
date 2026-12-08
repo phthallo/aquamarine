@@ -1617,6 +1617,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row.loading { color: var(--ink-3); font-size: var(--text-base); opacity: 0; animation: settings-loading 1ms 250ms forwards; }
 @keyframes settings-loading { to { opacity: 1; } }
 .settings .group h2.spaced { margin-top: 16px; }
+.settings .group h3 { font-size: var(--text-sm); color: var(--ink-2); margin: 14px 0 2px; font-weight: 600; }
 .settings .row .hint { font-size: var(--text-xs); color: var(--ink-3); }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .settings .row select { min-width: 140px; }

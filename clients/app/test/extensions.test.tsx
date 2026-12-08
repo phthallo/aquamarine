@@ -673,6 +673,28 @@ describe("the aquamarine object", () => {
     await expect(call("workspace.info")).rejects.toBeInstanceOf(ScopeError);
   });
 
+  it("sets up a manifest's workflow only from a command, reports its status, and pauses it when the extension is turned off", async () => {
+    const brief = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
+    const code = `
+      aquamarine.commands.register({ id: "setup", name: "Set up", run: async () => aquamarine.settings.set({ ensured: await aquamarine.workflows.ensure("brief") }) });
+    `;
+    const { call, host, server } = await running(code, [], { workflows: [brief] });
+    expect(server.state.extensions.probe.workflows).toEqual([brief]);
+    expect(await call("workflows.status", "brief")).toBeNull();
+    await expect(call("workflows.ensure", "brief")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
+    await expect(call("workflows.status", "other")).rejects.toThrow(/declares no workflow "other"/);
+
+    await host.runCommand("probe", "setup");
+    const status = { enabled: true, runs_on: "device", due: false, last_run: null };
+    expect(await call("settings.get")).toEqual({ ensured: status });
+    expect(await call("workflows.status", "brief")).toEqual(status);
+
+    await host.disable("probe");
+    const pauses = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/extensions/probe");
+    expect(pauses.map((r: { body: unknown }) => r.body)).toEqual([{ enabled: false }]);
+    expect(server.state.workflows[0].enabled).toBe(false);
+  });
+
   it("runs the extension's code against the same checks", async () => {
     const code = `
       aquamarine.commands.register({ id: "try", name: "Try", async run() {

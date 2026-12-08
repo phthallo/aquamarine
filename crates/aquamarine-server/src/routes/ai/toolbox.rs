@@ -379,6 +379,28 @@ pub(super) struct Toolbox {
     after_read: AfterRead,
 }
 
+/// What `search` reads, so all of them are needed for it.
+const SEARCHED: &[&str] = &["read:notes", "read:tasks", "read:projects", "read:routines"];
+
+/// Whether an extension workflow's run, limited to `scopes`, may use `tool`.
+/// `scope` is the workspace tool's scope, or `None` for any other tool.
+/// Extension tools: its own, and others' by `read:extensions` or
+/// `write:extensions`.
+fn extension_allows(tool: &Tool, scope: Option<&str>, extension: &str, scopes: &[String]) -> bool {
+    if tool.server.is_some() || tool.name == WEB_FETCH || tool.name == WEB_SEARCH {
+        return false;
+    }
+    let has = |s: &str| scopes.iter().any(|granted| granted == s);
+    if let Some(declared) = &tool.extension {
+        return declared.install.extension_id == extension || has(declared.scope());
+    }
+    match scope {
+        Some(workspace::ANY_READ) => SEARCHED.iter().all(|s| has(s)),
+        Some(workspace::ANY_WRITE) | None => false,
+        Some(scope) => has(scope),
+    }
+}
+
 /// A keyed run's refusal of `web_search` once it has read encrypted data.
 pub(super) const SEARCH_AFTER_READ: &str = "This run has read encrypted data, so it can no \
     longer search the web. Search before reading encrypted records.";
@@ -645,6 +667,51 @@ impl Toolbox {
 
     pub(super) fn capture(&mut self) {
         self.journal = true;
+    }
+
+    /// For a run of a workflow an extension's manifest declares: only the
+    /// tools the extension's declared scopes allow, as its own token would,
+    /// with no remote servers, web search or fetching, whatever the run's
+    /// context asked for. A workflow the member made is left as it is.
+    pub(super) async fn for_extension_workflow(
+        &mut self,
+        conn: &mut PgConnection,
+        workflow: Uuid,
+    ) -> Result<(), ApiError> {
+        let row: Option<(Option<String>, Option<Value>)> = sqlx::query_as(
+            "SELECT w.extension_id, ei.declaration->'scopes' FROM workflows w \
+             LEFT JOIN extension_installs ei ON ei.account_id = w.account_id \
+             AND ei.extension_id = w.extension_id WHERE w.id = $1",
+        )
+        .bind(workflow)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some((Some(extension), scopes)) = row else {
+            return Ok(());
+        };
+        let scopes: Vec<String> = scopes
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect();
+        let scope_of: std::collections::HashMap<&str, &str> = workspace::tools()
+            .into_iter()
+            .map(|t| (t.name, t.scope))
+            .collect();
+        self.tools.retain(|t| {
+            extension_allows(
+                t,
+                scope_of.get(t.name.as_str()).copied(),
+                &extension,
+                &scopes,
+            )
+        });
+        self.remote.clear();
+        self.loaded.clear();
+        self.search = None;
+        Ok(())
     }
 
     /// For a run nobody watches: without `ask_user` and the display blocks,
@@ -1295,6 +1362,52 @@ mod tests {
                 "encrypted={encrypted} create={create} key_ring={key_ring} app={app}"
             );
         }
+    }
+
+    #[test]
+    fn an_extensions_workflow_gets_only_the_workspace_tools_its_scopes_allow() {
+        let allowed = |scopes: &[&str]| -> Vec<String> {
+            let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
+            let web = ["web_search", "web_fetch"].map(|name| Tool {
+                name: name.into(),
+                description: String::new(),
+                input_schema: json!({}),
+                write: false,
+                server: None,
+                remote_name: None,
+                extension: None,
+            });
+            workspace::tools()
+                .into_iter()
+                .map(|t| (t.scope, from_workspace(t)))
+                .map(|(scope, t)| (Some(scope), t))
+                .chain(web.into_iter().map(|t| (None, t)))
+                .filter(|(scope, t)| extension_allows(t, *scope, "personal", &scopes))
+                .map(|(_, t)| t.name)
+                .collect()
+        };
+        let notes = |names: &[String]| names.iter().filter(|n| n.starts_with("notes_")).count();
+
+        let tasks_only = allowed(&["read:tasks", "write:tasks"]);
+        assert_eq!(notes(&tasks_only), 0, "{tasks_only:?}");
+        assert!(tasks_only.contains(&"tasks_list".to_string()));
+        assert!(!tasks_only.contains(&"search".to_string()));
+
+        let reads_notes = allowed(&["read:notes"]);
+        assert!(reads_notes.contains(&"notes_list".to_string()));
+        assert!(!reads_notes.contains(&"notes_update".to_string()));
+        let writes_notes = allowed(&["read:notes", "write:notes"]);
+        assert!(writes_notes.contains(&"notes_update".to_string()));
+        assert!(
+            writes_notes.iter().all(|n| n.starts_with("notes_")),
+            "{writes_notes:?}"
+        );
+
+        assert!(allowed(&[]).is_empty());
+        let every: Vec<&str> = crate::auth::ALL_SCOPES.to_vec();
+        let all = allowed(&every);
+        assert!(all.contains(&"search".to_string()));
+        assert!(!all.iter().any(|n| n == "web_search" || n == "web_fetch"));
     }
 
     #[test]

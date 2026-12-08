@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceNote, DueWorkflow } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
@@ -586,7 +586,17 @@ export class Api {
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run
   // could not start; that failed run is saved.
-  runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
+  // A device workflow's run takes the notes this device decrypted; with the
+  // workflow claimed, it is its due start.
+  runWorkflow(id: string, notes?: { notes: DeviceNote[]; since: string | null; through: string | null; more: boolean }) { return this.post<{ run_id: string }>(`/workflows/${id}/run`, notes); }
+  // Sets up the workflow an extension's manifest declares, or resumes it.
+  ensureWorkflow(extensionId: string, key: string) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, {}); }
+  // Pauses the member's workflows of an extension they turned off.
+  pauseExtensionWorkflows(extensionId: string) { return this.patch<void>(`/workflows/extensions/${encodeURIComponent(extensionId)}`, { enabled: false }); }
+  // Device workflows whose time has come and that no device has claimed.
+  dueWorkflows() { return this.get<DueWorkflow[]>("/workflows/due"); }
+  // 409 when another device claimed it first or it is no longer due.
+  claimWorkflow(id: string) { return this.post<{ id: string; since: string | null }>(`/workflows/${id}/claim`); }
   // The last 10 runs, newest first.
   workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
   // The member's MCP clients that can write records of this kind and were

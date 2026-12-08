@@ -264,13 +264,23 @@ async fn update(
         None | Some(Value::Null | Value::Bool(false)) => default,
         Some(value) => value.clone(),
     };
+    let mut tx = state.pool.begin().await?;
+    let existing = find(&mut tx, ctx.account.id, &extension_id).await?;
+    // A write that sends no `workflows` or `scopes`, as turning the
+    // extension off does, keeps those declared.
+    let kept = |key: &str| match params.get(key) {
+        None => existing
+            .as_ref()
+            .and_then(|install| install.declaration.get(key).cloned())
+            .unwrap_or_else(|| json!([])),
+        Some(_) => or(key, json!([])),
+    };
     let declaration = json!({
         "collections": or("collections", json!({})),
         "tools": or("tools", json!([])),
+        "workflows": kept("workflows"),
+        "scopes": kept("scopes"),
     });
-
-    let mut tx = state.pool.begin().await?;
-    let existing = find(&mut tx, ctx.account.id, &extension_id).await?;
     let errors = validate(
         &mut tx,
         ctx.account.id,
@@ -305,6 +315,8 @@ async fn update(
             .bind(time::now())
             .fetch_one(&mut *tx)
             .await?;
+            super::workflows::redeclare(&mut tx, ctx.account.id, &extension_id, &declaration)
+                .await?;
             Install::from(&row)?
         }
         None => {
@@ -330,7 +342,8 @@ async fn update(
     Ok(Json(install.json(ctx.zone)))
 }
 
-/// `DELETE /extensions/:extension_id`. Its records and wrapped keys stay.
+/// `DELETE /extensions/:extension_id`. Its records and wrapped keys stay;
+/// the workflows its manifest declared go, with their runs.
 async fn destroy(
     ExtensionId(extension_id): ExtensionId,
     ctx: Ctx<ExtensionsController>,
@@ -338,15 +351,18 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     refuse_core(&extension_id)?;
+    let mut tx = state.pool.begin().await?;
     let deleted =
         sqlx::query("DELETE FROM extension_installs WHERE account_id = $1 AND extension_id = $2")
             .bind(ctx.account.id)
             .bind(&extension_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found());
     }
+    super::workflows::delete_of_extension(&mut tx, ctx.account.id, &extension_id).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -416,6 +432,19 @@ async fn validate(
     let collections = &declaration["collections"];
     collection_problems(collections, &mut problems);
     tool_problems(&declaration["tools"], collections, &mut problems);
+    problems.extend(super::workflows::manifest_problems(
+        &declaration["workflows"],
+    ));
+    // The scopes its workflows' runs are limited to.
+    let known = declaration["scopes"].as_array().is_some_and(|scopes| {
+        scopes.iter().all(|s| {
+            s.as_str()
+                .is_some_and(|s| crate::auth::ALL_SCOPES.contains(&s))
+        })
+    });
+    if !known {
+        problems.push("scopes must be a list of known scopes".to_string());
+    }
     errors.extend(problems.into_iter().map(|p| format!("Declaration {p}")));
     if !errors.is_empty() {
         return Ok(errors);

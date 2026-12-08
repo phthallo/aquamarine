@@ -24,7 +24,7 @@ import { Api, ApiError, secureAddress, type PersonalSummaryAnswer, type Personal
 import { applyEdits, headings } from "./sections";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
-import type { CalendarEvent, Page, TagUse, Task } from "../types";
+import type { CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
@@ -117,12 +117,17 @@ export function manifestChanges(before: Manifest, after: Manifest) {
   const added = (a: string[], b: string[]) => b.filter((x) => !a.includes(x));
   const names = (m: Manifest) => m.tools.map((t) => t.name);
   const toolsChanged = after.tools.filter((t) => before.tools.some((o) => o.name === t.name && (o.collection !== t.collection || o.action !== t.action))).map((t) => t.name);
+  // A workflow's instructions run unattended as the member, so new or
+  // changed ones are named too.
+  const declared = (m: Manifest) => new Map((m.workflows ?? []).map((w) => [w.id, JSON.stringify(w)]));
+  const was = declared(before);
   return {
     scopesAdded: added(before.scopes, after.scopes),
     scopesRemoved: added(after.scopes, before.scopes),
     toolsAdded: added(names(before), names(after)),
     toolsRemoved: added(names(after), names(before)),
-    toolsChanged
+    toolsChanged,
+    workflowsChanged: [...declared(after)].filter(([id, w]) => was.get(id) !== w).map(([id]) => after.workflows.find((w) => w.id === id)!.name)
   };
 }
 
@@ -636,6 +641,7 @@ export class ExtensionHost extends EventTarget {
     } finally {
       this.busy.delete(id);
     }
+    await this.pauseWorkflows(id);
     const ext = this.installed.get(id);
     const registered = this.key("ext_registered", id);
     if (ext?.manifest.tools.length && this.store.read(registered) === ext.manifest.version) {
@@ -646,6 +652,13 @@ export class ExtensionHost extends EventTarget {
         this.store.write(registered, `${manifest.version} without tools`);
       } catch { /* the tools stay until it is enabled and disabled again, or uninstalled */ }
     }
+  }
+
+  // The member's workflows of an extension they turned off stop with it.
+  // Turning it on again resumes none: the extension asks with `ensure`.
+  private async pauseWorkflows(id: string) {
+    if (!this.installed.get(id)?.manifest.workflows.length) return;
+    try { await this.store.api.pauseExtensionWorkflows(id); } catch { /* they keep running until it is turned off again */ }
   }
 
   // Stops it and revokes this device's token, leaving the other devices
@@ -742,12 +755,12 @@ export class ExtensionHost extends EventTarget {
   // it can store the extension's records and offer its MCP tools.
   private async registerData(manifest: Manifest) {
     const key = this.key("ext_registered", manifest.id);
-    if (!Object.keys(manifest.collections).length) {
+    if (!Object.keys(manifest.collections).length && !manifest.workflows.length) {
       // A version that no longer declares data takes its MCP tools away.
       if (this.store.read(key)) { await this.store.api.delete(`/extensions/${manifest.id}`); this.store.write(key, null); }
       return;
     }
-    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools });
+    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes: manifest.scopes });
     this.store.write(key, manifest.version);
   }
 
@@ -1440,6 +1453,19 @@ const HANDLERS: Record<string, Handler> = {
     if (!ROUTE.test(r)) throw new Error("route must look like today or page/<id>");
     this.open?.(r);
   },
+  // The server refuses an extension's own token here, so these go with the
+  // member's session, for a workflow the manifest declares.
+  async "workflows.ensure"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.ensure only works while one of the extension's commands or a view's action runs");
+    const declared = manifestWorkflow(ext, key);
+    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id));
+  },
+  async "workflows.status"(ext, [key]) {
+    const declared = manifestWorkflow(ext, key);
+    const workflows: Workflow[] = await this.store.api.workflows();
+    const found = workflows.find((w) => w.extension?.id === ext.manifest.id && w.extension.key === declared.id);
+    return found ? workflowStatus(found) : null;
+  },
   "settings.get"(ext) {
     try { return JSON.parse(this.store.read(`ext_settings:${this.store.accountId}:${ext.manifest.id}`) || "{}"); } catch { return {}; }
   },
@@ -1519,6 +1545,23 @@ const HANDLERS: Record<string, Handler> = {
     forgetImage(ext.manifest.id, handle);
   }
 };
+
+function manifestWorkflow(ext: Running, key: unknown) {
+  const declared = ext.manifest.workflows.find((w) => w.id === key);
+  if (!declared) throw new Error(`the manifest declares no workflow ${JSON.stringify(key)}`);
+  return declared;
+}
+
+// What an extension sees of its workflow: never the member's other fields.
+function workflowStatus(w: Workflow): ExtensionWorkflowStatus {
+  const keyed = !!w.key && !w.key.expired;
+  return {
+    enabled: w.enabled,
+    runs_on: w.runs_on === "device" && !keyed ? "device" : "server",
+    due: !!w.due,
+    last_run: w.last_run ? { at: w.last_run.at, status: w.last_run.status, error: w.last_run.error } : null
+  };
+}
 
 // A toast is plain text the app shows itself; its button can only run one
 // of the view's actions.

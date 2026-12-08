@@ -29,7 +29,29 @@ export interface Manifest {
   // links, so the linked record can list them. `record` names the field
   // holding the id to open instead of the record's own, such as a person.
   links: { collection: string; fields: string[]; title: string; record: string | null }[];
+  // Workflows the extension may set up for the member with
+  // `aquamarine.workflows.ensure`. The server checks them in full.
+  workflows: ManifestWorkflow[];
 }
+
+// `purpose` finishes "<Extension> uses it to …" when the member pauses it.
+export interface ManifestWorkflow {
+  id: string;
+  name: string;
+  purpose: string;
+  instructions: string;
+  trigger: "manual" | "schedule" | "interval" | "change";
+  days?: string;
+  run_at?: string;
+  every_hours?: number;
+  on_record?: string;
+  on_action?: string;
+  saves?: boolean;
+  runs_on?: "server" | "device";
+}
+
+const WORKFLOW_TRIGGERS = ["manual", "schedule", "interval", "change"];
+const MAX_WORKFLOWS = 5;
 
 const NAME = /^[a-z][a-z0-9_]{0,30}$/;
 const KEYWORD = /^[a-z]{2,20}$/;
@@ -137,7 +159,19 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
     };
     return { collection, fields: fields as string[], title: field("title", true)!, record: field("record", false) };
   });
-  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links };
+  const rawWorkflows = m.workflows ?? [];
+  if (!Array.isArray(rawWorkflows) || rawWorkflows.length > MAX_WORKFLOWS) throw new Error(`manifest.json "workflows" must be a list of at most ${MAX_WORKFLOWS}`);
+  const workflows = rawWorkflows.map((w: Record<string, unknown> | null) => {
+    const wid = String(w?.id ?? "");
+    if (!NAME.test(wid)) throw new Error(`manifest.json workflow ${JSON.stringify(w?.id)} needs an "id" of lowercase letters, digits and underscores`);
+    for (const key of ["name", "purpose", "instructions"]) {
+      if (typeof w![key] !== "string" || !(w![key] as string).trim()) throw new Error(`manifest.json workflow ${wid} needs "${key}"`);
+    }
+    if (!WORKFLOW_TRIGGERS.includes(String(w!.trigger))) throw new Error(`manifest.json workflow ${wid} "trigger" must be one of ${WORKFLOW_TRIGGERS.join(", ")}`);
+    return w as unknown as ManifestWorkflow;
+  });
+  if (new Set(workflows.map((w) => w.id)).size < workflows.length) throw new Error("manifest.json declares one workflow id twice");
+  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows };
 }
 
 export interface IndexEntry {

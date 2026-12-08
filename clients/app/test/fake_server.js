@@ -641,6 +641,37 @@ export function fakeServer(options = {}) {
         provider_host: g.provider_host, search_host: g.web_search ? g.search_host : null
       };
     };
+    // Device workflows: those due and not claimed, and one claim per workflow.
+    if (path === "/workflows/due" && method === "GET") {
+      return json(state.workflows.filter((w) => w.enabled && w.due && !w.claimed).map((w) => ({ id: w.id, name: w.name, since: w.since ?? null })));
+    }
+    const claimMatch = path.match(/^\/workflows\/([^/]+)\/claim$/);
+    if (claimMatch && method === "POST") {
+      const workflow = state.workflows.find((w) => w.id === claimMatch[1]);
+      if (!workflow?.due || workflow.claimed) return json({ error: "Another device is running this workflow." }, 409);
+      workflow.claimed = true;
+      return json({ id: workflow.id, since: workflow.since ?? null });
+    }
+    // An extension's workflows, from the manifest it registered.
+    const extensionWorkflow = path.match(/^\/workflows\/extensions\/([^/]+)(?:\/([^/]+))?$/);
+    if (extensionWorkflow && method === "PATCH") {
+      for (const w of state.workflows) if (w.extension?.id === extensionWorkflow[1]) Object.assign(w, { enabled: false, next_run_at: null });
+      return json(null, 204);
+    }
+    if (extensionWorkflow?.[2] && method === "PUT") {
+      const [, extensionId, key] = extensionWorkflow;
+      const declared = state.extensions[extensionId]?.workflows?.find((/** @type {any} */ w) => w.id === key);
+      if (!declared) return json({ error: "Not found" }, 404);
+      const found = state.workflows.find((w) => w.extension?.id === extensionId && w.extension.key === key);
+      if (found) return json(Object.assign(found, { enabled: true, failures: 0 }));
+      const { id: _id, purpose, ...fields } = declared;
+      const workflow = {
+        id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, saves: false, runs_on: "server", ...fields,
+        extension: { id: extensionId, key, name: extensionId, purpose }
+      };
+      state.workflows.push(workflow);
+      return json(workflow, 201);
+    }
     const keyMatch = path.match(/^\/workflows\/([^/]+)\/key$/);
     if (keyMatch) {
       const workflow = state.workflows.find((w) => w.id === keyMatch[1]);
@@ -662,6 +693,8 @@ export function fakeServer(options = {}) {
       if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
       if (workflowMatch[2] === "run") {
         if (workflow.last_run?.status === "running") return json({ error: "This workflow is already running." }, 422);
+        // A claimed workflow's run is its due start.
+        if (workflow.claimed) Object.assign(workflow, { claimed: false, due: false });
         const created_at = new Date().toISOString();
         // A workflow with a tool runs it once with no model. The reply
         // says whether the change was made or waits.
@@ -834,6 +867,7 @@ export function fakeServer(options = {}) {
     }
     if (extension && method === "DELETE") {
       delete state.extensions[extension[1]];
+      state.workflows = state.workflows.filter((w) => w.extension?.id !== extension[1]);
       return json(null, 204);
     }
     const records = path.match(/^\/extensions\/([^/]+)\/records\/([^/]+)(?:\/([^/]+))?$/);

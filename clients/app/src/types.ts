@@ -761,6 +761,9 @@ export interface WorkflowAttrs {
   on_record: string | null;
   // change: "created", "updated" or "deleted".
   on_action: string | null;
+  // "device": one of the member's open apps starts it, with the notes it
+  // decrypted. An older server leaves it out.
+  runs_on?: "server" | "device";
 }
 
 // One property of a tool's `input_schema`, as far as the workflow form reads it.
@@ -809,7 +812,27 @@ export interface Workflow extends WorkflowAttrs {
   // "Save at once" writes to encrypted notes that wait for one of the
   // member's devices; a server that does not count them leaves it out.
   waiting_for_device?: number;
+  // A device workflow whose time has come, waiting for an open app.
+  due?: boolean;
+  // Set for a workflow an extension's manifest declares: the extension, the
+  // workflow's id in its manifest, and what the extension uses it for.
+  extension?: { id: string; key: string; name: string | null; purpose: string | null } | null;
 }
+
+// What `aquamarine.workflows.status` answers an extension.
+export interface ExtensionWorkflowStatus {
+  enabled: boolean;
+  // Where its runs happen now: a server key copy makes a device workflow run on the server.
+  runs_on: "server" | "device";
+  due: boolean;
+  last_run: { at: string; status: AiRun["status"]; error: string | null } | null;
+}
+
+// GET /workflows/due: a device workflow an open app may claim and run.
+export interface DueWorkflow { id: string; name: string; since: string | null }
+
+// A note a device decrypted and sends with a device workflow's run.
+export interface DeviceNote { id: string; title: string; body: string; updated_at: string | null }
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the
 // copies no longer open; the row stays so that it can be renewed.
