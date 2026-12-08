@@ -545,6 +545,16 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .week .col.over { background: var(--accent-soft); }
 .week .allday { min-height: 22px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 2px 3px; display: flex; flex-direction: column; gap: 2px; }
 .week .allday .block { position: static; height: auto; }
+/* One line each; past three, "+N more" opens the day's full list. */
+.week .allday button.block { flex: none; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.week .allday .allday-more { align-self: flex-start; padding: 0 6px; border: 0; background: none; color: var(--ink-2); font-size: var(--text-xs); line-height: 1.3; cursor: pointer; border-radius: var(--radius-sm); }
+@media (hover: hover) and (pointer: fine) { .week .allday .allday-more:hover { background: var(--state-hover); color: var(--ink); } }
+.allday-list { display: flex; flex-direction: column; gap: 2px; width: 16rem; padding: 8px; }
+.allday-list h3 { margin: 0 0 4px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-2); }
+.allday-list .block { display: block; width: 100%; min-width: 0; padding: 2px 6px; border: 0; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-text); font-size: var(--text-xs); line-height: 1.3; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.allday-list .block.event { background: var(--surface-2); color: var(--ink); }
+.allday-list .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); }
+.allday-list .block.proposed { display: flex; align-items: center; gap: 4px; }
 .unscheduled { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .unscheduled .kcard { cursor: grab; padding: 4px 10px; }
 :is([data-tile="compact"], [data-tile="medium"]) { .week { grid-template-columns: 36px repeat(7, minmax(80px, 1fr)); overflow-x: auto; } .week-wrap { overflow-x: auto; } }

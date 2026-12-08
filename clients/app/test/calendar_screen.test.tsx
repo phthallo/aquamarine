@@ -293,3 +293,25 @@ describe("event sheet title", () => {
     store.stop();
   });
 });
+
+describe("the all-day row", () => {
+  it("shows three items a day and +N more, which lists all of them", async () => {
+    const away = (n: number) => ({ id: `a${n}`, title: `Away ${n}`, starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true, source: "aquamarine", tags: [] });
+    const server = fakeServer({ events: [1, 2, 3, 4, 5, 6, 7, 8].map(away) });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const titles = (el: Element) => [...el.querySelectorAll(".block")].map((b) => b.textContent);
+
+    const day = [...screen.el.querySelectorAll(".allday")].find((d) => d.textContent?.includes("Away"))!;
+    expect(titles(day)).toEqual(["Away 1", "Away 2", "Away 3"]);
+    const more = day.querySelector<HTMLButtonElement>(".allday-more")!;
+    expect([more.textContent, more.getAttribute("aria-label")]).toEqual(["+5 more", "5 more all-day items on Tue 3 Nov"]);
+    more.click();
+    const list = await vi.waitFor(() => document.querySelector(".allday-list") ?? Promise.reject(new Error("no list")));
+    expect(titles(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Away ${n}`));
+    store.stop();
+  });
+});
