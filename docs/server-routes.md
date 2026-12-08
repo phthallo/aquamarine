@@ -1199,17 +1199,19 @@ extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
   `created_by` set for a scoped token as before. When the write saves a
   change that one of the token owner's enabled workflows watches for, the
   result has a second text block after the tool's JSON: `This starts the
-  workflow "<name>".` When that workflow's last 4 runs were each started by
-  this client's changes soon after the run before, and the last of them
+  workflow "<name>".` A task the write completes matches a `completed`
+  start. When that workflow's last 4 runs that changes started were each
+  started by this client's changes soon after the one before, and the last
+  of its runs
   ended no more than 10 minutes ago or is still running, the block instead
   reads `This starts the workflow "<name>", which already ran after your
   last writes. This may be a loop: stop unless a person asked for this
   change.` Other members' workflows are started too and are not named.
 - `workflows_list` is a read offered to a token with any `write:` scope (a
   token without one gets 403 "a write scope is required"). It answers the
-  token owner's change-triggered workflows that are enabled or paused as a
-  possible loop, each as `{name, on_record, on_action, may_loop}` with
-  `may_loop` a boolean, and never their instructions. The app's own AI is
+  token owner's workflows with a change start that are enabled or paused as
+  a possible loop, each as `{name, starts: [{on_record, on_action}],
+  may_loop}` with `may_loop` a boolean, and never their instructions. The app's own AI is
   not offered it. For such a token the server's `instructions` end with
   "Writes here may start the owner's workflows. Call workflows_list before
   writing in response to a change you observed."
@@ -1369,57 +1371,81 @@ Cases: `ai/workflows`, `ai/workflows-refusals`, `ai/workflows-run-now`,
 `ai/workflows-fixed-step`, `ai/workflows-agent-origin`,
 `ai/workflows-sync-echo`, `ai/workflows-change-kinds`,
 `ai/workflows-start-failures`, `ai/workflows-daily-limit`,
-`ai/workflows-key`. Rails
+`ai/workflows-key`, `ai/workflows-starts`,
+`ai/workflows-key-change-starts`. Rails
 had no workflows. A
 workflow belongs to the member who made it, in the workspace they made it
 in: other members get 404, and every scoped token is refused. A member has
 at most 20 in a workspace.
 
-A workflow's `trigger` is `manual` (it runs when its owner presses "Run
-now"), `schedule` (`days` is `daily`, `weekdays` or day codes such as
-`MO,WE`, and `run_at` is `HH:MM` on the workspace's clock), `interval`
-(`every_hours`, 1 to 168) or `change` (`on_record` is `Task`,
-`CalendarEvent` or `Page`, and `on_action` is `created`, `updated` or
-`deleted`). The fields of the other kinds are saved as null. `GET
-/ai/settings` answers these kinds as
-`workflow_triggers`. `next_run_at` holds the next start in UTC. It is null
-for a manual or paused workflow, set when the trigger's fields change or the
-workflow is resumed, and set again for every schedule of a workspace whose
-`timezone` preference changes. A time that a clock change skips runs an hour
-later, and one that it repeats runs once.
+A workflow has up to 5 `starts` (rows of `workflow_starts`, migration
+`20261208210000`, which converted each workflow's former single `trigger`
+into one row). Any one of them starts it; with none it runs only when its
+owner presses "Run now", which `GET /ai/settings` names `manual` in
+`workflow_triggers`. A start's `kind` is `schedule` (`days` is `daily`,
+`weekdays` or day codes such as `MO,WE`, and `run_at` is `HH:MM` on the
+workspace's clock), `interval` (`every_hours`, 1 to 168), `change`
+(`on_record` is `Task`, `CalendarEvent` or `Page`, and `on_action` is
+`created`, `updated` or `deleted`, or `completed` for a task) or `call`,
+which is stored and listed but that nothing starts yet. The fields a kind
+does not use are saved as null, and the same start twice is refused.
+`POST` and `PATCH` take `starts` as a whole list; the former fields
+`trigger`, `days`, `run_at`, `every_hours`, `on_record` and `on_action` are
+refused with "Send starts in place of trigger, days, run_at, every_hours,
+on_record and on_action". A start sent with the same settings as one the
+workflow has keeps its `id` and next start, so renaming a workflow or adding
+a start does not put off an interval. Each time start keeps its own next
+start in UTC (`workflow_starts.next_run_at`), counted when it is added and
+for every time start when the workflow is resumed, and again for every
+schedule of a workspace whose `timezone` preference changes. Pausing leaves
+them; the job skips a paused workflow. The workflow's `next_run_at` is the
+earliest of them, and null while it is paused. A time that a clock change
+skips runs an hour later, and one that it repeats runs once. `GET
+/ai/settings` also answers `workflow_blocks`: `records`, each `{record,
+label, actions, sealed}`, and `conditions`, empty until conditions are
+built.
 
 The job `WorkflowsDueJob` (`run_due` in `routes/workflows.rs`) runs each
 minute in production. It fails every workflow run left running for more than
 15 minutes whose `Ai::RunJob` is no longer in the queue; a run whose job is
 still waiting or working is left to the queue, which ends it itself. It then
-starts each enabled workflow whose `next_run_at` has come and sets its next
-start from the start of the current minute, so a workflow that missed
-several starts runs once and an interval keeps to the same minute. When a
-run of the workflow is still running, none starts and the next start still
-moves on. It also moves on when starting the workflow fails.
+starts each enabled workflow that has a time start whose next start has
+come, once however many of its starts are due, and sets the next start of
+each of those from the start of the current minute, so a workflow that
+missed several starts runs once and an interval keeps to the same minute.
+When a run of the workflow is still running, none starts and the due starts
+stay due, tried again each minute, until they have been due for an hour;
+then they move on. They also move on when starting the workflow fails. A
+run that a time start started does not count toward the 5-minute gap or the
+24-run limit below (case `ai/workflows-due`).
 
-Change triggers. Every saved change is a row of `changes`, which now also
+Change starts. Every saved change is a row of `changes`, which now also
 says who made it: `origin` is null for a person or a REST client, `agent`
 for the app's own AI (an assistant, capture or workflow run, a device that
 accepts such a run's change, and the undo of one), `mcp` for a client of
 `/mcp`, whose name is in `client`, and `sync` for a change pulled from a
-connected provider. No save path calls the workflows: the job reads the
-table. A workflow keeps the id of the newest change it has read in
-`last_change_id`. It is set to the workspace's newest change when the
-workflow is given a change trigger, when `on_record` or `on_action` changes
-and when the workflow is resumed, so changes made before then never start
-it; other edits leave it alone.
+connected provider. `finished` is true for an update that finished the
+record, such as a task's status moving to done; such a row is what a
+`completed` start reads, and its `action` stays `updated`. No save path
+calls the workflows: the job reads the table. A workflow keeps the id of the
+newest change it has read in `last_change_id`, one cursor for all its change
+starts. It is set to the workspace's newest change when the set of record
+kinds and actions its change starts watch changes and when the workflow is
+resumed, so changes made before then never start it; other edits, a time
+start's included, leave it alone.
 
 Each minute, after the due workflows, the job finds with one query the
-enabled change workflows that have an unread change of their record kind and
-action whose origin is not `agent` (the partial index
+enabled workflows that have an unread change matching one of their change
+starts whose origin is not `agent` (the partial index
 `index_changes_on_trigger` holds no `agent` rows). A change the app's own AI
 made therefore never starts a workflow, which is why two workflows cannot
 start each other. For each workflow found it reads up to 500 such rows,
 oldest first, until they name 50 different records, and starts one run for
 them. The run's prompt is the instructions followed by a note and a
 `<changed_records>` block with one line per record, `<kind> <id> <action>`,
-each record once. A `sync` row is left out when any change that is not a
+each record once with its last action, `deleted` once it was deleted. A
+task's completion reads `completed` when the workflow has that start, and
+`updated` otherwise. A `sync` row is left out when any change that is not a
 `sync` row was made to the same record no more than 10 minutes before it: a
 task or event changed here, by anyone, is pushed to the provider and pulled
 back, sometimes more than once (case `ai/workflows-sync-echo`). A change really made at the
@@ -1458,8 +1484,11 @@ client's (case `ai/workflows-agent-origin`).
 Loops through an MCP client. A run that changes started keeps
 `ai_runs.started_by` (`person`, `sync`, `mcp:<client name>`, or `mixed`) and
 `started_soon`, true when every one of those changes was made after the
-workflow's previous run started and no later than 10 minutes after it ended.
-When a workflow's last 5 runs were each started by the same MCP client's
+workflow's previous run that changes started began and no later than 10
+minutes after it ended. Runs that a time start or "Run now" started are
+left out of this count and of the comparison, so an hourly start does not
+hide a loop. When a workflow's last 5 runs that changes started were each
+started by the same MCP client's
 changes with `started_soon` true, the workflow is paused, `may_loop` answers
 `{"client": "<name>"}` and its owner gets one `workflow_loop` notification,
 "<name> may be in a loop with <client>" with the body "Its last 5 runs each
@@ -1533,7 +1562,7 @@ workflow's answer counts the same changes: those of its last run that wait
 for the member, without the ones the app applies by itself (`auto_apply`).
 `waiting_for_device` counts those, across all its runs: deleting the
 workflow deletes them before a device saves them. A failed run adds 1 to
-`failures`, pauses the workflow at 3 (which clears `next_run_at`) and saves a
+`failures`, pauses the workflow at 3 (its `next_run_at` is then null) and saves a
 `workflow_failed` notification: "<name> failed" with the error as its body,
 or, for the failure that paused it, "<name> was paused after 3 failures" with
 the body "Resume it from its menu in Settings > Models and tools. Last error:
@@ -1638,7 +1667,7 @@ most 20,000 characters of JSON.
 
 A run of such a workflow is started and queued like any other. Its `prompt` is
 the tool's `label`, or the tool's own name in words when the tool is gone, and
-a change trigger adds no record list to it. Its change names the tool as every
+a change start adds no record list to it. Its change names the tool as every
 change does, a server's as `<server id>__<tool>`. `start` writes `"fixed":
 true` and `saves` into the run's context when the workflow has a `tool`, and
 `POST /ai/runs` drops `fixed` from what a client sends. Only a run with that

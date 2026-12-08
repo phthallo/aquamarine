@@ -73,6 +73,14 @@
     "decision_base_url": null,
     "decision_model": null,
     "decision_key_set": false,
-    "workflow_triggers": ["manual", "schedule", "interval"]
+    "workflow_triggers": ["manual", "schedule", "interval", "change", "call"],
+    "workflow_blocks": {
+      "records": [
+        { "record": "Task", "label": "task", "actions": ["created", "updated", "deleted", "completed"], "sealed": false },
+        { "record": "CalendarEvent", "label": "calendar event", "actions": ["created", "updated", "deleted"], "sealed": false },
+        { "record": "Page", "label": "note", "actions": ["created", "updated", "deleted"], "sealed": false }
+      ],
+      "conditions": []
+    }
   }
 }

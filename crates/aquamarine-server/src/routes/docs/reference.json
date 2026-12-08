@@ -1351,7 +1351,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of trigger this server accepts for a workflow."
+          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of start this server accepts for a workflow, with `manual` for a workflow with no start. `workflow_blocks` describes what a workflow's starts may name: `records`, each `{record, label, actions, sealed}` with `sealed` true when that kind's collection is end-to-end encrypted in this workspace, and `conditions`, the kinds of condition the server checks."
         },
         {
           "verbs": [
@@ -1625,7 +1625,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused."
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `starts` lists what starts it, in order, each with its `id` (see `POST /workflows`). `next_run_at` is when the earliest of its schedules and intervals next starts it, and null while it is paused."
         },
         {
           "verbs": [
@@ -1633,7 +1633,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `trigger` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\" or \"Page\") is `on_action` (\"created\", \"updated\" or \"deleted\"). The fields of the other kinds are saved as null. A member has at most 20 in a workspace. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI."
+          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `starts` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. `starts` is a list of at most 5 different starts, any one of which starts the workflow; with none it starts only from `POST /workflows/:id/run`. Each start has a `kind`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\" or \"Page\") is `on_action` (\"created\", \"updated\" or \"deleted\", or \"completed\" for a task). A `call` is stored and listed; nothing starts a workflow by it yet. The fields a kind does not use are saved as null, and `id` is not read. The fields `trigger`, `days`, `run_at`, `every_hours`, `on_record` and `on_action` of the workflow itself are refused. A member has at most 20 in a workspace. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI."
         },
         {
           "verbs": [
@@ -1657,7 +1657,7 @@
           ],
           "path": "/workflows/:id",
           "scope": "full",
-          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing."
+          "description": "Changes a workflow. `enabled: false` pauses it, and `next_run_at` is null while it is paused; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `starts`, when sent, replaces every start. A start sent with the same settings as one the workflow has keeps its `id` and next start; a new one, and every one when the workflow is resumed, is counted from now. Changes made before the request start nothing when the set of change starts changes or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing."
         },
         {
           "verbs": [
@@ -2856,7 +2856,7 @@
     {
       "name": "workflows_list",
       "scope": "any_write",
-      "description": "List the owner's workflows that start when a record is added, changed or deleted: each one's name, the record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated or deleted) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+      "description": "List the owner's workflows that start when a record is added, changed or deleted, or a task is completed: each one's name, its `starts`, each a record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated, deleted or completed) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
       "arguments": []
     }
   ],

@@ -15,7 +15,7 @@ use super::decision::Saved;
 use super::{decrypt, internal, providers, require_ai_enabled, web_search};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::routes::workflows;
+use crate::routes::workflow_starts;
 use crate::{ApiError, AppState, time};
 
 pub struct SettingsController;
@@ -72,6 +72,7 @@ async fn test_decision(
 async fn payload(
     conn: &mut PgConnection,
     user: Uuid,
+    account: Uuid,
     ai_enabled: bool,
     zone: Tz,
 ) -> Result<AiSettings, ApiError> {
@@ -89,10 +90,11 @@ async fn payload(
         decision_base_url: decision.base_url().map(str::to_string),
         decision_model: decision.model().map(str::to_string),
         decision_key_set: decision.key_set(),
-        workflow_triggers: workflows::TRIGGERS
+        workflow_triggers: workflow_starts::TRIGGERS
             .iter()
             .map(|kind| (*kind).to_string())
             .collect(),
+        workflow_blocks: workflow_starts::blocks(conn, account).await?,
     })
 }
 
@@ -118,7 +120,14 @@ async fn show(
 ) -> Result<Json<AiSettings>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     Ok(Json(
-        payload(&mut conn, ctx.user.id, ctx.user.ai_enabled, ctx.zone).await?,
+        payload(
+            &mut conn,
+            ctx.user.id,
+            ctx.account.id,
+            ctx.user.ai_enabled,
+            ctx.zone,
+        )
+        .await?,
     ))
 }
 
@@ -168,7 +177,7 @@ async fn update(
         enabled = value;
     }
     Ok(Json(
-        payload(&mut conn, ctx.user.id, enabled, ctx.zone).await?,
+        payload(&mut conn, ctx.user.id, ctx.account.id, enabled, ctx.zone).await?,
     ))
 }
 

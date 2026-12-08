@@ -180,7 +180,7 @@ impl Changes {
         for entry in self.entries {
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
-                 origin, client) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 origin, client, finished) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(self.account_id)
             .bind(entry.record_type)
@@ -189,9 +189,13 @@ impl Changes {
             .bind(now)
             .bind(self.origin)
             .bind(&self.client)
+            .bind(entry.finished && entry.action == "updated")
             .execute(&mut *conn)
             .await?;
             events.push_changed(entry.record_type, entry.action);
+            if entry.finished && entry.action == "updated" {
+                events.push_changed(entry.record_type, "completed");
+            }
             if let Some(event) =
                 webhooks::event_name(entry.record_type, entry.action, entry.finished)
             {

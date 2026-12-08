@@ -114,6 +114,31 @@ pub struct AiSettings {
     /// The kinds of trigger a workflow may have on this server.
     #[serde(default)]
     pub workflow_triggers: Vec<String>,
+    /// The record kinds, actions and condition kinds a workflow's starts and
+    /// conditions may name on this server.
+    #[serde(default)]
+    pub workflow_blocks: WorkflowBlocks,
+}
+
+/// `workflow_blocks` of `GET /ai/settings`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct WorkflowBlocks {
+    pub records: Vec<WorkflowRecord>,
+    /// The kinds of condition the server checks.
+    pub conditions: Vec<String>,
+}
+
+/// A kind of record whose changes may start a workflow.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkflowRecord {
+    /// As `changes.record_type` names it: `Task`, `CalendarEvent` or `Page`.
+    pub record: String,
+    pub label: String,
+    /// What may happen to it: `created`, `updated`, `deleted`, and
+    /// `completed` for a task.
+    pub actions: Vec<String>,
+    /// The kind's collection is end-to-end encrypted in this workspace.
+    pub sealed: bool,
 }
 
 fn system_one() -> String {

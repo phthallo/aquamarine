@@ -382,7 +382,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "workflows_list",
             ANY_WRITE,
-            "List the owner's workflows that start when a record is added, changed or deleted: each one's name, the record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated or deleted) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+            "List the owner's workflows that start when a record is added, changed or deleted, or a task is completed: each one's name, its `starts`, each a record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated, deleted or completed) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
             json!({}),
             &[],
         ),
