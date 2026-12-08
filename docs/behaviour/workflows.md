@@ -278,6 +278,12 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 - The app sends the notes changed since the last successful run, oldest first: at most 40 notes, each cut to 20,000 characters and 300,000 in all. The first run reads the last 30 days. When notes are left over, the next start stays due and the next run starts after the last note sent.
 - The notes go into that run's prompt only. When the run ends, they are cut from the stored prompt and the transcript is cleared.
 - After the run, the app seals what it wrote to encrypted notes, as for any agent write.
+- For an extension's workflow, the app also sends that extension's context, when the run's tools reach it:
+  - where notes are encrypted, the notes tagged with the extension's id, newest first: at most 40, each cut to 20,000 characters;
+  - where People is encrypted and running, each person's id, name and `close`, close people first: at most 500;
+  - at most 100,000 characters in all. A note that does not fit is left out, and a note cut short is marked so in the prompt.
+- With that context the run may propose `notes_replace_section` and `notes_update` on the notes it was sent, and People's update on the people it was sent. Its People reads are answered from what was sent. A note sent in part gets section edits only. Each change waits under the workflow's changes, and the app seals it when the member accepts it.
+- The context is cut from the stored prompt and the run's `context` when the run ends, with the notes.
 - "Run now" on a device workflow sends this device's notes the same way, from its last successful run. It does not move where the next due run starts reading.
 - A live key copy makes the workflow run on the server as before, also while the devices are off. The form says so under "Encrypted data".
 

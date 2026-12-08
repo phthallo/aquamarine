@@ -7,10 +7,13 @@ import { encryptPages } from "./account_key_fixture";
 const due = { enabled: true, failures: 0, last_run: null, next_run_at: null, trigger: "schedule", days: "daily", run_at: "06:00", runs_on: "device", due: true };
 
 describe("device workflows", () => {
-  it("claims a due workflow and runs it with the encrypted notes this device decrypts, and skips one another device claimed", async () => {
+  it("claims a due workflow and runs it with the encrypted notes this device decrypts and its extension's tagged notes, and skips one another device claimed", async () => {
     const server = fakeServer({
       workflows: [
-        { ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z" },
+        {
+          ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z",
+          device_context: { extension: "friends", notes: true, people: false }
+        },
         { ...due, id: "d2", name: "Taken", instructions: "Other", claimed: true }
       ]
     });
@@ -30,7 +33,8 @@ describe("device workflows", () => {
     const sent = (method: string, path: string) => server.state.requests.filter((r: { method: string; path: string }) => r.method === method && r.path === path).map((r: { body: unknown }) => r.body);
     expect(sent("POST", "/workflows/d1/run")).toEqual([{
       notes: [{ id, title: "Diary", body: "Lunch with Anna", updated_at: "2026-11-01T10:00:00Z" }],
-      since: "2026-10-01T00:00:00Z", through: "2026-11-01T10:00:00Z", more: false
+      since: "2026-10-01T00:00:00Z", through: "2026-11-01T10:00:00Z", more: false,
+      context: { notes: [{ id, title: "Diary", body: "Lunch with Anna", cut: false }] }
     }]);
     expect(sent("POST", "/workflows/d2/run")).toEqual([]);
     store.stop();

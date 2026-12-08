@@ -23,8 +23,9 @@ const BATCH = 100;
 const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_replace_section"]);
 
 // The only changes a device applies without asking: note writes it has to
-// encrypt itself.
-const SEALED_NOTE_TOOLS = new Set(["notes_create", "notes_append"]);
+// encrypt itself. A workflow run on a device also proposes section edits
+// and updates of the notes it was sent.
+const SEALED_NOTE_TOOLS = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
 // How long a waiting change the server refused is left before it is tried again.
 const PARKED_RETRY_MS = 5 * 60 * 1000;
 

@@ -813,6 +813,42 @@ pub(crate) async fn create_sealed(
     Ok(record)
 }
 
+/// Replaces `record`'s data with a ciphertext a device sealed under the
+/// collection's current key.
+pub(crate) async fn save_sealed(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    record: Record,
+    ciphertext: &str,
+    key_version: i64,
+) -> Result<Record, ApiError> {
+    if let Some(error) = ciphertext_problems(records, ciphertext, key_version) {
+        return Err(params::invalid(&[error]));
+    }
+    let same = record.data.is_none()
+        && record.ciphertext.as_deref() == Some(ciphertext)
+        && record.key_version.map(i64::from) == Some(key_version);
+    let record = if same {
+        record
+    } else {
+        match_current_key(conn, records, Some(key_version)).await?;
+        let row = sqlx::query(&format!(
+            "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
+             updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
+        ))
+        .bind(record.id)
+        .bind(ciphertext)
+        .bind(key_version_column(key_version)?)
+        .bind(time::now())
+        .fetch_one(&mut *conn)
+        .await?;
+        Record::from(&row)?
+    };
+    changes.updated(RECORD, record.id);
+    Ok(record)
+}
+
 /// `record.update!(payload:)`: replaces the data of `record`, whose data
 /// was `before`.
 pub(crate) async fn save(
@@ -975,30 +1011,15 @@ async fn update(
         record
     } else if params.has("ciphertext") {
         let (ciphertext, key_version) = sealed(&params);
-        if let Some(error) = ciphertext_problems(records, &ciphertext, key_version) {
-            return Err(params::invalid(&[error]));
-        }
-        let same = record.data.is_none()
-            && record.ciphertext.as_deref() == Some(ciphertext.as_str())
-            && record.key_version.map(i64::from) == Some(key_version);
-        let record = if same {
-            record
-        } else {
-            match_current_key(&mut tx, records, Some(key_version)).await?;
-            let row = sqlx::query(&format!(
-                "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
-                 updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
-            ))
-            .bind(record.id)
-            .bind(&ciphertext)
-            .bind(key_version_column(key_version)?)
-            .bind(time::now())
-            .fetch_one(&mut *tx)
-            .await?;
-            Record::from(&row)?
-        };
-        changes.updated(RECORD, record.id);
-        record
+        save_sealed(
+            &mut tx,
+            records,
+            &mut changes,
+            record,
+            &ciphertext,
+            key_version,
+        )
+        .await?
     } else {
         let before = record.payload(records)?;
         let mut payload = match &before {

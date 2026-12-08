@@ -200,7 +200,7 @@ pub(super) fn sealed_notes_sql(account: &str) -> String {
 /// published (`waits_for_member`). Every other change such a run may save,
 /// the server saved itself; one of those still waiting waits for the member.
 pub(crate) fn auto_apply_sql() -> String {
-    let tools: Vec<String> = toolbox::SEALED_NOTE_TOOLS
+    let tools: Vec<String> = toolbox::SEALED_NOTE_WRITES
         .iter()
         .map(|name| format!("'{name}'"))
         .collect();
@@ -547,6 +547,9 @@ async fn drive(
     }
     if fetches {
         tools.fetching();
+    }
+    if let Some(sent) = toolbox::device::Sent::from_context(&run.context) {
+        tools.on_device(&mut conn, run.account_id, sent).await?;
     }
     if let Some(workflow) = run.workflow_id {
         tools.for_extension_workflow(&mut conn, workflow).await?;
@@ -1627,7 +1630,13 @@ async fn handle(
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
         return Ok(result(&call.id, message, true));
     }
-    if tool.server.is_none() && replaces_body(&tool.name, &args) {
+    let on_device = match tools.check_device(tool, &args) {
+        toolbox::device::Check::Refused(message) => return Ok(result(&call.id, message, true)),
+        toolbox::device::Check::Sealed => true,
+        toolbox::device::Check::Other => false,
+    };
+    // A device run checked the body against the note its device sent.
+    if tool.server.is_none() && !on_device && replaces_body(&tool.name, &args) {
         if seen.notes.only_sections(&args) {
             return Ok(result(&call.id, SECTIONS_ONLY_REFUSED, true));
         }
@@ -1652,7 +1661,7 @@ async fn handle(
     if let Some((key, Some(value))) = same.filter(|_| tool.server.is_none()) {
         // A replaced note for an encrypted workspace is decided, so its text
         // goes, as when it is accepted or skipped.
-        let forget = if sealed_note {
+        let forget = if sealed_note || on_device {
             ", arguments = '{}'::jsonb, result = NULL"
         } else {
             ""
@@ -1690,7 +1699,9 @@ async fn handle(
     // Once a keyed run has read encrypted data, a change the server would
     // save in plain form waits for the member, unless the grant allows it.
     let held = save.is_some() && !sealed_note && saves_at_once(tool) && tools.holds_plain_saves();
-    let save = save.filter(|_| !waits && !held);
+    // A device run's change to a sealed record needs a device to seal it.
+    let sealed_record = on_device && tool.extension.is_some();
+    let save = save.filter(|_| !waits && !held && !sealed_record);
     let by = (run.id, run.user_id, run.account_id);
     let action = propose(conn, by, tool, Value::Object(args), &summary, now).await?;
     if waits {

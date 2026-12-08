@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceNote, DueWorkflow } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContext, DeviceContextReach, DeviceNote, DueWorkflow } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
@@ -587,7 +587,7 @@ export class Api {
   // could not start; that failed run is saved.
   // A device workflow's run takes the notes this device decrypted; with the
   // workflow claimed, it is its due start.
-  runWorkflow(id: string, notes?: { notes: DeviceNote[]; since: string | null; through: string | null; more: boolean }) { return this.post<{ run_id: string }>(`/workflows/${id}/run`, notes); }
+  runWorkflow(id: string, notes?: { notes: DeviceNote[]; since: string | null; through: string | null; more: boolean; context?: DeviceContext }) { return this.post<{ run_id: string }>(`/workflows/${id}/run`, notes); }
   // Sets up the workflow an extension's manifest declares, or resumes it.
   ensureWorkflow(extensionId: string, key: string) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, {}); }
   // Pauses the member's workflows of an extension they turned off.
@@ -595,7 +595,7 @@ export class Api {
   // Device workflows whose time has come and that no device has claimed.
   dueWorkflows() { return this.get<DueWorkflow[]>("/workflows/due"); }
   // 409 when another device claimed it first or it is no longer due.
-  claimWorkflow(id: string) { return this.post<{ id: string; since: string | null }>(`/workflows/${id}/claim`); }
+  claimWorkflow(id: string) { return this.post<{ id: string; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }
   // The last 10 runs, newest first.
   workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
   // The member's MCP clients that can write records of this kind and were
@@ -643,7 +643,9 @@ export class Api {
   }
 }
 
-export interface SealedRecord { id: string; ciphertext: string; key_version: number }
+// `base_updated_at`, on a sealed update: the record's updated_at as this
+// device read it, and the server answers 409 when it changed since.
+export interface SealedRecord { id: string; ciphertext: string; key_version: number; base_updated_at?: string }
 
 // An agent's note write, encrypted on this device and sent with the accept.
 // `created`: the note does not exist yet and the server makes it with the

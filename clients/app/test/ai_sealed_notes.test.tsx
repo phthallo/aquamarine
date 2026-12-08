@@ -302,6 +302,29 @@ describe("an agent's note writes in an encrypted workspace", () => {
     expect(accepts()).toHaveLength(1);
     store.stop();
   });
+
+  it("seals a section edit and a rewrite that a device run proposed, made to the note as it is now", async () => {
+    const { server, store, propose, start, opened, accepts, action, seal } = await workspace();
+    const id = crypto.randomUUID();
+    const body = "Intro\n\n## Health\nOld text\n\n```\n## Not a heading\n```\n\n## Money\nSaved";
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "Life", body }), key_version: 1, tags: ["personal"], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    propose({ id: "s1", tool: "notes_replace_section", arguments: { id, heading: "health", text: "Runs twice a week" } });
+    propose({ id: "s2", tool: "notes_replace_section", arguments: { id, heading: "Not a heading", text: "Lost" } });
+    propose({ id: "u1", tool: "notes_update", arguments: { id, title: "My life", body: "All new" } });
+    await start();
+    await vi.waitFor(() => expect(store.ai.proposals.map((a) => a.id).sort()).toEqual(["s1", "s2", "u1"]));
+
+    expect(await store.ai.decide(action("s1"), "apply")).toBe(true);
+    expect(JSON.stringify(accepts())).not.toContain("twice");
+    expect(await opened(accepts()[0].sealed)).toEqual({ title: "Life", body: "Intro\n\n## Health\nRuns twice a week\n\n## Money\nSaved\n" });
+    expect(await store.ai.decide(action("s2"), "apply")).toBe(false);
+    expect(accepts()).toHaveLength(1);
+
+    expect(await store.ai.decide(action("u1"), "apply")).toBe(true);
+    expect(await opened(accepts()[1].sealed)).toEqual({ title: "My life", body: "All new" });
+    store.stop();
+  });
 });
 
 describe("the memory note", () => {

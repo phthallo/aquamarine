@@ -19,6 +19,7 @@ import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { undoWindow } from "./notify";
+import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
@@ -183,6 +184,10 @@ const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
 };
 // Page#rendered_body on the server.
 const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
+
+// The agent's note writes this device builds and encrypts where notes are
+// end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
+const SEALED_NOTE_WRITES = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
 
 // `appended` in the server's routes/ai/workspace.rs: `body` with `text`
 // after it, a blank line between them.
@@ -2317,10 +2322,11 @@ export class Store extends EventTarget {
     return template?.body ? renderTemplate(template.body, date, date) : "";
   }
 
-  // An agent's notes_create or notes_append in a workspace whose notes are
+  // An agent's write in SEALED_NOTE_WRITES in a workspace whose notes are
   // end-to-end encrypted, built and encrypted here to send with the accept;
-  // null for any other change. An append is made to the note as the server
-  // has it, once this device's own waiting edits of it were sent. A note
+  // null for any other change. An append, section edit or update is made to
+  // the note as the server has it, once this device's own waiting edits of
+  // it were sent. A note
   // with an edit that could not be sent, or with unsaved text in an open
   // editor, is refused as unreachable, so the append never replaces text
   // typed here. `waiting`: nobody asked for the change just now, so an open
@@ -2369,12 +2375,27 @@ export class Store extends EventTarget {
     if (!byId && (!page || page.archived_at)) return this.sealedDailyNote(date, arg("text"));
     if (!page) throw new ApiError(404, "Not added: this note was deleted.", { final: true });
     if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
-    return { ...(await sealing.note(id, page.title, appended(page.body, arg("text")), page.tags ?? [])), base_updated_at: page.updated_at };
+    let title = page.title;
+    let body: string;
+    let tags = page.tags ?? [];
+    if (action.tool === "notes_update") {
+      if (typeof action.arguments.title === "string") title = action.arguments.title;
+      body = typeof action.arguments.body === "string" ? action.arguments.body : page.body;
+      if (Array.isArray(action.arguments.tags)) tags = action.arguments.tags.filter((t): t is string => typeof t === "string");
+    } else if (action.tool === "notes_replace_section") {
+      const edited = withSection(page.body, arg("heading"), arg("text"));
+      if (edited == null) throw new ApiError(422, "Not changed: the note no longer has that heading.", { final: true });
+      body = edited;
+    } else {
+      body = appended(page.body, arg("text"));
+    }
+    return { ...(await sealing.note(id, title, body, tags)), base_updated_at: page.updated_at };
   }
 
-  // Whether accepting the change sends a note this device encrypts.
+  // Whether accepting the change sends a note this device encrypts. Only a
+  // workflow run on a device proposes the section edits and updates.
   async sealsNoteOf(action: AiAction) {
-    return !action.remote && (action.tool === "notes_create" || action.tool === "notes_append") && (await this.encryptsPages());
+    return !action.remote && SEALED_NOTE_WRITES.has(action.tool) && (await this.encryptsPages());
   }
 
   private unsent(id: string) {

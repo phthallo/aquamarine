@@ -22,6 +22,8 @@ use crate::routes::tasks::Ws;
 use crate::routes::{sealed, workflow_keys};
 use crate::{ApiError, params, time};
 
+pub(crate) mod device;
+
 pub(super) const ASK: &str = "ask_user";
 pub(super) const FIND_TOOLS: &str = "find_tools";
 const WEB_SEARCH: &str = "web_search";
@@ -57,6 +59,19 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
 /// app seals what they write when the change is accepted.
 pub(super) const SEALED_NOTE_TOOLS: &[&str] = &["notes_create", "notes_append"];
 
+/// The note tools a device run is offered where notes are end-to-end
+/// encrypted, for the notes its device sent (`Toolbox::on_device`). The app
+/// applies them to the note it decrypts and seals the result.
+pub(super) const DEVICE_NOTE_TOOLS: &[&str] = &["notes_replace_section", "notes_update"];
+
+/// Every note write the app seals where notes are end-to-end encrypted.
+pub(super) const SEALED_NOTE_WRITES: &[&str] = &[
+    "notes_create",
+    "notes_append",
+    "notes_replace_section",
+    "notes_update",
+];
+
 pub(super) const SEALED_WRITE_NOTE: &str = "Notes here are end-to-end encrypted: you cannot read or \
     search the ones already saved, and one of the person's devices encrypts what you write \
     before it is saved.";
@@ -68,7 +83,7 @@ pub(super) async fn seals_note(
     account: Uuid,
     name: &str,
 ) -> Result<bool, ApiError> {
-    Ok(SEALED_NOTE_TOOLS.contains(&name)
+    Ok(SEALED_NOTE_WRITES.contains(&name)
         && sealed::current_version(conn, account, "pages")
             .await?
             .is_some())
@@ -181,10 +196,23 @@ pub(super) async fn workspace_tool(
     if let Some(tool) = workspace::tools().into_iter().find(|t| t.name == name) {
         return Ok(Some(from_workspace(tool)));
     }
-    Ok(extension_tools(conn, account, key_ring, app)
+    if let Some(tool) = extension_tools(conn, account, key_ring, app)
         .await?
         .into_iter()
-        .find(|t| t.name == name))
+        .find(|t| t.name == name)
+    {
+        return Ok(Some(tool));
+    }
+    // An update of an encrypted record, which only a device run proposes
+    // (`Toolbox::on_device`) and the app seals on accept.
+    if !app || key_ring {
+        return Ok(None);
+    }
+    Ok(extension_tools::declared(conn, account)
+        .await?
+        .into_iter()
+        .find(|d| d.name == name && d.sealed_write())
+        .map(Tool::of_extension))
 }
 
 fn from_workspace(tool: workspace::Tool) -> Tool {
@@ -377,6 +405,8 @@ pub(super) struct Toolbox {
     read: AtomicBool,
     /// What a keyed run may still do once `read` is set.
     after_read: AfterRead,
+    /// What the device of a device run sent, for the tools `on_device` adds.
+    device: Option<device::Sent>,
 }
 
 /// What `search` reads, so all of them are needed for it.
@@ -508,6 +538,7 @@ impl Toolbox {
             reads: None,
             read: AtomicBool::new(false),
             after_read: AfterRead::default(),
+            device: None,
         })
     }
 
@@ -863,6 +894,8 @@ impl Toolbox {
             || (tool.name == WEB_SEARCH && self.search.is_none());
         let (text, error) = if self.reads.is_some() && outbound {
             (format!("There is no tool called {}.", tool.name), true)
+        } else if let Some(answer) = self.device_read(tool, &args) {
+            answer
         } else if tool.name == WEB_SEARCH && self.search_refused() {
             (SEARCH_AFTER_READ.to_string(), true)
         } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
@@ -995,6 +1028,8 @@ pub(super) async fn summary(
     let text = match tool.name.as_str() {
         "notes_create" if sealed_note => "Add a note".into(),
         "notes_append" if sealed_note && has("id") => "Add to a note".into(),
+        "notes_update" if sealed_note => "Edit a note".into(),
+        "notes_replace_section" if sealed_note => "Edit a section of a note".into(),
         "notes_create" => {
             let parent = if has("parent_id") {
                 format!(" in {}", page(conn, account, &arg("parent_id")).await?)

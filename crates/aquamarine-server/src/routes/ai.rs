@@ -35,6 +35,8 @@ mod web_fetch;
 pub mod web_search;
 mod workspace;
 
+pub(crate) use toolbox::device::{Context as DeviceContext, reach as device_reach};
+
 /// `McpWorkspace::AGENT_TOOLS`' names, AI-only tools included.
 pub(crate) fn agent_tool_names() -> Vec<&'static str> {
     workspace::tools().iter().map(|tool| tool.name).collect()

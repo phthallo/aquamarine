@@ -817,7 +817,16 @@ export interface Workflow extends WorkflowAttrs {
   // Set for a workflow an extension's manifest declares: the extension, the
   // workflow's id in its manifest, and what the extension uses it for.
   extension?: { id: string; key: string; name: string | null; purpose: string | null } | null;
+  // The changes of all its runs that still wait for the member.
+  waiting?: number;
+  // What a device sends beside the changed notes when it runs this
+  // extension workflow; null for any other workflow.
+  device_context?: DeviceContextReach | null;
 }
+
+// Whether a device run may be sent the notes tagged with the extension's id,
+// and People's people, as far as the extension's scopes reach.
+export interface DeviceContextReach { extension: string; notes: boolean; people: boolean }
 
 // What `aquamarine.workflows.status` answers an extension.
 export interface ExtensionWorkflowStatus {
@@ -826,6 +835,8 @@ export interface ExtensionWorkflowStatus {
   runs_on: "server" | "device";
   due: boolean;
   last_run: { at: string; status: AiRun["status"]; error: string | null } | null;
+  // Its changes still waiting to be accepted or skipped.
+  waiting: number;
 }
 
 // GET /workflows/due: a device workflow an open app may claim and run.
@@ -833,6 +844,13 @@ export interface DueWorkflow { id: string; name: string; since: string | null }
 
 // A note a device decrypted and sends with a device workflow's run.
 export interface DeviceNote { id: string; title: string; body: string; updated_at: string | null }
+
+// What else a device sends with an extension workflow's run. `cut`: the
+// body was longer than was sent.
+export interface DeviceContext {
+  notes?: { id: string; title: string; body: string; cut: boolean }[];
+  people?: { id: string; name: string; close: Record<string, unknown> | null }[];
+}
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the
 // copies no longer open; the row stays so that it can be renewed.

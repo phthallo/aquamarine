@@ -1179,13 +1179,16 @@ export class ExtensionHost extends EventTarget {
   // collection declares are sealed: the server drops any others before it
   // checks the proposal against the schema. `earlier`: records sealed for
   // the same bulk accept, which are not stored yet.
+  // An update, which only a workflow run on a device proposes, is merged
+  // here into the record as it is now, as the server merges a plain one, and
+  // sealed under its id; the server refuses it when the record changed since.
   async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = []) {
     const found = [...this.installed.values()].flatMap(({ manifest }) =>
       manifest.tools
-        .filter((t) => t.action === "create" && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
-        .map((t) => ({ manifest, collection: t.collection })))[0];
+        .filter((t) => (t.action === "create" || t.action === "update") && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
+        .map((t) => ({ manifest, collection: t.collection, action: t.action })))[0];
     if (!found) return null;
-    const { manifest, collection } = found;
+    const { manifest, collection, action } = found;
     const keys = keysFor(this.store);
     await keys.ready(true);
     if (!keys.encrypted(manifest.id, collection)) return null;
@@ -1193,9 +1196,32 @@ export class ExtensionHost extends EventTarget {
     if (!ext) throw new Error(`Turn on ${manifest.name} to accept this. Its records are end-to-end encrypted, and the running extension encrypts them.`);
     const declared = (manifest.collections[collection]?.schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
     const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
+    if (action === "update") {
+      const row = await HANDLERS["records.get"].call(this, ext, [collection, args.id]) as StoredRecord;
+      const merged = Object.fromEntries(Object.entries({ ...row.data, ...values }).filter(([, v]) => v != null));
+      return { ...(await keys.seal(manifest.id, collection, row.id, merged)), base_updated_at: row.updated_at };
+    }
     const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
     earlier.push({ extension: manifest.id, collection, values });
     return record;
+  }
+
+  // People's people as a device workflow run is sent them, decrypted here:
+  // each one's id, name and `close`. Null unless People runs here and its
+  // people are end-to-end encrypted, which is when the server cannot read them.
+  async sealedPeople() {
+    const ext = this.running.get("people");
+    const keys = ext && await this.collectionKeys(ext, "people");
+    if (!ext || !keys) return null;
+    const rows = await keys.openAll(await keys.readAll(ext.api, "people", "people"));
+    return rows.map((row) => {
+      const { name, close } = row.data ?? {};
+      return {
+        id: row.id,
+        name: typeof name === "string" ? name : "",
+        close: close && typeof close === "object" && !Array.isArray(close) ? close as Record<string, unknown> : null
+      };
+    });
   }
 
   // Storage helpers ----------------------------------------------------------
@@ -1331,6 +1357,12 @@ const HANDLERS: Record<string, Handler> = {
     if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
     await startWorkflowRun(this.store, found);
   },
+  async "workflows.open"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.open only works while one of the extension's commands or a view's action runs");
+    const found = await extensionWorkflow(this, ext, key);
+    if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
+    this.open?.(`settings/models-and-tools?workflow=${found.id}`);
+  },
   "settings.get"(ext) {
     try { return JSON.parse(this.store.read(`ext_settings:${this.store.accountId}:${ext.manifest.id}`) || "{}"); } catch { return {}; }
   },
@@ -1429,7 +1461,8 @@ function workflowStatus(w: Workflow): ExtensionWorkflowStatus {
     enabled: w.enabled,
     runs_on: onDevice(w) ? "device" : "server",
     due: !!w.due,
-    last_run: w.last_run ? { at: w.last_run.at, status: w.last_run.status, error: w.last_run.error } : null
+    last_run: w.last_run ? { at: w.last_run.at, status: w.last_run.status, error: w.last_run.error } : null,
+    waiting: w.waiting ?? 0
   };
 }
 

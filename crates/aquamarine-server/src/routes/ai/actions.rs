@@ -704,7 +704,7 @@ async fn forget_sealed(
     if !action.remote()
         && let Some(tool) =
             toolbox::workspace_tool(conn, account, &action.tool, false, true).await?
-        && let Some(declared) = tool.extension.as_ref().filter(|d| d.sealed_create())
+        && let Some(declared) = tool.extension.as_ref().filter(|d| d.sealed_write())
     {
         return forget_sealed_record(conn, action, &declared.sealed_summary()).await;
     }
@@ -756,7 +756,7 @@ const SEALED_NOTE_WAITS: chrono::TimeDelta = chrono::TimeDelta::days(30);
 /// Skips the notes that have waited `SEALED_NOTE_WAITS` for a device in a
 /// workspace whose notes are end-to-end encrypted, so that their text goes.
 pub(crate) async fn reject_old_sealed_notes(conn: &mut PgConnection) -> Result<(), ApiError> {
-    let tools: Vec<String> = toolbox::SEALED_NOTE_TOOLS
+    let tools: Vec<String> = toolbox::SEALED_NOTE_WRITES
         .iter()
         .map(|name| format!("'{name}'"))
         .collect();
