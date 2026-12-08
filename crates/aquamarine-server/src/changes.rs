@@ -203,7 +203,7 @@ impl Changes {
                  origin, client, finished, extension_id, collection) \
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
                  COALESCE($10, r.collection) FROM (SELECT 1) one \
-                 LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3",
+                 LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
             .bind(self.account_id)
             .bind(entry.record_type)

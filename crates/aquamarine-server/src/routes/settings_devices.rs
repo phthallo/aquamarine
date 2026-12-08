@@ -280,6 +280,18 @@ async fn create(
             "An extension's token needs its scopes and extension_id".to_string(),
         ]));
     }
+    // As an extension's install refuses them: these scopes are for outside
+    // clients.
+    if extension_id.is_some()
+        && scopes
+            .iter()
+            .flatten()
+            .any(|s| crate::auth::OUTSIDE_SCOPES.contains(&s.as_str()))
+    {
+        return Err(params::invalid(&[
+            "An extension's token cannot run or propose workflows".to_string(),
+        ]));
+    }
     let expires_at = child_ends_at(
         session.unrestricted(),
         session.ends_at(),

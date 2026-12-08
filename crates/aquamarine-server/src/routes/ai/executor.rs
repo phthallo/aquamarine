@@ -994,7 +994,7 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
         Some("project" | "destroy_project") => ("projects", "Project"),
         Some("event" | "destroy_event") => ("calendar_events", "CalendarEvent"),
         Some("extension_record" | "destroy_extension_record") => {
-            ("extension_records", "ExtensionRecord")
+            ("extension_records", crate::changes::EXTENSION_RECORD)
         }
         _ => return Ok(None),
     };

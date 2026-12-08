@@ -710,7 +710,8 @@ async fn exchange(State(state): State<AppState>, params: Result<Params, ApiError
         return invalid_grant("code_verifier does not match the code_challenge");
     }
     match create_token(&state, &grant).await {
-        Ok(token) => no_store(
+        Ok(None) => invalid_grant("the workspace no longer has this person as a member"),
+        Ok(Some(token)) => no_store(
             StatusCode::OK,
             json!({
                 "access_token": token,
@@ -722,13 +723,18 @@ async fn exchange(State(state): State<AppState>, params: Result<Params, ApiError
     }
 }
 
-async fn create_token(state: &AppState, grant: &Grant) -> Result<String, ApiError> {
+/// The token for a redeemed code, or `None` when the person left or was
+/// removed from the workspace after approving: the membership is checked
+/// in the same statement that makes the token.
+async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>, ApiError> {
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
-    sqlx::query(
+    let made = sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
          account_id, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $8)",
+         SELECT $1, $2, 'device', $3, $4, $5, $6, $7, $8, $8 WHERE EXISTS ( \
+         SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE u.identity_id = $1 AND m.account_id = $7)",
     )
     .bind(grant.identity_id)
     .bind(auth::token_digest(&token))
@@ -740,7 +746,7 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<String, ApiErro
     .bind(now)
     .execute(&state.pool)
     .await?;
-    Ok(token)
+    Ok((made.rows_affected() > 0).then_some(token))
 }
 
 #[cfg(test)]

@@ -1318,6 +1318,11 @@ fn device_refusals(env: &Env) -> Outcome {
         json!({ "kind": "extension", "extension_id": "people", "scopes": [] }),
     )?
     .same("/kind", json!("extension"))?;
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "extension_id": "people", "scopes": ["read:tasks", "run:workflows"] }),
+    )?
+    .refused(422, "An extension's token cannot run or propose workflows")?;
     ws.post("/settings/devices", json!({ "key_token": "x" }))?
         .refused(
             403,

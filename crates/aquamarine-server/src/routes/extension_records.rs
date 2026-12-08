@@ -56,7 +56,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-const RECORD: &str = "ExtensionRecord";
+use crate::changes::EXTENSION_RECORD as RECORD;
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_CIPHERTEXT_BYTES: usize = MAX_BYTES * 4 / 3 + 64;
 const MAX_PER_COLLECTION: i64 = 5000;

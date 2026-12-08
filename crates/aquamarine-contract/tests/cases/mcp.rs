@@ -1037,5 +1037,15 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     if revoked.header("www-authenticate").is_none() {
         return Err("the 401 after sign-out has no WWW-Authenticate".into());
     }
-    Ok(())
+
+    // A code approved before the person left the workspace makes no token.
+    let back = location(&allow(&mut browser, "")?)?.to_string();
+    let code = query_param(&back, "code").ok_or("a code")?;
+    env.exec(sqlx::query("DELETE FROM memberships WHERE account_id = $1").bind(account))?;
+    let body = format!(
+        "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri={}&code_verifier={verifier}",
+        encode(redirect_uri)
+    );
+    env.call_out("POST", "/oauth/token", &form_headers, Some(body.as_bytes()))?
+        .same("/error", json!("invalid_grant"))
 }
