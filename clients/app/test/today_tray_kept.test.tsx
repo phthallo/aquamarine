@@ -53,6 +53,44 @@ describe("today's tray when the daily note can't be written", () => {
     third.stop();
   });
 
+  it("doesn't mark today's entry at the same time as written when an earlier day's words go to that day's note", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
+    let nextDay = false;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(url)).pathname;
+      if (!nextDay && path.endsWith("/pages/p1") && (init.method ?? "GET") === "GET") return new Response(JSON.stringify({ error: "The server is down" }), { status: 500 });
+      if (nextDay && path.endsWith("/today")) {
+        const today = await (await server.fetch(url, init)).json();
+        return new Response(JSON.stringify({ ...today, date: "2026-11-04" }), { status: 200 });
+      }
+      return server.fetch(url, init);
+    };
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const first = new Store(storage, { fetch });
+    await first.refresh();
+    await first.captureChat.send("lunch with Sam by the river");
+    await vi.waitFor(() => expect(first.unsaved).toBe(false));
+    const sent = first.captureChat.messages[0].sent;
+    first.stop();
+
+    // The next day's note has another device's entry at the same minute.
+    const stamp = `${String(sent.getHours()).padStart(2, "0")}:${String(sent.getMinutes()).padStart(2, "0")}`;
+    server.state.pages.push({ id: "p2", title: "2026-11-04", body: `## Journal\n**${stamp}** coffee with Alex\n`, updated_at: "2026-11-04T10:00:00Z" });
+    nextDay = true;
+    const second = new Store(storage, { fetch });
+    await second.refresh();
+    render(() => <DayTray store={second} nav={nav} date="2026-11-04" offset={0} />);
+    const lunch = (await screen.findByText("lunch with Sam by the river")).closest(".tray-entry") as HTMLElement;
+    expect(lunch.querySelector(".tray-meta")!.textContent).toMatch(/^Not in the note for Tue 3 Nov: [^]+Try againDiscard$/);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(screen.queryByText("lunch with Sam by the river")).toBeNull());
+    await second.flush();
+    expect(server.state.pages.find((p: { id: string }) => p.id === "p1").body).toContain("lunch with Sam by the river");
+    const coffee = screen.getByText("coffee with Alex").closest(".tray-entry") as HTMLElement;
+    expect(coffee.querySelector(".tray-meta")!.textContent).toBe("");
+    second.stop();
+  });
+
   it("keeps nothing in plain text while notes are encrypted and this device can't seal, and warns on close", async () => {
     const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) =>

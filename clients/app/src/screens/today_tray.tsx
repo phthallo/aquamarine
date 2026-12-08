@@ -42,7 +42,8 @@ export function DayTray(props: {
   const isToday = () => props.offset === 0;
   const chat = () => (store(), props.store.captureChat);
   const live = () => (isToday() ? chat().messages : []);
-  const byAnchor = createMemo(() => new Map(live().filter((m) => m.written).map((m) => [entryAnchor(m.written!), m] as const)));
+  // Only messages written to this note: an earlier day's entry can share a time.
+  const byAnchor = createMemo(() => new Map(live().filter((m) => m.written && m.pageId === page()?.id).map((m) => [entryAnchor(m.written!), m] as const)));
   // Messages that never reached the note or left it, such as a failed write
   // or a message that was only tasks.
   const unwritten = () => live().filter((m) => !m.written && !m.chip);
