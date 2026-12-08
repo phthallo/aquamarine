@@ -339,7 +339,7 @@ describe("settings sections", () => {
       expect(warning()).toEqual([]);
       // A new start is the first one offered: a task is added.
       await addStart();
-      expect(warning()).toEqual(["Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop."]);
+      expect(warning()).toEqual(["Claude can also add tasks, so it may loop with this workflow."]);
       // The warning follows the starts, before Instructions.
       const hintEl = [...form().querySelectorAll(".hint")].find((h) => h.textContent!.includes("may loop"))!;
       expect(hintEl.compareDocumentPosition(inCard("Start 1", "Start")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
@@ -348,19 +348,19 @@ describe("settings sections", () => {
       // A second start on tasks names both actions in one warning, and asks again for nothing.
       await addStart();
       await choose("Start 2", "Change", "completed");
-      expect(warning()).toEqual(["Claude can also add or complete tasks here. If it reacts to this workflow by itself, the two may loop."]);
+      expect(warning()).toEqual(["Claude can also add or complete tasks, so it may loop with this workflow."]);
       expect(asked()).toEqual(["?record=Task"]);
 
       // Once per kind of record.
       await choose("Start 1", "Start", "change:CalendarEvent");
       await choose("Start 1", "Change", "deleted");
       expect(warning()).toEqual([
-        "Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop.",
-        "Claude can also complete tasks here. If it reacts to this workflow by itself, the two may loop."
+        "Claude, Cursor and Zed can also delete calendar events, so one of them may loop with this workflow.",
+        "Claude can also complete tasks, so it may loop with this workflow."
       ]);
 
       await choose("Start 1", "Start", "change:Page");
-      expect(warning()).toEqual(["Claude can also complete tasks here. If it reacts to this workflow by itself, the two may loop."]);
+      expect(warning()).toEqual(["Claude can also complete tasks, so it may loop with this workflow."]);
       expect(document.getElementById("note")?.textContent || "").toBe("");
       type(field("Name"), "Notes");
       type(field("Instructions"), "Do it");
@@ -443,9 +443,8 @@ describe("settings sections", () => {
       await click("Add condition");
       expect(inCard("Condition 1", "Field").value).toBe("tag");
       choose(inCard("Condition 1", "Is"), "work");
-      // The value is named by its field, and a record condition says when it is read.
+      // The value is named by its field.
       expect(inCard("Condition 1", "Is").getAttribute("aria-label")).toBe("Tag is");
-      expect(hints()).toContain("Conditions check the record as it is when the workflow starts, not what the change did.");
       type(field("Instructions"), "Log it");
       submit(form());
       await wait();
@@ -538,13 +537,12 @@ describe("settings sections", () => {
       expect(form().textContent).toContain("At most 5 starts");
       expect(form().textContent).toContain("At most 8 conditions");
       expect(form().textContent).toContain("Not checked for the 12:30 start or when an outside client asks.");
-      expect(form().textContent).toContain("Time starts don't count toward the 5-minute gap or the limit of 24 runs in 24 hours.");
       const note = (name: string) => [...card(name).querySelectorAll(":scope > .hint")].map((h) => h.textContent);
       expect(note("Condition 3")).toEqual(["Applies to the note starts only."]);
       expect(note("Condition 4")).toEqual(["Notes are encrypted, so titles can't be read."]);
       expect(card("Condition 4").querySelector<HTMLInputElement>("input")!.disabled).toBe(true);
       expect(note("Group 1, any of")).toEqual(["Applies to the task start only."]);
-      const asks = "A token or MCP client allowed to run workflows can ask. Asks count toward the 5-minute gap and the limit of 24 runs in 24 hours.";
+      const asks = "A token or MCP client allowed to run workflows can ask.";
       expect(note("Start 5")).toEqual([asks]);
       const step = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent!.trim() === label)!.querySelector("input")!;
       step("Run one tool").click();
@@ -684,7 +682,8 @@ describe("settings sections", () => {
       changeMenu.dispatchEvent(new Event("change", { bubbles: true }));
       submit(form());
       await wait();
-      expect(card("Start 2").querySelector(".form-error")?.textContent).toBe("A start names an extension collection that no longer exists. Remove it.");
+      // The reason replaces the card's note, which says the same.
+      expect([...card("Start 2").querySelectorAll(".hint, .form-error")].map((h) => h.textContent)).toEqual(["This start's collection no longer exists. Remove it to save other changes."]);
       expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove start: A recipes record is added");
       expect(server.state.requests.filter((r) => r.method === "PATCH")).toEqual([]);
       changeMenu.value = "created";
@@ -867,7 +866,8 @@ describe("settings sections", () => {
       submit(form());
       await wait();
       const errors = () => [...form().querySelectorAll(".wf-card .form-error")].map((e) => e.textContent);
-      expect(errors()).toEqual(["A condition names a project that no longer exists. Remove it."]);
+      expect(errors()).toEqual(["This project no longer exists. Remove it to save other changes."]);
+      expect(notes("Group 1, all of")).not.toContain("This project no longer exists.");
       expect(patches()).toHaveLength(1);
 
       // With "any of", the group joins its members with "and".
@@ -875,7 +875,7 @@ describe("settings sections", () => {
       await wait();
       submit(form());
       await wait();
-      expect(errors()).toEqual(["A condition names a tag that no longer exists. Remove it."]);
+      expect(errors()).toEqual(["This tag no longer exists. Remove it to save other changes."]);
       card("Group 1, all of").querySelector<HTMLButtonElement>('[aria-label="Remove condition: Tagged old"]')!.click();
       await wait();
       submit(form());
@@ -912,7 +912,7 @@ describe("settings sections", () => {
         workflows: [{ ...saved, id: "d1", name: "Gone", starts: [deleted], conditions: { clock: [], match: "all", items: [{ kind: "task_priority", priority: 3 }] } }]
       });
       await pick("Gone", "Edit");
-      expect([...card("Condition 1").querySelectorAll(":scope > .hint")].map((h) => h.textContent)).toEqual(["Never passes: a deleted record passes only Made by."]);
+      expect([...card("Condition 1").querySelectorAll(":scope > .hint")].map((h) => h.textContent)).toEqual(["Deleted records are checked only for Made by."]);
       formButton("Add condition")[0].click();
       await wait();
       // The clock kinds still apply; of the record kinds only Made by does.
@@ -980,6 +980,23 @@ describe("settings sections", () => {
       expect(form().textContent).not.toContain("At most 8 conditions");
       expect(formButton("Add condition").map((b) => b.getAttribute("aria-label"))).toEqual(["Add condition to group 1", "Add condition to group 2", "Add condition to group 3", "Add condition to group 4", null]);
       expect(card("Group 3, condition 1").querySelector("select")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says conditions wait for a start once every start is removed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { wait, form, pick, card } = await workflows({
+        workflows: [{ ...saved, id: "n1", name: "Sort", starts: [taskAdded], conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "work" }] } }]
+      });
+      await pick("Sort", "Edit");
+      const only = "Conditions apply only when the workflow has a start.";
+      expect(form().textContent).not.toContain(only);
+      card("Start 1").querySelector<HTMLButtonElement>(".wf-remove")!.click();
+      await wait();
+      expect(form().textContent).toContain(only);
     } finally {
       vi.useRealTimers();
     }

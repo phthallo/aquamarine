@@ -227,7 +227,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
         </Show>
         <Show when={m()?.failed}>{(failed) => <>
           <span class="error">Not in {earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}: {failed()}</span>
-          <Show when={m()!.unkept}><span class="error">Not kept on this device: 200 newer messages are kept already.</span></Show>
+          <Show when={m()!.unkept}><span class="error">Not kept on this device: too many newer messages.</span></Show>
           <Button variant="link" size="sm" class="h-auto p-0" disabled={m()!.retrying} onClick={() => props.store.captureChat.retry(m()!.id)}>Try again</Button>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
         </>}</Show>

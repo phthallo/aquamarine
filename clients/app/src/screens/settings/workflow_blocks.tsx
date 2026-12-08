@@ -32,7 +32,7 @@ const ACTIONS: Record<string, [string, string]> = {
 };
 const START_LABELS: Record<string, string> = { schedule: "On days at a time", interval: "Every few hours", call: "An outside client asks" };
 const START_KINDS: string[] = ["schedule", "interval", "change", "call"];
-const NEVER_ON_DELETE = "Never passes: a deleted record passes only Made by.";
+const NEVER_ON_DELETE = "Deleted records are checked only for Made by.";
 const PRIORITIES = ["No priority", "Low priority", "Medium priority", "High priority"];
 const MAKERS = [["person", "A person or API client"], ["client", "An outside client"], ["sync", "A sync"]] as const;
 const SOURCES = [["google", "Google"], ["aquamarine", "Aquamarine"]] as const;
@@ -118,7 +118,7 @@ const KINDS: Kind[] = [
   { kind: "event_title_contains", label: "Event title", record: "CalendarEvent", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted },
   { kind: "note_folder", label: "Folder", record: "Page", key: "page_id", value: "note", compare: "Is", initial: { page_id: "" }, phrase: (c, n) => `in ${n.note(String(c.page_id)) ?? "a deleted folder"}` },
   { kind: "note_daily", label: "Daily note", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a daily note" : "not a daily note") },
-  { kind: "note_favorite", label: "Favourite", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a favourite" : "not a favourite") },
+  { kind: "note_favorite", label: "Favorite", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a favorite" : "not a favorite") },
   { kind: "note_category", label: "Category", record: "Page", key: "category", value: "text", compare: "Is", initial: { category: "" }, phrase: (c) => `in category ${String(c.category)}` },
   { kind: "note_title_contains", label: "Note title", record: "Page", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted },
   // The Field menu lists each field of the collections the starts watch in its place.
@@ -210,8 +210,7 @@ const either = (words: string[]) => (words.length < 2 ? words.join("") : `${word
 function writersHint(names: string[], record: string, actions: string[]) {
   const noun = `${recordLabel(record)}s`;
   const verbs = either([...new Set(actions.map((a) => ACTIONS[a]?.[1] ?? "change"))]);
-  const loops = names.length > 1 ? "If one of them reacts to this workflow by itself, they may loop." : "If it reacts to this workflow by itself, the two may loop.";
-  return `${listed(names)} can also ${verbs} ${noun} here. ${loops}`;
+  return `${listed(names)} can also ${verbs} ${noun}, so ${names.length > 1 ? "one of them" : "it"} may loop with this workflow.`;
 }
 
 // ---- The draft the form edits ----
@@ -270,7 +269,9 @@ const sameStart = (a: WorkflowStart, b: WorkflowStart) =>
 const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGroup(item) ? item.items : [item]));
 
 const GONE: Record<string, string> = { tag: "tag", task_project: "project", note_folder: "folder" };
-const GONE_START = "A start names an extension collection that no longer exists. Remove it.";
+const GONE_START = "This start's collection no longer exists. Remove it to save other changes.";
+// Said on the card; the refused save adds what to do.
+const goneNote = (c: WorkflowCondition) => `This ${GONE[c.kind] ?? "record"} no longer exists.`;
 
 // What keeps the draft from being saved, in the words of a note; null when
 // nothing. `before`: the saved workflow, whose deleted tag, project, folder
@@ -285,7 +286,7 @@ export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "start
   if ((gone || goneStart) && before) {
     const was = draftOf(before);
     const same = (a: BlocksDraft, b: BlocksDraft) => JSON.stringify([startsOf(a), conditionsOf(a)]) === JSON.stringify([startsOf(b), conditionsOf(b)]);
-    if (!same(draft, was)) return gone ? { text: `A condition names a ${GONE[gone.c.kind] ?? "record"} that no longer exists. Remove it.`, card: gone.key, at: "remove" } : { text: GONE_START, card: goneStart!.key, at: "remove" };
+    if (!same(draft, was)) return gone ? { text: `${goneNote(gone.c)} Remove it to save other changes.`, card: gone.key, at: "remove" } : { text: GONE_START, card: goneStart!.key, at: "remove" };
   }
   const starts = draft.starts;
   const at = (text: string, card: { key: number } | undefined, control?: BlocksProblem["at"]): BlocksProblem | null => (card ? { text, card: card.key, at: control } : null);
@@ -589,10 +590,6 @@ export function WorkflowBlocksForm(props: Props) {
     if (draft().starts.some((s) => s.start.kind === "call")) parts.push("when an outside client asks");
     return parts.length ? `Not checked for ${either(parts)}.` : null;
   };
-  // A condition on the record itself, not on who made the change.
-  const recordConditions = () => conditionsIn(draft()).some((x) => x.c.kind !== "made_by");
-  const hasTimed = () => draft().starts.some((s) => timed(s.start));
-  const hasEvent = () => draft().starts.some((s) => !timed(s.start));
 
   // ---- Cards ----
   // Each remove button names what it removes: "Remove condition: Tagged work".
@@ -664,7 +661,7 @@ export function WorkflowBlocksForm(props: Props) {
       <Show when={s.start.kind === "change" && s.start.on_record === "Page" && s.start.on_action === "updated"}>
         <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
       </Show>
-      <Show when={s.start.missing}>
+      <Show when={s.start.missing && props.invalid?.card !== s.key}>
         <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "This extension no longer has this collection" : "This extension is no longer installed"}, so this start does nothing. Remove it to change the starts or conditions.</div>
       </Show>
       <Show when={s.start.on_record === EXTENSION && entryOf(s.start)?.sealed}>
@@ -672,7 +669,7 @@ export function WorkflowBlocksForm(props: Props) {
       </Show>
       <Show when={s.start.kind === "call"}>
         <div class="hint">
-          A token or MCP client allowed to run workflows can ask. Asks count toward the 5-minute gap and the limit of 24 runs in 24 hours.
+          A token or MCP client allowed to run workflows can ask.
           {props.noInput === "tool" ? " It can't send text, because this workflow runs one tool." : props.noInput === "key" ? " It can't send text, because this workflow holds a key copy." : ""}
         </div>
       </Show>
@@ -857,7 +854,8 @@ export function WorkflowBlocksForm(props: Props) {
       return list;
     };
     const fieldGroup = () => (watchedCollections().length === 1 ? titleAndExtension(watchedCollections()[0])[0] : "Extension records");
-    const note = () => (x.gone ? `This ${GONE[x.c.kind] ?? "record"} no longer exists.`
+    // The refused save's reason replaces the gone note.
+    const note = () => (x.gone ? (props.invalid?.card === x.key ? null : goneNote(x.c))
       : off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read.`
       : !inGroup && deletedOnly() && x.c.kind !== "made_by" ? NEVER_ON_DELETE
       : !inGroup && k() ? applies([x.c.kind]) : null);
@@ -965,9 +963,6 @@ export function WorkflowBlocksForm(props: Props) {
         <For each={changeRecords().filter((r) => writers()[r]?.length)}>{(record) => (
           <div class="hint">{writersHint(writers()[record], record, draft().starts.filter((s) => s.start.kind === "change" && s.start.on_record === record).map((s) => s.start.on_action!))}</div>
         )}</For>
-        <Show when={hasTimed() && hasEvent()}>
-          <div class="hint">Time starts don't count toward the 5-minute gap or the limit of 24 runs in 24 hours.</div>
-        </Show>
       </div>
       <Show when={hasConditions()}>
         <div class="wf-section" role="group" aria-labelledby="workflow-only-if">
@@ -983,8 +978,9 @@ export function WorkflowBlocksForm(props: Props) {
             </div>
           </Show>
           <Show when={draft().clock.length && draft().items.length}><div class="wf-join">and</div></Show>
-          <Show when={recordConditions()}><div class="hint">Conditions check the record as it is when the workflow starts, not what the change did.</div></Show>
-          <Show when={unchecked()}><div class="hint">{unchecked()}</div></Show>
+          <Show when={draft().starts.length} fallback={<div class="hint">Conditions apply only when the workflow has a start.</div>}>
+            <Show when={unchecked()}><div class="hint">{unchecked()}</div></Show>
+          </Show>
           <Show when={draft().items.length > 1}>
             <div class="wf-fields wf-match">
               <Field label="Conditions that must hold">
