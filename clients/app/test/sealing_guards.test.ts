@@ -260,6 +260,25 @@ describe("two tabs", () => {
     store.stop();
   });
 
+  it("leaves the workspace when another tab signs out even if this tab's writes could not be kept", async () => {
+    const { sealed, plain, storage, store } = await twoWorkspaces();
+    await store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    plain.state.down = sealed.state.down = true;
+    store.createPage("Plans", "Dinner with Bob");
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = (key: string, value: string) => {
+      if (key === "held_writes") throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      return setItem(key, value);
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    otherTab(storage, store, null);
+    await vi.waitFor(() => expect(store.me).toBeNull());
+    expect(store.accountId).toBeNull();
+    warn.mockRestore();
+    store.stop();
+  });
+
   it("opens the workspace another tab chose last, without writing it back, when tabs switch twice in a row", async () => {
     const { storage, store } = await twoWorkspaces();
     store.createPage("Plans", "Dinner with Bob");

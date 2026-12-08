@@ -626,7 +626,7 @@ export class Store extends EventTarget {
     if (e.storageArea !== this.storage || e.key !== "account" || !this._api || this._following) return;
     if (e.newValue === this._api.account) return;
     this._following = { account: this._api.account };
-    void this.followOtherTab();
+    this.followOtherTab().catch((e) => console.warn("This tab's unsent changes could not be kept before following the other tab", e));
   }
 
   // Keeps this tab's writes exactly as its own switch or sign-out would,
@@ -640,14 +640,16 @@ export class Store extends EventTarget {
       if (this.captureChat.keepsPending) await this.settleCapture();
       if (this.outbox.length) await (this.read("account") ? this.keepWrites() : this.holdWrites());
     } finally {
+      // Opened even when keeping the writes failed, so the old workspace's
+      // Api is not left in use under the other tab's workspace.
       this._following = null;
-    }
-    const now = this.read("account");
-    if (now) {
-      this.chooseWorkspace(now, false);
-    } else {
-      this.dropSession(false);
-      this.changed();
+      const now = this.read("account");
+      if (now) {
+        this.chooseWorkspace(now, false);
+      } else {
+        this.dropSession(false);
+        this.changed();
+      }
     }
   }
 
