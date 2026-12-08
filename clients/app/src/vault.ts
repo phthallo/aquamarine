@@ -698,16 +698,21 @@ export class Vault extends EventTarget {
       else await this.fs!.remove(this.file(old.path));
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
-    // A file at a new path that the index does not track was made in the
-    // folder since the last pull: the note goes to the next free name, and
-    // the next pull reads that file as a note of its own. A tracked one is
-    // the note's own under the local id it had before the server's came.
-    const tracked = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
+    // A new path may hold a file of another note the index still lists (one
+    // not loaded yet), or one the index does not track, made in the folder
+    // since the last pull. Neither is written over: the note goes to the
+    // next free name, and the next pull reads an untracked file as a note of
+    // its own.
+    const holder = new Map(Object.entries(index.pages).map(([id, e]) => [e.path.toLowerCase(), id]));
     for (const { id, page, text, old } of writes) {
       if (store.stale(generation)) return stop();
       let path = next[id].path;
-      if (!old && !tracked.has(path.toLowerCase()) && await this.otherFileAt(path, text)) {
-        while (taken.has(path.toLowerCase()) || await this.otherFileAt(path, text)) path = pagePath(page, pages, used);
+      const occupied = async (rel: string) => {
+        const held = holder.get(rel.toLowerCase());
+        return held ? store.serverId(held) !== id : this.otherFileAt(rel, text);
+      };
+      if (!old && await occupied(path)) {
+        while (taken.has(path.toLowerCase()) || await occupied(path)) path = pagePath(page, pages, used);
         taken.add(path.toLowerCase());
         next[id] = { ...next[id], path };
         this.dirty = true;
