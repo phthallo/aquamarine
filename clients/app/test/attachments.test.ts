@@ -37,8 +37,9 @@ function server() {
       const sealed = q.has("ciphertext");
       let name = q.get("name");
       if (name) while (rows.some((r) => r.name?.toLowerCase() === name!.toLowerCase())) name = name.replace(/(\.\w+)$/, " 1$1");
+      const sha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(body)))].map((b) => b.toString(16).padStart(2, "0")).join("");
       const row: StoredAttachment = {
-        id: q.get("id")!, name: sealed ? null : name, content_type: sealed ? "application/octet-stream" : type, size: body.length, sha256: "x", sealed,
+        id: q.get("id")!, name: sealed ? null : name, content_type: sealed ? "application/octet-stream" : type, size: body.length, sha256, sealed,
         ...(sealed ? { ciphertext: q.get("ciphertext")!, key_version: Number(q.get("key_version")) } : {}), created_at: "2026-12-05T10:00:00Z"
       };
       rows.push(row);
@@ -49,6 +50,11 @@ function server() {
     if (path === "/attachments") return json(200, { attachments: rows });
     const id = path.split("/").pop()!;
     if (!bytes.has(id)) return json(404, { error: "not found" });
+    if (init.method === "DELETE") {
+      rows.splice(rows.findIndex((r) => r.id === id), 1);
+      bytes.delete(id);
+      return new Response(null, { status: 204 });
+    }
     return new Response(new Uint8Array(bytes.get(id)!), { status: 200 });
   };
   return { rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; }, loseAnswers: (on: boolean) => { loseAnswer = on; } };
@@ -60,19 +66,22 @@ function sealedKeys(): AttachmentKeys {
   const aad = (id: string) => `record|${ACCOUNT}|aquamarine|pages|${id}|1`;
   return {
     encrypted: async () => true,
+    sealing: () => true,
     seal: async (id, data) => ({ ciphertext: await encrypt(key, JSON.stringify(data), aad(id)), key_version: 1 }),
     open: (rows) => Promise.all(rows.map(async (r) => JSON.parse(await decrypt(key, r.ciphertext!, aad(r.id)))))
   };
 }
 
-const plainKeys: AttachmentKeys = { encrypted: async () => false, seal: async () => { throw new Error("plain"); }, open: async (rows) => rows.map(() => null) };
+const plainKeys: AttachmentKeys = { encrypted: async () => false, sealing: () => false, seal: async () => { throw new Error("plain"); }, open: async (rows) => rows.map(() => null) };
 
+// `held.keys` can be swapped later, as when notes become encrypted.
 function setUp(keys: AttachmentKeys = plainKeys) {
   const srv = server();
   const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
   const changed = vi.fn();
-  const attachments = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed, noteId: (id) => id, editNote: () => {} });
-  return { srv, attachments, changed };
+  const held = { keys };
+  const attachments = new Attachments({ api: () => api, keys: () => held.keys, account: () => ACCOUNT, changed, noteId: (id) => id, editNote: () => {} });
+  return { srv, attachments, changed, held };
 }
 
 // A note held as text, edited the way the editors edit it.
@@ -198,6 +207,55 @@ describe("attachments", () => {
     srv.loseAnswers(false);
     attachments.retry(upload.id);
     await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    expect([...(await attachments.bytes(attachments.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("uploads files added before encryption again sealed, under the same name, and deletes the plain ones", async () => {
+    const { srv, attachments, held } = setUp();
+    const { doc, edit } = note("Trip ");
+    attachments.add(png(), edit);
+    attachments.add(new File([new Uint8Array([1, 2])], "plan.pdf", { type: "application/pdf" }), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    const plainIds = srv.rows.map((r) => r.id);
+
+    held.keys = sealedKeys();
+    const progress: number[][] = [];
+    await attachments.sealPlain((done, total) => progress.push([done, total]));
+    expect(progress).toEqual([[1, 2], [2, 2]]);
+    expect(srv.rows.every((r) => r.sealed && r.name == null && !plainIds.includes(r.id))).toBe(true);
+    expect(JSON.stringify(srv.rows)).not.toContain("photo.png");
+    expect(attachments.plainLeft).toBe(0);
+    // The note's link still names the file, which now opens sealed.
+    expect(doc.text).toBe("Trip ![[photo.png]]");
+    const photo = attachments.find("photo.png")!;
+    expect(photo.sealed).toBe(true);
+    expect(photo.content_type).toBe("image/png");
+    expect([...(await attachments.bytes(photo))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("leaves a plain file in place until its sealed copy is on the server, and finishes on the next run", async () => {
+    const { srv, attachments, held } = setUp();
+    attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    const [plain] = srv.rows;
+    held.keys = sealedKeys();
+
+    srv.refuse("Storage is full");
+    await attachments.sealPlain();
+    expect(srv.rows).toEqual([plain]);
+    expect(attachments.plainLeft).toBe(1);
+
+    // The sealed copy goes up, but its answer is lost.
+    srv.refuse(null);
+    srv.loseAnswers(true);
+    await attachments.sealPlain();
+    expect(srv.rows.map((r) => r.sealed)).toEqual([false, true]);
+
+    srv.loseAnswers(false);
+    const posts = srv.posts.length;
+    await attachments.sealPlain();
+    expect(srv.posts.length).toBe(posts);
+    expect(srv.rows.map((r) => r.sealed)).toEqual([true]);
     expect([...(await attachments.bytes(attachments.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
   });
 

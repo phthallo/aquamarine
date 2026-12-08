@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
 import type { Store } from "../../store";
 import { CORE, keysFor, LOST_DEVICE_KEY } from "../../collection_keys";
 import type { KeyDevice, Member } from "../../account_keys";
@@ -13,7 +13,7 @@ import type { WorkflowKeyEntry } from "../../types";
 type CoreCollection = "pages" | "calendar_events";
 const CORE_COLLECTIONS: { collection: CoreCollection; label: string; body: string }[] = [
   { collection: "pages", label: "Notes",
-    body: "Titles and bodies are encrypted on this device. The server still sees each note's tags, category, date, icon, folder and when it changed. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." },
+    body: "Titles and bodies are encrypted on this device. So are attachments' names, types and contents; ones added before are uploaded again encrypted and their plain copies deleted. The server still sees each note's tags, category, date, icon, folder and when it changed, and each attachment's size. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." },
   { collection: "calendar_events", label: "Calendar event text",
     body: "Titles, locations and meeting links of events made in Aquamarine are encrypted on this device; times stay readable. Events from connected calendars stay as they are." }
 ];
@@ -92,8 +92,22 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
     if (await attempt(() => keys().moveToNewKey(CORE, collection))) {
       refetch();
       props.store.refresh();
+      if (collection === "pages") {
+        await props.store.attachments.sealPlain((done, total) => setFilesSealed(done < total ? `Encrypting attachments, ${done} of ${total}` : null)).catch(() => {});
+        setFilesSealed(null);
+      }
     }
   }
+
+  // The plain attachments still to be uploaded again sealed.
+  const [filesSealed, setFilesSealed] = createSignal<string | null>(null);
+  const [plainLeft, setPlainLeft] = createSignal(props.store.attachments.plainLeft);
+  onCleanup(props.store.attachments.watch(() => setPlainLeft(props.store.attachments.plainLeft)));
+  const filesHint = () => {
+    if (filesSealed()) return filesSealed();
+    const left = plainLeft();
+    return left ? `${left === 1 ? "1 attachment is" : `${left} attachments are`} still being encrypted` : null;
+  };
 
   async function rekeyCore(collection: CoreCollection, name: string) {
     const ok = await confirm(`Move ${name.toLowerCase()} to a new key?`, {
@@ -212,6 +226,9 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
                 </Show>
               </Show>
             </Row>
+            <Show when={collection === "pages" && filesHint()}>
+              <Row label="Attachments" hint={filesHint()} />
+            </Show>
             <ServerKeyCopies store={props.store} extensionId={CORE} collection={collection} copies={props.copies} onChange={props.onCopiesChange} />
           </>
         )}</For>

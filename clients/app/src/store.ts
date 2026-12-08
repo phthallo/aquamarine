@@ -288,6 +288,10 @@ export class Store extends EventTarget {
     },
     keys: () => ({
       encrypted: () => this.api.sealing!.encrypts("pages"),
+      sealing: () => {
+        const keys = keysFor(this);
+        return keys.loaded && keys.encrypted(CORE, "pages") && keys.holds(CORE, "pages");
+      },
       seal: (id, data) => keysFor(this).seal(CORE, "pages", id, data),
       open: async (rows) => {
         const records = rows.map((r) => ({ id: r.id, extension_id: CORE, collection: "pages", created_at: r.created_at, updated_at: r.created_at, ciphertext: r.ciphertext, key_version: r.key_version }));

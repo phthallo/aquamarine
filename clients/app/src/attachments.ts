@@ -29,6 +29,8 @@ export interface Attachment {
 // The pages key, as the store holds it.
 export interface AttachmentKeys {
   encrypted(): Promise<boolean>;
+  // The keys are loaded, notes are encrypted and this device can seal them.
+  sealing(): boolean;
   seal(id: string, data: Record<string, unknown>): Promise<{ ciphertext: string; key_version: number }>;
   // Each row's sealed data, or null for one this device cannot open.
   open(rows: StoredAttachment[]): Promise<(Record<string, unknown> | null)[]>;
@@ -242,11 +244,84 @@ export class Attachments {
       const known = this.byId.get(a.id);
       return known?.name === a.name && known.key === a.key && known.content_type === a.content_type;
     });
+    this.plainLeft = this.host.keys().sealing() ? rows.filter((r) => !r.sealed && r.name).length : 0;
+    // An earlier run on any device that stopped part way is finished here.
+    if (this.plainLeft) void this.sealPlain().catch(() => {});
     if (same) return;
     const kept = new Set(list.map((a) => a.id));
     for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
     for (const a of list) this.put(a);
     this.changed();
+  }
+
+  // Plain files added before notes were encrypted, still to be uploaded
+  // again sealed; counted once this device can seal.
+  plainLeft = 0;
+  private sealingPlain: Promise<void> | null = null;
+
+  // Uploads each plain file again sealed, under the same name so the notes'
+  // `![[name]]` links keep pointing at it, and deletes the plain one only
+  // once its sealed copy is on the server. One file at a time; a sealed
+  // file with the same name and bytes counts as done, so a run cut short
+  // finishes on the next. A file that fails stays plain for the next run.
+  // `progress` also hears a run already going, as one a sync started.
+  sealPlain(progress?: (done: number, total: number) => void): Promise<void> {
+    if (progress) this.sealProgress = progress;
+    this.sealingPlain ??= this.runSealPlain().finally(() => { this.sealingPlain = null; this.sealProgress = null; });
+    return this.sealingPlain;
+  }
+
+  private sealProgress: ((done: number, total: number) => void) | null = null;
+
+  private async runSealPlain() {
+    const account = this.host.account();
+    if (!account || !(await this.host.keys().encrypted())) return;
+    const api = this.host.api();
+    const rows = await api.attachments();
+    const plain = rows.filter((r) => !r.sealed && r.name);
+    const sealed = await this.opened(rows.filter((r) => r.sealed));
+    this.plainLeft = plain.length;
+    this.changed();
+    let done = 0;
+    for (const row of plain) {
+      if (this.host.account() !== account) return;
+      try {
+        const name = key(row.name!);
+        let copy = sealed.find((a) => key(a.name) === name && a.sha256 === row.sha256);
+        // Another file took the name: the links cannot tell them apart.
+        if (!copy && sealed.some((a) => key(a.name) === name)) throw new Error("another file has this name");
+        if (!copy) {
+          copy = await this.sealedCopy(row, account);
+          sealed.push(copy);
+        }
+        await api.deleteAttachment(row.id).catch((e) => {
+          if (!(e instanceof ApiError && e.status === 404)) throw e;
+        });
+        if (this.host.account() !== account) return;
+        this.drop(row.id);
+        this.put(copy);
+        this.plainLeft--;
+      } catch (e) {
+        console.warn("A file could not be encrypted; it stays as it is until the next try", e);
+      }
+      this.sealProgress?.(++done, plain.length);
+      this.changed();
+    }
+  }
+
+  private async sealedCopy(row: StoredAttachment, account: string): Promise<Attachment> {
+    const api = this.host.api();
+    const plain = new Uint8Array(await (await api.attachmentBytes(row.id)).arrayBuffer());
+    const sha256 = await digest(plain);
+    if (sha256 !== row.sha256) throw new Error("the file's bytes do not match the server's record of them");
+    const id = crypto.randomUUID();
+    const raw = randomBytes(KEY_BYTES);
+    const body = await encryptFile(raw, plain, aad(account, id));
+    const sealed = await this.host.keys().seal(id, { name: row.name, content_type: row.content_type, key: encode(raw), sha256 });
+    const made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
+    const [copy] = await this.opened([made]);
+    if (!copy || key(copy.name) !== key(row.name!)) throw new Error("could not open the uploaded file's details");
+    return copy;
   }
 
   // A change from the feed.
@@ -265,6 +340,7 @@ export class Attachments {
     for (const id of [...this.byId.keys()]) this.drop(id);
     this.loaded = false;
     this.complete = true;
+    this.plainLeft = 0;
     this.loading.clear();
     this.uploads = [];
   }
