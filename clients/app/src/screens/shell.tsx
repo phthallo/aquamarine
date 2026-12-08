@@ -580,7 +580,7 @@ export function Shell(props: { store: Store }) {
       <aside class="side" ref={(el) => { side = el; bridgeTaskDrag(el); }}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head">
-          <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
+          <button class="workspace" onClick={() => setMenuOpen(true)} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
