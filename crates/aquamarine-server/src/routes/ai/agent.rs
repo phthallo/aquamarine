@@ -582,7 +582,9 @@ async fn drive(
     *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
     // A keyed run follows its workflow's instructions only: the member's
     // own instructions, About me and memory note can be changed without a key.
-    let personal = if keyed {
+    // An extension's workflow is not given them either, as they are the
+    // member's own text and not within its scopes.
+    let personal = if keyed || tools.for_extension() {
         String::new()
     } else {
         let instructions = super::settings::instructions(&mut conn, run.user_id).await?;

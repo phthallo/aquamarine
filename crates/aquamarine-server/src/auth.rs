@@ -19,6 +19,8 @@ use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
+use unicode_general_category::{GeneralCategory, get_general_category};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::key_ring::TokenSecret;
@@ -116,6 +118,64 @@ pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
 /// `Session::WEB_APP_NAME`: the device session `/:account_id/app` hands the
 /// web app.
 pub(crate) const WEB_APP_NAME: &str = "Web app";
+
+/// A token's name as a device or an MCP client sent it: without control
+/// characters, trimmed and cut to 60 characters. Refused when nothing is
+/// left, or when it starts with "Workflow:", which marks the tasks a
+/// workflow made ([`Session::agent_name`]).
+pub(crate) fn token_name(raw: &str) -> Result<String, &'static str> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && get_general_category(*c) != GeneralCategory::Format)
+        .collect();
+    let name: String = cleaned.trim().chars().take(60).collect();
+    let name = name.trim_end().to_string();
+    if name.is_empty() {
+        return Err("Name can't be blank");
+    }
+    if passes_for_workflow(&name) {
+        return Err("A token's name can't start with \"Workflow:\"");
+    }
+    Ok(name)
+}
+
+/// Whether `name` reads "workflow", optional spaces and a colon once
+/// compatibility-folded (full-width forms), lower-cased and stripped of the
+/// Cyrillic, Greek and other look-alikes in [`look_alike`].
+fn passes_for_workflow(name: &str) -> bool {
+    let folded: String = name
+        .nfkc()
+        .flat_map(char::to_lowercase)
+        .map(look_alike)
+        .collect();
+    folded
+        .strip_prefix("workflow")
+        .is_some_and(|rest| rest.trim_start().starts_with(':'))
+}
+
+/// The ASCII letter or colon a character is drawn like, for the letters
+/// of "workflow:" after NFKC and lower-casing; NFKC already folds the
+/// full-width and mathematical forms.
+fn look_alike(c: char) -> char {
+    match c {
+        // Cyrillic and Greek omega, Cyrillic we.
+        'ѡ' | 'ω' | 'ԝ' => 'w',
+        // Cyrillic, Greek and Armenian o, and the digit zero.
+        'о' | 'ο' | 'օ' | '0' => 'o',
+        // Cyrillic ghe.
+        'г' => 'r',
+        // Cyrillic ka, Greek kappa.
+        'к' | 'κ' => 'k',
+        // Greek digamma.
+        'ϝ' => 'f',
+        // Cyrillic palochka, dental click, dotless i, a capital I lowered,
+        // the digit one and the vertical bar.
+        'ӏ' | 'ǀ' | 'ı' | 'i' | '1' | '|' => 'l',
+        // Ratio, modifier colons, Armenian full stop, Hebrew sof pasuq.
+        '∶' | '꞉' | '˸' | 'ː' | '։' | '׃' => ':',
+        other => other,
+    }
+}
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
 /// What a scoped token needs for one verb of a controller (`ApiScope::RULES`).
@@ -652,12 +712,22 @@ fn session_query(condition: &str) -> String {
 }
 
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+    let scopes: Option<Vec<String>> = row.try_get("scopes")?;
+    // An extension's token made before its scopes were required has none
+    // stored; it reaches only its own extension's records, as one made with
+    // an empty list does, and never every scope.
+    let scopes = if kind == "extension" {
+        Some(scopes.unwrap_or_default())
+    } else {
+        scopes
+    };
     Ok(Session {
         id: row.try_get("id")?,
         identity_id: row.try_get("identity_id")?,
-        kind: row.try_get("kind")?,
+        kind,
         name: row.try_get("name")?,
-        scopes: row.try_get("scopes")?,
+        scopes,
         account_id: row.try_get("account_id")?,
         extension_id: row.try_get("extension_id")?,
         secret_digest: row.try_get("secret_digest")?,
@@ -956,6 +1026,68 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_names_are_cleaned_and_cannot_pass_for_a_workflow() {
+        let long = "x".repeat(70);
+        for (raw, name) in [
+            ("  Phone\u{7} ", Ok("Phone".to_string())),
+            (long.as_str(), Ok("x".repeat(60))),
+            ("\u{1}\u{2}", Err("Name can't be blank")),
+            (
+                "  workflow: Tidy",
+                Err("A token's name can't start with \"Workflow:\""),
+            ),
+            (
+                "WORKFLOW:x",
+                Err("A token's name can't start with \"Workflow:\""),
+            ),
+            ("Workflows", Ok("Workflows".to_string())),
+            ("My workflow: x", Ok("My workflow: x".to_string())),
+            // Zero-width and bidi format characters go.
+            ("\u{200b}Pho\u{202e}ne\u{feff}", Ok("Phone".to_string())),
+        ] {
+            assert_eq!(token_name(raw), name, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn look_alikes_of_workflow_are_refused() {
+        for raw in [
+            "\u{200b}Workflow: Tidy",
+            "Work\u{200d}flow: Tidy",
+            "Workflow : Tidy",
+            // Full-width letters and colon (NFKC).
+            "Ｗｏｒｋｆｌｏｗ： Tidy",
+            // Cyrillic о, к, г and Greek ο, κ.
+            "Wоrkflow: Tidy",
+            "Worкflow: Tidy",
+            "Wогkflοw: Tidy",
+            "Worκflow: Tidy",
+            // Capital I and digit one for l, zero for o.
+            "WorkfIow: Tidy",
+            "Workf1ow: Tidy",
+            "W0rkflow: Tidy",
+            // Colon look-alikes.
+            "Workflow∶ Tidy",
+            "Workflow꞉ Tidy",
+            "Workflow\u{fe55} Tidy",
+        ] {
+            assert_eq!(
+                token_name(raw),
+                Err("A token's name can't start with \"Workflow:\""),
+                "{raw:?}"
+            );
+        }
+        for raw in [
+            "Workflows",
+            "Workflow tidy",
+            "Workflow; Tidy",
+            "My Workflow: x",
+        ] {
+            assert!(token_name(raw).is_ok(), "{raw:?}");
+        }
+    }
 
     fn from(peer: &str, forwarded: &str) -> Option<IpAddr> {
         let request = axum::http::Request::builder()

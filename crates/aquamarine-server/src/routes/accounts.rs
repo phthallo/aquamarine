@@ -357,11 +357,33 @@ async fn destroy(
         .get("confirm_takedown")
         .is_some_and(preferences::boolean);
     guard(&mut tx, account, confirmed).await?;
+    // Read before the rows go, and revoked once the delete has committed,
+    // so that a refused delete leaves the connections working.
+    let grants: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT provider, access_token, refresh_token FROM connections WHERE account_id = $1",
+    )
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
     delete_account(&mut tx, account).await?;
     tx.commit().await?;
     super::attachments::delete_workspace_files(&state.files, account).await;
+    // Off the request, so that a client that goes away cannot stop it.
+    tokio::spawn(async move {
+        let revoked = async {
+            for (provider, access, refresh) in grants {
+                super::integrations::oauth::revoke(&provider, access, refresh).await;
+            }
+        };
+        if tokio::time::timeout(REVOKE_TIMEOUT, revoked).await.is_err() {
+            tracing::info!(%account, "revoking a deleted workspace's grants timed out");
+        }
+    });
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// How long a deleted workspace's grants have, in all, to be revoked.
+const REVOKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// `Publication.guard!(account.publications.to_a, confirm_takedown)`.
 async fn guard(conn: &mut PgConnection, account: Uuid, confirmed: bool) -> Result<(), ApiError> {

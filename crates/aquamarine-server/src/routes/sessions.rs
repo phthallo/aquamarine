@@ -315,7 +315,7 @@ async fn create(
     .await?
     .identity()
     .map_err(refused)?;
-    let response = issue_device_token(&mut tx, identity, &params, requested, &visitor).await?;
+    let response = issue_device_token(&mut tx, identity, requested, &visitor).await?;
     tx.commit().await?;
     Ok(response)
 }
@@ -325,11 +325,10 @@ async fn create(
 async fn issue_device_token(
     conn: &mut PgConnection,
     identity: Uuid,
-    params: &Params,
     requested: Requested,
     visitor: &Visitor,
 ) -> Result<Response, ApiError> {
-    let name = device_name(params).unwrap_or_else(|| "Device".into());
+    let name = requested.name.unwrap_or_else(|| "Device".into());
     let limits = if requested.scopes.is_some() || requested.account.is_some() {
         Some(Limits {
             account: bound_account(conn, identity, requested.account).await?,
@@ -341,11 +340,12 @@ async fn issue_device_token(
     device_token(conn, identity, &name, limits.as_ref(), visitor).await
 }
 
-/// The `scopes` and `account_id` a sign-in asked for, checked before its
-/// code is spent.
+/// The `scopes`, `account_id` and `device_name` a sign-in asked for,
+/// checked before its code is spent.
 struct Requested {
     scopes: Option<Vec<String>>,
     account: Option<Uuid>,
+    name: Option<String>,
 }
 
 fn requested(params: &Params) -> Result<Requested, ApiError> {
@@ -358,6 +358,7 @@ fn requested(params: &Params) -> Result<Requested, ApiError> {
     Ok(Requested {
         scopes: requested_scopes(params)?,
         account,
+        name: device_name(params)?,
     })
 }
 
@@ -434,12 +435,19 @@ async fn device_token(
     render_device_token(conn, identity, token).await
 }
 
-/// `params[:device_name].presence`.
-fn device_name(params: &Params) -> Option<String> {
-    params
+/// `params[:device_name].presence`, cleaned by [`auth::token_name`]; a name
+/// it refuses answers 422.
+fn device_name(params: &Params) -> Result<Option<String>, ApiError> {
+    let Some(raw) = params
         .get("device_name")
         .filter(|v| params::present(v))
         .and_then(params::string)
+    else {
+        return Ok(None);
+    };
+    auth::token_name(&raw)
+        .map(Some)
+        .map_err(|message| params::invalid(&[message.to_string()]))
 }
 
 /// The device token with the person's user and workspaces, oldest first.
@@ -536,7 +544,7 @@ async fn github_web(
          updated_at) VALUES ($1, $2, $3, $4, $5, $5)",
     )
     .bind(&code)
-    .bind(device_name(&params))
+    .bind(device_name(&params)?)
     .bind(visitor.ip.map(|ip| ip.to_string()))
     .bind(now + PENDING_LIFETIME)
     .bind(now)
@@ -591,8 +599,10 @@ async fn github_web_token(
         (_, None) => pending("pending"),
         (_, Some(identity)) => {
             let name: Option<String> = row.try_get("device_name")?;
+            // Cleaned again: a sign-in started before names were checked
+            // holds its name as sent.
             let name = name
-                .filter(|n| !params::blank(n))
+                .and_then(|n| auth::token_name(&n).ok())
                 .unwrap_or_else(|| "Device".into());
             device_token(&mut tx, identity, &name, None, &visitor).await?
         }
@@ -649,7 +659,7 @@ async fn github_token(
     let identity = identity_for(&mut tx, &account)
         .await?
         .map_err(unauthorized)?;
-    let response = issue_device_token(&mut tx, identity, &params, requested, &visitor).await?;
+    let response = issue_device_token(&mut tx, identity, requested, &visitor).await?;
     tx.commit().await?;
     Ok(response)
 }
@@ -1013,8 +1023,10 @@ mod tests {
     #[test]
     fn device_names_need_to_be_present() {
         let params = |v: Value| Params(Map::from_iter([("device_name".to_string(), v)]));
-        assert_eq!(device_name(&params(json!("Phone"))), Some("Phone".into()));
-        assert_eq!(device_name(&params(json!("  "))), None);
-        assert_eq!(device_name(&params(json!(7))), Some("7".into()));
+        let name = |v: Value| device_name(&params(v)).ok().flatten();
+        assert_eq!(name(json!("Phone")), Some("Phone".into()));
+        assert_eq!(name(json!("  ")), None);
+        assert_eq!(name(json!(7)), Some("7".into()));
+        assert!(device_name(&params(json!("Workflow: Tidy"))).is_err());
     }
 }

@@ -37,6 +37,10 @@ something that needs one. Every scope is shown to the person when they
 enable the extension. To let them pick between more and less access, see
 [Let the person choose what it reaches](#let-the-person-choose-what-it-reaches).
 
+The app names the extension's token after `name`. A `name` that starts with
+"Workflow:", also written with look-alike letters, cannot get a token,
+because tasks made by a workflow are marked that way.
+
 `description` also reaches the AI assistant. When the extension declares
 collections or workflows, the app sends it to the server with them, and the
 assistant's system prompt and an MCP client's server instructions list the
@@ -427,7 +431,9 @@ instructions for their AI model:
 - `saves`: `true` saves changes at once; the default asks first.
 - `runs_on`: `device` runs it from the person's open app, which sends the
   notes changed since the last run, so it works in an end-to-end
-  encrypted workspace without giving the server a key. Only `manual`,
+  encrypted workspace without giving the server a key. The notes reach the
+  run only when the extension's scopes include `read:notes`; notes that
+  changed while they did not are not sent later. Only `manual`,
   `schedule` and `interval` can run on a device. The default is `server`.
 
 Declaring a workflow sets nothing up. Call

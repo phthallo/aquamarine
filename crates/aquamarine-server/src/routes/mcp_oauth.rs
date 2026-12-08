@@ -58,7 +58,6 @@ const CODE_LIFETIME: Duration = Duration::from_secs(600);
 const TOKEN_LENGTH: usize = 36;
 const MAX_REDIRECT_URIS: usize = 10;
 const MAX_URI_LENGTH: usize = 2000;
-const MAX_NAME_CHARS: usize = 60;
 const DEFAULT_NAME: &str = "MCP client";
 
 pub fn router() -> Router<AppState> {
@@ -188,8 +187,12 @@ impl Client {
     fn from_id(id: &str) -> Option<Self> {
         let signed = String::from_utf8(URL_SAFE_NO_PAD.decode(id).ok()?).ok()?;
         let data = verifier().verified(&signed)?;
+        // Cleaned again: a client id signed before names were checked
+        // carries its name as sent.
+        let name =
+            client_name(Some(data.get("n")?.as_str()?)).unwrap_or_else(|_| DEFAULT_NAME.into());
         Some(Self {
-            name: data.get("n")?.as_str()?.to_string(),
+            name,
             redirect_uris: data
                 .get("r")?
                 .as_array()?
@@ -248,20 +251,17 @@ fn allowed_redirect(uri: &str) -> bool {
 }
 
 /// The name the token is listed under in Settings, Account. The web app's
-/// own token is recognised by its name, so a client cannot take it.
-fn client_name(raw: Option<&str>) -> String {
-    let name: String = raw
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME_CHARS)
-        .collect::<String>()
-        .trim()
-        .to_string();
-    if name.is_empty() || name.eq_ignore_ascii_case(auth::WEB_APP_NAME) {
-        DEFAULT_NAME.into()
+/// own token is recognised by its name, so a client cannot take it. A
+/// client that sends no name, or a blank one, gets the default.
+fn client_name(raw: Option<&str>) -> Result<String, &'static str> {
+    let Some(raw) = raw.filter(|name| !name.trim().is_empty()) else {
+        return Ok(DEFAULT_NAME.into());
+    };
+    let name = auth::token_name(raw)?;
+    if name.eq_ignore_ascii_case(auth::WEB_APP_NAME) {
+        Ok(DEFAULT_NAME.into())
     } else {
-        name
+        Ok(name)
     }
 }
 
@@ -315,8 +315,12 @@ async fn register(body: Bytes) -> Response {
             "grant_types must include authorization_code",
         );
     }
+    let name = match client_name(metadata.get("client_name").and_then(Value::as_str)) {
+        Ok(name) => name,
+        Err(refusal) => return invalid("invalid_client_metadata", refusal),
+    };
     let client = Client {
-        name: client_name(metadata.get("client_name").and_then(Value::as_str)),
+        name,
         redirect_uris: uris,
     };
     no_store(
@@ -755,15 +759,24 @@ mod tests {
         forged[10] ^= 1;
         assert_eq!(Client::from_id(&URL_SAFE_NO_PAD.encode(forged)), None);
         assert_eq!(Client::from_id("not an id"), None);
+        // An id signed before names were checked.
+        let old = Client {
+            name: "Wоrkflow: Tidy".into(),
+            redirect_uris: vec!["https://claude.ai/api/mcp/auth_callback".into()],
+        };
+        let name = Client::from_id(&old.id()).map(|c| c.name);
+        assert_eq!(name.as_deref(), Some(DEFAULT_NAME));
     }
 
     #[test]
     fn a_client_cannot_take_the_web_apps_name() {
-        assert_eq!(client_name(Some("  Claude ")), "Claude");
-        assert_eq!(client_name(Some("Web app")), DEFAULT_NAME);
-        assert_eq!(client_name(Some("WEB APP")), DEFAULT_NAME);
-        assert_eq!(client_name(Some("Web\u{7}app")), "Webapp");
-        assert_eq!(client_name(None), DEFAULT_NAME);
+        let name = |raw| client_name(raw).unwrap();
+        assert_eq!(name(Some("  Claude ")), "Claude");
+        assert_eq!(name(Some("Web app")), DEFAULT_NAME);
+        assert_eq!(name(Some("WEB APP")), DEFAULT_NAME);
+        assert_eq!(name(Some("Web\u{7}app")), "Webapp");
+        assert_eq!(name(Some("  ")), DEFAULT_NAME);
+        assert_eq!(name(None), DEFAULT_NAME);
     }
 
     #[test]

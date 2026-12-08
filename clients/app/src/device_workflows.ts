@@ -130,10 +130,13 @@ async function ready(store: Store) {
 }
 
 // Starts a device workflow's run with this device's notes, and for an
-// extension's workflow the context its tools reach. With the workflow
-// claimed, the run is its due start.
+// extension's workflow the context its tools reach. An extension without
+// `read:notes` is sent no notes; the server then starts the next run from
+// this one's start. With the workflow claimed, the run is its due start.
 export async function runOnDevice(store: Store, id: string, since: string | null, reach?: DeviceContextReach | null) {
-  const batch = await notesSince(store, since);
+  const batch: NotesBatch = reach && !reach.changed_notes
+    ? { notes: [], since, through: null, more: false }
+    : await notesSince(store, since);
   const context = await deviceContext(store, reach);
   const { run_id } = await store.api.runWorkflow(id, context ? { ...batch, context } : batch);
   return run_id;

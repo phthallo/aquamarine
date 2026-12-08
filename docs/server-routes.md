@@ -139,7 +139,10 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/web/token
 - [x] POST /api/v1/profile
 - [x] POST /api/v1/accounts
-- [x] DELETE /api/v1/accounts/:id
+- [x] DELETE /api/v1/accounts/:id (once deleted, and after its files are
+  deleted, revokes each connection's grant at its provider as
+  `DELETE /settings/connections/:provider` does, in a task off the request
+  that has 10 seconds for all of them and ignores failures)
 - [x] GET /api/v1/onboarding
 - [x] PATCH and PUT /api/v1/onboarding
 
@@ -412,7 +415,13 @@ errors with `polynomially_longer` waits. The record is read when the attempt
 runs and `last_delivered_at` and `last_status` are saved after any answer.
 Differences from Rails:
 
-- Deliveries are tokio tasks, so a restart loses the ones still pending.
+- Each delivery carries a UUID chosen when the job is queued, as
+  `X-Aquamarine-Delivery` and as `delivery_id` at the end of the signed
+  body, so every retry of one delivery sends the same id and a receiver can
+  drop repeats. The header is not signed. Rails sends no id.
+- Deliveries are `DeliverWebhookJob` rows in the job queue and survive a
+  restart. They are queued by a task started once the change commits, so a
+  restart in between loses them.
 - Rails posts webhooks to any address. Rust applies `OutboundUrl`'s blocked
   ranges and pins the resolved addresses, unless
   `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true.
@@ -434,7 +443,9 @@ ActiveRecord encryption (`encryption.rs`).
 Cases: `settings/members-and-invitations`,
 `settings/members-managed-by-admins-only`, `settings/members-owner-stays`,
 `settings/members-roles-set-by-the-owner`,
-`settings/invitations-check-the-address`, `settings/import`,
+`settings/members-removed-tokens-signed-out`,
+`settings/invitations-check-the-address`, `settings/invitations-are-limited`,
+`settings/import`,
 `settings/import-vault-zip`, `settings/import-refuses-no-files-and-bad-zips`,
 `settings/export`, `settings/export-vault-zip`,
 `settings/export-zip-refuses-sealed-pages`. Import (`VaultImport`) creates
@@ -444,7 +455,9 @@ or zip inline; Rails runs no job for it. The Rust server accepts an import
 body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 
 - [x] GET /api/v1/settings/members
-- [x] DELETE /api/v1/settings/members/:id
+- [x] DELETE /api/v1/settings/members/:id (also signs the member's clients
+  out of the workspace: their scoped, MCP and key tokens bound to it are
+  deleted, so inviting them back does not bring those tokens back)
 - [x] PATCH /api/v1/settings/members/:id (owner only; sets `role` to `admin` or `member`)
 - [x] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
 - [x] DELETE /api/v1/settings/invitations/:id
@@ -1155,7 +1168,10 @@ resource_metadata=...`.
   /.well-known/oauth-protected-resource/mcp
 - [x] GET /.well-known/oauth-authorization-server
 - [x] POST /oauth/register (RFC 7591; the client id is the signed
-  registration, nothing is stored)
+  registration, nothing is stored; a `client_name` starting with
+  `Workflow:`, also in look-alike letters, answers 400
+  `invalid_client_metadata`, and a client id signed before that check has
+  its name cleaned again when it is used)
 - [x] GET /oauth/authorize (consent page, after sign-in; three unticked
   boxes: `publish` "Also let it publish and unpublish notes",
   `run_workflows` "Start workflows that allow it" and `propose_workflows`
@@ -1332,6 +1348,13 @@ Differences from Rails:
   pulled deletes back.
 - `DailyReportJob` logs a failed Slack daily plan and carries on with the
   other workspaces. Rails fails the job.
+- `DailyReportJob` and `WeeklyReportJob` decide from the slot they were
+  queued for (`args.slot`), so a job that runs up to 3 hours late still
+  sends for that slot, and record each report email and Slack plan in
+  `report_deliveries` (one per member, workspace, local day and kind) in
+  the transaction that queues or posts it, so that a second job or a change
+  of time zone sends nothing twice. Rails decides from the clock and
+  records nothing.
 - `Ai::RunJob` marks a run failed when its job fails, goes stale or is
   running at shutdown, and is never run twice (see unit 16).
 - Provider errors stored in `last_error` name the provider ("Todoist could

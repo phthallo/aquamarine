@@ -195,6 +195,18 @@ fn earlier(a: Option<NaiveDateTime>, b: Option<NaiveDateTime>) -> Option<NaiveDa
     }
 }
 
+/// The new token's `name`, or `default` when none or a blank one is sent.
+fn name_param(params: &Params, default: &str) -> Result<String, ApiError> {
+    match params
+        .get("name")
+        .filter(|v| params::present(v))
+        .and_then(params::string)
+    {
+        Some(name) => crate::auth::token_name(&name).map_err(|e| params::invalid(&[e.into()])),
+        None => Ok(default.into()),
+    }
+}
+
 /// `Array(params[:scopes]).map(&:to_s)`.
 pub(crate) fn scope_list(value: &Value) -> Vec<String> {
     match value {
@@ -256,6 +268,12 @@ async fn create(
         requested_kind,
         requested_extension,
     )?;
+    // Without scopes an extension's token would be a full one.
+    if kind == "extension" && (scopes.is_none() || extension_id.is_none()) {
+        return Err(params::invalid(&[
+            "An extension's token needs its scopes and extension_id".to_string(),
+        ]));
+    }
     let expires_at = child_ends_at(
         session.unrestricted(),
         session.ends_at(),
@@ -281,11 +299,7 @@ async fn create(
     {
         return Err(params::invalid(&[scopes_message()]));
     }
-    let name = params
-        .get("name")
-        .filter(|v| params::present(v))
-        .and_then(params::string)
-        .unwrap_or_else(|| "Device".into());
+    let name = name_param(&params, "Device")?;
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
     let row = sqlx::query(&format!(
@@ -448,11 +462,7 @@ async fn create_key_token(
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
-    let name = params
-        .get("name")
-        .filter(|v| params::present(v))
-        .and_then(params::string)
-        .unwrap_or_else(|| "MCP client".into());
+    let name = name_param(params, "MCP client")?;
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
     let row = sqlx::query(&format!(

@@ -123,15 +123,6 @@ async fn update(
         return Err(params::invalid(&errors));
     }
     let (name, color) = (name.unwrap_or_default(), color.unwrap_or_default());
-    if name != before.name || color != before.color {
-        sqlx::query("UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1")
-            .bind(tag_id)
-            .bind(&name)
-            .bind(&color)
-            .bind(time::now())
-            .execute(&mut *tx)
-            .await?;
-    }
     let mut changes = Changes::new(ctx.account.id);
     if name != before.name {
         retag(
@@ -142,6 +133,27 @@ async fn update(
             Some(&name),
         )
         .await?;
+    }
+    // After the notes and tasks, so that the tag row, which a note saved
+    // with the new name waits for, is not held while this waits for notes.
+    if name != before.name || color != before.color {
+        let renamed =
+            sqlx::query("UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1")
+                .bind(tag_id)
+                .bind(&name)
+                .bind(&color)
+                .bind(time::now())
+                .execute(&mut *tx)
+                .await;
+        let taken = "Name has already been taken".to_string();
+        match renamed {
+            Ok(_) => {}
+            // A note saved since the check above made a tag with that name.
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                return Err(params::invalid(&[taken]));
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
     changes.updated("Tag", tag_id);
     let events = changes.save(&mut tx).await?;
@@ -189,48 +201,107 @@ async fn retag(
     old: &str,
     new: Option<&str>,
 ) -> Result<(), ApiError> {
-    let pattern = format!("%{}%", like_escape(old));
-    let now = time::now();
-    let pages = sqlx::query(
+    // Read without a lock: each row is written only if it still holds what
+    // was read here, so a note or task saved in the meantime is not
+    // overwritten, and only the rows that change are locked.
+    let pages: Vec<(Uuid, Option<String>)> = sqlx::query_as(
         "SELECT id, body FROM pages WHERE account_id = $1 AND COALESCE(btrim(ciphertext), '') = '' \
-         AND body ILIKE $2",
+         AND body ILIKE $2 ORDER BY id",
     )
     .bind(account)
-    .bind(&pattern)
+    .bind(format!("%{}%", like_escape(old)))
     .fetch_all(&mut *conn)
     .await?;
-    for row in pages {
-        let id: Uuid = row.try_get("id")?;
-        let body: Option<String> = row.try_get("body")?;
-        let Some(body) = text::retag_body(body.as_deref().unwrap_or_default(), old, new) else {
-            continue;
-        };
-        sqlx::query("UPDATE pages SET body = $2, updated_at = $3 WHERE id = $1")
-            .bind(id)
-            .bind(&body)
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-        changes.updated("Page", id);
+    let tasks: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2 ORDER BY id",
+    )
+    .bind(account)
+    .bind(format!("%#{}%", like_escape(old)))
+    .fetch_all(&mut *conn)
+    .await?;
+    let now = time::now();
+    let note = TextColumn {
+        table: "pages",
+        column: "body",
+        plain: "AND COALESCE(btrim(ciphertext), '') = ''",
+    };
+    for (id, body) in pages {
+        let edit = |b: &str| text::retag_body(b, old, new);
+        if rewrite(conn, &note, id, body, now, edit).await? {
+            changes.updated("Page", id);
+        }
     }
-    let tasks = sqlx::query("SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2")
-        .bind(account)
-        .bind(format!("%#{}%", like_escape(old)))
-        .fetch_all(&mut *conn)
-        .await?;
-    for row in tasks {
-        let id: Uuid = row.try_get("id")?;
-        let title: String = row.try_get("title")?;
-        let Some(title) = text::retag_inline(&title, old, new) else {
-            continue;
-        };
-        sqlx::query("UPDATE tasks SET title = $2, updated_at = $3 WHERE id = $1")
-            .bind(id)
-            .bind(&title)
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-        changes.updated("Task", id);
+    let task = TextColumn {
+        table: "tasks",
+        column: "title",
+        plain: "",
+    };
+    for (id, title) in tasks {
+        let edit = |t: &str| text::retag_inline(t, old, new);
+        if rewrite(conn, &task, id, title, now, edit).await? {
+            changes.updated("Task", id);
+        }
     }
     Ok(())
+}
+
+/// How many times [`rewrite`] reads a row again after a save got there
+/// first.
+const REWRITE_TRIES: usize = 3;
+
+/// The text column [`rewrite`] changes, and the condition that keeps it to
+/// rows the server can read.
+struct TextColumn {
+    table: &'static str,
+    column: &'static str,
+    plain: &'static str,
+}
+
+/// Writes `edit` of `read` to row `id` if the row still holds `read`, and
+/// otherwise reads it again, up to [`REWRITE_TRIES`] times. True when it was
+/// written; a row that is gone, sealed, unchanged by `edit` or saved again
+/// on every try is left as it is.
+async fn rewrite(
+    conn: &mut PgConnection,
+    row: &TextColumn,
+    id: Uuid,
+    mut read: Option<String>,
+    now: chrono::NaiveDateTime,
+    edit: impl Fn(&str) -> Option<String>,
+) -> Result<bool, ApiError> {
+    let TextColumn {
+        table,
+        column,
+        plain,
+    } = row;
+    for _ in 0..REWRITE_TRIES {
+        let Some(edited) = edit(read.as_deref().unwrap_or_default()) else {
+            return Ok(false);
+        };
+        let written = sqlx::query(&format!(
+            "UPDATE {table} SET {column} = $2, updated_at = $3 \
+             WHERE id = $1 AND {column} IS NOT DISTINCT FROM $4 {plain}"
+        ))
+        .bind(id)
+        .bind(&edited)
+        .bind(now)
+        .bind(&read)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        if written > 0 {
+            return Ok(true);
+        }
+        let again: Option<Option<String>> = sqlx::query_scalar(&format!(
+            "SELECT {column} FROM {table} WHERE id = $1 {plain}"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(again) = again else {
+            return Ok(false);
+        };
+        read = again;
+    }
+    Ok(false)
 }

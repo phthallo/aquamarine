@@ -544,6 +544,21 @@ fn session_create(env: &Env) -> Outcome {
         env.call("POST", "/session", None, None, Body::Json(&body))?
             .refused(401, "That code has expired. Request a new one.")?;
     }
+    // A name that would pass for a workflow's is refused before the code
+    // is spent. It comes from its own client address so that the other
+    // cases' sign-ins stay under this address's limit.
+    let workflow = json!({ "code": code, "email_address": ws.email, "device_name": "Workflow: Tidy", "scopes": ["read:tasks"] });
+    env.call_out(
+        "POST",
+        "/api/v1/session",
+        &[
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "203.0.113.70"),
+        ],
+        Some(workflow.to_string().as_bytes()),
+    )?
+    .refused(422, "A token's name can't start with \"Workflow:\"")?;
     let body = json!({ "code": code.to_lowercase(), "email_address": ws.email.to_uppercase(), "device_name": "Phone" });
     let resp = env.call("POST", "/session", None, None, Body::Json(&body))?;
     env.expect(&resp, "session_create")?;
@@ -696,6 +711,25 @@ fn github_web_handover(env: &Env) -> Outcome {
     env.call("GET", "/me", Some(&token), None, Body::None)?
         .status(200)?;
     poll(&done)?.refused(401, expired)?;
+    // A sign-in stored before names were checked hands over a token that
+    // does not pass for a workflow's.
+    let old = format!("old-{tag}");
+    env.exec(
+        sqlx::query("INSERT INTO pending_sign_ins (code, device_name, identity_id, expires_at, created_at, updated_at) VALUES ($1, 'Workflow: Tidy', $2, now() + interval '10 minutes', now(), now())")
+            .bind(&old)
+            .bind(ws.identity_id),
+    )?;
+    let token = poll(&old)?.body["token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let named: Option<String> = env.scalar(
+        sqlx::query_scalar("SELECT max(name) FROM sessions WHERE token = $1")
+            .bind(aquamarine_contract::token_digest(&token)),
+    )?;
+    if named.as_deref() != Some("Device") {
+        return Err(format!("an old pending sign-in's token is named {named:?}"));
+    }
     poll("")?.status(400)
 }
 

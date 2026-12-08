@@ -643,10 +643,11 @@ async fn index(
     Ok(Json(out))
 }
 
-/// What a device sends beside the changed notes when it runs an extension's
-/// workflow: `{ extension, notes, people }`, whether the run may be offered
-/// tools for the notes tagged with the extension's id and for People. Null
-/// for any other workflow.
+/// What a device sends when it runs an extension's workflow:
+/// `{ extension, notes, people, changed_notes }`, whether the run may be
+/// offered tools for the notes tagged with the extension's id and for
+/// People, and whether it is sent the changed notes. Null for any other
+/// workflow, which is sent the changed notes.
 async fn device_context(
     conn: &mut PgConnection,
     pool: &PgPool,
@@ -660,7 +661,12 @@ async fn device_context(
         return Ok(Value::Null);
     }
     let reach = device_reach(conn, pool, ctx.account.id, ctx.user.id, workflow.id).await?;
-    Ok(json!({ "extension": extension, "notes": reach.notes, "people": reach.people }))
+    Ok(json!({
+        "extension": extension,
+        "notes": reach.notes,
+        "people": reach.people,
+        "changed_notes": reach.changed_notes,
+    }))
 }
 
 /// `POST /workflows`. A scoped token's request is a proposal: see
@@ -1437,10 +1443,9 @@ async fn run_now(
         }
         None => false,
     };
-    // The context goes only as far as the tools the run will be offered.
-    if let Some(notes) = notes.as_mut()
-        && let Some(sent) = notes.context.as_mut()
-    {
+    // The changed notes go only to a run whose scopes read notes, and the
+    // context only as far as the tools the run will be offered.
+    if let Some(notes) = notes.as_mut() {
         let reach = device_reach(
             &mut tx,
             &state.pool,
@@ -1449,9 +1454,17 @@ async fn run_now(
             workflow.id,
         )
         .await?;
-        sent.narrow(&reach);
-        if sent.is_empty() {
-            notes.context = None;
+        if !reach.changed_notes {
+            // `more` too, so that an old client that still sends notes
+            // does not leave the workflow due again at once.
+            notes.notes.clear();
+            notes.more = false;
+        }
+        if let Some(sent) = notes.context.as_mut() {
+            sent.narrow(&reach);
+            if sent.is_empty() {
+                notes.context = None;
+            }
         }
     }
     let started = if claimed {

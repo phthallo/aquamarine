@@ -28,6 +28,7 @@ pub const CASES: &[Case] = &[
     case("workspace/search-filters", search_filters),
     case("workspace/report-counts-week", report_counts),
     case("workspace/changes-scoped-and-deleted", changes_scoped),
+    case("workspace/daily-report-once", daily_report_once),
 ];
 
 /// Preferences whose shape the clients own.
@@ -579,4 +580,96 @@ fn changes_index(env: &Env) -> Outcome {
     ws.get("/me")?.same("/cursor", cursor.clone())?;
     let later = ws.get(&format!("/changes?since={cursor}"))?;
     later.same("/changes", json!([]))
+}
+
+/// The daily report job sends each member one summary per workday: two jobs
+/// for the same slot, one of them late, and a third after the workspace
+/// moves an hour east, where the same workday ends again at that moment,
+/// send it once.
+fn daily_report_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, ana_email, _) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.ok_or("a user")?, 0)?;
+    env.exec(
+        sqlx::query(
+            "UPDATE memberships SET preferences = COALESCE(preferences, '{}'::jsonb) \
+             || '{\"daily_report_email\": true}'::jsonb WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    // A slot about an hour ago, on a minute that is 7 past a quarter, so
+    // that no other workspace's 15-minute-aligned workday ends with it.
+    let slot: String = env.scalar(sqlx::query_scalar(
+        "SELECT to_char(s - make_interval(mins => ((extract(minute FROM s)::int + 8) % 15)), \
+         'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM (SELECT date_trunc('minute', now() AT TIME ZONE 'UTC') - interval '1 hour' AS s) t",
+    ))?;
+    let hour: u32 = slot[11..13].parse().map_err(|_| "a slot hour")?;
+    let ends_at = |zone: &str, end: String| {
+        env.exec(
+            sqlx::query(
+                "UPDATE accounts SET preferences = preferences \
+                 || jsonb_build_object('timezone', $2::text, 'work_end', $3::text) WHERE id = $1",
+            )
+            .bind(ws.account_id)
+            .bind(zone.to_string())
+            .bind(end),
+        )
+    };
+    let run = || -> Outcome {
+        let job: i64 = env.scalar(
+            sqlx::query_scalar(
+                "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+                 VALUES ('DailyReportJob', jsonb_build_object('slot', $1::text), \
+                 now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC') RETURNING id",
+            )
+            .bind(&slot),
+        )?;
+        wait_for_jobs(env, "id::text = $1", &job.to_string())
+    };
+    ends_at("UTC", slot[11..16].to_string())?;
+    run()?;
+    run()?;
+    // An hour east, or west when that would be the next day; Etc zones
+    // are named with the sign reversed.
+    let (zone, local) = if hour < 23 {
+        ("Etc/GMT-1", hour + 1)
+    } else {
+        ("Etc/GMT+1", hour - 1)
+    };
+    ends_at(zone, format!("{local:02}{}", &slot[13..16]))?;
+    run()?;
+    let mails = "kind = 'ReportMailer#daily' AND args ->> 'account_id' = $1";
+    wait_for_jobs(env, mails, &ws.account())?;
+    let dir = std::env::var("CONTRACT_MAIL_DIR").map_err(|e| e.to_string())?;
+    let dir = std::path::PathBuf::from(dir);
+    for address in [&ws.email, &ana_email] {
+        let mail = std::fs::read_to_string(dir.join(address)).unwrap_or_default();
+        let sent = mail.lines().filter(|l| l.starts_with("Subject:")).count();
+        if sent != 1 {
+            return Err(format!("{address} got {sent} daily reports, not 1"));
+        }
+    }
+    Ok(())
+}
+
+/// Waits up to 20 seconds until no queued job matches `condition`, with
+/// `$1` bound to `value` as text.
+fn wait_for_jobs(env: &Env, condition: &str, value: &str) -> Outcome {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let left: i64 = env.scalar(
+            sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM queue_jobs WHERE {condition} AND failed_at IS NULL"
+            ))
+            .bind(value.to_string()),
+        )?;
+        if left == 0 {
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!("queued jobs where {condition} did not run"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }

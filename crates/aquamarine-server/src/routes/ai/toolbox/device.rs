@@ -257,12 +257,17 @@ fn unstamp(value: Option<&Value>) -> Option<NaiveDateTime> {
 pub(crate) struct Reach {
     pub(crate) notes: bool,
     pub(crate) people: bool,
+    /// Whether the run may be sent the notes changed since its last run:
+    /// always for the member's own workflow, and for an extension's only
+    /// with `read:notes`.
+    pub(crate) changed_notes: bool,
 }
 
 /// What a device run of `workflow` may be sent: whether its tools would
 /// include `DEVICE_NOTE_TOOLS` and People's tools, after
-/// `for_extension_workflow` limits them as for the run itself. Only an
-/// extension's workflow is sent anything.
+/// `for_extension_workflow` limits them as for the run itself, and whether
+/// it may be sent the changed notes. Only an extension's workflow is sent
+/// any context.
 pub(crate) async fn reach(
     conn: &mut PgConnection,
     pool: &PgPool,
@@ -279,6 +284,7 @@ pub(crate) async fn reach(
         return Ok(Reach {
             notes: false,
             people: false,
+            changed_notes: true,
         });
     }
     let mut tools: Vec<Tool> = workspace::tools()
@@ -313,9 +319,15 @@ pub(crate) async fn reach(
         limited: None,
     };
     toolbox.for_extension_workflow(conn, workflow).await?;
+    let changed_notes = toolbox.limited.as_ref().is_some_and(|(_, scopes)| {
+        scopes
+            .iter()
+            .any(|granted| crate::auth::covers(granted, "read:notes"))
+    });
     Ok(Reach {
         notes: toolbox.tools.iter().any(|t| t.extension.is_none()),
         people: toolbox.tools.iter().any(|t| t.extension.is_some()),
+        changed_notes,
     })
 }
 

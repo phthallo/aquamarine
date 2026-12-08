@@ -274,11 +274,12 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
         return Err(params::bad_request());
     }
     // `assign_ciphertext` stores `version.to_i`; a value past an int column
-    // fails the save, which Rails answers with a server error.
+    // is refused as the other malformed fields are.
     let key_version = sealed
         .get("key_version")
         .map(crate::preferences::integer)
         .unwrap_or_default();
+    let key_version = i32::try_from(key_version).map_err(|_| params::bad_request())?;
     let filled = |key: &str| Some(field(key)).filter(|text| !params::blank(text));
     // The app sends a note's tags as a list; a page write takes them joined.
     let tag_names = match sealed.get("tag_names") {
@@ -291,8 +292,7 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
     Ok(Some(SealedEvent {
         id: Uuid::parse_str(&id).map_err(|_| params::bad_request())?,
         ciphertext: field("ciphertext"),
-        key_version: i32::try_from(key_version)
-            .map_err(|_| super::internal("key_version out of range"))?,
+        key_version,
         page: SealedPage {
             category: filled("category"),
             date: filled("date"),

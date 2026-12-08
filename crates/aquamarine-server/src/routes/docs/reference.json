@@ -130,7 +130,7 @@
           ],
           "path": "/session",
           "scope": "none",
-          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`. With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. Answers the token, the user and their workspaces. No sign-in needed."
+          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`, cleaned as `POST /settings/devices` cleans `name` (one starting with `Workflow:` answers 422). With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. Answers the token, the user and their workspaces. No sign-in needed."
         }
       ]
     },
@@ -190,7 +190,7 @@
           ],
           "path": "/accounts/:id",
           "scope": "full",
-          "description": "Deletes a workspace. Owner only, and a token bound to a workspace or made for an extension cannot. Answers 409 with its live publications unless `confirm_takedown` is true."
+          "description": "Deletes a workspace. Owner only, and a token bound to a workspace or made for an extension cannot. Answers 409 with its live publications unless `confirm_takedown` is true. Each connection's grant is revoked at its provider after the delete answers; providers that fail or do not answer within 10 seconds in all are left as they are."
         },
         {
           "verbs": [
@@ -1633,7 +1633,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `starts` lists what starts it, in order, each with its `id` (see `POST /workflows`). `next_run_at` is when the earliest of its schedules and intervals next starts it, skipping the times its clock conditions hold back and leaving out a start they never let through, and null while it is paused. `conditions` is null or what `POST /workflows` saved. `warning` is null, or `{message, starts}` with the ids of the time starts its clock conditions never let through. `conditions_gone` lists the conditions that name a tag, project or note no longer in the workspace, each as its place in `conditions.items`: `[i]` for an item, `[i, j]` for the `j`th condition of the group at `i`; an edit of the starts or conditions is refused until they are removed."
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `starts` lists what starts it, in order, each with its `id` (see `POST /workflows`). `next_run_at` is when the earliest of its schedules and intervals next starts it, skipping the times its clock conditions hold back and leaving out a start they never let through, and null while it is paused. `conditions` is null or what `POST /workflows` saved. `warning` is null, or `{message, starts}` with the ids of the time starts its clock conditions never let through. `conditions_gone` lists the conditions that name a tag, project or note no longer in the workspace, each as its place in `conditions.items`: `[i]` for an item, `[i, j]` for the `j`th condition of the group at `i`; an edit of the starts or conditions is refused until they are removed. For an extension's workflow that runs on a device, `device_context` says what a device run may be sent: `notes` (the notes tagged with the extension's id), `people` and `changed_notes`, the notes changed since its last run, which needs `read:notes` in the extension's scopes; without it the server drops any changed notes a run is sent. It is null for every other workflow."
         },
         {
           "verbs": [
@@ -1810,7 +1810,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. `read:extensions:<id>` and `write:extensions:<id>` limit it to one extension's records. A scoped token cannot grant scopes it lacks; `read:extensions` covers `read:extensions:<id>`, and the same for writes. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
+          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. The name loses control and format (zero-width, bidi) characters and is cut to 60 characters; one left empty, or starting with `Workflow:` (also in full-width, Cyrillic or Greek look-alike letters), answers 422. An extension token needs `scopes` (an empty list reaches only the extension's own records) and `extension_id`, and answers 422 without them; it works in the current workspace only. `read:extensions:<id>` and `write:extensions:<id>` limit it to one extension's records. A scoped token cannot grant scopes it lacks; `read:extensions` covers `read:extensions:<id>`, and the same for writes. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
         },
         {
           "verbs": [
@@ -1891,7 +1891,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Removes a member. Admins only. The owner cannot be removed."
+          "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed."
         },
         {
           "verbs": [
@@ -1916,7 +1916,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Invites `email_address`. Someone with a profile joins at once, and anyone else gets an email. Admins only."
+          "description": "Invites `email_address`: the address gets a pending invitation and an email, and joins only by accepting it. Inviting a pending address again within 10 minutes answers as usual and sends no second email. Answers 429 past 20 invitations an hour from one member. Admins only."
         },
         {
           "verbs": [
