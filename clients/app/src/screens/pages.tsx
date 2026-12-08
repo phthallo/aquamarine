@@ -430,7 +430,7 @@ function PageEditor(props: PageViewProps) {
       { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
       { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
       p.archived_at
-        ? { label: "Restore note", glyph: ArchiveRestore, run: () => attempt(() => props.store.restorePage(p.id)) }
+        ? { label: "Restore note", glyph: ArchiveRestore, aliases: ["restore page", "unarchive"], run: () => attempt(() => props.store.restorePage(p.id)) }
         : { label: "Archive note", glyph: Archive, aliases: ["delete", "trash", "archive page"], run: archive }
     ];
   }

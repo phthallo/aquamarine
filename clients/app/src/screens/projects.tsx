@@ -121,7 +121,7 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
       <Show when={active()}>{(p) => (
         <span class="project-tools">
           <Show when={p().page_id}>{(pageId) => (
-            <IconButton label="Open project page" onClick={() => props.openPage(pageId())}><FileText size={14} /></IconButton>
+            <IconButton label="Open project note" onClick={() => props.openPage(pageId())}><FileText size={14} /></IconButton>
           )}</Show>
           <IconButton label="Edit project" onClick={() => edit(p().id)}><Pencil size={14} /></IconButton>
         </span>
@@ -217,7 +217,7 @@ function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved
           <ChipCombobox id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
         </Field>
         <Show when={error()}><p class="form-error" role="alert">{error()}</p></Show>
-        <Field id="project-page_id" label="Page">
+        <Field id="project-page_id" label="Note">
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
         </Field>
         <div class="form-actions">

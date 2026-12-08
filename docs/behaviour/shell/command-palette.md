@@ -90,7 +90,7 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 
 **Containers.** "Switch to <name>" for each other workspace and "New workspace", kind "Workspace".
 
-**Archived and locked state.** "Archive note" asks only when the page is published. An archived page offers "Restore note". Archived pages are not among the local rows.
+**Archived and locked state.** "Archive note" asks only when the page is published. An archived page offers "Restore note", also found by "restore page" and "unarchive". Archived pages are not among the local rows.
 
 **Workspace folder.** "Open workspace folder" is listed when the workspace folder is on and the platform can open it (the desktop app).
 

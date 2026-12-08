@@ -12,7 +12,7 @@ import { Row } from "./row";
 function summary(result: ImportResult, unread: number) {
   const parts = [];
   const skipped = result.skipped + unread;
-  if (result.created) parts.push(`${result.created} ${result.created === 1 ? "page" : "pages"} added`);
+  if (result.created) parts.push(`${result.created} ${result.created === 1 ? "note" : "notes"} added`);
   if (result.updated) parts.push(`${result.updated} updated`);
   if (skipped) parts.push(`${skipped} skipped`);
   if (result.files) parts.push(`${result.files} ${result.files === 1 ? "file" : "files"} added`);
