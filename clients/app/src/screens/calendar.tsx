@@ -254,7 +254,15 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
     onCleanup(() => observer.disconnect());
   };
   const items = createMemo(() => (data()?.days || []).map((day) => ({ day, timed: timed(day) })));
-  const hours = createMemo(() => visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone()));
+  const [now, setNow] = createSignal(new Date());
+  const clock = setInterval(() => setNow(new Date()), 30000);
+  onCleanup(() => clearInterval(clock));
+  // A new list only when the hours change, so the rows aren't redrawn as the clock moves.
+  const hours = createMemo(() => {
+    const today = dayIn(now(), zone());
+    const shown = items().some(({ day }) => day.date === today);
+    return visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone(), shown ? now() : undefined);
+  }, [], { equals: (a, b) => a.length === b.length && a.every((h, i) => h === b[i]) });
   const hourHeight = createMemo(() => {
     const n = hours().length;
     if (!fit() || !n || hoursSpace() <= 0) return HOUR_HEIGHT;
@@ -283,9 +291,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
   const firstHour = () => hours()[0] ?? 8;
   const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
-  const [now, setNow] = createSignal(new Date());
-  const clock = setInterval(() => setNow(new Date()), 30000);
-  onCleanup(() => clearInterval(clock));
   const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), hours(), hourHeight(), zone()) : null);
   const timeOf = (at: Date) => fmtTime(at.toISOString(), store().timeFormat, zone());
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
