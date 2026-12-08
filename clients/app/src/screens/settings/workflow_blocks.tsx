@@ -269,21 +269,21 @@ const sameStart = (a: WorkflowStart, b: WorkflowStart) =>
 
 const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGroup(item) ? item.items : [item]));
 
-const GONE: Record<string, (c: WorkflowCondition) => string> = {
-  tag: (c) => `There is no tag named ${String(c.tag)} in this workspace`,
-  task_project: () => "A condition names a project that no longer exists. Remove it.",
-  note_folder: () => "A condition names a folder that no longer exists. Remove it."
-};
+const GONE: Record<string, string> = { tag: "tag", task_project: "project", note_folder: "folder" };
+const GONE_START = "A start names an extension collection that no longer exists. Remove it.";
 
 // What keeps the draft from being saved, in the words of a note; null when
-// nothing. `before`: the saved workflow, whose deleted tag, project or folder
-// the server lets stand only while the starts and conditions are left alone.
+// nothing. `before`: the saved workflow, whose deleted tag, project, folder
+// or extension collection the server lets stand only while the starts and
+// conditions are left alone. An extension's own workflow has no remove
+// control and changes only its times, so it passes none.
 export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null): string | null {
   const gone = conditionsIn(draft).find((x) => x.gone);
-  if (gone && before) {
+  const goneStart = draft.starts.some((s) => s.start.missing);
+  if ((gone || goneStart) && before) {
     const was = draftOf(before);
     const same = (a: BlocksDraft, b: BlocksDraft) => JSON.stringify([startsOf(a), conditionsOf(a)]) === JSON.stringify([startsOf(b), conditionsOf(b)]);
-    if (!same(draft, was)) return GONE[gone.c.kind]?.(gone.c) ?? null;
+    if (!same(draft, was)) return gone ? `A condition names a ${GONE[gone.c.kind] ?? "record"} that no longer exists. Remove it.` : GONE_START;
   }
   const starts = draft.starts.map((s) => s.start);
   if (starts.some((s) => s.kind === "schedule" && !s.days)) return "Choose at least one day.";
@@ -597,7 +597,7 @@ export function WorkflowBlocksForm(props: Props) {
     <div class="wf-card" data-card={s.key} role="group" aria-label={`Start ${i() + 1}`}>
       <div class="wf-fields">
         <Field label="Start">
-          <select value={startValue(s.start)} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
+          <select value={startValue(s.start)} disabled={s.start.missing} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
             <For each={startOptions(s.start).filter(([, , ext]) => !ext)}>{([value, label]) => <option value={value} selected={value === startValue(s.start)}>{label}</option>}</For>
             {/* An extension's collections under the extension's name. */}
             <For each={[...new Set(startOptions(s.start).map(([, , ext]) => ext).filter((ext): ext is string => !!ext))]}>{(ext) => (
@@ -827,7 +827,7 @@ export function WorkflowBlocksForm(props: Props) {
       return list;
     };
     const fieldGroup = () => (watchedCollections().length === 1 ? titleAndExtension(watchedCollections()[0])[0] : "Extension records");
-    const note = () => (x.gone ? `This ${x.c.kind === "tag" ? "tag" : x.c.kind === "task_project" ? "project" : "folder"} no longer exists.`
+    const note = () => (x.gone ? `This ${GONE[x.c.kind] ?? "record"} no longer exists.`
       : off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read.`
       : !inGroup && deletedOnly() && x.c.kind !== "made_by" ? NEVER_ON_DELETE
       : !inGroup && k() ? applies([x.c.kind]) : null);

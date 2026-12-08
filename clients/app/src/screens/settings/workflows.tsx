@@ -277,7 +277,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   let asking = false;
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    const problem = blocksProblem(draft, editing());
+    const problem = blocksProblem(draft, owned() ? null : editing());
     if (problem) return note(problem, "error");
     let step = null;
     if (fixed()) {

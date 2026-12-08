@@ -669,6 +669,17 @@ describe("settings sections", () => {
       expect(hint("Leftovers")).toBe("A start's extension is no longer installed · when a task is added or a recipes record is added");
       await pick("Leftovers", "Edit");
       expect(hints()).toContain("This extension is no longer installed, so this start does nothing. Remove it to change the starts or conditions.");
+      expect(card("Start 2").querySelector("select")!.disabled).toBe(true);
+      // Another change is refused here while the start stays, as the server would.
+      const changeMenu = [...card("Start 1").querySelectorAll(".field")].find((f) => f.querySelector(".label")?.textContent === "Change")!.querySelector("select")!;
+      changeMenu.value = "completed";
+      changeMenu.dispatchEvent(new Event("change", { bubbles: true }));
+      submit(form());
+      await wait();
+      expect(document.getElementById("note")?.textContent).toContain("A start names an extension collection that no longer exists. Remove it.");
+      expect(server.state.requests.filter((r) => r.method === "PATCH")).toEqual([]);
+      changeMenu.value = "created";
+      changeMenu.dispatchEvent(new Event("change", { bubbles: true }));
       card("Start 2").querySelector<HTMLButtonElement>("[aria-label='Remove start: A recipes record is added']")!.click();
       await wait();
       submit(form());
@@ -803,6 +814,24 @@ describe("settings sections", () => {
     }
   });
 
+  it("saves a new time for an extension's workflow whose condition names a deleted tag", async () => {
+    vi.useFakeTimers();
+    try {
+      const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
+      const { server, wait, pick } = await workflows({
+        workflows: [{ ...saved, id: "e1", name: "Morning brief", starts: [daily("06:30")], runs_on: "device", extension, conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "old" }] } }]
+      });
+      await pick("Morning brief", "Edit");
+      const edit = document.querySelector<HTMLFormElement>("form.ai-form")!;
+      type(edit.querySelector<HTMLInputElement>("input[type=time]")!, "07:15");
+      submit(edit);
+      await wait();
+      expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/e1")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("marks a condition whose tag or project was deleted, and stops a save that changes the conditions until it is removed", async () => {
     vi.useFakeTimers();
     try {
@@ -836,7 +865,7 @@ describe("settings sections", () => {
       await wait();
       submit(form());
       await wait();
-      expect(document.getElementById("note")?.textContent).toContain("There is no tag named old in this workspace");
+      expect(document.getElementById("note")?.textContent).toContain("A condition names a tag that no longer exists. Remove it.");
       card("Group 1, all of").querySelector<HTMLButtonElement>('[aria-label="Remove condition: Tagged old"]')!.click();
       await wait();
       submit(form());
