@@ -72,13 +72,14 @@ pub(crate) enum Creator {
 }
 
 impl Creator {
-    /// The row's `created_by` and `created_by_kind`. A row with no kind is
-    /// read as a client's.
+    /// The row's `created_by` and `created_by_kind`, which the table keeps
+    /// both set or both null.
     fn read(name: Option<String>, kind: Option<&str>) -> Option<Self> {
-        name.map(|name| match kind {
-            Some("workflow") => Self::Workflow(name),
-            _ => Self::Client(name),
-        })
+        match (name, kind) {
+            (Some(name), Some("workflow")) => Some(Self::Workflow(name)),
+            (Some(name), Some(_)) => Some(Self::Client(name)),
+            _ => None,
+        }
     }
 
     fn name(&self) -> &str {
