@@ -97,6 +97,10 @@ pub struct AiSettings {
     /// Added to the assistant's system prompt; the default ones until the
     /// user saves their own.
     pub ai_instructions: String,
+    /// What the user wrote about themselves for the assistant; empty when
+    /// they wrote nothing.
+    #[serde(default)]
+    pub ai_about_me: String,
     /// The decision model that labels note paragraphs: `system_one` or
     /// `cloudflare`.
     #[serde(default = "system_one")]

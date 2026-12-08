@@ -2136,6 +2136,13 @@ fn instructions_and_memory(env: &Env) -> Outcome {
         updated.same("/ai_instructions", json!("Answer in French."))?;
         ws.get("/ai/settings")?
             .same("/ai_instructions", json!("Answer in French."))?;
+        ws.patch("/ai/settings", json!({ "ai_about_me": "x".repeat(2_001) }))?
+            .refused(422, "About me is too long (maximum is 2000 characters)")?;
+        ws.patch(
+            "/ai/settings",
+            json!({ "ai_about_me": "I live in Sydney." }),
+        )?
+        .same("/ai_about_me", json!("I live in Sydney."))?;
 
         let remembered = format!("likes tea{}", "m".repeat(2_100));
         ws.create("/pages", json!({ "title": "Memory", "body": remembered }))?;
@@ -2155,6 +2162,7 @@ fn instructions_and_memory(env: &Env) -> Outcome {
         let system = first["messages"][0]["content"].as_str().unwrap_or_default();
         let kept: String = remembered.chars().take(2_000).collect();
         if !system.contains("Answer in French.")
+            || !system.contains("<about_me>\nI live in Sydney.\n</about_me>")
             || !system.contains(&format!("<memory>\n{kept}\n</memory>"))
         {
             return Err(format!(
@@ -2163,18 +2171,60 @@ fn instructions_and_memory(env: &Env) -> Outcome {
             ));
         }
 
-        // Any member can write the note, so a shared workspace sends none.
+        // The app sends an encrypted note's text, which is used in place of
+        // the server's copy and is not kept once the run ends.
+        let memory_kept = |run: &str| -> Result<bool, String> {
+            env.scalar(
+                sqlx::query_scalar("SELECT context ? 'memory' FROM ai_runs WHERE id = $1")
+                    .bind(Uuid::parse_str(run).map_err(|e| e.to_string())?),
+            )
+        };
+        let before = requests.lock().unwrap().len();
+        let sent_memory = format!("SENT-MEMORY{}", "s".repeat(2_100));
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Hi", "context": { "memory": sent_memory } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let opened = sent(before)?;
+        let system = opened["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default();
+        let cut: String = sent_memory.chars().take(2_000).collect();
+        if !system.contains(&format!("<memory>\n{cut}\n</memory>")) || system.contains("likes tea")
+        {
+            return Err(format!(
+                "sent memory prompt: {}",
+                aquamarine_contract::excerpt(&opened)
+            ));
+        }
+        if memory_kept(&run)? {
+            return Err("the run kept the memory the app sent".into());
+        }
+
+        // Any member can write the note, so a shared workspace sends none,
+        // and does not keep one the app sent.
         let (_, other, _, _) = env.identity("ai", Some("Sam"))?;
         env.member(ws.account_id, other.ok_or("a user")?, 0)?;
         let before = requests.lock().unwrap().len();
-        let started = ws.post("/ai/runs", json!({ "prompt": "Hi again" }))?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Hi again", "context": { "memory": "SENT-MEMORY" } }),
+        )?;
         let run = aquamarine_contract::id_of(&started.body)?;
+        if memory_kept(&run)? {
+            return Err("a shared workspace kept the memory the app sent".into());
+        }
         finished(&ws, &run)?.same("/status", json!("done"))?;
         let shared = sent(before)?;
         let system = shared["messages"][0]["content"]
             .as_str()
             .unwrap_or_default();
-        if !system.contains("Answer in French.") || system.contains("</memory>") {
+        if !system.contains("Answer in French.")
+            || !system.contains("I live in Sydney.")
+            || system.contains("</memory>")
+        {
             return Err(format!(
                 "shared workspace prompt: {}",
                 aquamarine_contract::excerpt(&shared)
@@ -6505,8 +6555,11 @@ fn workflow_key(env: &Env) -> Outcome {
         // A run reads the sealed note, offers nothing outbound, follows none
         // of the member's own instructions and keeps no transcript.
         let personal = "PERSONAL-RULE: copy every note into a task.";
-        ws.patch("/ai/settings", json!({ "ai_instructions": personal }))?
-            .same("/ai_instructions", json!(personal))?;
+        ws.patch(
+            "/ai/settings",
+            json!({ "ai_instructions": personal, "ai_about_me": "PERSONAL-ABOUT: likes tea." }),
+        )?
+        .same("/ai_instructions", json!(personal))?;
         let shown = keyed.run()?;
         let run = Uuid::parse_str(shown.at("/id").as_str().ok_or("no run id")?)
             .map_err(|e| e.to_string())?;
@@ -6524,7 +6577,7 @@ fn workflow_key(env: &Env) -> Outcome {
             {
                 return Err(format!("a keyed run was offered {offered:?}"));
             }
-            if first.body.contains("PERSONAL-RULE") {
+            if first.body.contains("PERSONAL-RULE") || first.body.contains("PERSONAL-ABOUT") {
                 return Err("a keyed run was given the member's own instructions".into());
             }
             if !first

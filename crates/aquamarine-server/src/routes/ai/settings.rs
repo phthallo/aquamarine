@@ -85,6 +85,7 @@ async fn payload(
         servers: servers(conn, user, zone).await?,
         web_search: web_search::find(conn, user).await?.map(|s| s.json()),
         ai_instructions: instructions(conn, user).await?,
+        ai_about_me: about_me(conn, user).await?,
         decision_format: decision.format().to_string(),
         decision_base_url: decision.base_url().map(str::to_string),
         decision_model: decision.model().map(str::to_string),
@@ -109,8 +110,18 @@ pub(super) async fn instructions(
     Ok(saved.unwrap_or_else(|| DEFAULT_INSTRUCTIONS.to_string()))
 }
 
+/// What the user wrote about themselves, or "".
+pub(super) async fn about_me(conn: &mut PgConnection, user: Uuid) -> Result<String, sqlx::Error> {
+    let saved: Option<String> = sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(saved.unwrap_or_default())
+}
+
 pub(super) const DEFAULT_INSTRUCTIONS: &str = include_str!("default_instructions.txt");
 const INSTRUCTIONS_LIMIT: usize = 10_000;
+const ABOUT_ME_LIMIT: usize = 2_000;
 
 async fn show(
     ctx: Ctx<SettingsController>,
@@ -122,31 +133,48 @@ async fn show(
     ))
 }
 
-/// `PATCH` and `PUT /ai/settings`: `ai_enabled`, `ai_instructions`, and
-/// the decision model's fields (see `Saved::update`).
+/// `PATCH` and `PUT /ai/settings`: `ai_enabled`, `ai_instructions`,
+/// `ai_about_me`, and the decision model's fields (see `Saved::update`).
 async fn update(
     ctx: Ctx<SettingsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<AiSettings>, ApiError> {
+    let instructions = params.scalar("ai_instructions").and_then(params::string);
+    if instructions
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > INSTRUCTIONS_LIMIT)
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Ai instructions is too long (maximum is {INSTRUCTIONS_LIMIT} characters)"),
+        ));
+    }
+    let about_me = params.scalar("ai_about_me").and_then(params::string);
+    if about_me
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > ABOUT_ME_LIMIT)
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("About me is too long (maximum is {ABOUT_ME_LIMIT} characters)"),
+        ));
+    }
     let mut conn = state.pool.acquire().await?;
     Saved::load(&mut conn, ctx.user.id)
         .await?
         .update(&mut conn, ctx.user.id, &params)
         .await?;
-    if let Some(text) = params.scalar("ai_instructions").and_then(params::string) {
-        if text.chars().count() > INSTRUCTIONS_LIMIT {
-            return Err(ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("Ai instructions is too long (maximum is {INSTRUCTIONS_LIMIT} characters)"),
-            ));
-        }
-        sqlx::query("UPDATE users SET ai_instructions = $2, updated_at = $3 WHERE id = $1")
-            .bind(ctx.user.id)
-            .bind(text)
-            .bind(time::now())
-            .execute(&mut *conn)
-            .await?;
+    for (column, text) in [("ai_instructions", instructions), ("ai_about_me", about_me)] {
+        let Some(text) = text else { continue };
+        sqlx::query(&format!(
+            "UPDATE users SET {column} = $2, updated_at = $3 WHERE id = $1"
+        ))
+        .bind(ctx.user.id)
+        .bind(text)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
     }
     let mut enabled = ctx.user.ai_enabled;
     // A null or "" casts to nil, which the NOT NULL column refuses with a

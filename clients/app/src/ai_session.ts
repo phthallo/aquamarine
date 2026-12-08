@@ -206,7 +206,7 @@ export class AiSession {
     this.store.changed();
     let run: AiRun;
     try {
-      run = await this.store.api.aiRun(prompt, context, thread.runs.at(-1)?.conversation_id);
+      run = await this.store.aiRun(prompt, context, thread.runs.at(-1)?.conversation_id);
     } catch (e) {
       thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;

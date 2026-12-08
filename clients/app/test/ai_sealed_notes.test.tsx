@@ -304,6 +304,48 @@ describe("an agent's note writes in an encrypted workspace", () => {
   });
 });
 
+describe("the memory note", () => {
+  const sentMemory = (ai: { requests: { method: string; path: string; body: any }[] }) =>
+    ai.requests.filter((r) => r.method === "POST" && r.path === "/ai/runs").map((r) => r.body.context.memory);
+
+  it("goes with each request when it is encrypted, cut to 2,000 characters", async () => {
+    const { server, store, ai, seal } = await workspace();
+    onTestFinished(() => store.stop());
+    const id = crypto.randomUUID();
+    const body = `Likes tea 🍵${"é".repeat(2_100)}`;
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: " Memory ", body }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+
+    expect(await store.ai.ask("Hi", {})).toBe(true);
+    const [memory] = sentMemory(ai);
+    expect([...memory]).toHaveLength(2_000);
+    expect(memory.startsWith("Likes tea 🍵é")).toBe(true);
+  });
+
+  it("is not sent from a shared workspace, where the server would not use it", async () => {
+    const { server, store, ai, seal } = await workspace();
+    onTestFinished(() => store.stop());
+    server.state.members.push({ id: "m2", role: "member", user_id: "u2", name: "Ben", email_address: "ben@example.com", you: false, created_at: "2026-11-01T10:00:00Z" });
+    const id = crypto.randomUUID();
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "memory", body: "Likes tea" }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+
+    expect(await store.ai.ask("Hi", {})).toBe(true);
+    expect(sentMemory(ai)).toEqual([undefined]);
+  });
+
+  it("stays on the server when it is not encrypted", async () => {
+    const server = fakeServer({ pages: [{ id: "m", title: "memory", body: "Likes tea", kind: "page", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }] });
+    const ai = fakeAi(server, []);
+    const store = new Store(memoryStorage(signedIn), { fetch: ai.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+
+    expect(await store.ai.ask("Hi", {})).toBe(true);
+    expect(sentMemory(ai)).toEqual([undefined]);
+  });
+});
+
 describe("a rename of an encrypted note", () => {
   it("keeps text appended to the note after the rename read it and before the rename was saved", async () => {
     const server = fakeServer();

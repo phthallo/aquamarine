@@ -1,5 +1,5 @@
 import { Api, ApiError, serverAddress, type SignInResult } from "./api";
-import type { Account, AiAction, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
@@ -32,6 +32,8 @@ const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
 export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
+// The server's `MEMORY_LIMIT`, in code points.
+const MEMORY_LIMIT = 2000;
 
 // Without its own length a task takes the workspace default, which the
 // server's `scheduled_end` reflects.
@@ -2821,6 +2823,34 @@ export class Store extends EventTarget {
 
   private async encryptsPages() {
     return (await this.api.sealing?.encrypts("pages")) === true;
+  }
+
+  // Asks the AI. Where notes are end-to-end encrypted the server can't read
+  // the note titled "memory", so its text goes with the request; the server
+  // reads it only in a one-member workspace and keeps it until the run ends.
+  async aiRun(prompt: string, context: AiContext, conversationId?: string) {
+    const memory = await this.sealedMemory().catch(() => undefined);
+    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId);
+  }
+
+  // Whether the open workspace has one member, asked once per workspace. Not
+  // knowing counts as shared, so decrypted text is never sent to be dropped.
+  private aloneIn: { account: string | null; alone: Promise<boolean> } | null = null;
+  private alone() {
+    if (this.aloneIn?.account !== this.accountId) {
+      this.aloneIn = { account: this.accountId, alone: this.api.members().then((m) => m.members.length === 1, () => false) };
+    }
+    return this.aloneIn.alone;
+  }
+
+  private async sealedMemory() {
+    if (!(await this.encryptsPages()) || !(await this.alone())) return undefined;
+    // A sealed page not opened yet has no title.
+    let page = this.pageList.find((p) => (p.title || "").trim().toLowerCase() === "memory");
+    if (page && page.body == null && !page.locked) page = await this.loadPage(page.id);
+    const body = page?.locked ? null : page?.body;
+    if (!body?.trim()) return undefined;
+    return [...body].slice(0, MEMORY_LIMIT).join("");
   }
 
   // The server's search, with the encrypted bodies it cannot read searched

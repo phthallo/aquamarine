@@ -69,6 +69,7 @@
       "key_hint": null
     },
     "ai_instructions": "Answer in French.",
+    "ai_about_me": "",
     "decision_format": "system_one",
     "decision_base_url": null,
     "decision_model": null,
