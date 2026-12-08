@@ -468,6 +468,9 @@ impl Every {
     }
 }
 
+/// How a recurring job's `slot` argument is written, in UTC.
+pub(crate) const SLOT_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
+
 struct Recurring {
     task: &'static str,
     kind: &'static str,
@@ -549,11 +552,9 @@ async fn enqueue_slot(
     .rows_affected()
         > 0;
     if fresh {
-        enqueue(
-            &mut tx,
-            Job::new(task.kind, Value::Object(Default::default())).at(slot),
-        )
-        .await?;
+        // A job that runs late still knows which slot it is for.
+        let args = serde_json::json!({ "slot": slot.format(SLOT_FORMAT).to_string() });
+        enqueue(&mut tx, Job::new(task.kind, args).at(slot)).await?;
     }
     tx.commit().await
 }

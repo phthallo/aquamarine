@@ -52,7 +52,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         SYNC_ALL => integrations::sync_all(pool).await,
         PROCESS_INBOUND => integrations::process_inbound(pool, &args).await,
         AI_RUN => ai::agent::perform_job(pool, &args).await,
-        DAILY_REPORT => reports::daily(pool).await,
+        DAILY_REPORT => reports::daily(pool, &args).await,
         WEEKLY_REPORT => reports::weekly(pool).await,
         SESSION_CLEANUP => session_cleanup(pool).await,
         CHECK_PUBLISHING_DOMAIN => routes::publishing_domains::perform_check(pool, &args).await,
@@ -73,13 +73,13 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
 }
 
 /// `SessionCleanupJob`, plus the queue's failed jobs after 30 days, a
-/// notification 30 days after every member it is for has read it, and
-/// every notification after 90.
+/// notification 30 days after every member it is for has read it, every
+/// notification after 90, and the record of a sent daily report after 30.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
-    let statements: [(&str, chrono::NaiveDateTime); 8] = [
+    let statements: [(&str, chrono::NaiveDateTime); 9] = [
         (
             "DELETE FROM sessions WHERE kind = 'browser' AND created_at < $1",
             browser,
@@ -94,6 +94,10 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
             now - day * 30,
         ),
         ("DELETE FROM changes WHERE created_at < $1", now - day * 90),
+        (
+            "DELETE FROM report_deliveries WHERE created_at < $1",
+            now - day * 30,
+        ),
         (
             "DELETE FROM queue_jobs WHERE failed_at < $1",
             now - day * 30,

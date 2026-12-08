@@ -28,6 +28,7 @@ pub const CASES: &[Case] = &[
     case("workspace/search-filters", search_filters),
     case("workspace/report-counts-week", report_counts),
     case("workspace/changes-scoped-and-deleted", changes_scoped),
+    case("workspace/daily-report-once", daily_report_once),
 ];
 
 /// Preferences whose shape the clients own.
@@ -579,4 +580,79 @@ fn changes_index(env: &Env) -> Outcome {
     ws.get("/me")?.same("/cursor", cursor.clone())?;
     let later = ws.get(&format!("/changes?since={cursor}"))?;
     later.same("/changes", json!([]))
+}
+
+/// The daily report job sends a member's summary once per workday: a member
+/// whose report for the day is already recorded gets nothing more, another
+/// gets theirs.
+fn daily_report_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, ana_email, _) = env.identity("ana", Some("Ana"))?;
+    let ana = ana.ok_or("a user")?;
+    env.member(ws.account_id, ana, 0)?;
+    // The workday ends this minute in the workspace's zone, UTC.
+    let slot: String = env.scalar(sqlx::query_scalar(
+        "SELECT to_char(date_trunc('minute', now() AT TIME ZONE 'UTC'), \
+         'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+    ))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE accounts SET preferences = preferences || jsonb_build_object('work_end', $2::text) \
+             WHERE id = $1",
+        )
+        .bind(ws.account_id)
+        .bind(slot[11..16].to_string()),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE memberships SET preferences = COALESCE(preferences, '{}'::jsonb) \
+             || '{\"daily_report_email\": true}'::jsonb WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO report_deliveries (account_id, user_id, local_date, kind, created_at) \
+             VALUES ($1, $2, $3::date, 'daily_report_email', now() AT TIME ZONE 'UTC')",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id)
+        .bind(slot[..10].to_string()),
+    )?;
+    let job: i64 = env.scalar(
+        sqlx::query_scalar(
+            "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+             VALUES ('DailyReportJob', jsonb_build_object('slot', $1::text), \
+             now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC') RETURNING id",
+        )
+        .bind(slot),
+    )?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let left: i64 = env.scalar(
+            sqlx::query_scalar("SELECT COUNT(*) FROM queue_jobs WHERE id = $1").bind(job),
+        )?;
+        if left == 0 {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("the daily report job did not run".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    aquamarine_contract::mail::to(&ana_email)?;
+    // Each mail job the report job queued is still queued or has written
+    // its message.
+    let queued: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM queue_jobs WHERE kind = 'ReportMailer#daily' \
+             AND args ->> 'user_id' = $1",
+        )
+        .bind(ws.user_id.to_string()),
+    )?;
+    let dir = std::env::var("CONTRACT_MAIL_DIR").map_err(|e| e.to_string())?;
+    if queued != 0 || std::path::Path::new(&dir).join(&ws.email).exists() {
+        return Err("a report already recorded for the day was sent again".into());
+    }
+    Ok(())
 }
