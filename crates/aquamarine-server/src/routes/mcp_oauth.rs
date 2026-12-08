@@ -183,8 +183,12 @@ impl Client {
     fn from_id(id: &str) -> Option<Self> {
         let signed = String::from_utf8(URL_SAFE_NO_PAD.decode(id).ok()?).ok()?;
         let data = verifier().verified(&signed)?;
+        // Cleaned again: a client id signed before names were checked
+        // carries its name as sent.
+        let name =
+            client_name(Some(data.get("n")?.as_str()?)).unwrap_or_else(|_| DEFAULT_NAME.into());
         Some(Self {
-            name: data.get("n")?.as_str()?.to_string(),
+            name,
             redirect_uris: data
                 .get("r")?
                 .as_array()?
@@ -743,6 +747,13 @@ mod tests {
         forged[10] ^= 1;
         assert_eq!(Client::from_id(&URL_SAFE_NO_PAD.encode(forged)), None);
         assert_eq!(Client::from_id("not an id"), None);
+        // An id signed before names were checked.
+        let old = Client {
+            name: "Wоrkflow: Tidy".into(),
+            redirect_uris: vec!["https://claude.ai/api/mcp/auth_callback".into()],
+        };
+        let name = Client::from_id(&old.id()).map(|c| c.name);
+        assert_eq!(name.as_deref(), Some(DEFAULT_NAME));
     }
 
     #[test]

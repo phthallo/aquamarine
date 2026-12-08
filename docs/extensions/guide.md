@@ -37,6 +37,10 @@ something that needs one. Every scope is shown to the person when they
 enable the extension. To let them pick between more and less access, see
 [Let the person choose what it reaches](#let-the-person-choose-what-it-reaches).
 
+The app names the extension's token after `name`. A `name` that starts with
+"Workflow:", also written with look-alike letters, cannot get a token,
+because tasks made by a workflow are marked that way.
+
 `description` also reaches the AI assistant. When the extension declares
 collections or workflows, the app sends it to the server with them, and the
 assistant's system prompt and an MCP client's server instructions list the

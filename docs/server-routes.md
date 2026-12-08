@@ -1165,7 +1165,9 @@ resource_metadata=...`.
 - [x] GET /.well-known/oauth-authorization-server
 - [x] POST /oauth/register (RFC 7591; the client id is the signed
   registration, nothing is stored; a `client_name` starting with
-  `Workflow:` answers 400 `invalid_client_metadata`)
+  `Workflow:`, also in look-alike letters, answers 400
+  `invalid_client_metadata`, and a client id signed before that check has
+  its name cleaned again when it is used)
 - [x] GET /oauth/authorize (consent page, after sign-in)
 - [x] POST /oauth/authorize (allow or cancel; codes live in memory for 10
   minutes)
