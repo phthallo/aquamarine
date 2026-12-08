@@ -2,11 +2,11 @@
 
 ## Summary
 
-Sign out ends this device's session. The "Sign out" button on the Sign-in and devices tab of Settings and the palette entry "Sign out" ask "Sign out of this device?" first, or "N changes haven't synced yet" when writes are waiting. The "Sign out" buttons on the profile ("Name your workspace"), workspace, workspace folder and onboarding screens sign out at once, and ask only when writes are waiting. A 401 answer from the server signs out without asking. All of them forget the token and the workspace's data on this device. Writes that were still waiting are kept on this device and sent when the same person signs in to the same workspace again.
+Sign out ends this device's session. The "Sign out" button on the Sign-in and devices tab of Settings and the palette entry "Sign out" ask "Sign out of this device?" first, or "N changes haven't synced yet" when writes are waiting. The "Sign out" buttons on the profile ("Name your workspace"), workspace, workspace folder and onboarding screens sign out at once, and ask only when writes are waiting. A 401 answer from the server signs out without asking. In the web app, a tab also signs out when another tab removes or replaces the shared token. All of them forget the token and every workspace's copy on this device, unless another tab has already signed in again. Writes that were still waiting are kept on this device and sent when the same person signs in to the same workspace again.
 
 ## The simple case
 
-The user presses "Sign out" on the Sign-in and devices tab of Settings, in the row "Signed in as <name>". A dialog asks "Sign out of this device?" with "Sign out" and "Cancel". They press "Sign out". The app forgets the token, records and keys, shows the sign-in screen, and then tells the server to end the session. The server address is kept. On the web app the browser then goes to the server's sign-in page.
+The user presses "Sign out" on the Sign-in and devices tab of Settings, in the row "Signed in as <name>". A dialog asks "Sign out of this device?" with "Sign out" and "Cancel". They press "Sign out". The app forgets the token, the device copies of every workspace and the keys, shows the sign-in screen, and then tells the server to end the session. The server address is kept. On the web app the browser then goes to the server's sign-in page.
 
 ## The interaction, event by event
 
@@ -22,7 +22,7 @@ stateDiagram-v2
 
 ### Starting
 
-Four ways in: the "Sign out" button on the Sign-in and devices tab of Settings, the palette entry "Sign out" (also found by "log out"), the "Sign out" buttons on the profile, workspace, workspace folder and onboarding screens, and a 401 on any request. The Settings button and the palette entry always ask. The gate and onboarding buttons ask only when writes are waiting, with "N changes haven't synced yet" and the line "It syncs when you sign in again on this device." (or "They sync").
+Five ways in: the "Sign out" button on the Sign-in and devices tab of Settings, the palette entry "Sign out" (also found by "log out"), the "Sign out" buttons on the profile, workspace, workspace folder and onboarding screens, a 401 on any request, and, in the web app, the shared token being removed or replaced by another tab (sign-out there, or sign-in as someone else). The Settings button and the palette entry always ask. The gate and onboarding buttons ask only when writes are waiting, with "N changes haven't synced yet" and the line "It syncs when you sign in again on this device." (or "They sync").
 
 ### Ending at once
 
@@ -30,7 +30,7 @@ Four ways in: the "Sign out" button on the Sign-in and devices tab of Settings, 
 
 ### Becoming extended
 
-After confirmation the app stops sync and saves the waiting writes (sealed where the workspace encrypts, and waiting at most a short time for that), then forgets this device's session and data, then asks the server to end the session. A 401 does the same without the request to end the session.
+After confirmation the app stops sync and runs the same routine as any other way off a workspace, in this order. While the server can be reached, the write being sent gets its answer (up to 10 seconds) and capture messages being written to the daily note land (up to 3 seconds). Open editors queue their drafts. Held deletes (the Undo window) end and are queued or sent; deletes sent straight to the server, such as tag deletes, are waited for up to 3 seconds. The outbox is kept under the workspace's own key (sealed where the workspace encrypts, and waiting at most a short time for that). The workspace's records are cleared and undo and redo history is cleared. Then the app forgets this device's session and data and asks the server to end the session. A 401 and a token change in another tab do the same without the request to end the session, and they still keep drafts and unsent writes. After a 401 the app waits at most 3 seconds for the write being sent and does not wait for capture messages or tag deletes; after a token change it waits for none of them. Sign-out in the web app also removes the token from memory in this tab.
 
 ### While extended
 
@@ -38,7 +38,7 @@ The server call may fail; the sign-out has already happened on this device.
 
 ### Finishing
 
-This device forgets: the token, the chosen workspace, the change feed position, the copy of the workspace's records, the snapshot, the link index and the keys held in memory. Extension tokens for every workspace are removed from this device and each is sent a request to end its session. It keeps: the server address and sign-in method flags, each workspace's folder path, and the outbox (the unsent writes, in the browser's IndexedDB, under the server, workspace and person). It also keeps the capture messages the tray could not write to the daily note, in IndexedDB under the server, workspace and person, plain when notes are not encrypted and sealed when they are (with their count beside them in plain); `dropped_notes`, the ids of notes made on this device and discarded; `encrypted_collections`, each workspace's encrypted collection names and key versions; and `held_writes`, the count of unsent writes and the workspace's name, shown at the next sign-in. The sidebar order, hidden links and width are in the member's preferences on the server, so they come back after the next sign-in. The app shows sign-in, with "N changes weren't sent." when writes are held. The outbox and the capture messages are kept however long the next sign-in takes, as long as the workspace is still the person's. They are dropped only when the person discards them, or when a sign-in's workspace list from the server no longer has the workspace (the person left or was removed, or it was deleted); the note "N unsent changes for <workspace> were dropped because you no longer have access." then shows once. Until the app has heard the server's list, as when it starts with no network, nothing is dropped. The session on the server is removed when the request reaches it.
+This device forgets: the token, the chosen workspace (`account`), `needs_profile`, the keys held in memory, and, for every workspace on this device, the change feed position, the snapshot, the time of the last refresh and the link index (the four `localStorage` keys `snapshot`, `cursor`, `refreshed_at` and `link_index`, each ending in `<server>|<workspace>`). This happens only while storage still holds this tab's own session. If another tab has already signed in again, with a different token in storage, this tab leaves storage to that tab. Extension tokens for every workspace are removed from this device and each is sent a request to end its session. It keeps: the server address and sign-in method flags, each workspace's folder path, and the outbox (the unsent writes, in the browser's IndexedDB, under the server, workspace, person and tab). It also keeps the capture messages the tray could not write to the daily note, in IndexedDB under the server, workspace and person, plain when notes are not encrypted and sealed when they are (with their count beside them in plain); `dropped_notes`, the ids of notes made on this device and discarded; `encrypted_collections`, each workspace's encrypted collection names and key versions; and `held_writes`, the count of unsent writes in every tab's outbox for the workspace and person, and the workspace's name, shown at the next sign-in. The sidebar order, hidden links and width are in the member's preferences on the server, so they come back after the next sign-in. The app shows sign-in, with "N changes weren't sent." when writes are held. The outbox and the capture messages are kept however long the next sign-in takes, as long as the workspace is still the person's. They are dropped only when the person discards them, or when a sign-in's workspace list from the server no longer has the workspace (the person left or was removed, or it was deleted); the note "N unsent changes for <workspace> were dropped because you no longer have access." then shows once. Until the app has heard the server's list, as when it starts with no network, nothing is dropped. The session on the server is removed when the request reaches it.
 
 ## Modifiers
 
@@ -49,6 +49,7 @@ This device forgets: the token, the chosen workspace, the change feed position, 
 | 401 | No question, no message. | No effect. |
 | Writes waiting | Kept on this device; sent when the same person signs in to the same workspace again. A different person or workspace does not send them. | No effect. |
 | Web app | Ends the "Web app" device token and, with the page's CSRF token, `DELETE /session` ends the browser's own session. The browser then goes to `/session/new?return_to=<screen>` and comes back to the same screen after signing in. | No effect. |
+| Web app, another tab | Signing out in one tab signs the others out the ordinary way: their unsent writes are kept, they are never sent with the other person's token, and no server call is made for this. | No effect. |
 | Desktop | Folder files on disk are left as they are. | No effect. |
 
 ## Cancel and interrupt
@@ -63,7 +64,7 @@ This device forgets: the token, the chosen workspace, the change feed position, 
 | Server unreachable | Sign-out still clears local state. | Same. The server session stays: a device token has no expiry, so it lasts until it is removed from the device list in Settings on another device. |
 | Signed out | Already signed out. | Already. |
 | Key unavailable | Not applicable. | Not applicable. |
-| Changed elsewhere | Not applicable. | Not applicable. |
+| Changed elsewhere | In the web app, another tab removing or replacing the shared token signs this tab out the ordinary way. Otherwise not applicable. | Same. |
 | Deleted elsewhere | A session removed elsewhere gives a 401 on the next request, which signs out. | Same. |
 | Input changes | No effect. | No effect. |
 
@@ -79,7 +80,7 @@ The user is left on sign-in.
 
 **Other devices and members.** Other devices stay signed in.
 
-**History and undo.** None.
+**History and undo.** Undo and redo history is cleared. A delete still in its Undo window is queued or sent first.
 
 **Containers.** The chosen workspace is forgotten.
 
@@ -106,6 +107,6 @@ The user is left on sign-in.
 
 - Fixed since the first draft: web-app sign-out ends the browser session ([bug triage](../bug-triage.md), #11), and sign-out no longer discards waiting writes ([bug triage](../bug-triage.md), #1, which still applies to deleting a workspace).
 - Not confirmed: whether the 401 path keeps writes when the keychain is locked; with the keychain locked a 401 is ignored (`store.fail`).
-- Kept tests: `clients/app/test/store.test.js` "sign out clears local state even when the server call fails"; "a 401 on a write signs out, keeps the unsent write and sends it once the same person signs in again"; "keeps unsent writes through sign-out for the same person only"; "in the web build, sign out also ends the browser session the app was opened from"; "drops the token on 401". `clients/app/test/app.test.tsx` "sends the web app to the server's sign-in page on sign-out, set to come back to the same screen". `clients/app/test/extensions.test.tsx` "keeps tokens and settings per workspace and drops all of them on sign-out". Further tests are listed in [records and sync](../foundations/records-and-sync.md).
+- Kept tests: `clients/app/test/store.test.js` "sign out clears local state even when the server call fails"; "a 401 on a write signs out, keeps the unsent write and sends it once the same person signs in again"; "keeps unsent writes through sign-out for the same person only"; "in the web build, sign out also ends the browser session the app was opened from"; "drops the token on 401". `clients/app/test/app.test.tsx` "sends the web app to the server's sign-in page on sign-out, set to come back to the same screen". `clients/app/test/extensions.test.tsx` "keeps tokens and settings per workspace and drops all of them on sign-out". `clients/app/test/two_tabs.test.ts`. `clients/app/test/leave.test.tsx` "on %s, keeps the open draft, the held delete and the queued write for the workspace left, and puts none of them in the next". `clients/app/test/save_on_close.test.ts` "keeps a delete undoable while the page is only hidden, and sends it once the page goes". Further tests are listed in [records and sync](../foundations/records-and-sync.md).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
