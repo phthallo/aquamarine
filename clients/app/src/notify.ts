@@ -11,33 +11,49 @@ const ACTION_MS = 8000;
 // Undo note's own time, so its button never acts on a change already gone.
 const UNDO_WINDOW_MS = ACTION_MS + 2000;
 
-// While the pointer is over the note or focus is in it, its time and every
-// Undo window stop running, so a held delete is not sent while the person
-// reaches for Undo.
+// While the pointer is over the note or focus is in it, its time and the
+// Undo window of the change it shows stop running, so a held delete is not
+// sent while the person reaches for Undo. Other windows run on. The pause
+// ends when the window loses focus or the note shows something else, and
+// after 30 seconds in all.
+const PAUSE_MAX_MS = 30000;
+interface UndoWindow { left: number; started: number; timer?: ReturnType<typeof setTimeout>; done: () => void }
 let paused = false;
-const windows = new Set<{ left: number; started: number; timer?: ReturnType<typeof setTimeout>; done: () => void }>();
-function runWindow(w: { left: number; started: number; timer?: ReturnType<typeof setTimeout>; done: () => void }) {
+let pausedAt = 0;
+let pausedFor = 0;
+let pauseCap: ReturnType<typeof setTimeout> | undefined;
+// The newest window, taken by the next note with a button, and the window
+// of the note shown.
+let fresh: UndoWindow | null = null;
+let noteWindow: UndoWindow | null = null;
+function runWindow(w: UndoWindow) {
   w.started = Date.now();
-  w.timer = setTimeout(() => { windows.delete(w); w.done(); }, w.left);
+  w.timer = setTimeout(() => { if (noteWindow === w) noteWindow = null; w.done(); }, w.left);
 }
 export const undoWindow = () => new Promise<void>((done) => {
-  const w = { left: UNDO_WINDOW_MS, started: 0, done };
-  windows.add(w);
-  if (!paused) runWindow(w);
+  const w: UndoWindow = { left: UNDO_WINDOW_MS, started: 0, done };
+  fresh = w;
+  runWindow(w);
 });
 function pauseNote(on: boolean) {
-  if (on === paused) return;
+  if (on === paused || (on && pausedFor >= PAUSE_MAX_MS)) return;
   paused = on;
-  for (const w of windows) {
-    if (on) {
+  const w = noteWindow;
+  if (on) {
+    pausedAt = Date.now();
+    pauseCap = setTimeout(() => pauseNote(false), PAUSE_MAX_MS - pausedFor);
+    if (w) {
       clearTimeout(w.timer);
       w.left = Math.max(0, w.left - (Date.now() - w.started));
-    } else runWindow(w);
-  }
-  if (on) {
+    }
     clearTimeout(noteTimer);
     noteLeft = Math.max(0, noteLeft - (Date.now() - noteStarted));
-  } else startNoteTimer(false);
+  } else {
+    clearTimeout(pauseCap);
+    pausedFor += Date.now() - pausedAt;
+    if (w) runWindow(w);
+    startNoteTimer(false);
+  }
 }
 
 // `action` adds a button, such as Undo; the line then stays up longer.
@@ -54,8 +70,15 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget as Node | null) && !box.matches(":hover")) pauseNote(false); });
     document.body.append(el);
     document.addEventListener("visibilitychange", () => startNoteTimer());
+    // A pointer resting on the note gets no pointerleave when the window goes.
+    window.addEventListener("blur", () => pauseNote(false));
   }
   const shown = el;
+  // New content gets no focusout or pointerleave for the old.
+  pauseNote(false);
+  pausedFor = 0;
+  noteWindow = action ? fresh : null;
+  fresh = null;
   noteChange = null;
   shown.textContent = text;
   if (action) {

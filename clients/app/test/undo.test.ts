@@ -78,7 +78,7 @@ describe("undo list", () => {
       const el = document.getElementById("note")!;
       await vi.advanceTimersByTimeAsync(5000);
       el.dispatchEvent(new Event(enter));
-      await vi.advanceTimersByTimeAsync(60000);
+      await vi.advanceTimersByTimeAsync(20000);
       expect([el.hidden, sent]).toEqual([false, false]);
 
       el.dispatchEvent(new Event(leave));
@@ -88,6 +88,39 @@ describe("undo list", () => {
       expect(el.hidden).toBe(true);
       await vi.advanceTimersByTimeAsync(2000);
       expect(sent).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Each case: the time from the start of a hover until the shown delete is sent.
+  it.each([
+    // The shown delete has 8 seconds left when the hover starts.
+    ["the window loses focus", () => { window.dispatchEvent(new Event("blur")); }, 8000],
+    ["another note replaces it", () => { note("Saved"); }, 8000],
+    ["the pointer rests on it for good", () => {}, 30000 + 8000]
+  ])("lets the shown delete run on when %s, and never holds another note's delete", async (_case, end, sentAfter) => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      const first = undoWindow();
+      void first.then(() => sent.push("first"));
+      deleteNote("Deleted Pack", { undo: () => {}, settled: first });
+      await vi.advanceTimersByTimeAsync(3000);
+      const second = undoWindow();
+      void second.then(() => sent.push("second"));
+      deleteNote("Deleted Plan", { undo: () => {}, settled: second });
+      await vi.advanceTimersByTimeAsync(2000);
+      const el = document.getElementById("note")!;
+      el.dispatchEvent(new Event("pointerenter"));
+      end();
+      // The first delete is not the one shown: it is sent at its own time.
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sent).toEqual(["first"]);
+      await vi.advanceTimersByTimeAsync(sentAfter - 5000 - 100);
+      expect(sent).toEqual(["first"]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(sent).toEqual(["first", "second"]);
     } finally {
       vi.useRealTimers();
     }
