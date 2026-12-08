@@ -1144,6 +1144,16 @@ describe("outbox", () => {
     store.stop();
   });
 
+  it("asks to unlock the notes before making another day's note while a locked one may be it", async () => {
+    const { store } = make({ pages: [
+      { id: "l", kind: "page", title: "", locked: true, updated_at: "2026-11-02T10:00:00Z" }
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await expect(store.dailyPageFor("2026-11-02", { sure: true })).rejects.toThrow("Unlock your notes to try again.");
+    expect(store.pageList.filter((p) => p.title === "2026-11-02")).toEqual([]);
+    store.stop();
+  });
+
   it("keeps a newer local edit when the answer to an older write arrives", async () => {
     const server = fakeServer({ pages: [
       { id: "p1", title: "Plan", updated_at: "2026-11-01T10:00:00Z" },

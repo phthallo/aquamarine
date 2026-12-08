@@ -30,7 +30,8 @@ export function DayTray(props: {
   route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
 }) {
   const store = useStore(props.store);
-  const page = () => { const p = store().pageByTitle(props.date); return p && !p.template ? p : null; };
+  const daily = () => store().dailyNoteOf(props.date);
+  const page = () => { const p = daily(); return p === "archived" ? null : p; };
   // The list leaves bodies out and keeps an old body when the note changes
   // elsewhere, so the note is fetched when shown and after each change.
   const fetched = new Set<string>();
@@ -40,6 +41,9 @@ export function DayTray(props: {
     if (p && key && !fetched.has(key)) { fetched.add(key); void props.store.loadPage(p.id).catch(() => {}); }
   });
   const isToday = () => props.offset === 0;
+  // Another day's archived note is not written to (Store.dailyPageFor);
+  // today's gets a new note, as the server makes one.
+  const archived = () => !isToday() && daily() === "archived";
   const chat = () => (store(), props.store.captureChat);
   const live = () => (isToday() ? chat().messages : []);
   // Only messages written to this note: an earlier day's entry can share a
@@ -87,7 +91,7 @@ export function DayTray(props: {
   // Docked, the tray hands focus back to what had it before it opened.
   let before: Element | null = null;
   onMount(() => {
-    if (props.docked) { before = document.activeElement; input.focus(); }
+    if (props.docked) { before = document.activeElement; input?.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
   });
   // Messages a reload left unwritten; read once the workspace's person is known.
@@ -141,7 +145,9 @@ export function DayTray(props: {
       </div>
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
-      <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change} />
+      <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
+        <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change} />
+      </Show>
       <p class="tray-preview" aria-live="polite" hidden={!preview.parts()}>{preview.parts()?.join(" · ")}</p>
     </aside>
   );

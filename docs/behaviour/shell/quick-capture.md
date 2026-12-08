@@ -98,7 +98,7 @@ The first message starts the work. It is added to today's daily note on this dev
 
 **Containers.** Tasks made with "Make it a task" are unscheduled. Tasks made by the AI follow the AI's choice of project.
 
-**Archived and locked state.** A locked note cannot take the entry.
+**Archived and locked state.** A locked note cannot take the entry. "Try again" on words kept from an earlier day reads "Unlock your notes to try again." while any note on this device is locked, since the locked one may be that day's note, and no second note is made. When today's note is archived, the next entry goes to a new note for today, as the server makes one. Another day's tray whose only note is archived shows "This note is archived." in place of the write box.
 
 **Workspace folder.** The daily note is a file like any other note.
 

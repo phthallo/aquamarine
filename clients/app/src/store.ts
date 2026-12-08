@@ -2433,13 +2433,21 @@ export class Store extends EventTarget {
       await this._encryptedLoad;
     }
     this.current(generation);
+    const known = this.dailyNoteOf(date);
+    if (known === "archived") throw new Error(`The note for ${date} is archived.`);
+    if (known) return known;
+    // A locked note's title can't be read, so it may be this one.
+    if (sure && [...this.pages.values()].some((p) => p.locked)) throw new Error("Unlock your notes to try again.");
+    if (sure && !this.syncedAt) throw new Error(`The note for ${date} isn't on this device yet.`);
+    return this.makeDailyPage(date);
+  }
+
+  // The note titled `date` on this device, or "archived" when the only ones
+  // with that title are archived.
+  dailyNoteOf(date: string): Page | "archived" | null {
     const wanted = date.toLowerCase();
     const named = [...this.pages.values()].filter((p) => isNote(p) && !p.template && p.title?.toLowerCase() === wanted);
-    const open = named.find((p) => !p.archived_at);
-    if (open) return open;
-    if (named.length) throw new Error(`The note for ${date} is archived.`);
-    if (sure && (!this.syncedAt || [...this.pages.values()].some((p) => p.locked))) throw new Error(`The note for ${date} isn't on this device yet.`);
-    return this.makeDailyPage(date);
+    return named.find((p) => !p.archived_at) ?? (named.length ? "archived" : null);
   }
 
   // A template whose body was never fetched to this device starts the note blank.

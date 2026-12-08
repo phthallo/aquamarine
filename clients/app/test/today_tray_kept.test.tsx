@@ -416,3 +416,17 @@ describe("today's tray when the daily note can't be written", () => {
     store.stop();
   });
 });
+
+describe("another day's tray", () => {
+  it("says the day's note is archived and offers no box that would only be refused", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [
+      { id: "p0", title: "2026-11-02", body: "## Journal\n", archived_at: "2026-11-02T20:00:00Z", updated_at: "2026-11-02T20:00:00Z" }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    render(() => <DayTray store={store} nav={nav} date="2026-11-02" offset={-1} />);
+    expect(await screen.findByText("This note is archived.")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    store.stop();
+  });
+});
