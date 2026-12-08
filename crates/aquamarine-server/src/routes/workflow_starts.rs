@@ -16,8 +16,8 @@ use crate::{ApiError, preferences, time};
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
 /// `manual` is a workflow with no start.
 pub(crate) const TRIGGERS: &[&str] = &["manual", "schedule", "interval", "change", "call"];
-/// The kinds a start may have. `call` is stored and listed; nothing outside
-/// the app starts a workflow by it yet.
+/// The kinds a start may have. `call` lets an outside client ask the
+/// workflow to run (`workflows::ask`).
 const KINDS: [&str; 4] = ["schedule", "interval", "change", "call"];
 /// The record kinds a change start may watch, as `changes.record_type` names
 /// them, each with the scope a token needs to write one, its label and the

@@ -172,14 +172,15 @@ async fn with_actions(
 }
 
 /// The last ten runs of a workflow, newest first, each as a run of a
-/// conversation is answered.
+/// conversation is answered, with `asked_by`: the outside client that asked
+/// for it, or null.
 pub(crate) async fn of_workflow(
     conn: &mut PgConnection,
     workflow: Uuid,
     zone: Tz,
 ) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM ai_runs WHERE workflow_id = $1 \
+        "SELECT {COLUMNS}, started_by FROM ai_runs WHERE workflow_id = $1 \
          ORDER BY created_at DESC, id DESC LIMIT 10"
     ))
     .bind(workflow)
@@ -190,8 +191,10 @@ pub(crate) async fn of_workflow(
         .map(AiRun::from)
         .collect::<Result<Vec<_>, _>>()?;
     let mut out = with_actions(conn, &runs, zone).await?;
-    for (json, run) in out.iter_mut().zip(&runs) {
+    for ((json, run), row) in out.iter_mut().zip(&runs).zip(&rows) {
         json["keyed"] = json!(run.context.get("keyed").and_then(params::boolean) == Some(true));
+        let started_by: Option<String> = row.try_get("started_by")?;
+        json["asked_by"] = json!(started_by.as_deref().and_then(workflows::asked_by));
     }
     Ok(out)
 }

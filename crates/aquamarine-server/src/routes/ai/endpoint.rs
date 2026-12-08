@@ -38,7 +38,7 @@ use uuid::Uuid;
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
-use super::{actions, toolbox};
+use super::{actions, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
@@ -97,7 +97,7 @@ impl Caller {
     fn allowed(&self, scope: &str) -> bool {
         match scope {
             ANY_READ => READ_SCOPES.iter().any(|s| self.session.allows(s)),
-            ANY_WRITE => any_write(&self.session),
+            ANY_WRITE => any_write_or_workflows(&self.session),
             _ => self.session.allows(scope),
         }
     }
@@ -175,6 +175,11 @@ fn any_write(session: &Session) -> bool {
     ALL_SCOPES
         .iter()
         .any(|scope| scope.starts_with("write:") && session.allows(scope))
+}
+
+/// [`ANY_WRITE`]: a write scope, or a scope of an outside client's.
+fn any_write_or_workflows(session: &Session) -> bool {
+    any_write(session) || auth::OUTSIDE_SCOPES.iter().any(|s| session.allows(s))
 }
 
 /// `GET` and `DELETE /mcp`, after the token check.
@@ -378,8 +383,9 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
                     ));
                 }
                 Some(tool) if tool.scope == ANY_WRITE => {
-                    return Ok((!any_write(session))
-                        .then(|| json!({ "error": "a write scope is required" })));
+                    return Ok((!any_write_or_workflows(session)).then(
+                        || json!({ "error": "a write scope or run:workflows is required" }),
+                    ));
                 }
                 Some(tool) => tool.scope,
                 None => {
@@ -947,6 +953,24 @@ async fn call(
             let mut conn = pool.acquire().await?;
             let listed = workflows::watching(&mut conn, ws.account_id, caller.user.id).await?;
             return workspace::reply(Ok(Value::Array(listed))).map(alone);
+        }
+        "workflows_run" => {
+            let asked = async {
+                let input = workflows::call_input(args.get("input"))?;
+                let workflow = args.get("workflow").map(params::to_s).unwrap_or_default();
+                runs::rate_limited(&caller.state, caller.user.id)?;
+                let run = workflows::ask(
+                    pool,
+                    &caller.session,
+                    ws.account_id,
+                    &caller.user,
+                    &workflow,
+                    input,
+                )
+                .await?;
+                Ok(json!({ "run_id": run.to_string() }))
+            };
+            return workspace::reply(asked.await).map(alone);
         }
         _ if !tool.write => {
             let mut conn = pool.acquire().await?;

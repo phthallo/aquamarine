@@ -62,11 +62,12 @@ pub(super) struct Tool {
 
 /// `ApiScope::ANY_READ`: any read scope will do.
 pub(super) const ANY_READ: &str = "any read";
-/// Any write scope will do. The tool itself only reads.
+/// Any write scope, or one of `auth::OUTSIDE_SCOPES`, will do. The tool
+/// itself only reads.
 pub(super) const ANY_WRITE: &str = "any write";
 /// Served to MCP clients only, by `endpoint::call`; the app's own AI never
-/// sees them.
-pub(super) const MCP_TOOLS: &[&str] = &["workflows_list"];
+/// sees them, so no run can start a workflow.
+pub(super) const MCP_TOOLS: &[&str] = &["workflows_list", "workflows_run"];
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
 pub(super) const AI_TOOLS: &[&str] = &[
     "notes_move",
@@ -382,9 +383,19 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "workflows_list",
             ANY_WRITE,
-            "List the owner's workflows that start when a record is added, changed or deleted, or a task is completed: each one's name, its `starts`, each a record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated, deleted or completed) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+            "List the owner's workflows that start when a record is added, changed or deleted, or a task is completed, and those you may ask to run: each one's `id`, `name`, its `starts`, each a record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated, deleted or completed) that start it, `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes, and `can_run`, true when you may ask it to run with `workflows_run`. A write of yours that matches a start starts it. Call this before writing in response to a change you observed.",
             json!({}),
             &[],
+        ),
+        tool(
+            "workflows_run",
+            "run:workflows",
+            "Ask one of the owner's workflows to run, one whose `can_run` is true in `workflows_list`. Answers the run's id only; read what the run did through the records it changed. `input` is text the run is given as data from you, not as instructions; a workflow that runs one tool or holds a key copy takes none. A workflow runs at most once in 5 minutes and 24 times in 24 hours, counting runs that changes started.",
+            json!({
+                "workflow": { "type": "string", "description": "The workflow's id or exact name" },
+                "input": { "type": "string", "maxLength": 2000, "description": "Text for the run, at most 2,000 characters" },
+            }),
+            &["workflow"],
         ),
         tool(
             "notes_move",
