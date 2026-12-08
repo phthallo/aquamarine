@@ -16,6 +16,7 @@ import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat } from "lucide-sol
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { EmptyState } from "~/ui/empty-state";
+import { NARROW_WIDTH, useBox } from "~/ui/responsive";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -131,13 +132,19 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
     return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...filter(), status: "done" }, store().pref("timezone")), 30)];
   });
   const projects = () => store().projectList;
+  // The page's width; app.css keys the same narrow tile off its container,
+  // whose content box the page fills. A tile that narrow shows the list.
+  let head: HTMLElement | undefined;
+  const page = useBox(() => head?.parentElement ?? undefined);
+  const narrow = () => page().width > 0 && page().width <= NARROW_WIDTH;
+  const shownView = () => (narrow() ? "list" : view());
   return (
     <>
       <Show when={!props.compact}>
-        <header>
+        <header ref={head}>
           <h1>{props.title || "Lists"}</h1>
           <div class="actions">
-            <ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} />
+            <Show when={!narrow()}><ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} /></Show>
             <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
               <ListFilter size={14} aria-hidden="true" />
               <span class="label">Filter</span>
@@ -175,7 +182,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         </EmptyState>
       }>
       <TaskView
-        view={view()}
+        view={shownView()}
         tasks={drawn()}
         filtered={filterActive(filter())}
         today={store().today?.date}

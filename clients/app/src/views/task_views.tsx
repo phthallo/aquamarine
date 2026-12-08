@@ -367,10 +367,10 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
   const meta: JSX.Element[] = [];
   const time = task.scheduled_at ? fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz) : "";
   if (showDay && day && day === groupDay) {
-    if (time) meta.push(<span>{time}</span>);
+    if (time) meta.push(<span class="vday">{time}</span>);
   } else if (showDay && day) {
     const late = !done && day < ctx.today;
-    meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{time ? ` ${time}` : ""}</span>);
+    meta.push(<span class={late ? "vday late" : "vday"}>{dayLabel(day, ctx.today)}{time ? ` ${time}` : ""}</span>);
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);

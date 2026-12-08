@@ -5,6 +5,7 @@ import { Dynamic } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { widgetByKind } from "../src/screens/widgets";
+import { SCREEN_WIDGET } from "../src/screens/screen_widget";
 import type { Nav } from "../src/screens/shell";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -229,5 +230,36 @@ describe("projects widget", () => {
     await wait();
     expect(document.querySelector("[role=dialog]")).not.toBeNull();
     done();
+  });
+});
+
+// Today's compact tile is CSS only (container queries); Lists also swaps
+// the view in code, which jsdom can check with the page given a width.
+describe("Lists screen in a pane", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["compact", 220, "list", false],
+    ["full", 640, "kanban", true]
+  ])("in a %s tile (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker) => {
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height: 400 }) as DOMRect; queueMicrotask(this.cb); }
+      disconnect() {}
+    });
+    const server = fakeServer({ preferences: { task_view: "kanban" }, tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), open: vi.fn(), task: vi.fn(), page: vi.fn(), replace: vi.fn(), newTask: vi.fn() } as unknown as Nav;
+    const { container, unmount } = render(() => (
+      <Dynamic component={SCREEN_WIDGET.component} store={store} nav={nav} config={{ kind: "screen", route: "tasks" }}
+        view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "compact" as const} head={() => undefined} />
+    ));
+    await wait();
+    expect(container.querySelector(".view")?.className).toBe(`view view-${view}`);
+    expect(!!container.querySelector('[aria-label^="View"]')).toBe(picker);
+    expect(container.textContent).toContain("Dig");
+    unmount();
+    store.stop();
   });
 });

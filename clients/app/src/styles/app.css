@@ -954,6 +954,31 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Today in a tile 260px or narrower: the count done, the Now task with its
+   main action, and the next two rows on one line each. The pane's tab names
+   the day. Scoped to .tl-main: the Routine widget reuses .tl rows. */
+@container (max-width: 260px) {
+  .page > header.tl-head, .today-timeline > .today-tray, .tl-main > .tl-extras { display: none; }
+  .tl-main > .tl-progress { white-space: nowrap; }
+  .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
+  .tl-done-word { display: none; }
+  .tl-main > .tl::before { display: none; }
+  .tl-main > .tl > :is(.gap, .ai-pending, .tl-earlier, .done, .missed) { display: none; }
+  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.gap, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
+  .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
+  .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
+  .tl-main > .tl > .tl-row.now { grid-template-columns: minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row.now > time { display: none; }
+  .tl-main .tl-now { grid-column: 1 / -1; margin-left: 0; padding: 10px 12px; }
+  .tl-main .tl-now-title { font-size: var(--text-base); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
+  .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
+  @media (pointer: coarse) {
+    .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
+    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; }
+  }
+}
 .tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
 .tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
@@ -1228,6 +1253,21 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* A long project name is cut to the bar's width; the chip's title has it whole. */
 .project-bar .chip.project { max-width: 100%; min-width: 0; }
 .project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Lists in a tile 260px or narrower: projects are picked in the Filter bar, and
+   each task is its checkbox, title and day on one line. */
+@container (max-width: 260px) {
+  .project-bar { display: none; }
+  .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+  /* The day stays beside the title while the title keeps 60% of the row, and wraps under it after. */
+  .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vcard .vmeta { flex: none; margin-top: 0; }
+  .vcard .vbody > .vmeta > :not(.vday), .vcard .vbody > .vextra { display: none; }
+  .vcard .vbody > .draft-error { flex-basis: 100%; }
+  .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
+  /* One line: the header's New task is the action. */
+  .page:has(> .project-bar) > .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
+}
 
 /* Tag screen */
 .tag-edit { margin: 0 0 12px; }
@@ -2705,6 +2745,18 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
    the left; view controls (outlined) on the right, then a divider, quiet
    secondary actions, the More menu and the one filled primary action. */
 :is(.page > header, .ext-html > header) .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
+/* At 260px or narrower the pane's tab names the screen, and the actions close up to fit. */
+@container (max-width: 260px) {
+  .page > header:has(.overflow-menu) > h1 { display: none; }
+  .page > header:has(.overflow-menu) > .actions { gap: 2px; margin-left: auto; }
+  .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 2px; padding-left: 4px; }
+  /* Three 44px buttons fill a 170px tile, so the divider goes. */
+  @media (pointer: coarse) {
+    .page > header:has(.overflow-menu) > .actions { gap: 0; }
+    .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 0; padding-left: 0; border-left: 0; }
+    .page > header:has(.overflow-menu) > .actions button { min-width: 44px; }
+  }
+}
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
 .calendar-page > header .today-btn { margin-inline: 2px; }
