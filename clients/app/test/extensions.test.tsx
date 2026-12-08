@@ -1394,6 +1394,13 @@ describe("extension tabs", () => {
     expect(texts(prose, "li")).toEqual(["Therapy", "Runs with"]);
     expect(prose.querySelector("li .ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
     expect(texts(prose, "blockquote")).toEqual(["Eight hours is a myth"]);
+
+    // Undo brings the page back under its id, so links to it still work.
+    const gone = await host.viewAction("personal", "personal", "delete", {}, `${page}/edit`);
+    expect(gone.toast?.undo?.action).toBe("undo_delete");
+    expect(server.state.records.some((r: any) => r.id === page)).toBe(false);
+    expect((await host.viewAction("personal", "personal", "undo_delete", {}, "")).path).toBe(page);
+    expect(server.state.records.find((r: any) => r.id === page)!.data.title).toBe("Health and routines");
     expect(shown.querySelector(".personal-summary em")!.textContent).toBe("slipping");
   });
 
