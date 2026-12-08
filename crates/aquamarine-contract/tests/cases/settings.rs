@@ -299,7 +299,7 @@ fn webhook_delivery(env: &Env) -> Outcome {
 
     let deliveries = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
-    let listener = listen(deliveries.clone(), stop.clone())?;
+    let mut listener = None;
     let result = (|| {
         let ws = env.workspace()?;
         let hook = ws.made(
@@ -312,16 +312,42 @@ fn webhook_delivery(env: &Env) -> Outcome {
         )?;
         let hook_id = aquamarine_contract::id_of(&hook)?;
         let secret = hook["secret"].as_str().ok_or("no secret")?.to_string();
+        // Nothing listens yet, so the first attempt of task.created fails
+        // to connect and is retried.
         let task = ws.create("/tasks", json!({ "title": "Water the beans" }))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let retried = loop {
+            let waiting = sqlx::query_scalar(
+                "SELECT args ->> 'delivery_id' FROM queue_jobs \
+                 WHERE kind = 'DeliverWebhookJob' AND args ->> 'webhook_id' = $1 \
+                 AND attempts >= 1 AND claimed_at IS NULL AND failed_at IS NULL",
+            )
+            .bind(&hook_id);
+            let id: Option<String> = env.scalar(waiting).ok().flatten();
+            if let Some(id) = id {
+                break id;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err("the first delivery was not retried".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        listener = Some(listen(deliveries.clone(), stop.clone())?);
         ws.post(&format!("/tasks/{task}/complete"), json!({}))?
             .ok()?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while deliveries.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let mut events = Vec::new();
         for delivery in deliveries.lock().unwrap().iter() {
-            events.push(check_delivery(delivery, &secret, &ws.account(), &task)?);
+            let event = check_delivery(delivery, &secret, &ws.account(), &task)?;
+            let id = delivery.header("x-aquamarine-delivery").unwrap_or_default();
+            // The retry sends the id its job was queued with; the other
+            // delivery has its own.
+            if (event == "task.created") != (id == retried) || Uuid::parse_str(id).is_err() {
+                return Err(format!("{event} delivery id {id:?}, retried {retried}"));
+            }
+            events.push(event);
         }
         events.sort();
         if events != ["task.completed", "task.created"] {
@@ -342,7 +368,9 @@ fn webhook_delivery(env: &Env) -> Outcome {
         Err("last_status never became 200".into())
     })();
     stop.store(true, Ordering::Relaxed);
-    let _ = listener.join();
+    if let Some(listener) = listener {
+        let _ = listener.join();
+    }
     result
 }
 

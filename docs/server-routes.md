@@ -414,6 +414,9 @@ errors with `polynomially_longer` waits. The record is read when the attempt
 runs and `last_delivered_at` and `last_status` are saved after any answer.
 Differences from Rails:
 
+- Each delivery carries `X-Aquamarine-Delivery`, a UUID chosen when the
+  job is queued, so every retry of one delivery sends the same id and a
+  receiver can drop repeats. Rails sends no id.
 - Deliveries are tokio tasks, so a restart loses the ones still pending.
 - Rails posts webhooks to any address. Rust applies `OutboundUrl`'s blocked
   ranges and pins the resolved addresses, unless

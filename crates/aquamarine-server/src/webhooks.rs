@@ -134,7 +134,10 @@ impl Events {
             for (event, record_type, record_id) in &self.items {
                 for (webhook_id, events) in &hooks {
                     if events.iter().any(|e| e == event) {
+                        // Chosen here, so that every retry of the job sends
+                        // the same `X-Aquamarine-Delivery`.
                         let args = json!({
+                            "delivery_id": Uuid::new_v4(),
                             "webhook_id": webhook_id,
                             "event": event,
                             "record_type": record_type,
@@ -190,9 +193,11 @@ pub(crate) async fn deliver(pool: &PgPool, args: &Value) -> Result<(), Failure> 
     let (Some(webhook_id), Some(record_id)) = (uuid("webhook_id"), uuid("record_id")) else {
         return Err(Failure::Fail("bad arguments".into()));
     };
+    // A job queued before deliveries had ids gets one per attempt.
+    let delivery = uuid("delivery_id").unwrap_or_else(Uuid::new_v4);
     let event = args["event"].as_str().unwrap_or_default();
     let record_type = args["record_type"].as_str().unwrap_or_default();
-    match attempt_once(pool, webhook_id, event, record_type, record_id).await? {
+    match attempt_once(pool, webhook_id, delivery, event, record_type, record_id).await? {
         None => Ok(()),
         Some(Sent::Status(status)) => {
             tracing::info!(%webhook_id, event, status, "webhook delivered");
@@ -208,6 +213,7 @@ pub(crate) async fn deliver(pool: &PgPool, args: &Value) -> Result<(), Failure> 
 async fn attempt_once(
     pool: &PgPool,
     webhook_id: Uuid,
+    delivery: Uuid,
     event: &str,
     record_type: &str,
     record_id: Uuid,
@@ -228,7 +234,7 @@ async fn attempt_once(
     let body = payload(event, account_id, record_type, record_id, &record);
     let signature = format!("sha256={}", sign(&secret, &body));
     let event = event.to_string();
-    let sent = tokio::task::spawn_blocking(move || post(&url, &event, &signature, body))
+    let sent = tokio::task::spawn_blocking(move || post(&url, delivery, &event, &signature, body))
         .await
         .unwrap_or(Sent::Fail("sender panicked"));
     if let Sent::Status(status) = sent {
@@ -299,7 +305,7 @@ fn sign(secret: &str, body: &str) -> String {
 
 /// `Faraday.post` with Net::HTTP: no redirects followed, any status
 /// accepted.
-fn post(url: &str, event: &str, signature: &str, body: String) -> Sent {
+fn post(url: &str, delivery: Uuid, event: &str, signature: &str, body: String) -> Sent {
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -323,6 +329,7 @@ fn post(url: &str, event: &str, signature: &str, body: String) -> Sent {
     let result = agent
         .post(url)
         .header("Content-Type", "application/json")
+        .header("X-Aquamarine-Delivery", delivery.to_string())
         .header("X-Aquamarine-Event", event)
         .header("X-Aquamarine-Signature", signature)
         .send(body);
