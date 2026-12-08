@@ -401,8 +401,10 @@ Cases: `settings/tags`, `settings/tags-rename-and-refusals`,
 delivery happens from the record callbacks described above.
 
 - [x] GET /api/v1/settings/tags
-- [x] PATCH and PUT /api/v1/settings/tags/:id
-- [x] DELETE /api/v1/settings/tags/:id
+- [x] PATCH and PUT /api/v1/settings/tags/:id (409 and nothing kept when
+  the tag was renamed or deleted since it was read, or a note or task that
+  holds it was saved again on each of three tries)
+- [x] DELETE /api/v1/settings/tags/:id (the same 409 for a note or task)
 - [x] GET /api/v1/settings/webhooks
 - [x] POST /api/v1/settings/webhooks
 - [x] PATCH and PUT /api/v1/settings/webhooks/:id

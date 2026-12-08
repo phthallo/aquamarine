@@ -137,16 +137,20 @@ async fn update(
     // After the notes and tasks, so that the tag row, which a note saved
     // with the new name waits for, is not held while this waits for notes.
     if name != before.name || color != before.color {
-        let renamed =
-            sqlx::query("UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1")
-                .bind(tag_id)
-                .bind(&name)
-                .bind(&color)
-                .bind(time::now())
-                .execute(&mut *tx)
-                .await;
+        let renamed = sqlx::query(
+            "UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1 AND name = $5",
+        )
+        .bind(tag_id)
+        .bind(&name)
+        .bind(&color)
+        .bind(time::now())
+        .bind(&before.name)
+        .execute(&mut *tx)
+        .await;
         let taken = "Name has already been taken".to_string();
         match renamed {
+            // Renamed or deleted by another request since it was read.
+            Ok(done) if done.rows_affected() == 0 => return Err(tag_changed()),
             Ok(_) => {}
             // A note saved since the check above made a tag with that name.
             Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
@@ -259,8 +263,9 @@ struct TextColumn {
 
 /// Writes `edit` of `read` to row `id` if the row still holds `read`, and
 /// otherwise reads it again, up to [`REWRITE_TRIES`] times. True when it was
-/// written; a row that is gone, sealed, unchanged by `edit` or saved again
-/// on every try is left as it is.
+/// written; a row that is gone, sealed or unchanged by `edit` is left as it
+/// is. A row saved again on every try answers 409, so that the rename,
+/// rolled back, does not leave that row with the old tag in its text.
 async fn rewrite(
     conn: &mut PgConnection,
     row: &TextColumn,
@@ -303,5 +308,14 @@ async fn rewrite(
         };
         read = again;
     }
-    Ok(false)
+    Err(tag_changed())
+}
+
+/// 409: a tag, or a note or task that holds it, changed while it was being
+/// renamed or deleted.
+fn tag_changed() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "The tag or a record that uses it changed meanwhile. Try again.",
+    )
 }
