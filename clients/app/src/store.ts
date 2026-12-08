@@ -483,7 +483,6 @@ export class Store extends EventTarget {
   // Reads this tab's kept outbox, after taking over those of closed tabs
   // for the same workspace and person: theirs first, as they are older.
   private async readOutbox(key: string): Promise<string | null> {
-    await this.holdTab();
     const base = baseOf(key);
     const run = async () => {
       const own = await this._outboxDb.read(key);
@@ -3673,6 +3672,9 @@ export class Store extends EventTarget {
       // Unreachable, the read waits for the next sync.
       const user = knownUser ?? this.me?.user?.id ?? (this.keychainLocked ? null : (await this.api.me().catch(() => null))?.user?.id);
       if (this.stale(generation) || !user) return;
+      // A duplicated tab takes its own id here, before its key is fixed.
+      await this.holdTab();
+      if (this.stale(generation)) return;
       const base = `${this.server}|${this.accountId}|${user}`;
       const key = `${base}|tab-${this._tab}`;
       // A save started before a switch away and back may still be writing

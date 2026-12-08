@@ -71,13 +71,16 @@ describe("leaving a workspace", () => {
     server.state.down = false;
 
     await leave(s);
+    // Typed into the editor still open on a1's note, after the workspace changed.
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Late text" } });
+    await wait(900);
     screen.dispose!();
     screen.el.remove();
     await wait(50);
     await store.flush();
 
     const elsewhere = server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] !== "a1" || r.headers?.Authorization !== "Bearer tok");
-    expect(JSON.stringify(elsewhere.map((r) => r.body))).not.toMatch(/Draft text|Call mum/);
+    expect(JSON.stringify(elsewhere.map((r) => r.body))).not.toMatch(/Draft text|Late text|Call mum/);
     expect(elsewhere.filter((r) => r.method === "DELETE")).toEqual([]);
     expect(server.state.pages.map((p: { title: string }) => p.title).join()).not.toContain("conflict copy");
     // A workspace that is gone keeps nothing; any other gets them, sent or
@@ -86,6 +89,8 @@ describe("leaving a workspace", () => {
     const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a1|u1")).map((k) => storage.getItem(k)).join();
     const toA1 = JSON.stringify(server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] === "a1").map((r) => r.body));
     for (const text of ["Draft text", "Call mum"]) expect(toA1 + kept, text).toContain(text);
+    const deleted = server.state.requests.some((r) => r.method === "DELETE" && r.path === "/tasks/t1" && r.headers?.["X-Aquamarine-Account"] === "a1");
+    expect(deleted || /"kind":"task.delete","id":"t1"/.test(kept), "held delete").toBe(true);
     store.stop();
-  });
+  }, 15000);
 });

@@ -81,6 +81,33 @@ describe("two tabs", () => {
     expect(made(server, "Pack bags")).toHaveLength(1);
   });
 
+  it("keeps a duplicated tab's offline writes apart from the tab it was copied from", async () => {
+    webLocks();
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const session = memoryStorage();
+    const a = await Store.open(storage as never, { fetch: server.fetch, session: session as never });
+    stores.push(a);
+    await vi.waitFor(() => expect(a.syncedAt).not.toBeNull());
+    // Duplicating a tab copies its sessionStorage, tab id included.
+    const copy = memoryStorage(Object.fromEntries(Array.from({ length: session.length }, (_, i) => [session.key(i)!, session.getItem(session.key(i)!)!])));
+    const b = await Store.open(storage as never, { fetch: server.fetch, session: copy as never });
+    stores.push(b);
+    await vi.waitFor(() => expect(b.syncedAt).not.toBeNull());
+
+    server.state.down = true;
+    await a.capture("Call mum");
+    await b.capture("Pack bags");
+    await a.saveNow();
+    await b.saveNow();
+
+    const outboxes = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a1|u1|tab-"));
+    const texts = outboxes.map((k) => storage.getItem(k)!);
+    expect(texts.filter((t) => t.includes("Call mum") && t.includes("Pack bags"))).toEqual([]);
+    expect(texts.join()).toContain("Call mum");
+    expect(texts.join()).toContain("Pack bags");
+  });
+
   it("stays on its workspace, with its own records and change feed, when another tab switches", async () => {
     const { server, storage, a, b } = await twoTabs();
     const cursor = storage.getItem("cursor:https://s|a1");
