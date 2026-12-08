@@ -281,6 +281,8 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         .cloned()
         .collect();
     let next_run_at = workflow_starts::next_run_at(&open, workflow.enabled);
+    let due = row.try_get::<Option<bool>, _>("due")?.unwrap_or(false)
+        && workflow_conditions::allows(workflow.clock(), time::now(), zone);
     Ok(json!({
         "id": workflow.id.to_string(),
         "name": workflow.name,
@@ -303,7 +305,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "device_context": Value::Null,
         "waiting_for_device": row.try_get::<i64, _>("waiting_for_device")?,
         "runs_on": workflow.runs_on,
-        "due": row.try_get::<Option<bool>, _>("due")?.unwrap_or(false),
+        "due": due,
         "extension": workflow.extension.as_ref().map(|(id, key)| json!({
             "id": id,
             "key": key,
@@ -1234,25 +1236,33 @@ const CLAIMABLE: &str = "(w.claimed_until IS NULL OR w.claimed_until <= $3) \
 
 /// `GET /workflows/due`: the member's workflows that run on a device, whose
 /// time has come and that no device has claimed, each as `{ id, name,
-/// since }`. An open app asks on start and every 15 minutes.
+/// since }`. An open app asks on start and every 15 minutes. One that its
+/// clock conditions hold back now is left out, and its due starts move on.
 async fn due(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
-        "SELECT w.id, w.name FROM workflows w WHERE w.account_id = $1 AND w.user_id = $2 \
-         AND w.enabled AND {DUE_BY} AND {ON_DEVICE} AND {CLAIMABLE} \
+    let now = time::now();
+    let rows: Vec<(Uuid, String, Option<Value>)> = sqlx::query_as(&format!(
+        "SELECT w.id, w.name, w.conditions FROM workflows w WHERE w.account_id = $1 \
+         AND w.user_id = $2 AND w.enabled AND {DUE_BY} AND {ON_DEVICE} AND {CLAIMABLE} \
          ORDER BY (SELECT min(s.next_run_at) FROM workflow_starts s WHERE s.workflow_id = w.id), \
          w.id"
     ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
-    .bind(time::now())
+    .bind(now)
     .fetch_all(&mut *conn)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
-    for (id, name) in rows {
+    for (id, name, conditions) in rows {
+        let clock = workflow_conditions::stored(conditions).map_or_else(Vec::new, |c| c.clock);
+        if !workflow_conditions::allows(&clock, now, ctx.zone) {
+            // Skipped, as the job skips a server workflow's held-back start.
+            workflow_starts::move_on(&mut conn, id, now, minute(now)).await?;
+            continue;
+        }
         let since = since(&mut conn, id, ctx.zone).await?;
         out.push(json!({ "id": id.to_string(), "name": name, "since": since }));
     }

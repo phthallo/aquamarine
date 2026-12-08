@@ -87,7 +87,7 @@ Rules:
 
 - At most 8 conditions in at most 4 groups. The top level is "all of" or "any of"; a group is the other one.
 - Templates (`pages.template`) and archived notes (`archived_at`) never start a workflow.
-- A condition about one kind of record is removed before checking a change to another kind; a group left empty passes. The form says beside it which start it applies to.
+- A condition about one kind of record is removed before checking a change to another kind; a group left empty is removed too, so under "any of" a group of task conditions does not let every note change through, and with nothing left the change passes. The form says beside it which start it applies to.
 - A deleted record has no columns left, so record conditions are not offered when the only change start is "is deleted", and a deleted record passes none of them.
 - Conditions check the record's state when the workflow starts, not what the change did. "A note is changed, only if tagged work" fires on every edit of a note that carries the tag, not when the tag is added; "a task is added, only if tagged work" can miss a tag added a moment later. The form's hint and the docs say this. Detecting that a tag was added is out of scope.
 - Changes still gather into one run of up to 50 records, now of mixed kinds and actions. Only records that pass are named to the run. Who started the run (`started_by`, used by the loop flag) and its time range are computed from the changes that pass.

@@ -1421,7 +1421,9 @@ the conditions its manifest gives it, which are none.
 Clock conditions hold every start back while they are false. A change start
 leaves its changes unread until they hold. A time start that comes while
 they are false is skipped and moves to its next time, with no run and no
-notification, and a time start's next time skips the times they hold back,
+notification; `GET /workflows/due` likewise leaves out a device workflow
+they hold back and moves its due starts on, and its `claim` answers 409. A
+time start's next time skips the times they hold back,
 looking up to eight weeks ahead. A workflow answers `warning: {message,
 starts}` naming the time starts that never fall within them, and null
 otherwise; its `next_run_at` leaves those starts out. Maker and record conditions are checked only for the changes a

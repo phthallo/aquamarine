@@ -7181,7 +7181,37 @@ fn workflow_conditions_clock(env: &Env) -> Outcome {
     if next < opens - chrono::TimeDelta::minutes(1) || next > now + hours(4) {
         return Err(format!("beside a held-back start it next starts {next}"));
     }
-    ws.delete(&format!("/workflows/{id}"))?.status(204)
+    ws.delete(&format!("/workflows/{id}"))?.status(204)?;
+
+    // A device workflow the window holds back is not listed as due, its
+    // start moves on, and a claim is refused.
+    let device = ws.create(
+        "/workflows",
+        json!({
+            "name": "On device", "instructions": "Sum up.", "runs_on": "device",
+            "starts": [interval_start(1)],
+            "conditions": { "clock": [{ "kind": "time_between", "from": clock(now + hours(2)), "to": clock(now + hours(4)) }] },
+        }),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(&device).map_err(|e| e.to_string())?),
+    )?;
+    ws.get("/workflows")?.same("/0/due", json!(false))?;
+    ws.get("/workflows/due")?.same("", json!([]))?;
+    let listed = ws.get("/workflows")?;
+    if next_start(listed.at("/0"))? < opens - chrono::TimeDelta::minutes(1) {
+        return Err(format!(
+            "the held-back device start did not move on: {}",
+            listed.body
+        ));
+    }
+    ws.post(&format!("/workflows/{device}/claim"), json!({}))?
+        .status(409)?;
+    ws.delete(&format!("/workflows/{device}"))?.status(204)
 }
 
 /// A template and an archived note never start a workflow, even one with no
