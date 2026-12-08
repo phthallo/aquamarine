@@ -853,6 +853,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .tl-row > .draft-error { grid-column: 3 / -1; }
 :is(.tl-gap-task, .tl-left-row) > .draft-error:last-child { flex: 1 1 100%; min-width: 0; }
 .tl-left-row:has(> .draft-error) { flex-wrap: wrap; }
+/* Try again and Discard get 44px tap areas that reach 12px past their text;
+   the gap keeps those clear of the Now card's buttons below. */
+@media (pointer: coarse) { .tl-now > .draft-error { margin-bottom: 8px; } }
 .draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
 /* Scrolled to, it clears the sticky word count below it. */
 .upload-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; scroll-margin-bottom: 48px; font-size: var(--text-sm); color: var(--ink-3); }
