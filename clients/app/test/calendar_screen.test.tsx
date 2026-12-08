@@ -292,6 +292,19 @@ describe("event sheet title", () => {
     document.querySelector(".event-editor")?.remove();
     store.stop();
   });
+
+  it("says why events can't be saved on open, without Not saved before anything was typed", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const problem = "This device doesn't have the key for this workspace's encrypted calendar events, so it can't save them. Approve it from the desktop app in Settings > Encryption.";
+    vi.spyOn(store, "writeBlocked").mockResolvedValue(problem);
+    void eventEditor(store, { start: new Date("2026-11-20T10:00:00Z"), end: new Date("2026-11-20T11:00:00Z"), zone: "UTC" });
+    const alert = await vi.waitFor(() => document.querySelector<HTMLElement>(".event-editor .form-error") ?? Promise.reject(new Error("no notice")));
+    expect(alert.firstChild!.textContent).toBe(problem);
+    document.querySelector(".event-editor")?.remove();
+    store.stop();
+  });
 });
 
 describe("the all-day row", () => {

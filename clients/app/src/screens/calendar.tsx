@@ -806,7 +806,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // again once the network or a sync is back.
   let open = true;
   const check = () => {
-    if (!external) props.store.writeBlocked("calendar_events").then((problem) => { if (open && (problem || waitingForKeys())) showBlocked(problem); }, () => {});
+    // Nothing was saved yet, so the problem shows without "Not saved.".
+    if (!external) props.store.writeBlocked("calendar_events").then((problem) => { if (open && (problem || waitingForKeys())) setBlocked(problem ?? ""); }, () => {});
   };
   check();
   const online = () => { if (waitingForKeys()) check(); };
