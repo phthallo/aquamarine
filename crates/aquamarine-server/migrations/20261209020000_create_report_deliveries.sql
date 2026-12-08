@@ -1,8 +1,8 @@
--- Which daily report emails and Slack daily plans went out, one row per
--- member (null for a workspace's Slack plan), workspace, workday in the
--- workspace's zone and kind, so that two report jobs, or a change of time
--- zone, cannot send the same one twice. Rows older than 30 days are
--- deleted by the daily clean-up.
+-- Which daily and weekly report emails and Slack daily plans went out, one
+-- row per member (null for a workspace's Slack plan), workspace, day in the
+-- workspace's zone (the workday, or the last day of the week) and kind, so
+-- that two report jobs, or a change of time zone, cannot send the same one
+-- twice. Rows older than 30 days are deleted by the daily clean-up.
 CREATE TABLE report_deliveries (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,

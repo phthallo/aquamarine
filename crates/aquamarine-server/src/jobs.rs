@@ -53,7 +53,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         PROCESS_INBOUND => integrations::process_inbound(pool, &args).await,
         AI_RUN => ai::agent::perform_job(pool, &args).await,
         DAILY_REPORT => reports::daily(pool, &args).await,
-        WEEKLY_REPORT => reports::weekly(pool).await,
+        WEEKLY_REPORT => reports::weekly(pool, &args).await,
         SESSION_CLEANUP => session_cleanup(pool).await,
         CHECK_PUBLISHING_DOMAIN => routes::publishing_domains::perform_check(pool, &args).await,
         WORKFLOWS_DUE => routes::workflows::run_due(pool).await,
@@ -74,7 +74,7 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
 
 /// `SessionCleanupJob`, plus the queue's failed jobs after 30 days, a
 /// notification 30 days after every member it is for has read it, every
-/// notification after 90, and the record of a sent daily report after 30.
+/// notification after 90, and the record of a sent report after 30.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);

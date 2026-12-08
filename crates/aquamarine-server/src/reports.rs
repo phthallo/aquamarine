@@ -319,10 +319,6 @@ async fn recipients(pool: &PgPool, account_id: Uuid, key: &str) -> Result<Vec<Uu
     Ok(users)
 }
 
-fn local_now(ws: &Ws) -> NaiveDateTime {
-    ws.zone.from_utc_datetime(&time::now()).naive_local()
-}
-
 /// How often `DailyReportJob` runs (`queue::recurring`).
 pub(crate) const DAILY_EVERY_MINUTES: u32 = 15;
 
@@ -341,22 +337,68 @@ fn workday_just_ended(now: NaiveDateTime, work_end: &str) -> Option<NaiveDate> {
     })
 }
 
-/// How late a `DailyReportJob` may run and still send for its slot.
-const DAILY_LATE_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(3);
+/// How late a report job may run and still send for its slot.
+const LATE_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(3);
+
+/// The slot (UTC) a recurring job was queued for, from `args.slot`, or
+/// `now` for a job queued without one.
+fn slot_of(args: &Value, now: NaiveDateTime) -> NaiveDateTime {
+    args.get("slot")
+        .and_then(Value::as_str)
+        .and_then(|at| NaiveDateTime::parse_from_str(at, queue::SLOT_FORMAT).ok())
+        .unwrap_or(now)
+}
 
 /// The workday a `DailyReportJob` for `slot` (UTC) reports on in `zone`:
 /// the one whose end that slot is the first run after, unless the job runs
-/// at `now` more than [`DAILY_LATE_LIMIT`] after its slot.
+/// at `now` more than [`LATE_LIMIT`] after its slot.
 fn daily_date(
     slot: NaiveDateTime,
     now: NaiveDateTime,
     zone: chrono_tz::Tz,
     work_end: &str,
 ) -> Option<NaiveDate> {
-    if now - slot > DAILY_LATE_LIMIT {
+    if now - slot > LATE_LIMIT {
         return None;
     }
     workday_just_ended(zone.from_utc_datetime(&slot).naive_local(), work_end)
+}
+
+/// The day the week a `WeeklyReportJob` for `slot` (UTC) reports on ends,
+/// when the slot falls on Sunday between 18:00 and 19:00 in `zone`, unless
+/// the job runs at `now` more than [`LATE_LIMIT`] after its slot.
+fn weekly_date(
+    slot: NaiveDateTime,
+    now: NaiveDateTime,
+    zone: chrono_tz::Tz,
+    prefs: &Value,
+) -> Option<NaiveDate> {
+    if now - slot > LATE_LIMIT {
+        return None;
+    }
+    let local = zone.from_utc_datetime(&slot).naive_local();
+    (local.weekday() == chrono::Weekday::Sun && local.hour() == 18)
+        .then(|| ending_week_day(prefs, local.date()))
+}
+
+/// Queues the `mail` for each member of `account` who has `kind` switched
+/// on, once per `date`: the record and the mail job are written together.
+async fn mail_once(
+    pool: &PgPool,
+    account: Uuid,
+    kind: &str,
+    mail: &'static str,
+    date: NaiveDate,
+) -> Result<(), Failure> {
+    for user in recipients(pool, account, kind).await? {
+        let mut tx = pool.begin().await?;
+        if claim_delivery(&mut tx, account, Some(user), date, kind).await? {
+            let args = json!({ "user_id": user, "account_id": account, "date": date.to_string() });
+            queue::enqueue(&mut tx, Job::new(mail, args)).await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
 }
 
 /// Records that the `kind` report for `date` went to `user` (or, with
@@ -389,25 +431,14 @@ async fn claim_delivery(
 /// queued for (`args.slot`), so one that runs late still sends for it.
 pub(crate) async fn daily(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let now = time::now();
-    let slot = args
-        .get("slot")
-        .and_then(Value::as_str)
-        .and_then(|at| NaiveDateTime::parse_from_str(at, queue::SLOT_FORMAT).ok())
-        .unwrap_or(now);
+    let slot = slot_of(args, now);
     for (account, ws) in onboarded(pool).await? {
         let work_end = preferences::text(&preferences::get(&account.preferences, "work_end"));
         let Some(date) = daily_date(slot, now, ws.zone, &work_end) else {
             continue;
         };
-        for user in recipients(pool, account.id, "daily_report_email").await? {
-            let mut tx = pool.begin().await?;
-            if claim_delivery(&mut tx, account.id, Some(user), date, "daily_report_email").await? {
-                let args =
-                    json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
-                queue::enqueue(&mut tx, Job::new(jobs::DAILY_REPORT_MAIL, args)).await?;
-            }
-            tx.commit().await?;
-        }
+        let (kind, mail) = ("daily_report_email", jobs::DAILY_REPORT_MAIL);
+        mail_once(pool, account.id, kind, mail, date).await?;
         let Some(tomorrow) = date.succ_opt() else {
             continue;
         };
@@ -427,19 +458,17 @@ pub(crate) async fn daily(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `WeeklyReportJob`: Sunday at 18:00 in the workspace's zone.
-pub(crate) async fn weekly(pool: &PgPool) -> Result<(), Failure> {
+/// `WeeklyReportJob`: Sunday at 18:00 in the workspace's zone, once per
+/// week, decided from the slot the job was queued for as `daily` is.
+pub(crate) async fn weekly(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let now = time::now();
+    let slot = slot_of(args, now);
     for (account, ws) in onboarded(pool).await? {
-        let now = local_now(&ws);
-        if !(now.weekday() == chrono::Weekday::Sun && now.hour() == 18) {
+        let Some(date) = weekly_date(slot, now, ws.zone, &account.preferences) else {
             continue;
-        }
-        let date = ending_week_day(&account.preferences, now.date());
-        for user in recipients(pool, account.id, "weekly_report_email").await? {
-            let args =
-                json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
-            queue::enqueue_now(pool, Job::new(jobs::WEEKLY_REPORT_MAIL, args)).await?;
-        }
+        };
+        let (kind, mail) = ("weekly_report_email", jobs::WEEKLY_REPORT_MAIL);
+        mail_once(pool, account.id, kind, mail, date).await?;
     }
     Ok(())
 }
@@ -465,6 +494,32 @@ mod tests {
         for (week_start, expected) in [("sunday", saturday), ("monday", sunday)] {
             let prefs = json!({ "week_start": week_start });
             assert_eq!(ending_week_day(&prefs, sunday), expected, "{week_start}");
+        }
+    }
+
+    #[test]
+    fn a_weekly_job_reports_on_its_sunday_evening_slot_within_three_hours() {
+        let sunday = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let at = |day: NaiveDate, hm: &str| {
+            day.and_time(NaiveTime::parse_from_str(hm, "%H:%M").unwrap())
+        };
+        let monday = sunday.succ_opt().unwrap();
+        let prefs = json!({});
+        let (utc, syd) = (chrono_tz::UTC, chrono_tz::Australia::Sydney);
+        for (slot, now, zone, expected) in [
+            (at(sunday, "18:00"), at(sunday, "18:00"), utc, Some(sunday)),
+            (at(sunday, "18:00"), at(sunday, "20:59"), utc, Some(sunday)),
+            (at(sunday, "18:00"), at(sunday, "21:01"), utc, None),
+            (at(sunday, "17:00"), at(sunday, "18:00"), utc, None),
+            (at(monday, "18:00"), at(monday, "18:00"), utc, None),
+            // 07:00 UTC is 18:00 in Sydney (UTC+11).
+            (at(sunday, "07:00"), at(sunday, "07:00"), syd, Some(sunday)),
+        ] {
+            assert_eq!(
+                weekly_date(slot, now, zone, &prefs),
+                expected,
+                "slot {slot} run at {now} in {zone}"
+            );
         }
     }
 

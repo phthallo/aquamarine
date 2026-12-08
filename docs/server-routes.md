@@ -1328,12 +1328,13 @@ Differences from Rails:
   pulled deletes back.
 - `DailyReportJob` logs a failed Slack daily plan and carries on with the
   other workspaces. Rails fails the job.
-- `DailyReportJob` decides from the slot it was queued for (`args.slot`),
-  so a job that runs up to 3 hours late still sends for that slot, and
-  records each report email and Slack plan in `report_deliveries` (one per
-  member, workspace, local workday and kind) in the transaction that
-  queues or posts it, so that a second job or a change of time zone sends
-  nothing twice. Rails decides from the clock and records nothing.
+- `DailyReportJob` and `WeeklyReportJob` decide from the slot they were
+  queued for (`args.slot`), so a job that runs up to 3 hours late still
+  sends for that slot, and record each report email and Slack plan in
+  `report_deliveries` (one per member, workspace, local day and kind) in
+  the transaction that queues or posts it, so that a second job or a change
+  of time zone sends nothing twice. Rails decides from the clock and
+  records nothing.
 - `Ai::RunJob` marks a run failed when its job fails, goes stale or is
   running at shutdown, and is never run twice (see unit 16).
 - Provider errors stored in `last_error` name the provider ("Todoist could
