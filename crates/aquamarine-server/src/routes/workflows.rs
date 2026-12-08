@@ -410,6 +410,12 @@ async fn find_in(
         starts,
         ..Workflow::from(&row)?
     };
+    if proposer.is_some() {
+        for_proposer(&mut out);
+    } else {
+        out["conditions_gone"] =
+            json!(workflow_conditions::gone(conn, account, workflow.conditions.as_ref()).await?);
+    }
     Ok((workflow, out))
 }
 
@@ -508,8 +514,9 @@ impl Workflow {
         Ok(())
     }
 
-    /// `step`: whether to check the fixed step's tool and arguments. A write
-    /// that leaves them and the servers as they were does not, so a workflow
+    /// `step`: whether to check the fixed step's tool and its arguments
+    /// against it; the arguments' shape is always checked. A write that
+    /// leaves them and the servers as they were does not, so a workflow
     /// whose tool has since gone can still be renamed or paused. Likewise
     /// `conditions`: whether to check what the starts and conditions name.
     async fn validate(
@@ -537,11 +544,14 @@ impl Workflow {
         if usize::try_from(own).ok() != Some(self.remote_server_ids.len()) {
             errors.push(NOT_OWN_SERVER.to_string());
         }
-        if let (true, None, Some(tool)) = (step, &self.instructions, &self.tool) {
+        if let (None, Some(tool)) = (&self.instructions, &self.tool) {
             let arguments = self.tool_arguments.as_ref().unwrap_or(&Value::Null);
             let servers = &self.remote_server_ids;
-            let problem =
-                fixed_step::problem(conn, account, user, tool, arguments, servers).await?;
+            let problem = if step {
+                fixed_step::problem(conn, account, user, tool, arguments, servers).await?
+            } else {
+                fixed_step::shape_problem(arguments)
+            };
             errors.extend(problem);
         }
         if errors.is_empty() {
@@ -622,8 +632,12 @@ async fn index(
     for (row, id) in rows.iter().zip(&ids) {
         let mut workflow = json(row, starts.remove(id).unwrap_or_default(), ctx.zone)?;
         workflow["key"] = keys.remove(id).unwrap_or(Value::Null);
-        workflow["device_context"] =
-            device_context(&mut conn, &state.pool, &ctx, &Workflow::from(row)?).await?;
+        let stored = Workflow::from(row)?;
+        workflow["device_context"] = device_context(&mut conn, &state.pool, &ctx, &stored).await?;
+        workflow["conditions_gone"] = json!(
+            workflow_conditions::gone(&mut conn, ctx.account.id, stored.conditions.as_ref())
+                .await?
+        );
         out.push(workflow);
     }
     Ok(Json(out))
@@ -736,9 +750,12 @@ fn reviewed(params: &Params) -> bool {
 
 /// Saves an outside client's proposal for the member `user`: paused,
 /// marked with the client's name, its "Save at once" and "Fetch web pages"
-/// kept as asked for and off on the workflow, and checked as the member's
-/// own save is. The member is notified. Answers the workflow. The rules hold
-/// whatever the session, so a full token over MCP keeps them.
+/// kept as asked for and off on the workflow. Its shape is checked as the
+/// member's own save is; what it names in the workspace is not, so that an
+/// answer tells the client nothing about the workspace, and is checked at
+/// the member's review save. Every attempt counts toward the client's
+/// `MAX_PROPOSALS_A_DAY`. The member is notified. Answers the workflow. The
+/// rules hold whatever the session, so a full token over MCP keeps them.
 pub(crate) async fn propose(
     pool: &PgPool,
     session: &crate::auth::Session,
@@ -752,6 +769,7 @@ pub(crate) async fn propose(
             "An extension's token or a token that carries keys cannot propose workflows.",
         ));
     }
+    count_attempt(pool, session.id).await?;
     let refused = proposal_refusals(params);
     if !refused.is_empty() {
         return Err(params::invalid(&refused));
@@ -770,7 +788,79 @@ pub(crate) async fn propose(
     if workflow.tool.is_none() {
         require_ai_enabled(user)?;
     }
-    add(pool, account, user.id, zone, workflow).await
+    let mut out = add(pool, account, user.id, zone, workflow).await?;
+    for_proposer(&mut out);
+    Ok(out)
+}
+
+/// Counts one proposal attempt of `session`, in its own transaction so that
+/// a refused attempt counts too, or answers 429 past `MAX_PROPOSALS_A_DAY`.
+async fn count_attempt(pool: &PgPool, session: Uuid) -> Result<(), ApiError> {
+    let now = time::now();
+    let mut tx = pool.begin().await?;
+    // A token not bound to a workspace may propose in two at once.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(format!("workflow_proposals:{session}"))
+        .execute(&mut *tx)
+        .await?;
+    let made: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM workflow_proposals_made WHERE session_id = $1 AND created_at > $2",
+    )
+    .bind(session)
+    .bind(now - TimeDelta::days(1))
+    .fetch_one(&mut *tx)
+    .await?;
+    if made >= MAX_PROPOSALS_A_DAY {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "This client proposed {MAX_PROPOSALS_A_DAY} workflows in the last 24 hours. Try \
+                 again later."
+            ),
+        ));
+    }
+    sqlx::query("INSERT INTO workflow_proposals_made (session_id, created_at) VALUES ($1, $2)")
+        .bind(session)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A workflow as answered to the client that proposed it, which may not
+/// learn what the workspace holds: no start's collection is missing and no
+/// condition's tag, project or folder is gone.
+fn for_proposer(out: &mut Value) {
+    for start in out["starts"].as_array_mut().into_iter().flatten() {
+        start["missing"] = json!(false);
+    }
+    out["conditions_gone"] = json!([]);
+}
+
+/// The member's own workflows in the workspace and their waiting
+/// proposals. Those an extension set up count toward neither.
+async fn counts(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE proposed_by IS NULL), \
+         COUNT(*) FILTER (WHERE proposed_by IS NOT NULL) FROM workflows \
+         WHERE account_id = $1 AND user_id = $2 AND extension_id IS NULL",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+fn too_many_workflows() -> ApiError {
+    ApiError::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        format!("You can have at most {MAX_WORKFLOWS} workflows. Delete one first."),
+    )
 }
 
 /// Inserts a new workflow of the member's after checking it and their
@@ -784,65 +874,29 @@ async fn add(
 ) -> Result<Value, ApiError> {
     let now = time::now();
     let mut tx = pool.begin().await?;
+    // A proposal is stored as sent: what it names is looked up at review.
+    let lookups = workflow.proposal.is_none();
     workflow
-        .validate(&mut tx, account, user, true, true)
+        .validate(&mut tx, account, user, lookups, lookups)
         .await?;
     // Two creates at once would each count 19 and each add one.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
         .bind(format!("workflows:{account}:{user}"))
         .execute(&mut *tx)
         .await?;
-    // Those an extension set up do not count.
-    let (count, proposed): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), COUNT(*) FILTER (WHERE proposed_by IS NOT NULL) FROM workflows \
-         WHERE account_id = $1 AND user_id = $2 AND extension_id IS NULL",
-    )
-    .bind(account)
-    .bind(user)
-    .fetch_one(&mut *tx)
-    .await?;
-    if count >= MAX_WORKFLOWS {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("You can have at most {MAX_WORKFLOWS} workflows. Delete one first."),
-        ));
-    }
-    if workflow.proposal.is_some() && proposed >= MAX_PROPOSALS {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!(
-                "{MAX_PROPOSALS} proposed workflows already wait for review. Withdraw one first."
-            ),
-        ));
-    }
-    if let Some(session) = workflow.proposal.as_ref().and_then(|p| p.session) {
-        // A token not bound to a workspace may propose in two at once.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-            .bind(format!("workflow_proposals:{session}"))
-            .execute(&mut *tx)
-            .await?;
-        let made: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM workflow_proposals_made WHERE session_id = $1 \
-             AND created_at > $2",
-        )
-        .bind(session)
-        .bind(now - TimeDelta::days(1))
-        .fetch_one(&mut *tx)
-        .await?;
-        if made >= MAX_PROPOSALS_A_DAY {
+    let (own, proposed) = counts(&mut tx, account, user).await?;
+    match &workflow.proposal {
+        None if own >= MAX_WORKFLOWS => return Err(too_many_workflows()),
+        Some(_) if proposed >= MAX_PROPOSALS => {
             return Err(ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
+                StatusCode::UNPROCESSABLE_ENTITY,
                 format!(
-                    "This client proposed {MAX_PROPOSALS_A_DAY} workflows in the last 24 hours. \
-                     Try again later."
+                    "{MAX_PROPOSALS} proposed workflows already wait for review. Withdraw one \
+                     first."
                 ),
             ));
         }
-        sqlx::query("INSERT INTO workflow_proposals_made (session_id, created_at) VALUES ($1, $2)")
-            .bind(session)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
+        _ => {}
     }
     let proposal = workflow.proposal.as_ref();
     sqlx::query(
@@ -1011,9 +1065,26 @@ async fn update_once<C>(
             .zip(&before.starts)
             .any(|(after, before)| !after.same_as(before));
     let reconditioned = restarted || workflow.conditions != before.conditions;
+    // A proposal is stored as sent; the member's review looks up all it names.
+    let review = before.proposal.is_some() && workflow.proposal.is_none();
+    let (step, lookups) = match (proposer, review) {
+        (true, _) => (false, false),
+        (false, true) => (true, true),
+        (false, false) => (step, reconditioned),
+    };
     workflow
-        .validate(&mut tx, ctx.account.id, ctx.user.id, step, reconditioned)
+        .validate(&mut tx, ctx.account.id, ctx.user.id, step, lookups)
         .await?;
+    if review {
+        // Reviewed, a proposal becomes one of the member's own workflows.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+            .bind(format!("workflows:{}:{}", ctx.account.id, ctx.user.id))
+            .execute(&mut *tx)
+            .await?;
+        if counts(&mut tx, ctx.account.id, ctx.user.id).await?.0 >= MAX_WORKFLOWS {
+            return Err(too_many_workflows());
+        }
+    }
     let now = time::now();
     sqlx::query(
         "UPDATE workflows SET name = $2, instructions = $3, saves = $4, enabled = $5, \
@@ -2162,9 +2233,20 @@ const INPUT_LIMIT: usize = 2_000;
 /// name. Loop counting leaves these runs out; the gap and the daily limit
 /// count them.
 const CALL_PREFIX: &str = "call:";
-const NOT_CALLABLE: &str = "This workflow cannot be started from outside. Only a workflow of \
-    your own with the start \"When an outside client asks\" can, and not one that an \
-    extension made or that runs on a device.";
+/// The one answer for a workflow an outside client may not start, whatever
+/// the reason, so that it cannot tell which of the member's workflows exist.
+const NOT_CALLABLE: &str = "No workflow of yours with this id or name can be started from \
+    outside. Only one with the start \"An outside client asks\" can, and not a proposal that \
+    waits for review, one that an extension made or one that runs on a device.";
+
+/// Whether a row of `workflows` is one an outside client may start.
+const CALLABLE: &str = "(EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = \
+    workflows.id AND s.kind = 'call') AND workflows.extension_id IS NULL AND workflows.runs_on = \
+    'server' AND workflows.proposed_by IS NULL)";
+
+fn not_callable() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, NOT_CALLABLE)
+}
 const INPUT_REFUSED: &str = "This workflow takes no input: it holds a key copy or runs one \
     tool.";
 const CALL_FAILED: &str = "The run could not start. Its owner can see why in the app.";
@@ -2208,7 +2290,8 @@ fn input_prompt(call: &Call, input: &str) -> String {
 
 /// Starts a run of the member's workflow `workflow` (its id or its exact
 /// name) for an outside client: only through the workflow's `call` start,
-/// never for a paused, extension, device or running one, and within the
+/// never for a proposal, an extension's or a device's, which are answered
+/// as if they did not exist, nor a paused or running one, and within the
 /// gap and the daily limit of change starts. Answers the run's id. The
 /// rules hold whatever the session, so a full token over MCP keeps them.
 pub(crate) async fn ask(
@@ -2225,17 +2308,17 @@ pub(crate) async fn ask(
         ));
     }
     let mut tx = pool.begin().await?;
-    let rows: Vec<(Uuid, bool)> = sqlx::query_as(
+    let rows: Vec<(Uuid, bool)> = sqlx::query_as(&format!(
         "SELECT id, tool IS NOT NULL FROM workflows WHERE account_id = $1 AND user_id = $2 \
-         AND (id::text = $3 OR name = $3) ORDER BY id::text = $3 DESC LIMIT 2",
-    )
+             AND (id::text = $3 OR name = $3) AND {CALLABLE} ORDER BY id::text = $3 DESC LIMIT 2"
+    ))
     .bind(account)
     .bind(user.id)
     .bind(workflow)
     .fetch_all(&mut *tx)
     .await?;
     let (id, tool) = match rows.as_slice() {
-        [] => return Err(ApiError::not_found()),
+        [] => return Err(not_callable()),
         [one] => *one,
         [first, _] if first.0.to_string() == workflow => *first,
         _ => {
@@ -2292,17 +2375,16 @@ async fn begin(
     // Before the workflow's row is locked: a run that finishes locks its own
     // row and then its workflow's, and the other order could deadlock.
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         "SELECT account_id, user_id, name, instructions, tool, saves, remote_server_ids, fetches, \
          enabled, enabled AND EXISTS (SELECT 1 FROM workflow_starts s \
          WHERE s.workflow_id = workflows.id AND s.next_run_at <= $2) AS due, \
          last_change_id, limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
-         EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = workflows.id \
-         AND s.kind = 'call') AND extension_id IS NULL AND runs_on = 'server' AS callable, \
+         {CALLABLE} AS callable, \
          EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id) AS key_copy, \
          proposed_by IS NOT NULL AS proposed FROM workflows WHERE id = $1 FOR UPDATE",
-    )
+    ))
     .bind(workflow_id)
     .bind(now)
     .fetch_optional(&mut *conn)
@@ -2312,9 +2394,8 @@ async fn begin(
     if row.try_get::<bool, _>("proposed")? {
         return match trigger {
             Trigger::Due | Trigger::Changed => Ok(None),
-            Trigger::Asked | Trigger::Called(_) => {
-                Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
-            }
+            Trigger::Asked => Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED)),
+            Trigger::Called(_) => Err(not_callable()),
         };
     }
     if trigger == Trigger::Due && !row.try_get::<bool, _>("due")? {
@@ -2334,7 +2415,7 @@ async fn begin(
     };
     if let Some(call) = call {
         if !row.try_get::<bool, _>("callable")? {
-            return Err(params::invalid(&[NOT_CALLABLE.to_string()]));
+            return Err(not_callable());
         }
         let fixed = row.try_get::<Option<String>, _>("tool")?.is_some();
         if call.input.is_some() && (fixed || row.try_get::<bool, _>("key_copy")?) {
@@ -3528,22 +3609,29 @@ pub(crate) async fn started_by_write(
                 )
         });
         if starts_it {
-            workflows.push((id, name, recent));
+            let clock = conditions.as_ref().map_or(&[][..], |c| c.clock.as_slice());
+            let held = !workflow_conditions::allows(clock, now, zone);
+            workflows.push((id, name, recent, held));
         }
     }
     let mut lines = Vec::new();
-    for (id, name, recent) in workflows {
+    for (id, name, recent, held) in workflows {
         let runs = reasons(conn, id, LOOP_RUNS - 1).await?;
         let near = recent
             && reacting(&runs)
                 .is_some_and(|(reacted, count)| reacted == client && count >= LOOP_RUNS - 1);
+        let starts = if held {
+            " when its clock conditions next allow it"
+        } else {
+            ""
+        };
         lines.push(if near {
             format!(
-                "This starts the workflow \"{name}\", which already ran after your last \
+                "This starts the workflow \"{name}\"{starts}, which already ran after your last \
                  writes. This may be a loop: stop unless a person asked for this change."
             )
         } else {
-            format!("This starts the workflow \"{name}\".")
+            format!("This starts the workflow \"{name}\"{starts}.")
         });
     }
     Ok(lines)

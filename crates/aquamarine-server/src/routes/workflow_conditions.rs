@@ -839,6 +839,21 @@ impl Conditions {
         })
     }
 
+    /// Where each condition sits in `items`, as `[item]` or `[group, member]`.
+    fn placed(&self) -> impl Iterator<Item = (Vec<usize>, &Condition)> {
+        self.items
+            .iter()
+            .enumerate()
+            .flat_map(|(at, item)| match item {
+                Item::One(condition) => vec![(vec![at], condition)],
+                Item::Group(members) => members
+                    .iter()
+                    .enumerate()
+                    .map(|(member, condition)| (vec![at, member], condition))
+                    .collect(),
+            })
+    }
+
     /// Every maker and record condition, those in groups too.
     fn each(&self) -> impl Iterator<Item = &Condition> {
         self.items.iter().flat_map(|item| match item {
@@ -868,6 +883,54 @@ pub(crate) fn allows(clock: &[Clock], at: NaiveDateTime, zone: Tz) -> bool {
         Clock::Between { from, to } => minute >= *from || minute <= *to,
         Clock::Days(days) => days[local.weekday().num_days_from_monday() as usize],
     })
+}
+
+/// The places, as [`Conditions::placed`] gives them, of the conditions that
+/// name a tag, project or note no longer in the workspace.
+pub(crate) async fn gone(
+    conn: &mut PgConnection,
+    account: Uuid,
+    conditions: Option<&Conditions>,
+) -> Result<Vec<Vec<usize>>, sqlx::Error> {
+    let Some(conditions) = conditions else {
+        return Ok(Vec::new());
+    };
+    let mut tags = Vec::new();
+    let mut projects = Vec::new();
+    let mut pages = Vec::new();
+    for (_, condition) in conditions.placed() {
+        match condition {
+            Condition::Tag(tag) => tags.push(tag.clone()),
+            Condition::TaskProject(id) => projects.push(*id),
+            Condition::NoteFolder(id) => pages.push(*id),
+            _ => {}
+        }
+    }
+    if tags.is_empty() && projects.is_empty() && pages.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (tags, projects, pages): (Vec<String>, Vec<Uuid>, Vec<Uuid>) = sqlx::query_as(
+        "SELECT \
+         ARRAY(SELECT name::text FROM tags WHERE account_id = $1 AND name = ANY($2)), \
+         ARRAY(SELECT id FROM projects WHERE account_id = $1 AND id = ANY($3)), \
+         ARRAY(SELECT id FROM pages WHERE account_id = $1 AND id = ANY($4))",
+    )
+    .bind(account)
+    .bind(&tags)
+    .bind(&projects)
+    .bind(&pages)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(conditions
+        .placed()
+        .filter(|(_, condition)| match condition {
+            Condition::Tag(tag) => !tags.contains(tag),
+            Condition::TaskProject(id) => !projects.contains(id),
+            Condition::NoteFolder(id) => !pages.contains(id),
+            _ => false,
+        })
+        .map(|(at, _)| at)
+        .collect())
 }
 
 /// What the workspace must hold for the conditions to be saved: the tags,
@@ -904,7 +967,7 @@ pub(crate) async fn problems(
                 .bind(id)
                 .fetch_one(&mut *conn)
                 .await?;
-                (!found).then(|| "task_project must name a project in this workspace".to_string())
+                (!found).then(|| PROJECT_GONE.to_string())
             }
             Condition::NoteFolder(id) => {
                 let found: bool = sqlx::query_scalar(
@@ -914,7 +977,7 @@ pub(crate) async fn problems(
                 .bind(id)
                 .fetch_one(&mut *conn)
                 .await?;
-                (!found).then(|| "note_folder must name a note in this workspace".to_string())
+                (!found).then(|| FOLDER_GONE.to_string())
             }
             Condition::EventTitleContains(_) | Condition::NoteTitleContains(_) => {
                 let spec = condition.spec();
@@ -934,6 +997,9 @@ pub(crate) async fn problems(
     }
     Ok(errors)
 }
+
+const PROJECT_GONE: &str = "A condition names a project that no longer exists. Remove it.";
+const FOLDER_GONE: &str = "A condition names a folder that no longer exists. Remove it.";
 
 pub(crate) const FIELD_NEEDS_START: &str = "record_field needs a start on an extension collection";
 

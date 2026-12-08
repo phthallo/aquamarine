@@ -3776,7 +3776,7 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
         "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "due": false,
         "extension": null, "device_context": null, "proposed_by": null,
-        "proposed_saves": false, "proposed_fetches": false,
+        "proposed_saves": false, "proposed_fetches": false, "conditions_gone": [],
     })
 }
 
@@ -7283,7 +7283,8 @@ fn workflow_conditions_notes(env: &Env) -> Outcome {
 /// A workflow's conditions are answered as saved, and what they name is
 /// checked: a tag, project or note must be in the workspace, and a title
 /// condition is refused where that kind of record is end-to-end encrypted.
-/// An edit that leaves the conditions alone does not check them again.
+/// An edit that leaves the conditions alone does not check them again. A
+/// tag, project or note deleted later is marked in `conditions_gone`.
 fn workflow_conditions_refused(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let with = |conditions: Value| {
@@ -7302,11 +7303,11 @@ fn workflow_conditions_refused(env: &Env) -> Outcome {
     )?;
     refused(
         json!({ "items": [{ "kind": "task_project", "project_id": Uuid::new_v4().to_string() }] }),
-        "task_project must name a project in this workspace",
+        PROJECT_GONE,
     )?;
     refused(
         json!({ "items": [{ "kind": "note_folder", "page_id": Uuid::new_v4().to_string() }] }),
-        "note_folder must name a note in this workspace",
+        FOLDER_GONE,
     )?;
     refused(json!({ "match": "some" }), "Match must be all or any")?;
     let title = json!({ "items": [{ "kind": "note_title_contains", "text": " plan " }] });
@@ -7317,6 +7318,7 @@ fn workflow_conditions_refused(env: &Env) -> Outcome {
         json!({ "clock": [], "match": "all", "items": [{ "kind": "note_title_contains", "text": "plan" }] }),
     )?;
     let id = aquamarine_contract::id_of(&made.body)?;
+    stale_conditions(&ws)?;
     super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
     refused(
         title,
@@ -7329,6 +7331,65 @@ fn workflow_conditions_refused(env: &Env) -> Outcome {
         .status(200)?;
     ws.delete(&format!("/workflows/{id}"))?.status(204)
 }
+
+/// A tag, project or folder deleted after the save: the workflow marks each
+/// condition that names one, and a later edit of the starts is refused until
+/// it is removed.
+fn stale_conditions(ws: &Workspace) -> Outcome {
+    let with = |conditions: Value| {
+        let mut body = watcher("Checked", "Page", "updated");
+        body["conditions"] = conditions;
+        ws.post("/workflows", body)
+    };
+    ws.create("/tasks", json!({ "title": "Tagged", "tags": ["errand"] }))?;
+    let project = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let folder = ws.create("/pages", json!({ "title": "Plans" }))?;
+    let stale = with(json!({ "items": [
+        { "kind": "tag", "tag": "errand" },
+        { "items": [
+            { "kind": "task_project", "project_id": project },
+            { "kind": "note_folder", "page_id": folder },
+        ] },
+    ] }))?;
+    stale.status(201)?;
+    stale.same("/conditions_gone", json!([]))?;
+    let stale = aquamarine_contract::id_of(&stale.body)?;
+    let tag = ws
+        .get("/settings/tags")?
+        .body
+        .as_array()
+        .and_then(|tags| tags.iter().find(|t| t["name"] == json!("errand")))
+        .and_then(|t| t["id"].as_str().map(str::to_string))
+        .ok_or("no tag errand")?;
+    ws.delete(&format!("/settings/tags/{tag}"))?.ok()?;
+    ws.delete(&format!("/projects/{project}"))?.status(204)?;
+    ws.post(&format!("/pages/{folder}/archive"), json!({}))?
+        .ok()?;
+    ws.delete(&format!("/pages/{folder}"))?.ok()?;
+    let listed = ws.get("/workflows")?;
+    let found = listed
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|w| w["id"] == json!(stale)))
+        .ok_or("the workflow is gone")?;
+    if found["conditions_gone"] != json!([[0], [1, 0], [1, 1]]) {
+        return Err(format!("conditions_gone is {}", found["conditions_gone"]));
+    }
+    ws.patch(
+        &format!("/workflows/{stale}"),
+        json!({ "starts": [change_start("Page", "created")] }),
+    )?
+    .refused(
+        422,
+        &format!(
+            "There is no tag named errand in this workspace, {PROJECT_GONE}, and {FOLDER_GONE}"
+        ),
+    )?;
+    ws.delete(&format!("/workflows/{stale}"))?.status(204)
+}
+
+const PROJECT_GONE: &str = "A condition names a project that no longer exists. Remove it.";
+const FOLDER_GONE: &str = "A condition names a folder that no longer exists. Remove it.";
 
 /// A change start on an installed extension's collection: the settings list
 /// each collection with the fields `record_field` can test, a change in
@@ -7529,6 +7590,27 @@ fn workflow_extension_records_steps(env: &Env) -> Outcome {
     let sealed = ws.create("/workflows", tagged)?;
     ws.delete(&format!("/workflows/{sealed}"))?.status(204)?;
 
+    // One action on two collections of an extension, and on one collection
+    // name in two extensions, are three starts.
+    ws.put(
+        "/extensions/desk",
+        json!({ "name": "Desk", "version": "1.0.0",
+                "collections": { "contacts": schema(json!({ "name": { "type": "string" } })) } }),
+    )?
+    .status(200)?;
+    let mut wide = watcher("Wide", "Task", "created");
+    let mut desk = on("created", "contacts");
+    desk["extension_id"] = json!("desk");
+    wide["starts"] = json!([on("created", "contacts"), on("created", "notes"), desk]);
+    let wide = ws.post("/workflows", wide)?;
+    wide.status(201)?;
+    if wide.at("/starts").as_array().map(Vec::len) != Some(3) {
+        return Err(format!("the starts are {}", wide.at("/starts")));
+    }
+    let wide = aquamarine_contract::id_of(&wide.body)?;
+    ws.delete(&format!("/workflows/{wide}"))?.status(204)?;
+    ws.delete("/extensions/desk")?.status(204)?;
+
     // The AI's change, once accepted, is the agent's.
     age_runs(env, &contacts)?;
     let started = ws.post("/ai/runs", json!({ "prompt": "Add Sam from Initech" }))?;
@@ -7586,9 +7668,9 @@ fn workflow_extension_records_steps(env: &Env) -> Outcome {
     ws.delete(&format!("/workflows/{contacts}"))?.status(204)
 }
 
-const NOT_CALLABLE: &str = "This workflow cannot be started from outside. Only a workflow of \
-    your own with the start \"When an outside client asks\" can, and not one that an \
-    extension made or that runs on a device.";
+const NOT_CALLABLE: &str = "No workflow of yours with this id or name can be started from \
+    outside. Only one with the start \"An outside client asks\" can, and not a proposal that \
+    waits for review, one that an extension made or one that runs on a device.";
 const INPUT_REFUSED: &str = "This workflow takes no input: it holds a key copy or runs one tool.";
 
 /// An outside client with `run:workflows` asks a workflow with a `call`
@@ -7802,8 +7884,27 @@ fn workflow_call_refused(env: &Env) -> Outcome {
         )
         .bind(Uuid::parse_str(&made).map_err(|e| e.to_string())?),
     )?;
-    for workflow in [&plain, &made] {
-        ask(&client, workflow, json!({}))?.refused(422, NOT_CALLABLE)?;
+    // Whether the workflow exists does not show: by id or by exact name,
+    // over REST and MCP, a workflow it may not start is answered as one
+    // that is not there.
+    let nowhere = Uuid::new_v4().to_string();
+    for workflow in [
+        plain.as_str(),
+        made.as_str(),
+        "Plain",
+        "Made",
+        "Nowhere",
+        &nowhere,
+    ] {
+        ask(&client, workflow, json!({}))?.refused(404, NOT_CALLABLE)?;
+        let answered = super::mcp::rpc(
+            &ws,
+            &client,
+            "tools/call",
+            json!({ "name": "workflows_run", "arguments": { "workflow": workflow } }),
+        )?;
+        answered.same("/result/isError", json!(true))?;
+        answered.same("/result/content/0/text", json!(NOT_CALLABLE))?;
     }
 
     let step = ws.create(
@@ -7930,6 +8031,7 @@ const NOT_REVIEWED: &str =
 /// client reaches neither. The member's save that sends every setting
 /// clears the mark and lets it run; a partial one may not turn it on, and a
 /// key copy waits for the review. Once saved, the client reaches it no more.
+/// A proposal's tags and collections are looked up at the review only.
 fn workflow_proposed(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let client = ws.scoped(&["propose:workflows"])?;
@@ -7989,7 +8091,7 @@ fn workflow_proposed(env: &Env) -> Outcome {
         }
         ws.post(&format!("{path}/run"), json!({}))?
             .refused(409, NOT_REVIEWED)?;
-        as_client(&asker, "POST", &format!("{path}/run"), json!({}))?.refused(409, NOT_REVIEWED)
+        as_client(&asker, "POST", &format!("{path}/run"), json!({}))?.refused(404, NOT_CALLABLE)
     };
     never_runs()?;
     env.exec(sqlx::query("UPDATE workflows SET enabled = true WHERE id = $1").bind(workflow))?;
@@ -8063,6 +8165,50 @@ fn workflow_proposed(env: &Env) -> Outcome {
     as_client(&client, "DELETE", &second, json!({}))?.status(204)?;
     ws.patch(&second, json!({ "name": "Gone" }))?.status(404)?;
 
+    // What a proposal names is not looked up: a tag or collection that is
+    // not there gets the answer one that is gets. The member's review
+    // looks it up.
+    ws.create("/tasks", json!({ "title": "Tagged", "tags": ["errand"] }))?;
+    let prober = ws.scoped(&["propose:workflows"])?;
+    let probe = |tag: &str, collection: &str| -> Result<(String, Value), String> {
+        let answer = as_client(
+            &prober,
+            "POST",
+            "/workflows",
+            json!({
+                "name": "Probe", "instructions": "Look.",
+                "starts": [{ "kind": "change", "on_record": "ExtensionRecord", "on_action": "created",
+                             "extension_id": "crm", "collection": collection }],
+                "conditions": { "items": [{ "kind": "tag", "tag": tag }] },
+            }),
+        )?;
+        answer.status(201)?;
+        answer.same("/starts/0/missing", json!(false))?;
+        let mut body = answer.body.clone();
+        let id = body["id"].as_str().ok_or("no id")?.to_string();
+        for pointer in ["id", "starts"] {
+            body[pointer] = Value::Null;
+        }
+        body["conditions"]["items"][0]["tag"] = Value::Null;
+        Ok((id, body))
+    };
+    let (missing, missing_answer) = probe("nowhere", "contacts")?;
+    let (_, found_answer) = probe("errand", "contacts")?;
+    if missing_answer != found_answer || missing_answer["conditions_gone"] != json!([]) {
+        return Err(format!(
+            "a missing tag was answered {missing_answer} and one that is there {found_answer}"
+        ));
+    }
+    ws.patch(
+        &format!("/workflows/{missing}"),
+        json!({
+            "name": "Probe", "instructions": "Look.", "starts": [change_start("Task", "created")],
+            "conditions": { "items": [{ "kind": "tag", "tag": "nowhere" }] },
+            "saves": false, "fetches": false, "remote_server_ids": [],
+        }),
+    )?
+    .refused(422, "There is no tag named nowhere in this workspace")?;
+
     let mcp = super::mcp::rpc(
         &ws,
         &client,
@@ -8082,9 +8228,11 @@ fn workflow_proposed(env: &Env) -> Outcome {
 /// Each refusal of a proposal: a token without `propose:workflows`, the
 /// member's list, remote servers, a key copy, a device, an invalid
 /// workflow, an extension declaring the scope or proposing with it, an 11th
-/// proposal waiting, and an 11th from one client in 24 hours, withdrawn ones
-/// counted. A proposal withdrawn or not reviewed in 30 days is deleted with
-/// its notification.
+/// proposal waiting, and an 11th attempt from one client in 24 hours,
+/// refused and withdrawn ones counted. A propose-only token reads no
+/// settings, tags or extensions. A proposal withdrawn or not reviewed in 30
+/// days is deleted with its notification. Proposals count toward none of
+/// the member's 20 workflows until one is reviewed.
 fn workflow_proposed_refused(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let client = ws.scoped(&["propose:workflows"])?;
@@ -8108,6 +8256,14 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
         Body::None,
     )?
     .refused(403, "this token cannot use workflows")?;
+    for path in ["/ai/settings", "/settings/tags", "/extensions"] {
+        let read = env.call("GET", path, Some(&client), Some(&ws.account()), Body::None)?;
+        if read.status != 403 {
+            return Err(format!("GET {path} answered a proposer {}", read.status));
+        }
+    }
+    // Refused attempts count toward the client's 10 a day.
+    let refuser = ws.scoped(&["propose:workflows"])?;
     for (field, value, message) in [
         (
             "remote_server_ids",
@@ -8127,9 +8283,16 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
     ] {
         let mut body = brief("Brief");
         body[field] = value;
-        propose(&client, body)?.refused(422, message)?;
+        propose(&refuser, body)?.refused(422, message)?;
     }
-    propose(&client, json!({ "name": "Empty" }))?.refused(422, "Instructions can't be blank")?;
+    for _ in 0..7 {
+        propose(&refuser, json!({ "name": "Empty" }))?
+            .refused(422, "Instructions can't be blank")?;
+    }
+    propose(&refuser, brief("Brief"))?.refused(
+        429,
+        "This client proposed 10 workflows in the last 24 hours. Try again later.",
+    )?;
 
     ws.put(
         "/extensions/proposer",
@@ -8159,7 +8322,8 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
         let id = made.at("/id").as_str().ok_or("no id")?;
         ids.push(Uuid::parse_str(id).map_err(|e| e.to_string())?);
     }
-    propose(&client, brief("Brief 10"))?.refused(
+    let other = ws.scoped(&["propose:workflows"])?;
+    propose(&other, brief("Other"))?.refused(
         422,
         "10 proposed workflows already wait for review. Withdraw one first.",
     )?;
@@ -8205,7 +8369,6 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
         429,
         "This client proposed 10 workflows in the last 24 hours. Try again later.",
     )?;
-    let other = ws.scoped(&["propose:workflows"])?;
     propose(&other, brief("Other"))?.status(201)?;
     env.exec(
         sqlx::query(
@@ -8238,7 +8401,34 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
             "after the clean-up the member is notified {left:?}"
         ));
     }
-    propose(&client, brief("Brief 10"))?.status(201)
+    let tenth = propose(&client, brief("Brief 10"))?;
+    tenth.status(201)?;
+    let tenth = tenth.at("/id").as_str().ok_or("no id")?.to_string();
+
+    // Waiting proposals take none of the member's 20 workflows, until one
+    // is reviewed.
+    for n in 0..20 {
+        ws.create("/workflows", brief(&format!("Own {n}")))?;
+    }
+    ws.post("/workflows", brief("Own 20"))?
+        .refused(422, "You can have at most 20 workflows. Delete one first.")?;
+    env.call(
+        "DELETE",
+        &format!("/workflows/{}", ids[1]),
+        Some(&client),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(204)?;
+    propose(&client, brief("Brief 11"))?.status(201)?;
+    ws.patch(
+        &format!("/workflows/{tenth}"),
+        json!({
+            "name": "Brief 10", "instructions": "Write the brief.", "starts": [],
+            "conditions": null, "saves": false, "fetches": false, "remote_server_ids": [],
+        }),
+    )?
+    .refused(422, "You can have at most 20 workflows. Delete one first.")
 }
 
 /// A workflow with a key copy and two change starts: a run that a task and

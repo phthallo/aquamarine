@@ -378,6 +378,15 @@ fn arguments_problem(tool: &Tool, args: &Map<String, Value>) -> Option<String> {
     })
 }
 
+/// What is wrong with a fixed step's arguments whatever the tool.
+pub(crate) fn shape_problem(arguments: &Value) -> Option<String> {
+    if !arguments.is_object() {
+        return Some("Tool arguments must be an object".into());
+    }
+    (arguments.to_string().chars().count() > ARGUMENTS_LIMIT)
+        .then(|| format!("Tool arguments is too long (maximum is {ARGUMENTS_LIMIT} characters)"))
+}
+
 /// What stops `user` saving a workflow in `account` whose fixed step runs
 /// `tool` with `arguments`, given the servers the workflow may use.
 pub(crate) async fn problem(
@@ -388,14 +397,12 @@ pub(crate) async fn problem(
     arguments: &Value,
     allowed: &[Uuid],
 ) -> Result<Option<String>, ApiError> {
-    let Value::Object(arguments) = arguments else {
-        return Ok(Some("Tool arguments must be an object".into()));
-    };
-    if Value::Object(arguments.clone()).to_string().chars().count() > ARGUMENTS_LIMIT {
-        return Ok(Some(format!(
-            "Tool arguments is too long (maximum is {ARGUMENTS_LIMIT} characters)"
-        )));
+    if let Some(problem) = shape_problem(arguments) {
+        return Ok(Some(problem));
     }
+    let Value::Object(arguments) = arguments else {
+        return Ok(None);
+    };
     Ok(match resolve(conn, account, user, tool, allowed).await? {
         Ok(tool) => arguments_problem(&tool, arguments),
         Err(message) => Some(message),
