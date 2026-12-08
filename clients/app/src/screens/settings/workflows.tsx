@@ -173,6 +173,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // An outside client's proposal, opened for review. Saving turns it on,
   // except one that follows instructions while AI is off, which stays paused.
   const reviewing = () => !!editing()?.proposed_by;
+  const reviewedId = () => (reviewing() ? editing()!.id : null);
   const turnsOn = () => props.enabled || fixed();
 
   // Encrypted data: the workspace's end-to-end encrypted collections, those
@@ -552,9 +553,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <h2>Workflows</h2>
       <Show when={grouped()}><h3>Yours</h3></Show>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
-      <Show when={proposalIds().length}>
+      {/* The proposal under review is in the form, not also in the list. */}
+      <Show when={proposalIds().filter((id) => id !== reviewedId()).length}>
         <h3>Proposed</h3>
-        <For each={proposalIds()}>{proposalRow}</For>
+        <For each={proposalIds().filter((id) => id !== reviewedId())}>{proposalRow}</For>
       </Show>
       <Show when={extensionIds().length}>
         <h3>Set up by extensions</h3>
@@ -707,7 +709,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="form-actions">
               <Button size="sm" type="submit">{turnsOn() ? "Save and turn on" : "Save"}</Button>
               <Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button>
-              <Button size="sm" variant="outline" type="button" onClick={() => remove(editing()!)}>Discard</Button>
+              <Button size="sm" variant="danger-quiet" type="button" onClick={() => remove(editing()!)}>Discard</Button>
             </div>
           </Show>
         </form>

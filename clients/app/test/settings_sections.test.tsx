@@ -714,6 +714,10 @@ describe("settings sections", () => {
       button(row, "Review").click();
       await wait();
       expect(form().querySelector(".form-title")?.textContent).toBe("Review Tidy inbox");
+      // Its row is hidden while the form shows it, and Discard is the quiet danger button.
+      expect(rowOf(el, "Tidy inbox")).toBeFalsy();
+      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours"]);
+      expect(formButton("Discard")[0].dataset.variant).toBe("danger-quiet");
       const check = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!;
       expect(check("Save at once").checked).toBe(false);
       expect(check("Fetch web pages").checked).toBe(false);
