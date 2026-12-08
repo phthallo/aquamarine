@@ -18,7 +18,9 @@ const LABELS: Record<string, string> = {
   "read:settings": "Read settings, devices, members and connections",
   "write:settings": "Change settings, devices, tokens, members and connections",
   "read:workspace": "Read the workspace's name, layout and open page",
-  "write:workspace": "Change the workspace's name and preferences"
+  "write:workspace": "Change the workspace's name and preferences",
+  "read:extensions": "Read every extension's records",
+  "write:extensions": "Change every extension's records"
 };
 
 // The server lets only managers register (enable) or remove an extension,

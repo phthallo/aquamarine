@@ -125,6 +125,7 @@ For the workflows the manifest declares in `workflows` (see the [guide](guide.md
 | --- | --- | --- | --- |
 | `workflows.ensure(id)` | none | WorkflowStatus | Sets up the workflow with this id from the manifest for the person, or resumes it when paused. Only works while one of the extension's commands or a view's `action` runs, so the person started it. Needs Use AI on. |
 | `workflows.status(id)` | none | WorkflowStatus or null | How the person's copy of the workflow stands, or null before `ensure` set it up. |
+| `workflows.run(id)` | none |  | Starts a run now, as "Run now" in Settings, Workflows does. A device workflow's run gets the notes this device decrypted since its last successful run. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. A paused workflow runs too. Needs Use AI on. |
 
 ### `aquamarine.records`
 

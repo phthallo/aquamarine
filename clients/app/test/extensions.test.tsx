@@ -677,12 +677,15 @@ describe("the aquamarine object", () => {
     const brief = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
     const code = `
       aquamarine.commands.register({ id: "setup", name: "Set up", run: async () => aquamarine.settings.set({ ensured: await aquamarine.workflows.ensure("brief") }) });
+      aquamarine.commands.register({ id: "run", name: "Run", run: () => aquamarine.workflows.run("brief") });
     `;
     const { call, host, server } = await running(code, [], { workflows: [brief] });
     expect(server.state.extensions.probe.workflows).toEqual([brief]);
     expect(await call("workflows.status", "brief")).toBeNull();
     await expect(call("workflows.ensure", "brief")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
     await expect(call("workflows.status", "other")).rejects.toThrow(/declares no workflow "other"/);
+    await expect(call("workflows.run", "brief")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
+    await expect(host.runCommand("probe", "run")).rejects.toThrow(/not set up/);
 
     await host.runCommand("probe", "setup");
     const status = { enabled: true, runs_on: "device", due: false, last_run: null };
@@ -1426,7 +1429,7 @@ describe("extension tabs", () => {
     expect(opened).toEqual(["ext/people/people"]);
   });
 
-  it("shows an empty Personal index as one line and New page, even when its old records cannot load", async () => {
+  it("shows an empty Personal index as one line under the status line and New page, even when its old records cannot load", async () => {
     const { host, server } = await community("personal");
     const serve = server.fetch;
     server.fetch = (async (url: string, init?: RequestInit) => {
@@ -1436,7 +1439,7 @@ describe("extension tabs", () => {
     const el = document.createElement("div");
     el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
 
-    expect(el.querySelectorAll("section, .personal-hint")).toHaveLength(0);
+    expect(el.querySelectorAll("section, .personal-hint:not(.personal-status)")).toHaveLength(0);
     expect([...el.querySelectorAll(".personal-lead [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["write_memory"]);
     expect(el.querySelector('[data-key="n"]')!.getAttribute("data-action")).toBe("new_page");
     expect(el.querySelector(".personal-people [data-action]")!.textContent).toBe("People close to you");
@@ -1485,7 +1488,7 @@ describe("extension tabs", () => {
       return serve(url, init);
     }) as typeof server.fetch;
 
-    expect(texts(await render(), ".personal-hint")).toEqual(["Move 3 old pages into notes. Move", "1 old relationship to copy into People. Show"]);
+    expect(texts(await render(), ".personal-hint:not(.personal-status)")).toEqual(["Move 3 old pages into notes. Move", "1 old relationship to copy into People. Show"]);
     await host.viewAction("personal", "personal", "move", {}, "");
     expect(notesTitled("Sleep").map((p: any) => p.body)).toEqual([
       "My own sleep note.",
@@ -1493,7 +1496,7 @@ describe("extension tabs", () => {
     ]);
     expect(notesTitled("memory").map((p: any) => p.body)).toEqual(["I write code.\n\nYou climb.\n"]);
     expect(server.state.records.map((r: any) => r.id)).toEqual([year, anna]);
-    expect(texts(await render(), ".personal-hint")[0]).toBe("Move 1 old page into notes. 1 page could not be moved last time. Move");
+    expect(texts(await render(), ".personal-hint:not(.personal-status)")[0]).toBe("Move 1 old page into notes. 1 page could not be moved last time. Move");
 
     refuse = false;
     await host.viewAction("personal", "personal", "move", {}, "");
@@ -1510,154 +1513,54 @@ describe("extension tabs", () => {
     await host.viewAction("personal", "personal", "undo_remove", {}, "relationships");
     expect(server.state.records.map((r: any) => [r.id, r.data.kind])).toEqual([[anna, "best friend"]]);
     await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
-    expect(texts(await render(), ".personal-hint")).toEqual([]);
+    expect(texts(await render(), ".personal-hint:not(.personal-status)")).toEqual([]);
   });
 
-  it("updates Personal from notes changed since its last run, once a day, and only for the official extension", async () => {
-    const sent: any[] = [];
-    const plans: any[] = [];
-    let failing = false;
-    const { host, server, store } = await community("personal", (path, body: any) => {
-      if (path !== "/ai/personal_summary") return [];
-      if (failing) throw new Error("provider down");
-      if (body.step === "plan") {
-        plans.push(body);
-        return { pages: body.pages.map((p: any) => p.id), relationships: [] };
-      }
-      sent.push({ path, body });
-      return {
-        pages: [{ id: body.pages[0]?.id ?? null, title: "Health", section: "theme", summary: null, edits: [{ heading: "Now", mode: "append", text: "You run." }], refs: ["people/anna-1"], sources: body.notes.map((n: any) => `aquamarine/note-${n.id}`) }],
-        relationships: body.relationships.length ? [] : [{ id: null, ref: "people/anna-1", kind: "running partner", since: null, summary: "", sources: [] }],
-        briefing: "You run with Anna."
-      };
-    });
-    const note = (id: string, at: number) => server.state.pages.push({ id, title: id, body: `Ran with Anna (${id})`, updated_at: new Date(at).toISOString(), tags: [], links: [] });
-    const personal = (collection: string) => server.state.records.filter((r: any) => r.extension_id === "personal" && r.collection === collection).map((r: any) => r.data);
-    const settings = () => JSON.parse(store.read(`ext_settings:${store.accountId}:personal`) || "{}");
-    server.state.records.push({ id: "anna-1", extension_id: "people", collection: "people", data: { name: "Anna" }, tags: [] });
-    await host.install((await host.index()).find((e) => e.id === "people")!);
-    await host.enable("people");
-    server.state.pages[0].updated_at = "2026-01-01T10:00:00Z";
-    note("old", Date.parse("2026-01-01T10:00:00Z"));
-    note("n1", Date.now() - 60_000);
-    await store.refresh();
-    store.setAiEnabled(true);
-
-    await host.viewAction("personal", "personal", "daily_on", {}, "");
-    await vi.waitFor(() => expect(settings().last).toBeTruthy());
-    expect(sent.map((s) => s.path)).toEqual(["/ai/personal_summary"]);
-    expect(sent[0].body.notes.map((n: any) => n.id)).toEqual(["n1"]);
-    expect(sent[0].body.people).toEqual([{ ref: "people/anna-1", name: "Anna" }]);
-    expect(personal("pages")).toEqual([{ title: "Health", section: "theme", body: "## Now\n\nYou run.\n", refs: ["people/anna-1"], sources: ["aquamarine/note-n1"] }]);
-    expect(personal("relationships")).toEqual([{ ref: "people/anna-1", kind: "running partner" }]);
-    expect(personal("briefing")).toEqual([{ body: "You run with Anna." }]);
-    expect(settings().last).toMatchObject({ changed: 3 });
-
-    await host.dailySummary();
-    expect(sent).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 2));
-    note("n2", Date.now());
-    await store.refresh();
-    store.setAiEnabled(true);
-    const updateNow = async () => {
-      const before = settings().last.at;
-      await new Promise((r) => setTimeout(r, 2));
-      await host.viewAction("personal", "personal", "update_now", {}, "");
-      await vi.waitFor(() => expect(settings().last.at).not.toBe(before));
+  it("shows how the Update Personal pages workflow stands on the index, and turns it on, resumes it and runs it on this device", async () => {
+    const { host, server, store } = await community("personal");
+    const status = async () => {
+      const el = document.createElement("div");
+      el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
+      const line = el.querySelector(".personal-status");
+      return line ? [line.textContent!.trim(), [...line.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action"))] : null;
     };
-    failing = true;
-    await updateNow();
-    expect(settings().last.error).toBeTruthy();
-    failing = false;
-    const stored = () => server.state.records.find((r: any) => r.extension_id === "personal" && r.collection === "pages")!;
-    stored().data.refs.push("recipes/r1");
-    await updateNow();
-    expect(sent[1].body.notes.map((n: any) => n.id)).toEqual(["n2"]);
-    expect(personal("pages")).toEqual([expect.objectContaining({ refs: ["people/anna-1", "recipes/r1"], sources: ["aquamarine/note-n1", "aquamarine/note-n2"] })]);
-    expect(personal("relationships")).toHaveLength(1);
+    const ensures = () => server.state.requests.filter((r: any) => r.method === "PUT" && r.path === "/workflows/extensions/personal/daily").length;
 
-    // Synced in after the last run but dated before it.
-    note("late", Date.now() - 3_600_000);
-    await store.refresh();
-    store.setAiEnabled(true);
-    const written = "Intro by hand.\n\n## Notes\nHand-written.\n\n```\n## not a heading\n```\n\n## Now\nOld line.";
-    stored().data.body = written;
-    stored().data.summary = "Kept summary.";
-    await updateNow();
-    expect(sent[2].body.notes.map((n: any) => n.id)).toEqual(["late"]);
-    // The plan step gets headings but no text; the write step gets the page it named.
-    expect(plans.at(-1).pages).toEqual([{ id: stored().id, title: "Health", section: "theme", summary: "Kept summary.", headings: ["Notes", "Now"] }]);
-    expect(plans.at(-1).briefing).toBeUndefined();
-    expect(sent[2].body.pages[0].body).toBe(written);
-    expect(personal("pages")[0]).toMatchObject({ summary: "Kept summary.", body: "Intro by hand.\n\n## Notes\nHand-written.\n\n```\n## not a heading\n```\n\n## Now\n\nOld line.\n\nYou run.\n" });
-    expect(settings().last).toMatchObject({ changed: 2, kept: 0 });
+    expect(await status()).toEqual(["Keep these pages updated from your notes. Turn on", ["turn_on"]]);
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    expect(ensures()).toBe(1);
+    const workflow = server.state.workflows[0];
+    expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: false, enabled: true, extension: { id: "personal", key: "daily" } });
+    expect(await status()).toEqual(["Updates once a day. Update now", ["update_now"]]);
 
-    const mirror = await workspace((path) => { if (path === "/ai/personal_summary") sent.push({ path }); return []; });
-    mirror.host.setIndexUrl("https://mirror.test/extensions/index.json");
-    await mirror.host.install((await mirror.host.index()).find((e) => e.id === "personal")!);
-    await mirror.host.enable("personal");
-    await settle();
-    mirror.store.setAiEnabled(true);
-    mirror.store.write(`ext_settings:${mirror.store.accountId}:personal`, JSON.stringify({ daily: true }));
-    await mirror.host.dailySummary();
-    expect(sent).toHaveLength(3);
-  });
-
-  it("sends a backlog of long notes over several Personal updates, within what the route takes", async () => {
-    const sent: any[] = [];
-    let cutOff = 0;
-    const { host, server, store } = await community("personal", (path, body: any) => {
-      if (path !== "/ai/personal_summary") return [];
-      if (body.step === "plan") return { pages: [], relationships: [] };
-      if (cutOff > 0) {
-        cutOff--;
-        return new Response(JSON.stringify({ error: "The model's answer was cut off." }), { status: 502, headers: { "Content-Type": "application/json" } });
-      }
-      sent.push(body);
-      return { pages: [{ id: null, title: sent.length === 1 ? "Health" : " health ", section: "theme", summary: "", edits: [{ heading: "", mode: "append", text: "You run." }], refs: [], sources: [] }], relationships: [], briefing: null };
-    });
-    server.state.pages[0].updated_at = "2026-01-01T10:00:00Z";
-    // Each note's body is over the route's 20,000-character cut; the first is emoji, two UTF-16 units each.
-    for (let i = 0; i < 16; i++) {
-      server.state.pages.push({ id: `n${i}`, title: `n${i}`, body: (i === 0 ? "🏃" : "x").repeat(25_000), updated_at: new Date(Date.now() - (60 - i) * 60_000).toISOString(), tags: [], links: [] });
+    const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const states: [Record<string, unknown>, string | RegExp, string][] = [
+      // "yesterday" when the test runs in the first five minutes of the day.
+      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\. Update now$/, "update_now"],
+      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401. Update now", "update_now"],
+      [{ due: true }, "Runs the next time the app is open. Update now", "update_now"],
+      [{ enabled: false }, "Paused. Resume", "turn_on"]
+    ];
+    for (const [fields, text, action] of states) {
+      Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
+      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), [action]]);
     }
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    expect([ensures(), workflow.enabled]).toEqual([2, true]);
+
+    // A device workflow's run gets the notes changed since its last successful run.
+    Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } });
+    server.state.pages.push({ id: "n1", title: "Run log", body: "Ran with Anna.", updated_at: new Date().toISOString(), tags: [], links: [] });
     await store.refresh();
-    store.setAiEnabled(true);
-    const settings = () => JSON.parse(store.read(`ext_settings:${store.accountId}:personal`) || "{}");
+    const done = await host.viewAction("personal", "personal", "update_now", {}, "");
+    expect(done.toast?.text).toBe("Updating your Personal pages");
+    const run = server.state.requests.find((r: any) => r.method === "POST" && r.path === `/workflows/${workflow.id}/run`)!;
+    expect(run.body.since).toBe(ranAt);
+    expect(run.body.notes.map((n: any) => n.title)).toEqual(["Run log"]);
 
-    await host.viewAction("personal", "personal", "daily_on", {}, "");
-    await vi.waitFor(() => expect(settings().last).toBeTruthy());
-    const first = sent[0].notes;
-    expect(first.map((n: any) => n.id)).toEqual(Array.from({ length: 14 }, (_, i) => `n${i}`));
-    expect(Array.from(first[0].body as string)).toHaveLength(20_000);
-    expect((first[0].body as string).endsWith("🏃")).toBe(true);
-    expect(first.reduce((n: number, note: any) => n + Array.from(note.title + note.body).length, 0)).toBeLessThanOrEqual(300_000);
-
-    const updateNow = async () => {
-      const before = settings().last.at;
-      await new Promise((r) => setTimeout(r, 2));
-      await host.viewAction("personal", "personal", "update_now", {}, "");
-      await vi.waitFor(() => expect(settings().last.at).not.toBe(before));
-    };
-    // A cut-off answer is tried again with the first half; the rest waits.
-    cutOff = 1;
-    await updateNow();
-    expect(sent[1].notes.map((n: any) => n.id)).toEqual(["n14"]);
-    expect(settings().last.error).toBeUndefined();
-    await updateNow();
-    expect(sent[2].notes.map((n: any) => n.id)).toEqual(["n15"]);
-    // Later answers name the first run's new page again.
-    expect(server.state.records.filter((r: any) => r.extension_id === "personal" && r.collection === "pages")).toHaveLength(1);
-
-    // Only one retry: a second cut-off fails the run and marks nothing.
-    for (const id of ["n16", "n17"]) server.state.pages.push({ id, title: id, body: "Ran.", updated_at: new Date().toISOString(), tags: [], links: [] });
-    await store.refresh();
-    store.setAiEnabled(true);
-    cutOff = 2;
-    await updateNow();
-    expect(settings().last.error).toBeTruthy();
-    await updateNow();
-    expect(sent[3].notes.map((n: any) => n.id)).toEqual(["n16", "n17"]);
+    // Offline, the index leaves the line out rather than failing.
+    server.state.down = true;
+    expect(await status()).toBeNull();
   });
 
   it("groups a recipe's ingredients by category and filters and sorts the recipe list", async () => {

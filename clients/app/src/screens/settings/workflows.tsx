@@ -14,7 +14,7 @@ import { AiRunView } from "../ai_bar";
 import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, useLoad } from "./row";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm } from "../confirm";
-import { runOnDevice } from "../../device_workflows";
+import { onDevice, startWorkflowRun } from "../../device_workflows";
 
 const STARTS: { value: WorkflowTrigger; label: string }[] = [
   { value: "manual", label: "Only when I run it" },
@@ -65,9 +65,6 @@ function extensionHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: 
   const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, needsAi, timeFormat, tz), deviceSentence(w)].filter((p): p is string => !!p);
   return parts.map((p) => p.replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, "")).join(". ") + ".";
 }
-
-// Whether a run starts on one of the member's devices: a live key copy on the server runs it there.
-export const onDevice = (w: Workflow) => w.runs_on === "device" && !(w.key && !w.key.expired);
 
 // Asks before pausing a workflow an extension set up, which the extension needs.
 export function confirmPause(w: Workflow) {
@@ -422,10 +419,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
 
   async function run(w: Workflow) {
-    // A device workflow's run gets the notes this device decrypted since its last successful run.
-    const since = w.last_run?.status === "done" ? w.last_run.at : null;
-    const started = onDevice(w) ? () => runOnDevice(props.store, w.id, since) : () => api().runWorkflow(w.id);
-    if (await attempt(started)) note(`Started ${w.name}`);
+    if (await attempt(() => startWorkflowRun(props.store, w))) note(`Started ${w.name}`);
     // A run that could not start is saved as failed.
     await refresh();
   }

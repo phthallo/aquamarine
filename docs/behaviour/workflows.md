@@ -283,7 +283,7 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 
 ### Set up by extensions
 
-An extension can declare up to 5 workflows in its manifest's `workflows` and set one up for the member with `aquamarine.workflows.ensure(id)` while one of its commands or view actions runs. The server checks a manifest workflow as it checks a member's.
+An extension can declare up to 5 workflows in its manifest's `workflows` and set one up for the member with `aquamarine.workflows.ensure(id)` while one of its commands or view actions runs. The server checks a manifest workflow as it checks a member's. `aquamarine.workflows.run(id)`, also only from a command or view action, starts a run as "Run now" does.
 
 - A run of an extension's workflow gets only the tools the scopes in its manifest allow, the extension's own manifest tools, and other extensions' tools with `read:extensions` or `write:extensions`. It gets no remote servers, web search or web pages. `search` needs all of `read:notes`, `read:tasks`, `read:projects` and `read:routines`. The app sends the scopes when it registers the extension; an unknown scope is refused with 422.
 
