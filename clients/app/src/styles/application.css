@@ -746,6 +746,12 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .side button.workspace { min-height: 44px; }
   :root .doc .props-editor :is(.field input, .pick .box, .date-shown) { height: auto; min-height: 44px; }
   :root .doc .props-editor .field { align-items: center; }
+  :root .settings .row .more { min-width: 44px; }
+  :root .settings .subpage-link { min-height: 44px; }
+  :root .settings form :is(input[type="text"], select) { min-height: 44px; }
+  :root .wf-card :is(select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
+  :root .wf-card .checks label { min-height: 44px; min-width: 44px; }
+  :root :is(.settings label.check, .settings form label.row:has(> input:is([type="checkbox"], [type="radio"]))) { min-height: 44px; }
 }
 
 .badge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); padding: 0 5px; }
