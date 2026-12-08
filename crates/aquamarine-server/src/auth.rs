@@ -742,10 +742,11 @@ fn session_query(condition: &str) -> String {
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
     let kind: String = row.try_get("kind")?;
     let scopes: Option<Vec<String>> = row.try_get("scopes")?;
-    // An extension's token made before its scopes were required has none
-    // stored; it reaches only its own extension's records, as one made with
-    // an empty list does, and never every scope.
-    let scopes = if kind == "extension" {
+    // A token made for an extension before its scopes were required, of
+    // either kind, has none stored; it reaches only its own extension's
+    // records, as one made with an empty list does, and never every scope.
+    let extension_id: Option<String> = row.try_get("extension_id")?;
+    let scopes = if kind == "extension" || extension_id.is_some() {
         Some(scopes.unwrap_or_default())
     } else {
         scopes
@@ -763,7 +764,7 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         name,
         scopes,
         account_id: row.try_get("account_id")?,
-        extension_id: row.try_get("extension_id")?,
+        extension_id,
         secret_digest: row.try_get("secret_digest")?,
         expires_at: row.try_get("expires_at")?,
         created_at: row.try_get("created_at")?,

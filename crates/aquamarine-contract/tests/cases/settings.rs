@@ -1166,6 +1166,8 @@ fn device_refusals(env: &Env) -> Outcome {
         json!({ "kind": "extension", "extension_id": "people" }),
     )?
     .refused(422, unscoped)?;
+    ws.post("/settings/devices", json!({ "extension_id": "people" }))?
+        .refused(422, unscoped)?;
     ws.post(
         "/settings/devices",
         json!({ "kind": "extension", "scopes": ["read:notes"] }),
