@@ -531,8 +531,13 @@ fn report_counts(env: &Env) -> Outcome {
         "/tasks",
         json!({ "title": "Prune", "duration_minutes": 20 }),
     )?;
-    ws.made("POST", &format!("/tasks/{task}/complete"), json!({}))?;
-    let resp = ws.get(&format!("/report?date={}", today()))?;
+    let done = ws.made("POST", &format!("/tasks/{task}/complete"), json!({}))?;
+    // The day it was completed on, which `today()` may have left since.
+    let day = done["completed_at"]
+        .as_str()
+        .and_then(|at| at.get(..10))
+        .ok_or("no completed_at")?;
+    let resp = ws.get(&format!("/report?date={day}"))?;
     resp.same("/tasks_done", json!(1))?;
     resp.same("/empty", json!(false))?;
     resp.same(
@@ -597,13 +602,29 @@ fn daily_report_once(env: &Env) -> Outcome {
         )
         .bind(ws.account_id),
     )?;
-    // A slot about an hour ago, on a minute that is 7 past a quarter, so
-    // that no other workspace's 15-minute-aligned workday ends with it.
+    // A slot 22 minutes past the hour before last, 40 to 100 minutes ago.
+    // The job reports for every workspace whose workday ended in the 15
+    // minutes before the slot; the other contract workspaces end theirs at
+    // 17:00 in whole- or half-hour zones, so that window holds none of
+    // them. This one is switched off again at the end, so that a later
+    // run's job does not report for it.
     let slot: String = env.scalar(sqlx::query_scalar(
-        "SELECT to_char(s - make_interval(mins => ((extract(minute FROM s)::int + 8) % 15)), \
-         'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM (SELECT date_trunc('minute', now() AT TIME ZONE 'UTC') - interval '1 hour' AS s) t",
+        "SELECT to_char(date_trunc('hour', now() AT TIME ZONE 'UTC') - interval '38 minutes', \
+         'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
     ))?;
+    let result = daily_report_for(env, &ws, &ana_email, &slot);
+    env.exec(
+        sqlx::query(
+            "UPDATE memberships SET preferences = preferences \
+             || '{\"daily_report_email\": false}'::jsonb WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    result
+}
+
+/// The jobs and mail checks of [`daily_report_once`] for `slot`.
+fn daily_report_for(env: &Env, ws: &Workspace, ana_email: &str, slot: &str) -> Outcome {
     let hour: u32 = slot[11..13].parse().map_err(|_| "a slot hour")?;
     let ends_at = |zone: &str, end: String| {
         env.exec(
@@ -623,7 +644,7 @@ fn daily_report_once(env: &Env) -> Outcome {
                  VALUES ('DailyReportJob', jsonb_build_object('slot', $1::text), \
                  now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC') RETURNING id",
             )
-            .bind(&slot),
+            .bind(slot),
         )?;
         wait_for_jobs(env, "id::text = $1", &job.to_string())
     };
@@ -643,7 +664,7 @@ fn daily_report_once(env: &Env) -> Outcome {
     wait_for_jobs(env, mails, &ws.account())?;
     let dir = std::env::var("CONTRACT_MAIL_DIR").map_err(|e| e.to_string())?;
     let dir = std::path::PathBuf::from(dir);
-    for address in [&ws.email, &ana_email] {
+    for address in [ws.email.as_str(), ana_email] {
         let mail = std::fs::read_to_string(dir.join(address)).unwrap_or_default();
         let sent = mail.lines().filter(|l| l.starts_with("Subject:")).count();
         if sent != 1 {
