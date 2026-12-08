@@ -54,7 +54,8 @@ Some tabs show rows that each open a subpage, a page of its own inside the Setti
 | "Appearance" | "Colours and shape" (`colours`), "Saved themes" (`saved-themes`), "Custom CSS" (`custom-css`) |
 | "Behaviour" | "History" (`history`) |
 | "Models and tools" | "Models" (`models`), "Decision model" (`decision-model`), "Workflows" (`workflows`), "Web search" (`web-search`), "MCP servers" (`mcp-servers`), "Search answers" (`search-answers`) |
-| "Developer" | "Webhooks" (`webhooks`), "MCP clients" (`mcp-clients`), "Diagnostics" (`diagnostics`) |
+| "Sign-in and devices" | "MCP clients" (`mcp-clients`) |
+| "Developer" | "Webhooks" (`webhooks`), "Diagnostics" (`diagnostics`) |
 
 The route `settings/<tab>/<subpage id>`, for example `settings/developer/webhooks`, opens the subpage directly. An id that is not one of the tab's subpages opens the tab. `settings/models-and-tools?workflow=<id>` opens the "Workflows" subpage with that workflow's runs open.
 
@@ -143,7 +144,7 @@ The two "Email" rows sit in their own group headed "Email", below the rows above
 
 **"About" tab.** It changes no preference. It shows the "Client" and "Server" versions ("Loading" until the server answers, "Unreachable" if it does not). On the web app, when the server's version differs from the page's, a row "The server has a different version" offers "Reload". On the desktop app, a server newer than the app shows "The server is newer than this app". Under "Sync" a row named after the server's address shows the sync state as its hint ("Offline", "Syncing", or "Synced <time>", with ", N waiting to send" when writes are queued) and a "Sync now" button that reads "Syncing" and is disabled while a sync runs. "Copy diagnostics" and "Recent failures" are on the "Diagnostics" subpage of the "Developer" tab.
 
-**"Developer" tab.** The tab holds only rows that open subpages: "Webhooks" ([webhooks](webhooks.md)), "MCP clients" ([MCP server](../external/mcp-server.md)) and "Diagnostics". The decision model is on the "Models and tools" tab, and the extension sources are in the "Sources" group at the end of the "Extensions" tab ([manage extensions](../extensions/manage-extensions.md)).
+**"Developer" tab.** The tab holds only rows that open subpages: "Webhooks" ([webhooks](webhooks.md)) and "Diagnostics". "MCP clients" is the last row of the "Sign-in and devices" tab ([MCP server](../external/mcp-server.md)). The decision model is on the "Models and tools" tab, and the extension sources are in the "Sources" group at the end of the "Extensions" tab ([manage extensions](../extensions/manage-extensions.md)).
 
 ## Modifiers
 

@@ -53,7 +53,8 @@ export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label:
     { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" }, { id: "workflows", label: "Workflows" },
     { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
   ],
-  Developer: [{ id: "webhooks", label: "Webhooks" }, { id: "mcp-clients", label: "MCP clients" }, { id: "diagnostics", label: "Diagnostics" }]
+  "Sign-in and devices": [{ id: "mcp-clients", label: "MCP clients" }],
+  Developer: [{ id: "webhooks", label: "Webhooks" }, { id: "diagnostics", label: "Diagnostics" }]
 };
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
@@ -512,6 +513,7 @@ function SectionBody(props: { store: Store; extension?: string }) {
         </div>
         <Passkeys store={props.store} />
         <Devices store={props.store} />
+        <SubpageLinks />
       </Match>
       <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
       <Match when={tab() === "Developer"}><SubpageLinks /></Match>

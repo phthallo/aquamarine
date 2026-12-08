@@ -6,7 +6,7 @@ The "Sign-in and devices" tab of Settings, under the row "Signed in as <name>" w
 
 All three groups belong to the person, not to the workspace: they show the same list in every workspace the person is in. They have no role check, so a member can use them like an admin. Nothing here is queued. Each action goes to the server and waits for its answer.
 
-"Apps and tokens" also shows the account-key controls for encrypted data ("Revoke and re-key" on a token that holds keys). Those are owned by [account key](../encryption/account-key.md) and [approve a device](../encryption/approve-a-device.md); this document only names them. The "MCP clients" subpage, on the "Developer" tab of Settings, lists the changes MCP clients made, with "Undo", and belongs to [MCP server](../external/mcp-server.md).
+"Apps and tokens" also shows the account-key controls for encrypted data ("Revoke and re-key" on a token that holds keys). Those are owned by [account key](../encryption/account-key.md) and [approve a device](../encryption/approve-a-device.md); this document only names them. The "MCP clients" row at the end of the tab opens a subpage that shows the MCP server's address and lists the changes MCP clients made, with "Undo", and belongs to [MCP server](../external/mcp-server.md).
 
 ## The simple case
 
@@ -121,7 +121,7 @@ After any of these the user is left on the Sign-in and devices tab, with the lis
 
 **Extensions.** The server creates sessions of kind "extension" for extensions. They are listed under "Apps and tokens" and can be signed out there.
 
-**AI and MCP.** A device token pasted into an MCP client is how it signs in ([MCP server](../external/mcp-server.md)). A token that carries keys, made on the "MCP clients" subpage of the Developer tab, appears in "Apps and tokens".
+**AI and MCP.** A device token pasted into an MCP client is how it signs in ([MCP server](../external/mcp-server.md)). A token that carries keys, made on the "MCP clients" subpage of this tab, appears in "Apps and tokens".
 
 **Notifications and webhooks.** None.
 

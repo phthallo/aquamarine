@@ -220,7 +220,7 @@ export function McpAccess(props: { store: Store }) {
           <Secret value={address()} />
         </Row>
         <Row label="Device token" hint="Make one under Apps and tokens.">
-          <a href="#/settings/sign-in-and-devices">Sign-in and devices</a>
+          <a href="#/settings/sign-in-and-devices">Apps and tokens</a>
         </Row>
         <Show when={token()}>
           <Row label="New token" hint="It is shown once." block>
