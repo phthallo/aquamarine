@@ -313,7 +313,7 @@ rows decrypted by the app; the keys do not enter the sandbox
 The 11 families in `ALL_SCOPES` (`src/auth.rs`) are notes, tasks, projects,
 routines, tags, calendar, focus, notifications, workspace, settings and
 extensions. Each has `read:` and `write:`; `publish:notes` and
-`run:workflows` are separate. A
+`run:workflows` and `propose:workflows` are separate. A
 controller with `Rule::Refused` refuses every scoped token; `Rule::AnyRead`
 accepts any read scope; `Rule::Own` skips the scope check for extension data
 (`src/auth.rs`, `Rule`, `require_scope`).
@@ -324,6 +324,7 @@ accepts any read scope; `Rule::Own` skips the scope check for extension data
 | `write:notes` | Create and update pages, import a vault, write suggestion decisions and AI comments | Plaintext writes are refused on sealed pages without a key ring (`src/routes/pages.rs`, `locked`). `settings/imports` needs it (`src/routes/export.rs`). |
 | `publish:notes` | Publish and unpublish pages, custom domains | Publishing copies the title and body into `publications` as plaintext. `write:notes` alone cannot publish (`PublicationsController`, `PublishingDomainsController`). |
 | `run:workflows` | `POST /workflows/:id/run` and the MCP tool `workflows_run`, for the token owner's own workflows that have the start "When an outside client asks"; `workflows_list` | No record. The `input` it may send is stored in the run's `ai_runs.prompt` and sent to the owner's model provider; a workflow that holds a key copy refuses input. An extension cannot declare it (`extensions::known_scopes`), and an extension's token or a key token is refused (`WorkflowCallsController`, `workflows::ask`). |
+| `propose:workflows` | `POST /workflows` and the MCP tool `workflows_propose`, which save a proposal for the token owner; `PATCH` and `DELETE /workflows/:id` for the proposals that token made itself (`WorkflowProposalsController`, `workflows::find`) | The proposal's name, instructions or tool arguments, starts and conditions, stored in `workflows` as the member's own are, with `proposed_by` (the token's name), `proposed_session_id`, `proposed_at`, `proposed_saves` and `proposed_fetches`. A proposal is paused and never runs, reaches no model and holds no key copy until the member saves every setting of it from a full session; it cannot name remote servers or run on a device. It cannot list or read the member's other workflows: `GET /workflows` refuses it and `workflows_list` needs a write scope or `run:workflows`. An extension cannot declare it, and an extension's token or a key token is refused. A proposal not reviewed in 30 days is deleted. |
 | `read:tasks`, `write:tasks` | Tasks, subtasks, captures, the capture parser | Plaintext (1.2). `POST /parses` needs `read:tasks` (`src/routes/captures.rs`). |
 | `read:projects`, `write:projects` | Projects | Plaintext. |
 | `read:routines`, `write:routines` | Routines, steps, runs | Plaintext. |

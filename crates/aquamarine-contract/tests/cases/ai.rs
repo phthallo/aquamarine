@@ -115,6 +115,8 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-extension-records", workflow_extension_records),
     case("ai/workflows-call", workflow_call),
     case("ai/workflows-call-refused", workflow_call_refused),
+    case("ai/workflows-proposed", workflow_proposed),
+    case("ai/workflows-proposed-refused", workflow_proposed_refused),
 ];
 
 /// The newest run of a workflow once it has ended, when the workflow has
@@ -3773,7 +3775,8 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "starts": [], "conditions": null, "warning": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
         "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "due": false,
-        "extension": null, "device_context": null,
+        "extension": null, "device_context": null, "proposed_by": null,
+        "proposed_saves": false, "proposed_fetches": false,
     })
 }
 
@@ -4641,13 +4644,17 @@ fn workflows(env: &Env) -> Outcome {
         "read:notes",
         "write:notes",
     ])?;
-    for (method, path) in [
-        ("GET", "/workflows"),
-        ("POST", "/workflows"),
-        ("DELETE", &path),
-    ] {
+    env.call(
+        "GET",
+        "/workflows",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .refused(403, "this token cannot use workflows")?;
+    for (method, path) in [("POST", "/workflows"), ("DELETE", &path)] {
         env.call(method, path, Some(&token), Some(&ws.account()), Body::None)?
-            .refused(403, "this token cannot use workflows")?;
+            .refused(403, "scope propose:workflows required")?;
     }
 
     ws.patch(&path, json!({ "remote_server_ids": [server] }))?
@@ -7849,6 +7856,269 @@ fn workflow_call_refused(env: &Env) -> Outcome {
         Body::Json(&json!({ "input": "Read the plans." })),
     )?
     .refused(422, INPUT_REFUSED)
+}
+
+const NOT_REVIEWED: &str =
+    "This workflow was proposed by an outside client. It runs only after you review and save it.";
+
+/// An outside client with `propose:workflows` proposes a workflow, over REST
+/// and MCP. It is saved paused with "Save at once" and "Fetch web pages" as
+/// asked for and off, and the member is notified once. Even turned on behind
+/// the server's back it starts on no change, due time, outside ask or "Run
+/// now". The client that proposed it replaces and withdraws it, and another
+/// client reaches neither. The member's save that sends every setting
+/// clears the mark and lets it run; a partial one may not turn it on, and a
+/// key copy waits for the review. Once saved, the client reaches it no more.
+fn workflow_proposed(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let client = ws.scoped(&["propose:workflows"])?;
+    let other = ws.scoped(&["propose:workflows"])?;
+    let asker = ws.scoped(&["run:workflows"])?;
+    let as_client = |token: &str, method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(token),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    let starts = json!([change_start("Task", "created"), interval_start(1), { "kind": "call" }]);
+    let proposed = as_client(
+        &client,
+        "POST",
+        "/workflows",
+        json!({
+            "name": "Tidy", "tool": "tasks_create", "tool_arguments": { "title": "Tidy up" },
+            "starts": starts, "saves": true, "fetches": true, "enabled": true,
+        }),
+    )?;
+    proposed.status(201)?;
+    for (pointer, expected) in [
+        ("/enabled", json!(false)),
+        ("/proposed_by", json!("Contract")),
+        ("/proposed_saves", json!(true)),
+        ("/proposed_fetches", json!(true)),
+        ("/saves", json!(false)),
+        ("/fetches", json!(false)),
+    ] {
+        proposed.same(pointer, expected)?;
+    }
+    let id = proposed.at("/id").as_str().ok_or("no id")?.to_string();
+    let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let path = format!("/workflows/{id}");
+    let notes = notified(&ws, &ws.token, "workflow_proposed")?;
+    if notes.len() != 1 || notes[0]["title"] != json!("Contract proposed a workflow: Tidy") {
+        return Err(format!("the member was notified {notes:?}"));
+    }
+
+    // Neither paused nor turned on by hand, it starts on nothing.
+    let never_runs = || -> Outcome {
+        ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
+        env.exec(
+            sqlx::query(
+                "UPDATE workflow_starts SET next_run_at = (now() AT TIME ZONE 'UTC') \
+                 - interval '1 minute' WHERE workflow_id = $1 AND kind = 'interval'",
+            )
+            .bind(workflow),
+        )?;
+        workflows_job(env)?;
+        if !workflow_runs(&ws, &id)?.is_empty() {
+            return Err("a proposal ran".to_string());
+        }
+        ws.post(&format!("{path}/run"), json!({}))?
+            .refused(409, NOT_REVIEWED)?;
+        as_client(&asker, "POST", &format!("{path}/run"), json!({}))?.refused(409, NOT_REVIEWED)
+    };
+    never_runs()?;
+    env.exec(sqlx::query("UPDATE workflows SET enabled = true WHERE id = $1").bind(workflow))?;
+    never_runs()?;
+    env.exec(sqlx::query("UPDATE workflows SET enabled = false WHERE id = $1").bind(workflow))?;
+
+    as_client(&other, "PATCH", &path, json!({ "name": "Mine" }))?.status(404)?;
+    as_client(&other, "DELETE", &path, json!({}))?.status(404)?;
+    let replaced = as_client(
+        &client,
+        "PATCH",
+        &path,
+        json!({ "name": "Tidy up", "saves": false, "enabled": true }),
+    )?;
+    replaced.status(200)?;
+    replaced.same("/name", json!("Tidy up"))?;
+    replaced.same("/enabled", json!(false))?;
+    replaced.same("/proposed_saves", json!(false))?;
+    replaced.same("/proposed_fetches", json!(true))?;
+    if notified(&ws, &ws.token, "workflow_proposed")?.len() != 1 {
+        return Err("a replaced proposal notified again".to_string());
+    }
+
+    let every_setting = "A proposed workflow is turned on only by a save that sends every \
+        setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions or \
+        tool with tool_arguments.";
+    ws.patch(&path, json!({ "enabled": true }))?
+        .refused(422, every_setting)?;
+    // The client may have replaced the arguments since the member read them.
+    ws.patch(
+        &path,
+        json!({
+            "name": "Tidy the list", "tool": "tasks_create", "starts": starts,
+            "conditions": null, "saves": false, "fetches": true, "remote_server_ids": [],
+            "enabled": true,
+        }),
+    )?
+    .refused(422, every_setting)?;
+    ws.patch(&path, json!({ "key": { "keys": [] } }))?.refused(
+        422,
+        "A proposed workflow can't hold a key copy. Review and save it first.",
+    )?;
+    let renamed = ws.patch(&path, json!({ "name": "Tidy the list" }))?;
+    renamed.status(200)?;
+    renamed.same("/proposed_by", json!("Contract"))?;
+    let saved = ws.patch(
+        &path,
+        json!({
+            "name": "Tidy the list", "tool": "tasks_create", "tool_arguments": { "title": "Tidy up" },
+            "starts": starts, "conditions": null, "saves": false, "fetches": true,
+            "remote_server_ids": [], "enabled": true,
+        }),
+    )?;
+    saved.status(200)?;
+    saved.same("/proposed_by", Value::Null)?;
+    saved.same("/proposed_fetches", json!(false))?;
+    saved.same("/fetches", json!(true))?;
+    saved.same("/enabled", json!(true))?;
+    ws.post(&format!("{path}/run"), json!({}))?.status(201)?;
+    as_client(&client, "PATCH", &path, json!({ "name": "Back" }))?.status(404)?;
+    as_client(&client, "DELETE", &path, json!({}))?.status(404)?;
+
+    let second = as_client(
+        &client,
+        "POST",
+        "/workflows",
+        json!({ "name": "Second", "instructions": "Sort the inbox." }),
+    )?;
+    second.status(201)?;
+    let second = format!("/workflows/{}", second.at("/id").as_str().ok_or("no id")?);
+    as_client(&client, "DELETE", &second, json!({}))?.status(204)?;
+    ws.patch(&second, json!({ "name": "Gone" }))?.status(404)?;
+
+    let mcp = super::mcp::rpc(
+        &ws,
+        &client,
+        "tools/call",
+        json!({ "name": "workflows_propose", "arguments": {
+            "name": "Weekly", "instructions": "Plan the week.",
+            "starts": [{ "kind": "schedule", "days": "MO", "run_at": "08:00" }], "saves": true,
+        } }),
+    )?;
+    mcp.same("/result/isError", json!(false))?;
+    mcp.same("/result/structuredContent/proposed_by", json!("Contract"))?;
+    mcp.same("/result/structuredContent/enabled", json!(false))?;
+    mcp.same("/result/structuredContent/proposed_saves", json!(true))?;
+    mcp.same("/result/structuredContent/saves", json!(false))
+}
+
+/// Each refusal of a proposal: a token without `propose:workflows`, the
+/// member's list, remote servers, a key copy, a device, an invalid
+/// workflow, an extension declaring the scope or proposing with it, and an
+/// 11th proposal waiting. A proposal not reviewed in 30 days is deleted.
+fn workflow_proposed_refused(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let client = ws.scoped(&["propose:workflows"])?;
+    let propose = |token: &str, body: Value| {
+        env.call(
+            "POST",
+            "/workflows",
+            Some(token),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    let brief = |name: &str| json!({ "name": name, "instructions": "Write the brief." });
+    let writer = ws.scoped(&["read:tasks", "write:tasks"])?;
+    propose(&writer, brief("Brief"))?.refused(403, "scope propose:workflows required")?;
+    env.call(
+        "GET",
+        "/workflows",
+        Some(&client),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .refused(403, "this token cannot use workflows")?;
+    for (field, value, message) in [
+        (
+            "remote_server_ids",
+            json!([Uuid::new_v4().to_string()]),
+            "A proposed workflow can't use remote servers",
+        ),
+        (
+            "key",
+            json!({ "keys": [] }),
+            "A proposed workflow can't hold a key copy",
+        ),
+        (
+            "runs_on",
+            json!("device"),
+            "A proposed workflow runs on the server",
+        ),
+    ] {
+        let mut body = brief("Brief");
+        body[field] = value;
+        propose(&client, body)?.refused(422, message)?;
+    }
+    propose(&client, json!({ "name": "Empty" }))?.refused(422, "Instructions can't be blank")?;
+
+    ws.put(
+        "/extensions/proposer",
+        json!({ "name": "Proposer", "version": "1.0.0", "scopes": ["propose:workflows"] }),
+    )?
+    .refused(422, "Declaration scopes must be a list of known scopes")?;
+    let extension = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO sessions (identity_id, token, kind, name, scopes, account_id, \
+             extension_id, created_at, updated_at) VALUES ($1, $2, 'extension', 'Daily', \
+             ARRAY['propose:workflows'], $3, 'daily', now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(aquamarine_contract::token_digest(&extension))
+        .bind(ws.account_id),
+    )?;
+    propose(&extension, brief("Brief"))?.refused(
+        403,
+        "An extension's token or a token that carries keys cannot propose workflows.",
+    )?;
+
+    let mut ids = Vec::new();
+    for n in 0..10 {
+        let made = propose(&client, brief(&format!("Brief {n}")))?;
+        made.status(201)?;
+        let id = made.at("/id").as_str().ok_or("no id")?;
+        ids.push(Uuid::parse_str(id).map_err(|e| e.to_string())?);
+    }
+    propose(&client, brief("Brief 10"))?.refused(
+        422,
+        "10 proposed workflows already wait for review. Withdraw one first.",
+    )?;
+
+    for (id, days) in [(ids[0], 31), (ids[1], 29)] {
+        env.exec(
+            sqlx::query(
+                "UPDATE workflows SET proposed_at = (now() AT TIME ZONE 'UTC') \
+                 - make_interval(days => $2) WHERE id = $1",
+            )
+            .bind(id)
+            .bind(days),
+        )?;
+    }
+    workflows_job(env)?;
+    let listed = ws.get("/workflows")?;
+    listed.status(200)?;
+    let names = listed.pluck("", "name");
+    if names.contains(&json!("Brief 0")) || !names.contains(&json!("Brief 1")) || names.len() != 9 {
+        return Err(format!("after the clean-up the workflows are {names:?}"));
+    }
+    propose(&client, brief("Brief 10"))?.status(201)
 }
 
 /// A workflow with a key copy and two change starts: a run that a task and

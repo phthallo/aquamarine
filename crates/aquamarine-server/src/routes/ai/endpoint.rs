@@ -177,9 +177,10 @@ fn any_write(session: &Session) -> bool {
         .any(|scope| scope.starts_with("write:") && session.allows(scope))
 }
 
-/// [`ANY_WRITE`]: a write scope, or a scope of an outside client's.
+/// [`ANY_WRITE`]: a write scope, or `run:workflows`. `propose:workflows`
+/// alone does not list the member's workflows.
 fn any_write_or_workflows(session: &Session) -> bool {
-    any_write(session) || auth::OUTSIDE_SCOPES.iter().any(|s| session.allows(s))
+    any_write(session) || session.allows("run:workflows")
 }
 
 /// `GET` and `DELETE /mcp`, after the token check.
@@ -979,6 +980,14 @@ async fn call(
                 Ok(json!({ "run_id": run.to_string() }))
             };
             return workspace::reply(asked.await).map(alone);
+        }
+        "workflows_propose" => {
+            let params = params::Params(args.clone());
+            let session = &caller.session;
+            let user = &caller.user;
+            let proposed =
+                workflows::propose(pool, session, ws.account_id, user, ws.zone, &params).await;
+            return workspace::reply(proposed).map(alone);
         }
         _ if !tool.write => {
             let mut conn = pool.acquire().await?;

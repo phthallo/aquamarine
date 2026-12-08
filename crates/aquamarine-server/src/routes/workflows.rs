@@ -50,6 +50,17 @@ impl Controller for WorkflowCallsController {
     const WRITE: Rule = Rule::All(&["run:workflows"]);
 }
 
+/// `POST /workflows`, and `PATCH` and `DELETE /workflows/:id`, which a
+/// scoped token with `propose:workflows` reaches too, for its own
+/// proposals only ([`propose`], [`find`]).
+pub struct WorkflowProposalsController;
+
+impl Controller for WorkflowProposalsController {
+    const PATH: &'static str = "workflows";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::All(&["propose:workflows"]);
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/workflows", get(index).post(create))
@@ -103,7 +114,8 @@ const NOT_STARTED: &str = "This workflow could not be started 3 times in a row. 
 /// What [`Workflow::from`] reads, of `workflows w`.
 const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remote_server_ids, \
     w.fetches, w.failures, w.may_loop_client, w.tool, w.tool_arguments, w.extension_id, \
-    w.extension_key, w.runs_on, w.conditions";
+    w.extension_key, w.runs_on, w.conditions, w.proposed_by, w.proposed_session_id, \
+    w.proposed_saves, w.proposed_fetches";
 
 /// Whether the workflow `w` runs on one of its owner's devices: it was set
 /// to, and the server holds no live key copy for it, which makes it run
@@ -189,6 +201,22 @@ struct Workflow {
     extension: Option<(String, String)>,
     /// `server`, or `device` for one an open app of its owner starts.
     runs_on: String,
+    /// Set while the workflow is an outside client's proposal.
+    proposal: Option<Proposal>,
+}
+
+/// An outside client's proposal, which never runs until the member saves
+/// every setting of it from a full session ([`reviewed`]).
+#[derive(Clone)]
+struct Proposal {
+    /// The client's name, as its token names it.
+    by: String,
+    /// The session that proposed it, which alone may replace or withdraw it.
+    session: Option<Uuid>,
+    /// "Save at once" and "Fetch web pages" as the client asked for them.
+    /// The workflow's own stay off until the member's save turns them on.
+    saves: bool,
+    fetches: bool,
 }
 
 impl Workflow {
@@ -210,6 +238,7 @@ impl Workflow {
             may_loop: None,
             extension: None,
             runs_on: "server".into(),
+            proposal: None,
         }
     }
 
@@ -233,6 +262,15 @@ impl Workflow {
                 .try_get::<Option<String>, _>("extension_id")?
                 .zip(row.try_get::<Option<String>, _>("extension_key")?),
             runs_on: row.try_get("runs_on")?,
+            proposal: match row.try_get::<Option<String>, _>("proposed_by")? {
+                Some(by) => Some(Proposal {
+                    by,
+                    session: row.try_get("proposed_session_id")?,
+                    saves: row.try_get("proposed_saves")?,
+                    fetches: row.try_get("proposed_fetches")?,
+                }),
+                None => None,
+            },
         })
     }
 
@@ -317,6 +355,9 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "device_context": Value::Null,
         "waiting_for_device": row.try_get::<i64, _>("waiting_for_device")?,
         "runs_on": workflow.runs_on,
+        "proposed_by": workflow.proposal.as_ref().map(|p| &p.by),
+        "proposed_saves": workflow.proposal.as_ref().is_some_and(|p| p.saves),
+        "proposed_fetches": workflow.proposal.as_ref().is_some_and(|p| p.fetches),
         "due": due,
         "extension": workflow.extension.as_ref().map(|(id, key)| json!({
             "id": id,
@@ -328,22 +369,42 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
 }
 
 /// The member's own workflow in this workspace, as stored and as answered.
+/// A scoped token finds only the proposals it made itself.
 async fn find<C>(
     conn: &mut PgConnection,
     ctx: &Ctx<C>,
     id: &str,
 ) -> Result<(Workflow, Value), ApiError> {
+    let proposer = (!ctx.session.full()).then_some(ctx.session.id);
+    find_in(conn, ctx.account.id, ctx.user.id, ctx.zone, proposer, id).await
+}
+
+/// [`find`], for the member `user`. With `proposer`, only a proposal that
+/// session made.
+async fn find_in(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    zone: Tz,
+    proposer: Option<Uuid>,
+    id: &str,
+) -> Result<(Workflow, Value), ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    let row = sqlx::query(&format!("{} AND w.id = $3", select()))
-        .bind(ctx.account.id)
-        .bind(ctx.user.id)
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or_else(ApiError::not_found)?;
+    let row = sqlx::query(&format!(
+        "{} AND w.id = $3 AND ($4::uuid IS NULL OR (w.proposed_by IS NOT NULL \
+         AND w.proposed_session_id = $4))",
+        select()
+    ))
+    .bind(account)
+    .bind(user)
+    .bind(id)
+    .bind(proposer)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
     let starts = workflow_starts::of_one(conn, id).await?;
-    let mut out = json(&row, starts.clone(), ctx.zone)?;
-    let mut keys = workflow_keys::json_of(conn, &[id], ctx.zone).await?;
+    let mut out = json(&row, starts.clone(), zone)?;
+    let mut keys = workflow_keys::json_of(conn, &[id], zone).await?;
     out["key"] = keys.remove(&id).unwrap_or(Value::Null);
     let workflow = Workflow {
         starts,
@@ -588,35 +649,154 @@ async fn device_context(
     Ok(json!({ "extension": extension, "notes": reach.notes, "people": reach.people }))
 }
 
-/// `POST /workflows`.
+/// `POST /workflows`. A scoped token's request is a proposal: see
+/// [`propose`].
 async fn create(
-    ctx: Ctx<WorkflowsController>,
+    ctx: Ctx<WorkflowProposalsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    if !ctx.session.full() {
+        let out = propose(
+            &state.pool,
+            &ctx.session,
+            ctx.account.id,
+            &ctx.user,
+            ctx.zone,
+            &params,
+        )
+        .await?;
+        return Ok((StatusCode::CREATED, Json(out)));
+    }
     let mut workflow = Workflow::blank();
     workflow.assign(&params)?;
     // A fixed step reaches no model.
     if workflow.tool.is_none() {
         require_ai_enabled(&ctx.user)?;
     }
+    let out = add(&state.pool, ctx.account.id, ctx.user.id, ctx.zone, workflow).await?;
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+/// The most proposals that wait for one member's review in a workspace.
+const MAX_PROPOSALS: i64 = 10;
+/// A proposal not reviewed in this long is deleted.
+const PROPOSAL_LIFETIME: TimeDelta = TimeDelta::days(30);
+const NOT_REVIEWED: &str = "This workflow was proposed by an outside client. It runs only after \
+    you review and save it.";
+const REVIEW_EVERY_SETTING: &str = "A proposed workflow is turned on only by a save that sends \
+    every setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions \
+    or tool with tool_arguments.";
+
+/// What a proposal may not ask for, as full messages: remote servers, a key
+/// copy, or running on a device. The member adds what they want when they
+/// review it.
+fn proposal_refusals(params: &Params) -> Vec<String> {
+    let mut errors = Vec::new();
+    if params
+        .get("remote_server_ids")
+        .is_some_and(|ids| ids.as_array().is_none_or(|ids| !ids.is_empty()))
+    {
+        errors.push("A proposed workflow can't use remote servers".to_string());
+    }
+    if params.get("key").is_some_and(|key| !key.is_null()) {
+        errors.push("A proposed workflow can't hold a key copy".to_string());
+    }
+    if params
+        .get("runs_on")
+        .is_some_and(|runs_on| runs_on.as_str() != Some("server"))
+    {
+        errors.push("A proposed workflow runs on the server".to_string());
+    }
+    errors
+}
+
+/// Whether a member's save of a proposal sends every setting, so that they
+/// have seen each one: only such a save clears the mark.
+fn reviewed(params: &Params) -> bool {
+    [
+        "name",
+        "starts",
+        "conditions",
+        "saves",
+        "fetches",
+        "remote_server_ids",
+    ]
+    .iter()
+    .all(|field| params.get(field).is_some())
+        && match params.get("tool") {
+            // The client may have replaced the arguments since the member
+            // read them.
+            Some(tool) if !tool.is_null() => params.get("tool_arguments").is_some(),
+            _ => params.get("instructions").is_some(),
+        }
+}
+
+/// Saves an outside client's proposal for the member `user`: paused,
+/// marked with the client's name, its "Save at once" and "Fetch web pages"
+/// kept as asked for and off on the workflow, and checked as the member's
+/// own save is. The member is notified. Answers the workflow. The rules hold
+/// whatever the session, so a full token over MCP keeps them.
+pub(crate) async fn propose(
+    pool: &PgPool,
+    session: &crate::auth::Session,
+    account: Uuid,
+    user: &crate::auth::User,
+    zone: Tz,
+    params: &Params,
+) -> Result<Value, ApiError> {
+    if session.extension_id().is_some() || session.key_token() {
+        return Err(ApiError::forbidden(
+            "An extension's token or a token that carries keys cannot propose workflows.",
+        ));
+    }
+    let refused = proposal_refusals(params);
+    if !refused.is_empty() {
+        return Err(params::invalid(&refused));
+    }
+    let mut workflow = Workflow::blank();
+    workflow.assign(params)?;
+    workflow.proposal = Some(Proposal {
+        by: session.client_name().to_string(),
+        session: Some(session.id),
+        saves: workflow.saves,
+        fetches: workflow.fetches,
+    });
+    workflow.saves = false;
+    workflow.fetches = false;
+    workflow.enabled = false;
+    if workflow.tool.is_none() {
+        require_ai_enabled(user)?;
+    }
+    add(pool, account, user.id, zone, workflow).await
+}
+
+/// Inserts a new workflow of the member's after checking it and their
+/// limits, and answers it. A proposal also notifies the member.
+async fn add(
+    pool: &PgPool,
+    account: Uuid,
+    user: Uuid,
+    zone: Tz,
+    mut workflow: Workflow,
+) -> Result<Value, ApiError> {
     let now = time::now();
-    let mut tx = state.pool.begin().await?;
+    let mut tx = pool.begin().await?;
     workflow
-        .validate(&mut tx, ctx.account.id, ctx.user.id, true, true)
+        .validate(&mut tx, account, user, true, true)
         .await?;
     // Two creates at once would each count 19 and each add one.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(format!("workflows:{}:{}", ctx.account.id, ctx.user.id))
+        .bind(format!("workflows:{account}:{user}"))
         .execute(&mut *tx)
         .await?;
     // Those an extension set up do not count.
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM workflows WHERE account_id = $1 AND user_id = $2 \
-         AND extension_id IS NULL",
+    let (count, proposed): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE proposed_by IS NOT NULL) FROM workflows \
+         WHERE account_id = $1 AND user_id = $2 AND extension_id IS NULL",
     )
-    .bind(ctx.account.id)
-    .bind(ctx.user.id)
+    .bind(account)
+    .bind(user)
     .fetch_one(&mut *tx)
     .await?;
     if count >= MAX_WORKFLOWS {
@@ -625,14 +805,25 @@ async fn create(
             format!("You can have at most {MAX_WORKFLOWS} workflows. Delete one first."),
         ));
     }
+    if workflow.proposal.is_some() && proposed >= MAX_PROPOSALS {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "{MAX_PROPOSALS} proposed workflows already wait for review. Withdraw one first."
+            ),
+        ));
+    }
+    let proposal = workflow.proposal.as_ref();
     sqlx::query(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
          remote_server_ids, fetches, created_at, updated_at, tool, tool_arguments, runs_on, \
-         conditions) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14)",
+         conditions, proposed_by, proposed_session_id, proposed_at, proposed_saves, \
+         proposed_fetches) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, \
+         $14, $15, $16, CASE WHEN $15 IS NULL THEN NULL ELSE $10 END, $17, $18)",
     )
     .bind(workflow.id)
-    .bind(ctx.account.id)
-    .bind(ctx.user.id)
+    .bind(account)
+    .bind(user)
     .bind(&workflow.name)
     .bind(&workflow.instructions)
     .bind(workflow.saves)
@@ -644,27 +835,37 @@ async fn create(
     .bind(&workflow.tool_arguments)
     .bind(&workflow.runs_on)
     .bind(workflow_conditions::column(workflow.conditions.as_ref()))
+    .bind(proposal.map(|p| &p.by))
+    .bind(proposal.and_then(|p| p.session))
+    .bind(proposal.is_some_and(|p| p.saves))
+    .bind(proposal.is_some_and(|p| p.fetches))
     .execute(&mut *tx)
     .await?;
     let clock = workflow.clock().to_vec();
     let starts = &mut workflow.starts;
-    workflow_starts::save(
-        &mut tx,
-        workflow.id,
-        &[],
-        starts,
-        &clock,
-        ctx.zone,
-        now,
-        false,
-    )
-    .await?;
+    workflow_starts::save(&mut tx, workflow.id, &[], starts, &clock, zone, now, false).await?;
     if !workflow_starts::watched(starts).is_empty() {
         read_from_now(&mut tx, workflow.id).await?;
     }
-    let (_, out) = find(&mut tx, &ctx, &workflow.id.to_string()).await?;
+    if let Some(proposal) = &workflow.proposal {
+        let title = format!("{} proposed a workflow: {}", proposal.by, workflow.name);
+        notifications::notify_member(
+            &mut tx,
+            ForMember {
+                account,
+                user,
+                kind: "workflow_proposed",
+                title: &title,
+                body: Some("It runs only after you review and save it."),
+                path: &path(account, workflow.id),
+            },
+        )
+        .await?;
+    }
+    let id = workflow.id.to_string();
+    let (_, out) = find_in(&mut tx, account, user, zone, None, &id).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(out)))
+    Ok(out)
 }
 
 /// Moves a workflow's change starts past every change made so far.
@@ -689,8 +890,12 @@ async fn read_from_now(conn: &mut PgConnection, workflow: Uuid) -> Result<(), sq
 /// more when Postgres ended a deadlock with a run that finishes, which locks
 /// its own row and then the workflow's: this locks the workflow and then
 /// fails the keyed runs it ends.
+///
+/// A scoped token replaces its own proposal, which stays a paused proposal.
+/// The member's save of a proposal clears the mark only when it sends every
+/// setting ([`reviewed`]); any other save of it may not turn it on.
 async fn update(
-    ctx: Ctx<WorkflowsController>,
+    ctx: Ctx<WorkflowProposalsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
@@ -701,12 +906,19 @@ async fn update(
     }
 }
 
-async fn update_once(
-    ctx: &Ctx<WorkflowsController>,
+async fn update_once<C>(
+    ctx: &Ctx<C>,
     state: &AppState,
     id: &str,
     params: &Params,
 ) -> Result<Json<Value>, ApiError> {
+    let proposer = !ctx.session.full();
+    if proposer {
+        let refused = proposal_refusals(params);
+        if !refused.is_empty() {
+            return Err(params::invalid(&refused));
+        }
+    }
     let mut tx = state.pool.begin().await?;
     let grant = params.get("key").filter(|key| !key.is_null());
     if grant.is_some() {
@@ -726,9 +938,28 @@ async fn update_once(
         .await?;
     let (before, _) = find(&mut tx, ctx, id).await?;
     let mut workflow = before.clone();
+    if let (true, Some(asked)) = (proposer, &before.proposal) {
+        workflow.saves = asked.saves;
+        workflow.fetches = asked.fetches;
+    }
     workflow.assign(params)?;
     if let Some(error) = extension_refusal(&before, &workflow) {
         return Err(params::invalid(&[error]));
+    }
+    if proposer {
+        // `find` gave a scoped token its own proposals only.
+        let asked = workflow.proposal.as_mut().ok_or_else(ApiError::not_found)?;
+        asked.saves = workflow.saves;
+        asked.fetches = workflow.fetches;
+        workflow.saves = false;
+        workflow.fetches = false;
+        workflow.enabled = false;
+    } else if before.proposal.is_some() {
+        if reviewed(params) {
+            workflow.proposal = None;
+        } else if workflow.enabled {
+            return Err(params::invalid(&[REVIEW_EVERY_SETTING.to_string()]));
+        }
     }
     let resumed = workflow.enabled && !before.enabled;
     // A fixed step reaches no model. Other edits need no AI: a run of a
@@ -760,7 +991,10 @@ async fn update_once(
          may_loop_client = CASE WHEN $8 THEN NULL ELSE may_loop_client END, tool = $10, \
          tool_arguments = $11, resumed_at = CASE WHEN $8 THEN $9 ELSE resumed_at END, \
          runs_on = $12, claimed_until = CASE WHEN $5 THEN claimed_until END, \
-         conditions = $13 WHERE id = $1",
+         conditions = $13, proposed_by = $14, \
+         proposed_session_id = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_session_id END, \
+         proposed_at = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_at END, \
+         proposed_saves = $15, proposed_fetches = $16 WHERE id = $1",
     )
     .bind(workflow.id)
     .bind(&workflow.name)
@@ -775,6 +1009,9 @@ async fn update_once(
     .bind(&workflow.tool_arguments)
     .bind(&workflow.runs_on)
     .bind(workflow_conditions::column(workflow.conditions.as_ref()))
+    .bind(workflow.proposal.as_ref().map(|p| &p.by))
+    .bind(workflow.proposal.as_ref().is_some_and(|p| p.saves))
+    .bind(workflow.proposal.as_ref().is_some_and(|p| p.fetches))
     .execute(&mut *tx)
     .await?;
     // New clock conditions may let through a time they held back before.
@@ -919,9 +1156,9 @@ async fn tools(
 }
 
 /// `DELETE /workflows/:id`, with its runs and their actions; what those
-/// runs saved stays.
+/// runs saved stays. A scoped token withdraws its own proposal.
 async fn destroy(
-    ctx: Ctx<WorkflowsController>,
+    ctx: Ctx<WorkflowProposalsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -972,6 +1209,17 @@ async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx:
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Deletes the proposals not reviewed within `PROPOSAL_LIFETIME`.
+async fn forget_old_proposals(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workflows WHERE proposed_by IS NOT NULL AND proposed_at < $1",
+    )
+    .bind(time::now() - PROPOSAL_LIFETIME)
+    .fetch_all(&mut *conn)
+    .await?;
+    delete(conn, &ids).await
 }
 
 /// Deletes the workflows a member made in a workspace they are leaving.
@@ -1275,10 +1523,11 @@ async fn since(
 const DUE_BY: &str = "EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id \
      AND s.next_run_at <= $3)";
 
-/// A device workflow nothing has claimed, or whose claim lapsed, and that
-/// is not running.
+/// A device workflow nothing has claimed, or whose claim lapsed, that is not
+/// running and is not a proposal.
 const CLAIMABLE: &str = "(w.claimed_until IS NULL OR w.claimed_until <= $3) \
-     AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = w.id AND r.status = 'running')";
+     AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = w.id AND r.status = 'running') \
+     AND w.proposed_by IS NULL";
 
 /// `GET /workflows/due`: the member's workflows that run on a device, whose
 /// time has come and that no device has claimed, each as `{ id, name,
@@ -1991,14 +2240,23 @@ async fn begin(
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
          EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = workflows.id \
          AND s.kind = 'call') AND extension_id IS NULL AND runs_on = 'server' AS callable, \
-         EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id) AS key_copy \
-         FROM workflows WHERE id = $1 FOR UPDATE",
+         EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id) AS key_copy, \
+         proposed_by IS NOT NULL AS proposed FROM workflows WHERE id = $1 FOR UPDATE",
     )
     .bind(workflow_id)
     .bind(now)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
+    // Whatever else let it through: a proposal runs only once reviewed.
+    if row.try_get::<bool, _>("proposed")? {
+        return match trigger {
+            Trigger::Due | Trigger::Changed => Ok(None),
+            Trigger::Asked | Trigger::Called(_) => {
+                Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
+            }
+        };
+    }
     if trigger == Trigger::Due && !row.try_get::<bool, _>("due")? {
         return Ok(None);
     }
@@ -2352,12 +2610,21 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     savepoint(&mut tx).await?;
     let done = notify_waiting(&mut tx).await;
     settle(&mut tx, "notify_waiting", done.map_err(|e| e.to_string())).await?;
+    savepoint(&mut tx).await?;
+    let done = forget_old_proposals(&mut tx).await;
+    settle(
+        &mut tx,
+        "forget_old_proposals",
+        done.map_err(|e| e.to_string()),
+    )
+    .await?;
     tx.commit().await?;
     let now = time::now();
     // A workflow that runs on a device stays due until one of them claims it.
     let due: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT s.workflow_id FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
-         WHERE w.enabled AND s.next_run_at <= $1 AND NOT {ON_DEVICE} GROUP BY s.workflow_id \
+         WHERE w.enabled AND w.proposed_by IS NULL AND s.next_run_at <= $1 AND NOT {ON_DEVICE} \
+         GROUP BY s.workflow_id \
          ORDER BY min(s.next_run_at), s.workflow_id"
     ))
     .bind(now)
@@ -2373,8 +2640,8 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     // enabled workflow: the index has no `agent` rows, so the changes a
     // workflow run makes are never read here, however many there are.
     let changed: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT w.id FROM workflows w WHERE w.enabled AND EXISTS (SELECT 1 \
-         FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
+        "SELECT w.id FROM workflows w WHERE w.enabled AND w.proposed_by IS NULL AND EXISTS \
+         (SELECT 1 FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
          AND s.kind = 'change' AND {INSTALLED} \
          AND c.account_id = w.account_id AND c.id > w.last_change_id \
          AND c.origin IS DISTINCT FROM 'agent') ORDER BY w.id"
@@ -3026,7 +3293,7 @@ async fn pause_if_looping(
 /// starts, those enabled and those paused as a possible loop, each with the
 /// record kinds and actions that start it, and those with a `call` start.
 /// `can_run` is whether [`ask`] takes it, clock conditions aside. It
-/// answers no instructions.
+/// answers no instructions, and no proposal.
 pub(crate) async fn watching(
     conn: &mut PgConnection,
     account: Uuid,
@@ -3052,7 +3319,7 @@ pub(crate) async fn watching(
          w.enabled AND bool_or(s.kind = 'call') AND w.extension_id IS NULL \
          AND w.runs_on = 'server' \
          FROM workflows w JOIN workflow_starts s ON s.workflow_id = w.id \
-         WHERE w.account_id = $1 AND w.user_id = $2 \
+         WHERE w.account_id = $1 AND w.user_id = $2 AND w.proposed_by IS NULL \
          GROUP BY w.id HAVING bool_or(s.kind = 'call') OR (bool_or(s.kind = 'change') \
          AND (w.enabled OR w.may_loop_client IS NOT NULL)) \
          ORDER BY w.created_at, w.id",

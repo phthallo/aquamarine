@@ -1644,6 +1644,55 @@ Both apply the same rules, over MCP for a full token too:
 A full session's `POST /workflows/:id/run` stays "Run now" and refuses
 `input` with 422 "Only an outside client's ask takes input".
 
+Proposals (`propose` and `update_once` in `routes/workflows.rs`, cases
+`ai/workflows-proposed` and `ai/workflows-proposed-refused`). `POST
+/workflows` takes a scoped token with `propose:workflows`
+(`WorkflowProposalsController`; without it 403 "scope propose:workflows
+required"), and the MCP tool `workflows_propose {name, starts, conditions,
+instructions | tool + tool_arguments, saves, fetches}` does the same, over
+MCP for a full token too. `GET /workflows` still refuses the token, and
+`workflows_list` is not offered to `propose:workflows` alone.
+
+- An extension's token or a key token: 403 "An extension's token or a token
+  that carries keys cannot propose workflows." An extension cannot declare
+  the scope.
+- Refused before anything else, with 422: `remote_server_ids` that is not
+  empty ("A proposed workflow can't use remote servers"), a `key` ("… can't
+  hold a key copy") and a `runs_on` other than "server" ("… runs on the
+  server"). The rest is checked as the member's own save is, AI off
+  included.
+- Saved with `enabled` false, `proposed_by` the token's name,
+  `proposed_session_id`, `proposed_at`, and the asked-for `saves` and
+  `fetches` in `proposed_saves` and `proposed_fetches`; the workflow's own
+  `saves` and `fetches` are false. `enabled: true` is ignored. Proposals
+  count toward the 20 workflows; an 11th waiting proposal answers 422 "10
+  proposed workflows already wait for review. Withdraw one first."
+- One notification `workflow_proposed` to the member, "<client> proposed a
+  workflow: <name>", body "It runs only after you review and save it.",
+  path the workflow's. A replacement does not notify again.
+- `PATCH` and `DELETE /workflows/:id` with the token reach only a proposal
+  that session made (`find` adds `proposed_session_id`); anything else,
+  including the proposal once the member saved it, answers 404. A
+  replacement keeps it paused, keeps `proposed_at`, and moves `saves` and
+  `fetches` into the asked-for columns.
+- It never runs: `begin` refuses a proposal for every trigger (409 "This
+  workflow was proposed by an outside client. It runs only after you review
+  and save it." for "Run now" and an outside ask; no run for a due time or a
+  change), and the job's due and change queries, `GET /workflows/due`, the
+  device claim and `workflows_list` leave proposals out.
+- The member's `PATCH` clears the mark only when it sends every one of
+  `name`, `starts`, `conditions`, `saves`, `fetches`, `remote_server_ids`,
+  and `instructions` or `tool` with `tool_arguments` (the client may have
+  replaced the arguments since the member read them). Another save of a
+  proposal that sends
+  `enabled: true` answers 422 "A proposed workflow is turned on only by a
+  save that sends every setting: …"; a key grant (`PATCH` with `key` or
+  `PUT /workflows/:id/key`) answers 422 "A proposed workflow can't hold a key
+  copy. Review and save it first." until the mark is cleared.
+- The job deletes proposals whose `proposed_at` is more than 30 days old.
+- Every workflow's JSON has `proposed_by` (null once saved by the member),
+  `proposed_saves` and `proposed_fetches`.
+
 A run of a workflow whose `fetches` is true also has the agent tool
 `web_fetch(url)` (`routes/ai/web_fetch.rs`). No other run has it: `start`
 puts `fetches` in the run's context, and `POST /ai/runs` drops that key from

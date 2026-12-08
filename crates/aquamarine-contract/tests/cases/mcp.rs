@@ -54,6 +54,7 @@ const ALL_TOOLS: &[&str] = &[
     "search",
     "workflows_list",
     "workflows_run",
+    "workflows_propose",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {

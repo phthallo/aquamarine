@@ -62,12 +62,12 @@ pub(super) struct Tool {
 
 /// `ApiScope::ANY_READ`: any read scope will do.
 pub(super) const ANY_READ: &str = "any read";
-/// Any write scope, or one of `auth::OUTSIDE_SCOPES`, will do. The tool
+/// Any write scope, or `run:workflows`, will do. The tool
 /// itself only reads.
 pub(super) const ANY_WRITE: &str = "any write";
 /// Served to MCP clients only, by `endpoint::call`; the app's own AI never
 /// sees them, so no run can start a workflow.
-pub(super) const MCP_TOOLS: &[&str] = &["workflows_list", "workflows_run"];
+pub(super) const MCP_TOOLS: &[&str] = &["workflows_list", "workflows_run", "workflows_propose"];
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
 pub(super) const AI_TOOLS: &[&str] = &[
     "notes_move",
@@ -396,6 +396,22 @@ pub(super) fn tools() -> Vec<Tool> {
                 "input": { "type": "string", "maxLength": 2000, "description": "Text for the run, at most 2,000 characters" },
             }),
             &["workflow"],
+        ),
+        tool(
+            "workflows_propose",
+            "propose:workflows",
+            "Propose a workflow to the owner. It is saved paused and never runs until the owner reviews every setting and saves it in the app; the owner is notified. Give `instructions` for the owner's AI, or a `tool` and its `tool_arguments` to run one tool with no AI. A proposal cannot use remote servers, hold a key copy or run on a device. `saves` and `fetches` are shown to the owner as asked for and take effect only if the owner turns them on. At most 10 proposals wait for review at once, and one not reviewed in 30 days is deleted. Answers the proposed workflow.",
+            json!({
+                "name": { "type": "string", "maxLength": 80 },
+                "starts": { "type": "array", "maxItems": 5, "items": { "type": "object" }, "description": "What starts it, each `{kind, ...}`: `schedule {days, run_at}`, `interval {every_hours}`, `change {on_record, on_action}` (with `extension_id` and `collection` for ExtensionRecord) or `call`. None: it runs only when the owner runs it" },
+                "conditions": { "type": "object", "description": "`{clock, match, items}`, as the workflows API takes them. Leave out for none" },
+                "instructions": { "type": "string", "maxLength": 4000, "description": "What the owner's AI is told to do" },
+                "tool": { "type": "string", "description": "A tool the owner's workflows may run with no AI" },
+                "tool_arguments": { "type": "object" },
+                "saves": { "type": "boolean", "description": "Asks for \"Save at once\": the run's changes are saved without asking the owner" },
+                "fetches": { "type": "boolean", "description": "Asks for \"Fetch web pages\"" },
+            }),
+            &["name"],
         ),
         tool(
             "notes_move",
