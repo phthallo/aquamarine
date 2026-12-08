@@ -1163,6 +1163,7 @@ describe("a note typed while the keys of an encrypted workspace are still loadin
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
     fail();
     await vi.waitFor(() => expect(screen.el.textContent).toContain("Go online to unlock your notes."));
+    await vi.waitFor(() => expect(q<HTMLElement>(screen.el, ".save-state").textContent).toBe("Not kept on this device yet"));
     screen.dispose!();
     await store.saveNow();
     expect(store.pending).toBe(1);

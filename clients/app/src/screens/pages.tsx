@@ -153,6 +153,10 @@ function PageEditor(props: PageViewProps) {
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
   const [state, setState] = createSignal("");
+  // The last save was queued before the keys loaded, so the store holds it
+  // only in memory until it is stored sealed or sent.
+  const [held, setHeld] = createSignal(false);
+  const shownState = () => state() === "Saved" && held() && (store().withheld || store().unsaved) ? "Not kept on this device yet" : state();
   const [blocked, setBlocked] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
@@ -245,6 +249,7 @@ function PageEditor(props: PageViewProps) {
       const problem = leaving ? props.store.writeBlockedNow("pages") : await props.store.writeBlocked("pages");
       setBlocked(problem ?? "");
       if (problem && !waitingFor(problem)) { base ??= { body: started }; return false; }
+      setHeld(!!problem);
       return attempt(async () => {
         const id = serverId();
         // Text typed since the save began was typed on the body handed over here.
@@ -538,7 +543,7 @@ function PageEditor(props: PageViewProps) {
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit(); } }}
       />
       <div class="toolbar">
-        <span class="save-state">{state()}</span>
+        <span class="save-state">{shownState()}</span>
         <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <span class="spacer" />
         <Segmented

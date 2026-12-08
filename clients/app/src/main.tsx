@@ -20,8 +20,8 @@ watchErrors();
 fitViewport();
 watchKeyboardInset();
 const store = await Store.open(window.localStorage);
-void saveOnClose(store, () => confirm("Close and lose unsent changes?", {
-  body: "Some changes aren't kept on this device yet. Keep the app open until they sync.",
+void saveOnClose(store, () => confirm("Close and lose unsaved changes?", {
+  body: "Some changes aren't saved on this device yet. Keep the app open until they're saved or synced.",
   action: "Close anyway", cancel: "Keep open", danger: true
 }));
 // The local Markdown mirror follows the store; the settings screen reaches
