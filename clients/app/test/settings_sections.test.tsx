@@ -567,7 +567,7 @@ describe("settings sections", () => {
   it("builds its menus from what the server lists, and refuses the same start twice", async () => {
     vi.useFakeTimers();
     try {
-      const { server, el, wait, form, field, inCard, choose, formButton } = await workflows({
+      const { server, el, wait, form, field, card, inCard, choose, formButton } = await workflows({
         ai: {
           workflow_triggers: ["manual", "schedule", "interval", "change"],
           workflow_blocks: { records: [{ record: "Task", label: "task", actions: ["created", "completed"], sealed: false }], conditions: ["task_priority", "tag"] }
@@ -590,8 +590,16 @@ describe("settings sections", () => {
       type(field("Instructions"), "Do it");
       submit(form());
       await wait();
-      expect(document.getElementById("note")?.textContent).toContain("The same start can't be added twice.");
+      // Said under the start at fault, on its control, with focus there.
+      expect(card("Start 2").querySelector(".form-error")?.textContent).toBe("The same start can't be added twice.");
+      expect(document.activeElement).toBe(inCard("Start 2", "Change"));
+      expect(inCard("Start 2", "Change").getAttribute("aria-invalid")).toBe("true");
+      expect(document.getElementById(inCard("Start 2", "Change").getAttribute("aria-describedby")!)?.textContent).toBe("The same start can't be added twice.");
       expect(server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows")).toEqual([]);
+      // The next edit clears it.
+      choose(inCard("Start 2", "Change"), "completed");
+      await wait();
+      expect(form().querySelector(".form-error, [aria-invalid]")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -676,7 +684,8 @@ describe("settings sections", () => {
       changeMenu.dispatchEvent(new Event("change", { bubbles: true }));
       submit(form());
       await wait();
-      expect(document.getElementById("note")?.textContent).toContain("A start names an extension collection that no longer exists. Remove it.");
+      expect(card("Start 2").querySelector(".form-error")?.textContent).toBe("A start names an extension collection that no longer exists. Remove it.");
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove start: A recipes record is added");
       expect(server.state.requests.filter((r) => r.method === "PATCH")).toEqual([]);
       changeMenu.value = "created";
       changeMenu.dispatchEvent(new Event("change", { bubbles: true }));
@@ -857,7 +866,8 @@ describe("settings sections", () => {
       await wait();
       submit(form());
       await wait();
-      expect(document.getElementById("note")?.textContent).toContain("A condition names a project that no longer exists. Remove it.");
+      const errors = () => [...form().querySelectorAll(".wf-card .form-error")].map((e) => e.textContent);
+      expect(errors()).toEqual(["A condition names a project that no longer exists. Remove it."]);
       expect(patches()).toHaveLength(1);
 
       // With "any of", the group joins its members with "and".
@@ -865,7 +875,7 @@ describe("settings sections", () => {
       await wait();
       submit(form());
       await wait();
-      expect(document.getElementById("note")?.textContent).toContain("A condition names a tag that no longer exists. Remove it.");
+      expect(errors()).toEqual(["A condition names a tag that no longer exists. Remove it."]);
       card("Group 1, all of").querySelector<HTMLButtonElement>('[aria-label="Remove condition: Tagged old"]')!.click();
       await wait();
       submit(form());

@@ -15,7 +15,7 @@ import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, use
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
-import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type Names } from "./workflow_blocks";
+import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -238,10 +238,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
   let group!: HTMLDivElement;
   const focusName = () => requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
+  // What the last save refused, shown under its card until the next edit.
+  const [invalid, setInvalid] = createSignal<BlocksProblem | null>(null);
   // Closing the form puts focus back where it was opened from.
   function reset() {
     const edited = editing()?.id;
-    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); });
+    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); setInvalid(null); });
     // A proposal's row has its Review button in place of the menu.
     requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") ?? rows.get(edited)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
   }
@@ -278,7 +280,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   async function save(e: SubmitEvent) {
     e.preventDefault();
     const problem = blocksProblem(draft, owned() ? null : editing());
-    if (problem) return note(problem, "error");
+    setInvalid(problem);
+    if (problem) return;
     let step = null;
     if (fixed()) {
       const chosenTool = tool();
@@ -559,7 +562,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       </Show>
       {/* A workflow added to a list that failed to load would show as the only one. */}
       <Show when={loaded()}><AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
-        <form class="row block ai-form" onSubmit={save}>
+        <form class="row block ai-form" onSubmit={save} onInput={() => setInvalid(null)} onChange={() => setInvalid(null)}>
           <Show when={editing()}>{(w) => <div class="form-title">{reviewing() ? "Review" : "Edit"} {w().name}</div>}</Show>
           <Show when={!owned()}>
             <div class="ai-fields">
@@ -570,7 +573,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </Show>
           {/* Made again for each workflow edited: the form reads `owned` and the tags once. */}
           <Show when={editing()?.id ?? "new"} keyed>{(_edited) => (
-            <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} />
+            <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} invalid={invalid()} />
           )}</Show>
           <Show when={!owned()}>
           <div class="checks" role="radiogroup" aria-label="Step">

@@ -277,29 +277,30 @@ const GONE_START = "A start names an extension collection that no longer exists.
 // or extension collection the server lets stand only while the starts and
 // conditions are left alone. An extension's own workflow has no remove
 // control and changes only its times, so it passes none.
-export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null): string | null {
+// `card`: the key of the card at fault; `at`: its control to mark, when not its last field.
+export interface BlocksProblem { text: string; card: number; at?: "days" | "remove" }
+export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null): BlocksProblem | null {
   const gone = conditionsIn(draft).find((x) => x.gone);
-  const goneStart = draft.starts.some((s) => s.start.missing);
+  const goneStart = draft.starts.find((s) => s.start.missing);
   if ((gone || goneStart) && before) {
     const was = draftOf(before);
     const same = (a: BlocksDraft, b: BlocksDraft) => JSON.stringify([startsOf(a), conditionsOf(a)]) === JSON.stringify([startsOf(b), conditionsOf(b)]);
-    if (!same(draft, was)) return gone ? `A condition names a ${GONE[gone.c.kind] ?? "record"} that no longer exists. Remove it.` : GONE_START;
+    if (!same(draft, was)) return gone ? { text: `A condition names a ${GONE[gone.c.kind] ?? "record"} that no longer exists. Remove it.`, card: gone.key, at: "remove" } : { text: GONE_START, card: goneStart!.key, at: "remove" };
   }
-  const starts = draft.starts.map((s) => s.start);
-  if (starts.some((s) => s.kind === "schedule" && !s.days)) return "Choose at least one day.";
-  if (starts.some((s) => s.kind === "interval" && !(Number.isInteger(s.every_hours) && s.every_hours! >= 1 && s.every_hours! <= 168))) return "Hours must be a whole number from 1 to 168.";
-  if (starts.some((s, i) => starts.findIndex((t) => sameStart(s, t)) !== i)) return "The same start can't be added twice.";
-  for (const { c } of draft.clock) {
-    if (c.kind === "time_between" && c.from === c.to) return "Choose two different times.";
-    if (c.kind === "day_in" && !(c.days as unknown[] | undefined)?.length) return "Choose at least one day.";
-  }
-  for (const { c } of conditionsIn(draft)) {
-    const k = kindOf(c.kind);
+  const starts = draft.starts;
+  const at = (text: string, card: { key: number } | undefined, control?: BlocksProblem["at"]): BlocksProblem | null => (card ? { text, card: card.key, at: control } : null);
+  const problem = at("Choose at least one day.", starts.find(({ start: s }) => s.kind === "schedule" && !s.days), "days")
+    ?? at("Hours must be a whole number from 1 to 168.", starts.find(({ start: s }) => s.kind === "interval" && !(Number.isInteger(s.every_hours) && s.every_hours! >= 1 && s.every_hours! <= 168)))
+    ?? at("The same start can't be added twice.", starts.find((s, i) => starts.findIndex((t) => sameStart(s.start, t.start)) !== i))
+    ?? at("Choose two different times.", draft.clock.find(({ c }) => c.kind === "time_between" && c.from === c.to))
+    ?? at("Choose at least one day.", draft.clock.find(({ c }) => c.kind === "day_in" && !(c.days as unknown[] | undefined)?.length), "days");
+  if (problem) return problem;
+  for (const x of conditionsIn(draft)) {
+    const k = kindOf(x.c.kind);
     if (!k?.key) continue;
-    const value = c[k.key];
-    if ((k.value === "days" || c.op === "within_days") && !(Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_DAYS)) return `Days must be a whole number from 0 to ${MAX_DAYS}.`;
-    if (typeof value === "number" && !Number.isFinite(value)) return "Fill in every condition.";
-    if (typeof value === "string" && !value.trim()) return "Fill in every condition.";
+    const value = x.c[k.key];
+    if ((k.value === "days" || x.c.op === "within_days") && !(Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_DAYS)) return { text: `Days must be a whole number from 0 to ${MAX_DAYS}.`, card: x.key };
+    if ((typeof value === "number" && !Number.isFinite(value)) || (typeof value === "string" && !value.trim())) return { text: "Fill in every condition.", card: x.key };
   }
   return null;
 }
@@ -320,6 +321,8 @@ type Props = {
   // Why an outside client's ask can't send text: the workflow runs one tool,
   // or holds a key copy.
   noInput?: "tool" | "key" | null;
+  // What the last save refused, shown under its card.
+  invalid?: BlocksProblem | null;
 };
 
 // "When", the starts, and "Only if", the conditions, as stacked cards.
@@ -595,6 +598,26 @@ export function WorkflowBlocksForm(props: Props) {
   // Each remove button names what it removes: "Remove condition: Tagged work".
   const removeLabel = (x: ConditionCard) => `Remove condition: ${capital(conditionPhrase(x.c, names(), props.store.timeFormat))}`;
   const remove = (label: string, run: () => void) => <IconButton size="sm" label={label} class="wf-remove" onClick={run}><X size={16} aria-hidden="true" /></IconButton>;
+  // The refused save's reason, under the card it is about. Its first control
+  // is marked invalid, described by the reason, and focused.
+  const cardError = (key: number) => <Show when={props.invalid?.card === key}><p class="form-error" id={`wf-error-${key}`}>{props.invalid!.text}</p></Show>;
+  createEffect(on(() => props.invalid, (problem) => {
+    for (const el of document.querySelectorAll<HTMLElement>(".wf-card [aria-invalid]")) {
+      el.removeAttribute("aria-invalid");
+      el.removeAttribute("aria-describedby");
+    }
+    if (!problem) return;
+    const card = document.querySelector(`.wf-card[data-card="${problem.card}"]`);
+    // The day boxes, the remove button, or else the card's last field: a
+    // start's time or hours, or a condition's value.
+    const control = problem.at === "days" ? card?.querySelector<HTMLElement>("input[type=checkbox]")
+      : problem.at === "remove" ? card?.querySelector<HTMLElement>(".wf-remove")
+      : [...card?.querySelectorAll<HTMLElement>("input:not([type=checkbox]):not(:disabled), select:not(:disabled)") ?? []].at(-1);
+    if (!control) return;
+    if (problem.at !== "remove") control.setAttribute("aria-invalid", "true");
+    control.setAttribute("aria-describedby", `wf-error-${problem.card}`);
+    control.focus();
+  }));
 
   const startCard = (s: StartCard, i: () => number) => (
     <div class="wf-card" data-card={s.key} role="group" aria-label={`Start ${i() + 1}`}>
@@ -657,6 +680,7 @@ export function WorkflowBlocksForm(props: Props) {
       <Show when={s.start.id && props.warning?.starts.includes(s.start.id) && !touched().has(s.key) && clockText() === savedClock}>
         <div class="hint">Never falls within the clock conditions.</div>
       </Show>
+      {cardError(s.key)}
       {remove(`Remove start: ${capital(startPhrase(s.start, props.store.timeFormat, records()))}`, () => removeStart(s.key))}
     </div>
   );
@@ -694,6 +718,7 @@ export function WorkflowBlocksForm(props: Props) {
       <Show when={x.c.kind === "day_in" && dayMode(x) === "chosen"}>
         <DayChecks codes={(x.c.days as string[] | undefined) ?? []} values={DAYS.map(([, label, name]) => [name, label])} onChange={(days) => patch(x.key, { days: DAY_NAMES_IN_ORDER.filter((d) => days.includes(d)) })} />
       </Show>
+      {cardError(x.key)}
       {remove(removeLabel(x), () => removeCondition(x.key))}
     </div>
   );
@@ -860,6 +885,7 @@ export function WorkflowBlocksForm(props: Props) {
           </div>
         </Show>
         <Show when={note()}><div class="hint">{note()}</div></Show>
+        {cardError(x.key)}
         {remove(removeLabel(x), () => removeCondition(x.key))}
       </div>
     );
