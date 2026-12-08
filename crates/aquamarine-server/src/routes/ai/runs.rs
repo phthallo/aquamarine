@@ -38,6 +38,8 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs/{id}/conversation", get(conversation))
         .route("/ai/runs/{id}/cancel", post(cancel))
         .route("/ai/runs/{id}/forget_reply", post(forget_reply))
+        .route("/ai/runs/{id}/tool_calls", post(tool_calls))
+        .route("/ai/runs/{id}/finish", post(finish))
 }
 
 const MAX_PER_CONVERSATION: i64 = 30;
@@ -410,6 +412,52 @@ async fn cancel(
     }
     let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
     tx.commit().await?;
+    Ok(Json(out.pop().unwrap_or_default()))
+}
+
+/// `POST /ai/runs/:id/tool_calls`: `{ calls: [{ id, name, arguments }] }`
+/// of a run one of the member's devices drives, answered `{ results: [{ id,
+/// content, is_error }] }` as a server run's calls are.
+async fn tool_calls(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let run = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, ctx.account.id, &id).await?
+    };
+    let calls = params
+        .get("calls")
+        .and_then(Value::as_array)
+        .ok_or_else(|| params::invalid(&["Calls must be a list".to_string()]))?;
+    let results = agent::device_calls(&state.pool, run.id, calls).await?;
+    Ok(Json(json!({ "results": results })))
+}
+
+/// `POST /ai/runs/:id/finish`: `{ reply, failed, error }` from the device
+/// that drove the run, which ends it as the server's loop ends one.
+async fn finish(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let run = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, ctx.account.id, &id).await?
+    };
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    let failed = params
+        .get("failed")
+        .and_then(params::boolean)
+        .unwrap_or(false);
+    agent::device_finish(&state.pool, run.id, text("reply"), failed, text("error")).await?;
+    let mut conn = state.pool.acquire().await?;
+    let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    let mut out = with_actions(&mut conn, std::slice::from_ref(&run), ctx.zone).await?;
     Ok(Json(out.pop().unwrap_or_default()))
 }
 

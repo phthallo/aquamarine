@@ -109,7 +109,155 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-change-kinds", workflow_change_kinds),
     case("ai/workflows-start-failures", workflow_start_failures),
     case("ai/workflows-daily-limit", workflow_daily_limit),
+    case("ai/workflows-device-loop", workflow_device_loop),
 ];
+
+/// A device that claimed a workflow runs its loop itself: the server makes
+/// the run, offers its tools, answers its tool calls as it does a server
+/// run's and ends it when the device finishes, keeping no transcript. A run
+/// whose device vanished is failed by the job. Only the member's own full
+/// session reads their provider's key.
+fn workflow_device_loop(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let lee = other_member(&ws)?;
+    let provider = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "api_key": "sk-SECRET" }),
+    )?;
+    ws.patch(
+        "/ai/web_search",
+        json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3963", "api_key": "" }),
+    )?
+    .ok()?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
+    )?;
+    let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
+    ws.patch(
+        &format!("/workflows/{workflow}"),
+        json!({ "trigger": "interval", "every_hours": 1 }),
+    )?
+    .ok()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE id = $1",
+        )
+        .bind(uuid(&workflow)?),
+    )?;
+    ws.post(&format!("/workflows/{workflow}/claim"), json!({}))?
+        .status(200)?;
+    let started = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "loop": "device" }),
+    )?;
+    started.status(201)?;
+    started.same("/instructions", json!("Tidy up."))?;
+    started.same("/provider_id", json!(provider))?;
+    let offered: Vec<&str> = started
+        .at("/tools")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    if !offered.contains(&"tasks_create") || offered.contains(&"web_search") {
+        return Err(format!("the device's run was offered {offered:?}"));
+    }
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .ok_or("the answer has no run_id")?
+        .to_string();
+
+    let calls = format!("/ai/runs/{run}/tool_calls");
+    let answered = ws.post(
+        &calls,
+        json!({ "calls": [
+            { "id": "a", "name": "tasks_create", "arguments": { "title": "MARK-TASK" } },
+            { "id": "b", "name": "web_search", "arguments": { "query": "MARK" } },
+        ] }),
+    )?;
+    answered.status(200)?;
+    answered.same("/results/0/id", json!("a"))?;
+    answered.same("/results/0/is_error", json!(false))?;
+    answered.same("/results/1/is_error", json!(true))?;
+    let saved: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT string_agg(a.status || ' ' || t.title, ', ') FROM ai_actions a \
+             JOIN tasks t ON t.id = (a.result->>'id')::uuid WHERE a.ai_run_id = $1",
+        )
+        .bind(uuid(&run)?),
+    )?;
+    if saved != "applied MARK-TASK" {
+        return Err(format!("the change was recorded as {saved:?}"));
+    }
+
+    let as_lee = |path: &str, body: Value| {
+        env.call(
+            "POST",
+            path,
+            Some(&lee),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    as_lee(
+        &calls,
+        json!({ "calls": [{ "id": "c", "name": "tasks_list" }] }),
+    )?
+    .refused(404, "not found")?;
+    let finish = format!("/ai/runs/{run}/finish");
+    as_lee(&finish, json!({ "reply": "Mine" }))?.refused(404, "not found")?;
+    let done = ws.post(&finish, json!({ "reply": "Tidied.", "failed": false }))?;
+    done.status(200)?;
+    done.same("/status", json!("done"))?;
+    done.same("/reply", json!("Tidied."))?;
+    let transcript: Value = env.scalar(
+        sqlx::query_scalar("SELECT transcript FROM ai_runs WHERE id = $1").bind(uuid(&run)?),
+    )?;
+    if transcript != json!([]) {
+        return Err(format!("the run kept a transcript: {transcript}"));
+    }
+    ws.post(&finish, json!({ "reply": "Again" }))?
+        .refused(409, "This run has ended.")?;
+    ws.post(
+        &calls,
+        json!({ "calls": [{ "id": "d", "name": "tasks_list" }] }),
+    )?
+    .refused(409, "This run has ended.")?;
+
+    // Started by hand, then its device is gone.
+    let vanished = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "loop": "device" }),
+    )?;
+    vanished.status(201)?;
+    let vanished = vanished
+        .at("/run_id")
+        .as_str()
+        .ok_or("the answer has no run_id")?
+        .to_string();
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET created_at = created_at - interval '1 hour' WHERE id = $1")
+            .bind(uuid(&vanished)?),
+    )?;
+    run_workflows_job(env)?;
+    ws.get(&format!("/ai/runs/{vanished}"))?
+        .same("/status", json!("failed"))?;
+
+    let key = format!("/ai/providers/{provider}/key");
+    ws.get(&key)?.same(
+        "",
+        json!({ "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "api_key": "sk-SECRET" }),
+    )?;
+    env.call("GET", &key, Some(&lee), Some(&ws.account()), Body::None)?
+        .refused(404, "not found")?;
+    let token = ws.scoped(&["read:settings", "write:settings"])?;
+    env.call("GET", &key, Some(&token), Some(&ws.account()), Body::None)?
+        .refused(403, "this token cannot use ai/providers")
+}
 
 /// The newest run of a workflow once it has ended, when the workflow has
 /// `count` runs. It is read from the workflow's runs, which a member with AI

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use axum::http::StatusCode;
 use chrono::{NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -298,6 +299,26 @@ struct Run {
     created_at: chrono::NaiveDateTime,
 }
 
+impl Run {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            account_id: row.try_get("account_id")?,
+            workflow_id: row.try_get("workflow_id")?,
+            ai_provider_id: row.try_get("ai_provider_id")?,
+            prompt: row.try_get("prompt")?,
+            context: row
+                .try_get::<Value, _>("context")?
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            conversation_id: row.try_get("conversation_id")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+}
+
 struct Call {
     id: Value,
     name: String,
@@ -396,21 +417,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     }
     let step = fixed_step::of_run(&mut conn, id).await?;
     drop(conn);
-    let run = Run {
-        id: row.try_get("id")?,
-        user_id: row.try_get("user_id")?,
-        account_id: row.try_get("account_id")?,
-        workflow_id: row.try_get("workflow_id")?,
-        ai_provider_id: row.try_get("ai_provider_id")?,
-        prompt: row.try_get("prompt")?,
-        context: row
-            .try_get::<Value, _>("context")?
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-        conversation_id: row.try_get("conversation_id")?,
-        created_at: row.try_get("created_at")?,
-    };
+    let run = Run::from(&row)?;
     let mut transcript = Vec::new();
     let mut loaded = Vec::new();
     let mut shown = Vec::new();
@@ -431,14 +438,27 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         }
         None => drive(pool, &run, &mut transcript, &mut loaded, &mut shown).await,
     };
+    let keyed = mode(&run.context).keyed;
+    end(pool, id, keyed, outcome, transcript, &loaded, shown).await?;
+    Ok(())
+}
+
+/// Gives a running run its final state, as the server's loop and a device's
+/// end one, and answers whether it was still running.
+async fn end(
+    pool: &PgPool,
+    id: Uuid,
+    keyed: bool,
+    outcome: Result<(String, Option<Value>), Stop>,
+    mut transcript: Vec<Value>,
+    loaded: &[String],
+    shown: Vec<Value>,
+) -> Result<bool, sqlx::Error> {
     // A keyed run's transcript holds what it read from encrypted data, so
     // it is never written, and the provider's error text may quote it.
-    let keyed = mode(&run.context).keyed;
     if keyed {
         transcript.clear();
     }
-    // One transaction, so a poll never sees the run finished with its prompt.
-    let mut tx = pool.begin().await?;
     let (status, reply, question, error) = match outcome {
         Ok((reply, question)) => ("done", Some(reply), question, None),
         Err(Stop::Provider(message)) => ("failed", None, None, Some(message)),
@@ -448,12 +468,15 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
             tracing::error!(%id, reason, "an AI run failed");
             ("failed", None, None, Some(BROKEN.to_string()))
         }
-        Err(Stop::Cancelled) => return Ok(()),
+        Err(Stop::Cancelled) => return Ok(false),
     };
+    // One transaction, so a poll never sees the run finished with its prompt.
+    let mut tx = pool.begin().await?;
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, loaded_tools = $8, \
-         blocks = $9 WHERE id = $1 AND status = 'running'",
+         blocks = $9, context = context - 'device_note_reads' \
+         WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
     .bind(Value::Array(transcript))
@@ -467,10 +490,12 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .execute(&mut *tx)
     .await?;
     forget_sealed_text(&mut tx, id).await?;
-    if finished.rows_affected() > 0 {
+    let finished = finished.rows_affected() > 0;
+    if finished {
         workflows::ended(&mut tx, id).await?;
     }
-    tx.commit().await
+    tx.commit().await?;
+    Ok(finished)
 }
 
 /// The workspace a run works in.
@@ -497,92 +522,28 @@ async fn drive(
     shown: &mut Vec<Value>,
 ) -> Result<(String, Option<Value>), Stop> {
     let mut conn = pool.acquire().await?;
-    let user = sqlx::query("SELECT name, ai_enabled FROM users WHERE id = $1")
-        .bind(run.user_id)
-        .fetch_one(&mut *conn)
-        .await?;
-    let user_name: String = user.try_get("name")?;
-    if !user.try_get::<bool, _>("ai_enabled")? {
-        return Err(Stop::Provider(
-            "AI is turned off. Turn on Use AI in Settings > Behaviour.".into(),
-        ));
-    }
-    let account = account(&mut conn, run.account_id).await?;
-    let workspace_zone = preferences::get(&account.preferences, "timezone");
-    let timezone = run
-        .context
-        .get("timezone")
-        .and_then(Value::as_str)
-        .filter(|z| z.parse::<chrono_tz::Tz>().is_ok())
-        .or_else(|| workspace_zone.as_str())
-        .unwrap_or("UTC")
-        .to_string();
-    let ws = Ws::new(&account, time::zone(&timezone));
+    let Setting {
+        account,
+        user_name,
+        timezone,
+        ws,
+        author,
+    } = setting(&mut conn, pool, run).await?;
     let provider = match run.ai_provider_id {
         Some(id) => providers::load(&mut conn, id).await?,
         None => None,
     }
     .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
-    let member: Option<Value> = sqlx::query_scalar(
-        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-    )
-    .bind(run.account_id)
-    .bind(run.user_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let author = Author {
-        pool: pool.clone(),
-        id: run.user_id,
-        name: user_name.clone(),
-        preferences: preferences::merge(&account.preferences, &member.unwrap_or(Value::Null)),
-    };
     let Mode {
         light,
         capture,
         unattended,
         saves,
-        fetches,
         keyed,
+        ..
     } = mode(&run.context);
     let previous = previous_run(&mut conn, run).await?;
-    let mut tools = Toolbox::load(&mut conn, author, run.account_id).await?;
-    if let Some(previous) = &previous {
-        tools.carry(&carried_tools(previous)?);
-    }
-    if light {
-        tools.read_only();
-    }
-    if capture {
-        tools.capture();
-    }
-    if unattended {
-        tools.unattended(&remote_servers(&run.context));
-    }
-    if fetches {
-        tools.fetching();
-    }
-    if let Some(sent) = toolbox::device::Sent::from_context(&run.context) {
-        tools.on_device(&mut conn, run.account_id, sent).await?;
-    }
-    if let Some(workflow) = run.workflow_id {
-        tools.for_extension_workflow(&mut conn, workflow).await?;
-    }
-    if run.context.get("device_notes") == Some(&Value::Bool(true)) {
-        tools.no_outbound();
-    }
-    // Last, so that nothing above adds a tool that sends data out, and
-    // before `opening`, which reads the run's row.
-    let reads = match (keyed, run.workflow_id) {
-        (false, _) => None,
-        (true, None) => return Err(Stop::Broken("a keyed run has no workflow")),
-        (true, Some(workflow)) => {
-            let held = keyed_reads(&mut conn, run, workflow, ws.zone).await?;
-            tools
-                .keyed(&mut conn, run.account_id, workflow, &held)
-                .await?;
-            Some(workflow)
-        }
-    };
+    let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
     *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
     // A keyed run follows its workflow's instructions only: the member's
@@ -612,14 +573,22 @@ async fn drive(
     // ends with an empty turn.
     let mut said = String::new();
     let mut stored: Option<String> = None;
-    let mut seen = Seen::default();
+    let mut calls = Calls {
+        pool,
+        ws: &ws,
+        run,
+        tools,
+        reads,
+        seen: Seen::default(),
+        shown,
+    };
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         still_running(pool, run.id).await?;
         if let Some(workflow) = reads {
             let mut conn = pool.acquire().await?;
             keyed_reads(&mut conn, run, workflow, ws.zone).await?;
         }
-        let definitions = tools.definitions();
+        let definitions = calls.tools.definitions();
         let turn = turn(
             pool,
             run.id,
@@ -654,7 +623,7 @@ async fn drive(
                 }
                 .into();
             }
-            if seen.held_after_read {
+            if calls.seen.held_after_read {
                 reply.push_str(HELD_AFTER_READ);
             }
             return Ok((reply, None));
@@ -663,64 +632,13 @@ async fn drive(
         if turn.calls.iter().all(|c| blocks::is_display(&c.name)) && !params::blank(&turn.text) {
             said = turn.text.clone();
         }
-        let (asks, calls): (Vec<&Call>, Vec<&Call>) = turn
+        let (asks, made): (Vec<&Call>, Vec<&Call>) = turn
             .calls
             .iter()
             .partition(|c| c.name == ASK && !unattended);
-        let mut calls: Vec<(usize, &Call)> = calls.into_iter().enumerate().collect();
-        // A keyed run's reads of a turn run first, so that a search or a
-        // save asked for in the same turn is judged as made after them.
-        if reads.is_some() {
-            calls.sort_by_key(|(_, call)| !tools.find(&call.name).is_some_and(toolbox::is_read));
-        }
-        let mut conn = pool.acquire().await?;
-        let mut results = Vec::new();
-        let mut order = Vec::new();
-        for (at, call) in calls {
-            order.push(at);
-            still_running(pool, run.id).await?;
-            if call.name == FIND_TOOLS {
-                let (text, error) = tools.find_tools(&call.input);
-                *loaded = tools.loaded().to_vec();
-                results.push(result(&call.id, text, error));
-            } else if unattended && (call.name == ASK || blocks::is_display(&call.name)) {
-                results.push(result(&call.id, NOBODY_HERE, true));
-            } else if call.name == SHOW_RECORDS {
-                let (block, told) = blocks::records(&mut conn, &ws, &call.input).await?;
-                blocks::keep(shown, block);
-                results.push(result(&call.id, told, false));
-            } else if call.name == JOURNAL_NOTE && capture {
-                let (block, told) = blocks::journal(&call.input);
-                if let Some(block) = block {
-                    blocks::keep(shown, block);
-                }
-                results.push(result(&call.id, told, false));
-            } else if call.name == NOT_JOURNAL && capture {
-                blocks::keep(shown, json!({ "type": NOT_JOURNAL }));
-                results.push(result(
-                    &call.id,
-                    "The message will be left out of today's note.".to_string(),
-                    false,
-                ));
-            } else if call.name == SUGGEST_ACTIONS {
-                let (block, told) = blocks::actions(&call.input);
-                if let Some(block) = block {
-                    blocks::keep(shown, block);
-                }
-                results.push(result(&call.id, told, false));
-            } else {
-                // A copy may have ended, or the provider changed, since the
-                // turn began.
-                if let Some(workflow) = reads {
-                    keyed_reads(&mut conn, run, workflow, ws.zone).await?;
-                }
-                let now = saves.then_some(pool);
-                results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
-            }
-        }
-        let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
-        answered.sort_by_key(|(at, _)| *at);
-        let mut results: Vec<Value> = answered.into_iter().map(|(_, result)| result).collect();
+        let answered = calls.answer(made).await;
+        *loaded = calls.tools.loaded().to_vec();
+        let mut results = answered?;
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
         }
@@ -736,7 +654,8 @@ async fn drive(
             }
             return Ok((parts.join("\n\n"), Some(question)));
         }
-        progress(&mut conn, run.id, &turn.text, shown).await?;
+        let mut conn = pool.acquire().await?;
+        progress(&mut conn, run.id, &turn.text, calls.shown).await?;
         if !params::blank(&turn.text) {
             stored = Some(turn.text.clone());
         }
@@ -744,7 +663,7 @@ async fn drive(
     }
     let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
     if unattended {
-        let held = if seen.held_after_read {
+        let held = if calls.seen.held_after_read {
             HELD_AFTER_READ
         } else {
             ""
@@ -757,6 +676,401 @@ async fn drive(
         format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
+}
+
+/// Who a run acts as, and where.
+struct Setting {
+    account: Account,
+    user_name: String,
+    timezone: String,
+    ws: Ws,
+    author: Author,
+}
+
+async fn setting(conn: &mut PgConnection, pool: &PgPool, run: &Run) -> Result<Setting, Stop> {
+    let user = sqlx::query("SELECT name, ai_enabled FROM users WHERE id = $1")
+        .bind(run.user_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let user_name: String = user.try_get("name")?;
+    if !user.try_get::<bool, _>("ai_enabled")? {
+        return Err(Stop::Provider(
+            "AI is turned off. Turn on Use AI in Settings > Behaviour.".into(),
+        ));
+    }
+    let account = account(conn, run.account_id).await?;
+    let workspace_zone = preferences::get(&account.preferences, "timezone");
+    let timezone = run
+        .context
+        .get("timezone")
+        .and_then(Value::as_str)
+        .filter(|z| z.parse::<chrono_tz::Tz>().is_ok())
+        .or_else(|| workspace_zone.as_str())
+        .unwrap_or("UTC")
+        .to_string();
+    let ws = Ws::new(&account, time::zone(&timezone));
+    let member: Option<Value> = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(run.account_id)
+    .bind(run.user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let author = Author {
+        pool: pool.clone(),
+        id: run.user_id,
+        name: user_name.clone(),
+        preferences: preferences::merge(&account.preferences, &member.unwrap_or(Value::Null)),
+    };
+    Ok(Setting {
+        account,
+        user_name,
+        timezone,
+        ws,
+        author,
+    })
+}
+
+/// The tools a run is offered, the same whether the server or a device
+/// runs its loop, and the workflow whose key copies a keyed run reads with.
+async fn prepare(
+    conn: &mut PgConnection,
+    run: &Run,
+    author: Author,
+    zone: Tz,
+    previous: Option<&PgRow>,
+) -> Result<(Toolbox, Option<Uuid>), Stop> {
+    let Mode {
+        light,
+        capture,
+        unattended,
+        fetches,
+        keyed,
+        ..
+    } = mode(&run.context);
+    let mut tools = Toolbox::load(conn, author, run.account_id).await?;
+    if let Some(previous) = previous {
+        tools.carry(&carried_tools(previous)?);
+    }
+    if light {
+        tools.read_only();
+    }
+    if capture {
+        tools.capture();
+    }
+    if unattended {
+        tools.unattended(&remote_servers(&run.context));
+    }
+    if fetches {
+        tools.fetching();
+    }
+    if let Some(sent) = toolbox::device::Sent::from_context(&run.context) {
+        tools.on_device(conn, run.account_id, sent).await?;
+    }
+    if let Some(workflow) = run.workflow_id {
+        tools.for_extension_workflow(conn, workflow).await?;
+    }
+    let from_device = |key: &str| run.context.get(key) == Some(&Value::Bool(true));
+    if from_device("device_notes") || from_device("device_loop") {
+        tools.no_outbound();
+    }
+    // Last, so that nothing above adds a tool that sends data out, and
+    // before `opening`, which reads the run's row.
+    let reads = match (keyed, run.workflow_id) {
+        (false, _) => None,
+        (true, None) => return Err(Stop::Broken("a keyed run has no workflow")),
+        (true, Some(workflow)) => {
+            let held = keyed_reads(conn, run, workflow, zone).await?;
+            tools.keyed(conn, run.account_id, workflow, &held).await?;
+            Some(workflow)
+        }
+    };
+    Ok((tools, reads))
+}
+
+/// One run's tool calls, and what earlier calls of the run left for later
+/// ones. The server's loop and a device's loop both answer calls here.
+struct Calls<'a> {
+    pool: &'a PgPool,
+    ws: &'a Ws,
+    run: &'a Run,
+    tools: Toolbox,
+    reads: Option<Uuid>,
+    seen: Seen,
+    shown: &'a mut Vec<Value>,
+}
+
+impl Calls<'_> {
+    /// Answers the calls of one turn, in the order they were made. An
+    /// attended run's `ask_user` is left to the caller.
+    async fn answer(&mut self, made: Vec<&Call>) -> Result<Vec<Value>, Stop> {
+        let Mode {
+            capture,
+            unattended,
+            saves,
+            ..
+        } = mode(&self.run.context);
+        let (pool, ws, run, reads) = (self.pool, self.ws, self.run, self.reads);
+        let mut calls: Vec<(usize, &Call)> = made.into_iter().enumerate().collect();
+        // A keyed run's reads of a turn run first, so that a search or a
+        // save asked for in the same turn is judged as made after them.
+        if reads.is_some() {
+            let tools = &self.tools;
+            calls.sort_by_key(|(_, call)| !tools.find(&call.name).is_some_and(toolbox::is_read));
+        }
+        let mut conn = pool.acquire().await?;
+        let mut results = Vec::new();
+        let mut order = Vec::new();
+        for (at, call) in calls {
+            order.push(at);
+            still_running(pool, run.id).await?;
+            if call.name == FIND_TOOLS {
+                let (text, error) = self.tools.find_tools(&call.input);
+                results.push(result(&call.id, text, error));
+            } else if unattended && (call.name == ASK || blocks::is_display(&call.name)) {
+                results.push(result(&call.id, NOBODY_HERE, true));
+            } else if call.name == SHOW_RECORDS {
+                let (block, told) = blocks::records(&mut conn, ws, &call.input).await?;
+                blocks::keep(self.shown, block);
+                results.push(result(&call.id, told, false));
+            } else if call.name == JOURNAL_NOTE && capture {
+                let (block, told) = blocks::journal(&call.input);
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, false));
+            } else if call.name == NOT_JOURNAL && capture {
+                blocks::keep(self.shown, json!({ "type": NOT_JOURNAL }));
+                results.push(result(
+                    &call.id,
+                    "The message will be left out of today's note.".to_string(),
+                    false,
+                ));
+            } else if call.name == SUGGEST_ACTIONS {
+                let (block, told) = blocks::actions(&call.input);
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, false));
+            } else {
+                // A copy may have ended, or the provider changed, since the
+                // turn began.
+                if let Some(workflow) = reads {
+                    keyed_reads(&mut conn, run, workflow, ws.zone).await?;
+                }
+                let now = saves.then_some(pool);
+                let answer =
+                    handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
+                results.push(answer);
+            }
+        }
+        let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
+        answered.sort_by_key(|(at, _)| *at);
+        Ok(answered.into_iter().map(|(_, result)| result).collect())
+    }
+}
+
+/// Tool calls a device may send in one request of a run it drives.
+const DEVICE_CALLS: usize = 20;
+
+/// What a device that drives the run `id` is told when it starts it: the
+/// run's instructions, its provider and the tools it is offered, as the
+/// server's loop would offer them. A run whose tools cannot be read is
+/// failed.
+pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiError> {
+    let offered = async {
+        let mut conn = pool.acquire().await?;
+        let run = device_run(&mut conn, id).await?;
+        let Setting { author, ws, .. } = setting(&mut conn, pool, &run).await?;
+        let (tools, _) = prepare(&mut conn, &run, author, ws.zone, None).await?;
+        Ok::<Value, Stop>(json!({
+            "instructions": run.prompt,
+            "provider_id": run.ai_provider_id.map(|p| p.to_string()),
+            "tools": tools.definitions(),
+        }))
+    }
+    .await;
+    match offered {
+        Ok(offer) => Ok(offer),
+        Err(stop) => {
+            let refused = refusal(&stop, id);
+            end(pool, id, false, Err(stop), Vec::new(), &[], Vec::new()).await?;
+            Err(refused)
+        }
+    }
+}
+
+/// Answers the tool calls `sent` (`[{ id, name, arguments }]`) of the run
+/// `id`, which a device drives, through the same [`Calls`] as the server's
+/// loop, each as `{ id, content, is_error }`. Each request counts as one of
+/// the run's `MAX_TURNS` steps.
+pub(crate) async fn device_calls(
+    pool: &PgPool,
+    id: Uuid,
+    sent: &[Value],
+) -> Result<Vec<Value>, ApiError> {
+    let refused = |message: &str| params::invalid(&[message.to_string()]);
+    if sent.is_empty() || sent.len() > DEVICE_CALLS {
+        return Err(refused(&format!(
+            "Send 1 to {DEVICE_CALLS} tool calls at a time"
+        )));
+    }
+    let mut made = Vec::with_capacity(sent.len());
+    for call in sent {
+        let (Some(call_id), Some(name)) = (
+            call.get("id").and_then(Value::as_str),
+            call.get("name").and_then(Value::as_str),
+        ) else {
+            return Err(refused("Each tool call needs its id and name"));
+        };
+        let input = match call.get("arguments") {
+            Some(arguments @ Value::Object(_)) => arguments.clone(),
+            None | Some(Value::Null) => json!({}),
+            Some(other) => json!({ "_unparsed": other }),
+        };
+        made.push(Call {
+            id: json!(call_id),
+            name: name.to_string(),
+            input,
+        });
+    }
+    let mut conn = pool.acquire().await?;
+    let row = sqlx::query(&format!(
+        "UPDATE ai_runs SET context = jsonb_set(context, '{{device_turns}}', \
+         to_jsonb(COALESCE((context->>'device_turns')::int, 0) + 1)) \
+         WHERE id = $1 AND status = 'running' AND context @> '{{\"device_loop\": true}}' \
+         AND COALESCE((context->>'device_turns')::int, 0) < $2 RETURNING {RUN_COLUMNS}"
+    ))
+    .bind(id)
+    .bind(MAX_TURNS as i32)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let run = match row {
+        Some(row) => Run::from(&row)?,
+        None => {
+            device_run(&mut conn, id)
+                .await
+                .map_err(|stop| refusal(&stop, id))?;
+            return Err(refused(&format!(
+                "This run has taken its {MAX_TURNS} steps. Finish it."
+            )));
+        }
+    };
+    let answered = async {
+        let Setting { author, ws, .. } = setting(&mut conn, pool, &run).await?;
+        let (tools, reads) = prepare(&mut conn, &run, author, ws.zone, None).await?;
+        let mut shown = Vec::new();
+        let mut calls = Calls {
+            pool,
+            ws: &ws,
+            run: &run,
+            tools,
+            reads,
+            seen: Seen::default(),
+            shown: &mut shown,
+        };
+        calls.seen.notes = NoteReads::stored(run.context.get("device_note_reads"));
+        let results = calls.answer(made.iter().collect()).await?;
+        sqlx::query(
+            "UPDATE ai_runs SET context = jsonb_set(context, '{device_note_reads}', $2), \
+             updated_at = $3 WHERE id = $1 AND status = 'running'",
+        )
+        .bind(id)
+        .bind(calls.seen.notes.stored_json())
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+        Ok::<Vec<Value>, Stop>(results)
+    }
+    .await
+    .map_err(|stop| refusal(&stop, id))?;
+    Ok(answered
+        .into_iter()
+        .map(|answer| {
+            json!({
+                "id": answer["id"],
+                "content": answer["content"],
+                "is_error": answer["error"],
+            })
+        })
+        .collect())
+}
+
+/// Ends the run `id`, which a device drives, with the reply or error the
+/// device sends, as the server's loop ends one. It keeps no transcript.
+pub(crate) async fn device_finish(
+    pool: &PgPool,
+    id: Uuid,
+    reply: Option<&str>,
+    failed: bool,
+    error: Option<&str>,
+) -> Result<(), ApiError> {
+    let mut conn = pool.acquire().await?;
+    device_run(&mut conn, id)
+        .await
+        .map_err(|stop| refusal(&stop, id))?;
+    drop(conn);
+    let cut = |text: &str, limit: usize| -> Option<String> {
+        (!params::blank(text)).then(|| text.trim().chars().take(limit).collect())
+    };
+    let outcome = if failed {
+        let error = error.and_then(|e| cut(e, DEVICE_ERROR_CHARS));
+        Err(Stop::Provider(
+            error.unwrap_or_else(|| "The run stopped on the device.".into()),
+        ))
+    } else {
+        let reply = reply.and_then(|r| cut(r, DEVICE_REPLY_CHARS));
+        Ok((
+            reply.unwrap_or_else(|| "Finished without a summary.".into()),
+            None,
+        ))
+    };
+    if !end(pool, id, false, outcome, Vec::new(), &[], Vec::new()).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, RUN_ENDED));
+    }
+    Ok(())
+}
+
+const DEVICE_REPLY_CHARS: usize = 20_000;
+const DEVICE_ERROR_CHARS: usize = 500;
+const RUN_ENDED: &str = "This run has ended.";
+
+const RUN_COLUMNS: &str = "id, user_id, account_id, workflow_id, ai_provider_id, prompt, \
+     context, conversation_id, created_at";
+
+/// The run `id` while it runs and a device drives it.
+async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
+    let row = sqlx::query(&format!(
+        "SELECT {RUN_COLUMNS}, status FROM ai_runs WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Stop::Cancelled)?;
+    let status: String = row.try_get("status")?;
+    if status != "running" {
+        return Err(Stop::Cancelled);
+    }
+    let run = Run::from(&row)?;
+    if run.context.get("device_loop") != Some(&Value::Bool(true)) {
+        return Err(Stop::Provider(
+            "Only a run that one of your devices drives takes this.".into(),
+        ));
+    }
+    Ok(run)
+}
+
+/// What a device is answered when its run cannot go on.
+fn refusal(stop: &Stop, id: Uuid) -> ApiError {
+    match stop {
+        Stop::Cancelled => ApiError::new(StatusCode::CONFLICT, RUN_ENDED),
+        Stop::Provider(message) | Stop::Model(message) => params::invalid(&[message.clone()]),
+        Stop::Broken(reason) => {
+            let reason: &'static str = *reason;
+            tracing::error!(%id, reason, "a device's run could not go on");
+            super::internal(reason)
+        }
+    }
 }
 
 /// What a keyed run may read with now, or the error that stops it. The
@@ -2043,6 +2357,22 @@ const FETCH_LIMIT: &str =
     "This run has reached its limit of 8 web pages. Carry on with what you have read.";
 
 impl NoteReads {
+    /// The reads a device-driven run kept between its requests, as
+    /// [`Self::stored_json`] wrote them.
+    fn stored(stored: Option<&Value>) -> Self {
+        let reads = stored
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, whole)| Some((id.clone(), whole.as_bool()?)))
+            .collect();
+        Self(reads)
+    }
+
+    fn stored_json(&self) -> Value {
+        json!(self.0)
+    }
+
     fn read(&mut self, input: &Value) {
         let Some(id) = input.get("id").map(note_key) else {
             return;
