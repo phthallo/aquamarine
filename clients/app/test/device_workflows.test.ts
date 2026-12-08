@@ -4,7 +4,7 @@ import { runDueWorkflows } from "../src/device_workflows";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 
-const due = { enabled: true, failures: 0, last_run: null, next_run_at: null, trigger: "schedule", days: "daily", run_at: "06:00", runs_on: "device", due: true };
+const due = { enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [{ id: "s1", kind: "schedule", days: "daily", run_at: "06:00", every_hours: null, on_record: null, on_action: null }], conditions: null, runs_on: "device", due: true };
 
 describe("device workflows", () => {
   it("claims a due workflow and runs it with the encrypted notes this device decrypts and its extension's tagged notes, and skips one another device claimed", async () => {

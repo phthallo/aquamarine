@@ -12,7 +12,7 @@ Where notes are end-to-end encrypted, a workflow cannot read them unless the mem
 
 ## The simple case
 
-The user opens Settings, "Models and tools", then "Workflows", and presses "Add workflow". They type the name "Morning news", choose "On days at a time", leave "Every day" and set "Time" to 07:00. They write in the "Instructions" box: "Search for news about rowing and add five lines to today's daily note." They choose "Ask me first" and press "Create". The form closes and a row "Morning news" shows the hint "Every day at 07:00 · next tomorrow at 07:00".
+The user opens Settings, "Models and tools", then "Workflows", and presses "Add workflow". They type the name "Morning news", press "Add start" under "When", choose "On days at a time" as the "Start", leave "Every day" and set "Time" to 07:00. They write in the "Instructions" box: "Search for news about rowing and add five lines to today's daily note." They choose "Ask me first" and press "Create". The form closes and a row "Morning news" shows the hint "Every day at 07:00 · next tomorrow at 07:00".
 
 At 07:00 the server runs it. The AI searches the web and proposes adding text to today's daily note. The bell shows the notification "Morning news has 1 change to review". The user clicks it. Settings opens on the "Morning news" row with its runs listed. The run reads "Today at 07:00", shows the AI's reply and the change "Add to the daily note for 7 Dec" with "Accept" and "Dismiss". They press "Accept" and the line shows "Done" with an "Undo" button.
 
@@ -57,12 +57,12 @@ Each row has a "Runs" button, which opens the runs list under the row, and a men
 **The form.** "Add workflow" and "Edit" open the same form, headed "Edit <name>" when editing. Top to bottom:
 
 - "Name": required, at most 80 characters.
-- "Starts": "Only when I run it", "On days at a time", "Every few hours" or "When something changes". A server that does not list a kind of start leaves it out; a workflow being edited keeps its own kind in the list.
-- The fields of that start:
+- "When": with no start, "Only when you run it" and "Add start". Each start is a card joined to the next by "or", with a "Start" select ("A task", "A calendar event", "A note", "On days at a time", "Every few hours", "An outside client asks") and the fields of that start:
   - "On days at a time": "Days" ("Every day", "Weekdays" or "Chosen days", which shows a checkbox for each day, "Mon" to "Sun") and "Time".
   - "Every few hours": "Hours", a whole number from 1 to 168.
-  - "When something changes": "Record" ("Task", "Calendar event", "Note") and "Change" ("is added", "is changed", "is deleted").
-- Two hints under a change start. "Starts at most once every 5 minutes while the note is being edited." shows for a note that "is changed". A line such as "Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop." names the member's MCP clients that have a token able to write that kind of record and used it in the last 30 days; with several it reads "Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop." It shows nothing when there are none or the lookup fails.
+  - A task, calendar event or note: "Change" ("is added", "is changed", "is deleted", and "is completed" for a task).
+  A server that does not list a kind of start leaves it out; a workflow being edited keeps its own.
+- Hints under the starts. "Starts at most once every 5 minutes while the note is being edited." shows on a start for a note that "is changed". A line such as "Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop." names, once for each kind of record the starts watch, the member's MCP clients that have a token able to write that kind of record and used it in the last 30 days; with several it reads "Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop." It shows nothing when there are none or the lookup fails.
 - "Instructions" or "Run one tool" (two radio buttons), then the instructions box (at most 4,000 characters) or the tool fields, described below.
 - When notes are end-to-end encrypted: "Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app." The form hides this hint while the workflow holds a key copy that has not ended and while one is being given (the choices under "Encrypted data" have a collection ticked). It still shows for a copy that has ended and for "Run one tool".
 - For a workflow with instructions: the "Tools" field and the "Encrypted data" section (see "Key copies").
@@ -121,7 +121,7 @@ A run that is an instructions workflow needs the owner to still be a member of t
 - **The loop flag.** The server cannot prove a loop with an outside client, so it watches for one. If 5 runs in a row were each started only by one MCP client's changes, each made within 10 minutes after the previous run ended, the workflow is paused, its row says it may be in a loop with that client, and the owner is notified "<name> may be in a loop with <client>" with "Its last 5 runs each started from a change <client> made minutes after the previous run. It is paused.". The fifth run still runs. A person's change in between ends the count. "Resume" clears the flag, and runs from before the resume are not counted. An MCP client that writes a record a workflow watches is told "This starts the workflow "<name>"." and, one run short of the flag, that it "may be a loop".
 - **A start that keeps failing.** If starting the workflow fails on 3 checks in a row, the changes read at that point are skipped and a failed run is saved with "This workflow could not be started 3 times in a row. The changes it had not read were skipped.".
 - **Gaps.** Unlinking a task from Todoist logs no change (named in the plan; not checked in the source). Changes to extension records do not start workflows.
-- **An MCP client that writes the watched records.** When an MCP client of the member's can write the kind of record chosen under "When something changes", the form shows a hint under that choice, such as "Claude can also change tasks here. If it reacts to this workflow by itself, the two may loop."
+- **An MCP client that writes the watched records.** When an MCP client of the member's can write a kind of record a start watches, the form shows a hint under the starts, such as "Claude can also change tasks here. If it reacts to this workflow by itself, the two may loop."
 - **Two workflows writing the same record.** The app shows no warning for this. Each run is its own conversation, so one run's waiting proposal is not replaced by another workflow's.
 
 **A workflow adding text to a note that is open.** In a workspace where notes are not encrypted, a saving run appends on the server and the change reaches the app by sync, within 30 seconds. In the page editor:
@@ -271,7 +271,7 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 
 ### Runs on a device
 
-"Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours. It is not offered for "When something changes" or "Run one tool", and the server refuses `runs_on: "device"` with either.
+"Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours. It is not offered while a start is a task, calendar event or note, or an outside client asking, or for "Run one tool", and the server refuses `runs_on: "device"` with either.
 
 A run on a device reads notes the app decrypted, so it can't send them out. While "Run on this device when the app is open" is ticked, "Fetch web pages" and the remote servers are unticked and disabled, with the line "Off while this workflow runs on this device." The "Tools" hint reads "Workspace" without "and web search". The server refuses `runs_on: "device"` with `fetches` or a remote server with 422 "A workflow that runs on a device can't fetch web pages or use remote servers.", and a run sent notes by a device gets no web page fetching, no remote servers and no web search, whatever the workflow's row says and whether or not the member has a web search set up.
 
@@ -306,10 +306,10 @@ An extension can declare up to 5 workflows in its manifest's `workflows` and set
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Starts: "Only when I run it" | Runs only on "Run now". | No effect. |
-| Starts: "On days at a time" | The next start is the next chosen day at the time. | Pausing clears it. Resuming works it out again. |
-| Starts: "Every few hours" | The first start is N hours after saving. | Same. |
-| Starts: "When something changes" | Counts changes made after saving. | A pause skips changes made while paused. |
+| No start ("Only when you run it") | Runs only on "Run now". | No effect. |
+| Start: "On days at a time" | The next start is the next chosen day at the time. | Pausing clears it. Resuming works it out again. |
+| Start: "Every few hours" | The first start is N hours after saving. | Same. |
+| Start: a task, calendar event or note | Counts changes made after saving. | A pause skips changes made while paused. |
 | "Instructions" | Needs "Use AI" on and a model. | Turning "Use AI" off makes the next start fail. |
 | "Run one tool" | Works with "Use AI" off. | No effect. |
 | "Ask me first" | Every write waits. | No effect. |

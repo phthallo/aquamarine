@@ -39,7 +39,7 @@ describe("a workflow_review notification", () => {
     const route: string = nav.go.mock.calls[0][0];
     expect(route.startsWith("settings/")).toBe(true);
 
-    const workflow = { instructions: "Sort the inbox", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, last_run: null };
+    const workflow = { instructions: "Sort the inbox", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null };
     const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status: "proposed", error: null, remote: false, server: null, undoable: false, client: null };
     const run = { id: "r1", conversation_id: "r1", prompt: "Sort the inbox", reply: "One task to add.", status: "done", error: null, question: null, actions: [action], created_at: "2026-11-03T07:00:00Z" };
     const server = fakeServer({
@@ -72,7 +72,7 @@ const workflowNotices = [
 ];
 describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, paused, hint }) => {
   it("opens from the popover onto the workflow's runs", async () => {
-    const workflow = { instructions: "Sort new tasks", saves: true, fetches: false, remote_server_ids: [], enabled: true, failures: 0, trigger: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created", last_run: null };
+    const workflow = { instructions: "Sort new tasks", saves: true, fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [{ id: "s1", kind: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created" }], conditions: null, last_run: null };
     const run = { id: "r1", conversation_id: "r1", prompt: "Sort new tasks", reply: "Sorted one task.", status: "done", error: null, question: null, actions: [], created_at: "2026-11-03T07:00:00Z" };
     const server = fakeServer({
       ai: {},

@@ -8,7 +8,7 @@ import { KeyError, type KeyBackend, type WorkflowKeyGrant, type WorkflowKeyReque
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
-const saved = { instructions: "Summarise yesterday's notes", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, tool: null, tool_arguments: null };
+const saved = { instructions: "Summarise yesterday's notes", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, tool: null, tool_arguments: null };
 const notesKey = (expires_at: string, expired = false) => ({
   collections: [{ extension_id: CORE, collection: "pages", key_version: 1, label: "Notes" }], expires_at, expired, web_search: false, search_after_read: false, save_after_read: false, provider_host: "api.anthropic.com", search_host: null
 });

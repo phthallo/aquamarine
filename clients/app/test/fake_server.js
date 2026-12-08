@@ -1,3 +1,82 @@
+// `workflow_blocks` of GET /ai/settings, as routes/workflow_starts.rs and
+// routes/workflow_conditions.rs answer it.
+const WORKFLOW_RECORDS = [["Task", "task"], ["CalendarEvent", "calendar event"], ["Page", "note"]];
+const CONDITION_KINDS = /** @type {const} */ ([
+  ["time_between", "clock", []], ["day_in", "clock", []], ["made_by", "maker", ["Task", "CalendarEvent", "Page"]], ["tag", "record", ["Task", "CalendarEvent", "Page"]],
+  ...["task_project", "task_priority", "task_completed", "task_has_due", "task_due_within", "task_title_contains"].map((k) => [k, "record", ["Task"]]),
+  ...["event_starts_within", "event_all_day", "event_source", "event_title_contains"].map((k) => [k, "record", ["CalendarEvent"]]),
+  ...["note_folder", "note_daily", "note_favorite", "note_category", "note_title_contains"].map((k) => [k, "record", ["Page"]])
+]);
+export const WORKFLOW_BLOCKS = {
+  records: WORKFLOW_RECORDS.map(([record, label]) => ({ record, label, actions: ["created", "updated", "deleted", ...(record === "Task" ? ["completed"] : [])], sealed: false })),
+  conditions: CONDITION_KINDS.map(([kind, group, records]) => ({ kind, group, records, reads_text: kind.endsWith("_title_contains"), fields: [] }))
+};
+
+// The server's `Array#to_sentence` of several refusals (params.rs).
+const sentence = (/** @type {string[]} */ m) => (m.length < 3 ? m.join(" and ") : `${m.slice(0, -1).join(", ")}, and ${m.at(-1)}`);
+
+// The `starts` and `conditions` a workflow write sends, checked and filled
+// in as the server stores them, or the 422 message. The fields of a
+// workflow before it had starts are refused, even when null.
+// `known`: the workspace's tags, the record kinds whose titles are sealed,
+// and the conditions stored before, which are not checked again unchanged.
+function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; sealed: string[]; before?: any }} */ known = { tags: [], sealed: [] }) {
+  if (["trigger", "days", "run_at", "every_hours", "on_record", "on_action"].some((key) => key in body)) return "Send starts in place of trigger, days, run_at, every_hours, on_record and on_action";
+  /** @type {any} */
+  const out = {};
+  /** @type {string[]} */
+  const errors = [];
+  const add = (/** @type {string} */ m) => { if (!errors.includes(m)) errors.push(m); };
+  if ("starts" in body) {
+    const sent = body.starts ?? [];
+    if (!Array.isArray(sent)) return "Starts must be a list";
+    if (sent.length > 5) add("A workflow can have at most 5 starts");
+    /** @type {any[]} */
+    const starts = [];
+    for (const s of sent) {
+      if (!["schedule", "interval", "change", "call"].includes(s?.kind)) { add("Start kind must be schedule, interval, change or call"); continue; }
+      const start = { id: `ws${++startIds}`, kind: s.kind, days: null, run_at: null, every_hours: null, on_record: null, on_action: null, extension_id: null, collection: null };
+      if (s.kind === "schedule") {
+        if (/^(daily|weekdays|(MO|TU|WE|TH|FR|SA|SU)(,(MO|TU|WE|TH|FR|SA|SU))*)$/.test(s.days ?? "")) start.days = s.days;
+        else add("Days must be daily, weekdays or day codes such as MO,WE");
+        if (/^([01]\d|2[0-3]):[0-5]\d$/.test(s.run_at ?? "")) start.run_at = s.run_at;
+        else add("Run at must be a time such as 07:00");
+      } else if (s.kind === "interval") {
+        if (Number.isInteger(s.every_hours) && s.every_hours >= 1 && s.every_hours <= 168) start.every_hours = s.every_hours;
+        else add("Every hours must be a whole number from 1 to 168");
+      } else if (s.kind === "change") {
+        if (!WORKFLOW_RECORDS.some(([r]) => r === s.on_record)) add("On record must be Task, CalendarEvent or Page");
+        else if (!["created", "updated", "deleted", ...(s.on_record === "Task" ? ["completed"] : [])].includes(s.on_action)) add("On action must be created, updated or deleted, or completed for a task");
+        Object.assign(start, { on_record: s.on_record, on_action: s.on_action });
+      }
+      const same = (/** @type {any} */ a) => ["kind", "days", "run_at", "every_hours", "on_record", "on_action"].every((k) => a[k] === start[/** @type {keyof typeof start} */ (k)]);
+      if (starts.some(same)) add("The same start can't be added twice");
+      starts.push(start);
+    }
+    out.starts = starts;
+  }
+  if ("conditions" in body) {
+    const c = body.conditions;
+    const items = c?.items ?? [];
+    const conditions = items.flatMap((/** @type {any} */ i) => (i && !("kind" in i) && i.items ? i.items : [i]));
+    if (conditions.length > 8 || items.filter((/** @type {any} */ i) => !("kind" in i)).length > 4) add("A workflow can have at most 8 conditions in at most 4 groups");
+    if ([...(c?.clock ?? []), ...conditions].some((/** @type {any} */ x) => !CONDITION_KINDS.some(([kind]) => kind === x?.kind))) add(`Condition kind must be one of ${CONDITION_KINDS.map(([kind]) => kind).join(", ")}`);
+    const clock = c?.clock ?? [];
+    if (clock.some((/** @type {any} */ x, /** @type {number} */ i) => clock.findIndex((/** @type {any} */ y) => y.kind === x.kind) !== i)) add("Clock can have one time_between and one day_in");
+    if (clock.some((/** @type {any} */ x) => x.kind === "time_between" && x.from === x.to)) add("time_between needs two different times");
+    if (JSON.stringify(c ?? null) !== JSON.stringify(known.before ?? null)) {
+      for (const x of conditions) {
+        if (x.kind === "tag" && !known.tags.includes(x.tag)) add(`There is no tag named ${x.tag} in this workspace`);
+        const record = x.kind === "event_title_contains" ? "CalendarEvent" : x.kind === "note_title_contains" ? "Page" : null;
+        if (record && known.sealed.includes(record)) add(`Title contains can't be used for a ${record === "Page" ? "note" : "calendar event"}: they are end-to-end encrypted in this workspace, so the server can't read their titles`);
+      }
+    }
+    out.conditions = !c || (!c.clock?.length && !items.length) ? null : { clock: c.clock ?? [], match: c.match === "any" ? "any" : "all", items };
+  }
+  return errors.length ? sentence(errors) : out;
+}
+let startIds = 0;
+
 // A fetch stand-in that answers the API routes the store uses, with
 // records kept in memory.
 export function fakeServer(options = {}) {
@@ -568,7 +647,7 @@ export function fakeServer(options = {}) {
     }
     // `options.ai`: the member's AI settings; without it the route is missing.
     if (path === "/ai/settings" && method === "GET" && options.ai) {
-      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change"], ...options.ai });
+      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change", "call"], workflow_blocks: WORKFLOW_BLOCKS, ...options.ai });
     }
     // Stops a workflow's running run; one that has ended is answered as it is.
     const cancelled = method === "POST" && path.match(/^\/ai\/runs\/([^/]+)\/cancel$/);
@@ -601,10 +680,17 @@ export function fakeServer(options = {}) {
       return missing.length === 1 ? `${missing[0]} is required` : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)} are required`;
     };
     const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
+    const known = (/** @type {any} */ before) => ({
+      tags: [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || []),
+      sealed: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.sealed).map((/** @type {any} */ r) => r.record) ?? [],
+      before
+    });
     if (path === "/workflows" && method === "POST") {
+      const blocks = workflowBlocks(body, known(null));
+      if (typeof blocks === "string") return json({ error: blocks }, 422);
       const refusal = stepRefusal(body);
       if (refusal) return json({ error: refusal }, 422);
-      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body };
+      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body, starts: [], conditions: null, ...blocks };
       state.workflows.push(workflow);
       return json(workflow, 201);
     }
@@ -673,9 +759,12 @@ export function fakeServer(options = {}) {
         if (body?.scopes) state.workflowScopes[found.id] = body.scopes;
         return json(Object.assign(found, { enabled: true, failures: 0 }));
       }
-      const { id: _id, purpose, ...fields } = declared;
+      // A manifest names its one start with `trigger` and that kind's fields.
+      const { id: _id, purpose, trigger, days, run_at, every_hours, on_record, on_action, ...fields } = declared;
+      const declaredStarts = !trigger || trigger === "manual" ? [] : [{ kind: trigger, days, run_at, every_hours, on_record, on_action }];
       const workflow = {
         id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, saves: false, runs_on: "server", ...fields,
+        starts: /** @type {any} */ (workflowBlocks({ starts: declaredStarts })).starts, conditions: null,
         extension: { id: extensionId, key, name: extensionId, purpose }
       };
       state.workflows.push(workflow);
@@ -719,7 +808,10 @@ export function fakeServer(options = {}) {
       }
       // Pausing clears the next start; resuming clears a possible loop.
       if (method === "PATCH") {
-        const { key: grant, ...attrs } = body;
+        const { key: grant, ...sent } = body;
+        const blocks = workflowBlocks(sent, known(workflow.conditions));
+        if (typeof blocks === "string") return json({ error: blocks }, 422);
+        const attrs = { ...sent, ...blocks };
         const next = { ...workflow, ...attrs };
         const refusal = stepSent(attrs) && stepRefusal(next);
         if (refusal) return json({ error: refusal }, 422);

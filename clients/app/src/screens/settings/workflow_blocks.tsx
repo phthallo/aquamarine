@@ -1,0 +1,795 @@
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { createStore, produce, unwrap, type SetStoreFunction } from "solid-js/store";
+import { X } from "lucide-solid";
+import type { Store } from "../../store";
+import type { TagUse, Workflow, WorkflowBlocks, WorkflowCondition, WorkflowConditions, WorkflowStart, WorkflowTrigger } from "../../types";
+import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
+import { fmtTime } from "../../format";
+import { Field } from "./row";
+
+// The server's limits (routes/workflow_starts.rs, routes/workflow_conditions.rs).
+// Clock conditions are not counted toward MAX_CONDITIONS.
+const MAX_STARTS = 5;
+const MAX_CONDITIONS = 8;
+const MAX_GROUPS = 4;
+const MAX_TEXT = 100;
+const MAX_DAYS = 365;
+
+const DAYS = [["MO", "Mon", "mon"], ["TU", "Tue", "tue"], ["WE", "Wed", "wed"], ["TH", "Thu", "thu"], ["FR", "Fri", "fri"], ["SA", "Sat", "sat"], ["SU", "Sun", "sun"]] as const;
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"];
+const WEEKEND = ["sat", "sun"];
+
+// The record kinds of a server that does not list them in `workflow_blocks`.
+const RECORDS: WorkflowBlocks["records"] = [
+  { record: "Task", label: "task", actions: ["created", "updated", "deleted"], sealed: false },
+  { record: "CalendarEvent", label: "calendar event", actions: ["created", "updated", "deleted"], sealed: false },
+  { record: "Page", label: "note", actions: ["created", "updated", "deleted"], sealed: false }
+];
+// Each action as a start names it, and as a verb for the outside-client warning.
+const ACTIONS: Record<string, [string, string]> = {
+  created: ["is added", "add"], updated: ["is changed", "change"], deleted: ["is deleted", "delete"], completed: ["is completed", "complete"]
+};
+const START_LABELS: Record<string, string> = { schedule: "On days at a time", interval: "Every few hours", call: "An outside client asks" };
+const PRIORITIES = ["No priority", "Low priority", "Medium priority", "High priority"];
+const MAKERS = [["person", "A person or API client"], ["client", "An outside client"], ["sync", "A sync"]] as const;
+const SOURCES = [["google", "Google"], ["aquamarine", "Aquamarine"]] as const;
+
+const recordLabel = (record: string | null | undefined) => RECORDS.find((r) => r.record === record)?.label ?? "record";
+const article = (noun: string) => `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}`;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// What a value field holds: how it is entered, and the comparison its label names.
+type Value = "maker" | "tag" | "project" | "priority" | "bool" | "days" | "text" | "source" | "note";
+
+// One kind of condition: the label in the Field menu, the record kind it is
+// checked for (null: every kind), the field its value is sent in, and its
+// phrase in the row hint. `clock` kinds have their own card.
+interface Kind {
+  kind: string;
+  label: string;
+  record: string | null;
+  clock?: boolean;
+  key?: string;
+  value?: Value;
+  compare?: string;
+  initial: Record<string, unknown>;
+  phrase: (c: WorkflowCondition, names: Names) => string;
+}
+
+// How the row hint and the menus name the projects and folders a condition picks.
+export interface Names { project: (id: string) => string | undefined; note: (id: string) => string | undefined }
+
+const yes = (c: WorkflowCondition) => c.is !== false;
+const quoted = (c: WorkflowCondition) => `title contains “${String(c.text ?? "")}”`;
+const inDays = (n: unknown) => (n === 0 ? "today" : n === 1 ? "within 1 day" : `within ${String(n)} days`);
+
+const KINDS: Kind[] = [
+  { kind: "time_between", label: "Time of day", record: null, clock: true, initial: { from: "09:00", to: "17:00" }, phrase: () => "" },
+  { kind: "day_in", label: "Days of the week", record: null, clock: true, initial: { days: WEEKDAYS }, phrase: () => "" },
+  {
+    kind: "made_by", label: "Made by", record: null, key: "by", value: "maker", compare: "Is", initial: { by: "person" },
+    phrase: (c) => (c.by === "client" ? `made by ${c.client ? String(c.client) : "an outside client"}` : c.by === "sync" ? "made by a sync" : "made by a person or API client")
+  },
+  { kind: "tag", label: "Tag", record: null, key: "tag", value: "tag", compare: "Is", initial: { tag: "" }, phrase: (c) => `tagged ${String(c.tag)}` },
+  { kind: "task_project", label: "Project", record: "Task", key: "project_id", value: "project", compare: "Is", initial: { project_id: "" }, phrase: (c, n) => `in ${n.project(String(c.project_id)) ?? "a deleted project"}` },
+  { kind: "task_priority", label: "Priority", record: "Task", key: "priority", value: "priority", compare: "Is", initial: { priority: 3 }, phrase: (c) => PRIORITIES[Number(c.priority)]?.toLowerCase() ?? "a priority" },
+  { kind: "task_completed", label: "Completed", record: "Task", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "completed" : "not completed") },
+  { kind: "task_has_due", label: "Has a due date", record: "Task", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "with a due date" : "without a due date") },
+  { kind: "task_due_within", label: "Due", record: "Task", key: "days", value: "days", compare: "Within", initial: { days: 7 }, phrase: (c) => `due ${inDays(c.days)}` },
+  { kind: "task_title_contains", label: "Task title", record: "Task", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted },
+  { kind: "event_starts_within", label: "Event starts", record: "CalendarEvent", key: "days", value: "days", compare: "Within", initial: { days: 7 }, phrase: (c) => `starting ${inDays(c.days)}` },
+  { kind: "event_all_day", label: "All-day event", record: "CalendarEvent", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "all day" : "not all day") },
+  { kind: "event_source", label: "Event source", record: "CalendarEvent", key: "source", value: "source", compare: "Is", initial: { source: "google" }, phrase: (c) => `from ${c.source === "aquamarine" ? "Aquamarine" : "Google"}` },
+  { kind: "event_title_contains", label: "Event title", record: "CalendarEvent", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted },
+  { kind: "note_folder", label: "Folder", record: "Page", key: "page_id", value: "note", compare: "Is", initial: { page_id: "" }, phrase: (c, n) => `in ${n.note(String(c.page_id)) ?? "a deleted folder"}` },
+  { kind: "note_daily", label: "Daily note", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a daily note" : "not a daily note") },
+  { kind: "note_favorite", label: "Favourite", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a favourite" : "not a favourite") },
+  { kind: "note_category", label: "Category", record: "Page", key: "category", value: "text", compare: "Is", initial: { category: "" }, phrase: (c) => `in category ${String(c.category)}` },
+  { kind: "note_title_contains", label: "Note title", record: "Page", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted }
+];
+const kindOf = (kind: string) => KINDS.find((k) => k.kind === kind);
+const isTitle = (k: Kind | undefined) => !!k?.kind.endsWith("_title_contains");
+
+// The condition kinds a server checks. Each entry of `workflow_blocks.conditions`
+// is read as a kind's name, or as an object whose `kind` names it.
+function offeredConditions(blocks: WorkflowBlocks | undefined): Set<string> {
+  return new Set((blocks?.conditions ?? []).map((c) => (typeof c === "string" ? c : (c as { kind?: unknown } | null)?.kind)).filter((k): k is string => typeof k === "string"));
+}
+
+// ---- Phrases ----
+
+function daysText(days: string | null) {
+  if (days === "daily") return "Every day";
+  if (days === "weekdays") return "Weekdays";
+  return (days || "").split(",").map((code) => DAYS.find(([c]) => c === code)?.[1] ?? code).join(", ");
+}
+
+// A start as the row hint names it: "Every day at 07:00", "a task is added".
+function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
+  if (s.kind === "schedule") return `${daysText(s.days)} at ${fmtTime(`2000-01-01T${s.run_at}`, timeFormat)}`;
+  if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
+  if (s.kind === "call") return "an outside client asks";
+  const label = records.find((r) => r.record === s.on_record)?.label ?? recordLabel(s.on_record);
+  return `${article(label)} ${ACTIONS[s.on_action ?? ""]?.[0] ?? "changes"}`;
+}
+
+// The starts joined by "or", times first: "Every day at 07:00 or when a task is added".
+function startsPhrase(starts: WorkflowStart[], timeFormat?: string) {
+  if (!starts.length) return "Only when you run it";
+  const timed = starts.filter((s) => s.kind === "schedule" || s.kind === "interval").map((s) => startPhrase(s, timeFormat));
+  const events = starts.filter((s) => s.kind !== "schedule" && s.kind !== "interval").map((s) => startPhrase(s, timeFormat));
+  const parts = [...timed, ...(events.length ? [`When ${events.join(" or ")}`] : [])];
+  // Day names stay capitalised.
+  return parts.map((p, i) => (i && /^(Every|Weekdays|When)\b/.test(p) ? p.charAt(0).toLowerCase() + p.slice(1) : p)).join(" or ");
+}
+
+function clockDays(days: unknown) {
+  const list = Array.isArray(days) ? days.map(String) : [];
+  const same = (want: string[]) => list.length === want.length && want.every((d) => list.includes(d));
+  if (same(WEEKDAYS)) return "weekdays";
+  if (same(WEEKEND)) return "weekends";
+  return DAY_NAMES_IN_ORDER.filter((d) => list.includes(d)).map((d) => DAYS.find(([, , n]) => n === d)![1]).join(", ");
+}
+const DAY_NAMES_IN_ORDER = DAYS.map(([, , name]) => name as string);
+
+// A condition as the row hint names it: "only between 09:00 and 17:00", "tagged work".
+function conditionPhrase(c: WorkflowCondition, names: Names, timeFormat?: string) {
+  if (c.kind === "time_between") return `only between ${fmtTime(`2000-01-01T${String(c.from)}`, timeFormat)} and ${fmtTime(`2000-01-01T${String(c.to)}`, timeFormat)}`;
+  if (c.kind === "day_in") return `only on ${clockDays(c.days)}`;
+  return kindOf(c.kind)?.phrase(c, names) ?? "a condition this app can't show";
+}
+
+// "only between 09:00 and 17:00", "only if tagged work and (due within 7 days or high priority)".
+function conditionsPhrases(conditions: WorkflowConditions | null | undefined, names: Names, timeFormat?: string): string[] {
+  if (!conditions) return [];
+  const word = conditions.match === "any" ? " or " : " and ";
+  const inner = conditions.match === "any" ? " and " : " or ";
+  const items = conditions.items.map((item) => {
+    if ("kind" in item) return conditionPhrase(item as WorkflowCondition, names, timeFormat);
+    const members = item.items.map((c) => conditionPhrase(c, names, timeFormat));
+    return members.length > 1 && conditions.items.length > 1 ? `(${members.join(inner)})` : members.join(inner);
+  });
+  return [...conditions.clock.map((c) => conditionPhrase(c, names, timeFormat)), ...(items.length ? [`only if ${items.join(word)}`] : [])];
+}
+
+// The first parts of a workflow's row hint: its starts, then its conditions.
+export function blocksHint(w: Pick<Workflow, "starts" | "conditions">, names: Names, timeFormat?: string) {
+  return [startsPhrase(w.starts ?? [], timeFormat), ...conditionsPhrases(w.conditions, names, timeFormat)];
+}
+
+// "Claude", "Claude and Cursor", "Claude, Cursor and Zed".
+export const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+const either = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+
+// MCP clients that write the kind of record a workflow watches may answer
+// its changes with their own, which start it again.
+function writersHint(names: string[], record: string, actions: string[]) {
+  const noun = `${recordLabel(record)}s`;
+  const verbs = either([...new Set(actions.map((a) => ACTIONS[a]?.[1] ?? "change"))]);
+  const loops = names.length > 1 ? "If one of them reacts to this workflow by itself, they may loop." : "If it reacts to this workflow by itself, the two may loop.";
+  return `${listed(names)} can also ${verbs} ${noun} here. ${loops}`;
+}
+
+// ---- The draft the form edits ----
+
+interface StartCard { key: number; start: WorkflowStart }
+interface ConditionCard { key: number; c: WorkflowCondition }
+interface GroupCard { key: number; items: ConditionCard[] }
+type ItemCard = ConditionCard | GroupCard;
+export interface BlocksDraft { starts: StartCard[]; clock: ConditionCard[]; match: "all" | "any"; items: ItemCard[] }
+
+let cardKey = 0;
+const isGroup = (item: ItemCard): item is GroupCard => "items" in item;
+const card = (c: WorkflowCondition): ConditionCard => ({ key: cardKey++, c: structuredClone(c) });
+
+// The workflow's starts and conditions as the form edits them; a new one has none.
+export function draftOf(w: Pick<Workflow, "starts" | "conditions"> | null): BlocksDraft {
+  const c = w?.conditions;
+  return {
+    starts: (w?.starts ?? []).map((start) => ({ key: cardKey++, start: structuredClone(start) })),
+    clock: (c?.clock ?? []).map(card),
+    match: c?.match === "any" ? "any" : "all",
+    items: (c?.items ?? []).map((item) => ("kind" in item ? card(item as WorkflowCondition) : { key: cardKey++, items: item.items.map(card) }))
+  };
+}
+
+export const createBlocksDraft = () => createStore<BlocksDraft>(draftOf(null));
+
+// The starts as a write sends them: no ids, and null for what a kind does not use.
+export function startsOf(draft: BlocksDraft): WorkflowStart[] {
+  return unwrap(draft).starts.map(({ start: s }) => ({
+    kind: s.kind, days: s.days ?? null, run_at: s.run_at ?? null, every_hours: s.every_hours ?? null, on_record: s.on_record ?? null, on_action: s.on_action ?? null,
+    ...(s.extension_id ? { extension_id: s.extension_id, collection: s.collection ?? null } : {})
+  }));
+}
+
+// The conditions as a write sends them; null for none.
+export function conditionsOf(draft: BlocksDraft): WorkflowConditions | null {
+  const d = unwrap(draft);
+  if (!d.clock.length && !d.items.length) return null;
+  const plain = (c: WorkflowCondition) => structuredClone(c);
+  return {
+    clock: d.clock.map((x) => plain(x.c)),
+    match: d.match,
+    items: d.items.map((item) => (isGroup(item) ? { items: item.items.map((x) => plain(x.c)) } : plain(item.c)))
+  };
+}
+
+const sameStart = (a: WorkflowStart, b: WorkflowStart) =>
+  a.kind === b.kind && (a.days ?? null) === (b.days ?? null) && (a.run_at ?? null) === (b.run_at ?? null) && (a.every_hours ?? null) === (b.every_hours ?? null)
+  && (a.on_record ?? null) === (b.on_record ?? null) && (a.on_action ?? null) === (b.on_action ?? null) && (a.extension_id ?? null) === (b.extension_id ?? null) && (a.collection ?? null) === (b.collection ?? null);
+
+const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGroup(item) ? item.items : [item]));
+
+// What keeps the draft from being saved, in the words of a note; null when nothing.
+export function blocksProblem(draft: BlocksDraft): string | null {
+  const starts = draft.starts.map((s) => s.start);
+  if (starts.some((s) => s.kind === "schedule" && !s.days)) return "Choose at least one day.";
+  if (starts.some((s) => s.kind === "interval" && !(Number.isInteger(s.every_hours) && s.every_hours! >= 1 && s.every_hours! <= 168))) return "Hours must be a whole number from 1 to 168.";
+  if (starts.some((s, i) => starts.findIndex((t) => sameStart(s, t)) !== i)) return "The same start can't be added twice.";
+  for (const { c } of draft.clock) {
+    if (c.kind === "time_between" && c.from === c.to) return "Choose two different times.";
+    if (c.kind === "day_in" && !(c.days as unknown[] | undefined)?.length) return "Choose at least one day.";
+  }
+  for (const { c } of conditionsIn(draft)) {
+    const k = kindOf(c.kind);
+    if (!k?.key) continue;
+    const value = c[k.key];
+    if (k.value === "days" && !(Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_DAYS)) return `Days must be a whole number from 0 to ${MAX_DAYS}.`;
+    if (typeof value === "string" && !value.trim()) return "Fill in every condition.";
+  }
+  return null;
+}
+
+// ---- The form ----
+
+type Props = {
+  store: Store;
+  draft: BlocksDraft;
+  setDraft: SetStoreFunction<BlocksDraft>;
+  // The kinds of start the server accepts; an older server names only "manual".
+  triggers: WorkflowTrigger[];
+  blocks?: WorkflowBlocks;
+  // An extension's workflow: only the time of its schedules can change.
+  owned: boolean;
+  // The saved workflow's starts that its clock conditions never let through.
+  warning?: Workflow["warning"];
+};
+
+// "When", the starts, and "Only if", the conditions, as stacked cards.
+export function WorkflowBlocksForm(props: Props) {
+  const draft = () => props.draft;
+  const set = props.setDraft;
+  const records = () => props.blocks?.records ?? RECORDS;
+  const offered = createMemo(() => offeredConditions(props.blocks));
+  const sealed = (record: string | null) => !!record && !!records().find((r) => r.record === record)?.sealed;
+  let root!: HTMLDivElement;
+
+  // ---- Lookups for the value menus ----
+  const [tags, setTags] = createSignal<TagUse[]>([]);
+  if (offered().has("tag")) void props.store.api.tagUses().then(setTags, () => {});
+  const projects = () => [...props.store.projects.values()].filter((p) => !p.archived_at).sort((a, b) => a.name.localeCompare(b.name));
+  // A folder is a note that other notes sit under.
+  const folders = () => {
+    const pages = [...props.store.pages.values()];
+    const parents = new Set(pages.map((p) => p.parent_id).filter(Boolean));
+    return pages.filter((p) => parents.has(p.id) && !p.archived_at).sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+  };
+
+  // ---- Focus ----
+  const focusCard = (key: number) => requestAnimationFrame(() => root.querySelector<HTMLElement>(`[data-card="${key}"] :is(select, input, button)`)?.focus());
+  // Where focus goes when a card goes: the next card of its section, else
+  // the one before, else `fallback`.
+  function leaving(key: number, fallback: () => HTMLElement | null | undefined) {
+    const el = root.querySelector<HTMLElement>(`[data-card="${key}"]`);
+    const others = el ? [...(el.closest(".wf-section") ?? root).querySelectorAll<HTMLElement>("[data-card]")].filter((c) => !el.contains(c) && !c.contains(el)) : [];
+    const target = others.find((c) => el!.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ?? others.reverse().find((c) => el!.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_PRECEDING);
+    return () => requestAnimationFrame(() => (target?.isConnected ? target.querySelector<HTMLElement>("select, input, button") : fallback())?.focus());
+  }
+  const button = (name: string) => () => [...root.querySelectorAll<HTMLButtonElement>(":scope > .wf-section > .wf-adds button, :scope > .wf-section > .wf-empty button")].find((b) => b.textContent === name && !b.disabled) ?? null;
+
+  // ---- Starts ----
+  const timed = (s: WorkflowStart) => s.kind === "schedule" || s.kind === "interval";
+  const changeRecords = createMemo(() => [...new Set(draft().starts.filter((s) => s.start.kind === "change").map((s) => s.start.on_record!))]);
+  const startValue = (s: WorkflowStart) => (s.kind === "change" ? `change:${s.on_record}` : s.kind);
+  const fresh = (value: string): WorkflowStart => {
+    const blank = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+    if (value === "schedule") return { ...blank, kind: "schedule", days: "daily", run_at: "07:00" };
+    if (value === "interval") return { ...blank, kind: "interval", every_hours: 6 };
+    if (value === "call") return { ...blank, kind: "call" };
+    const record = value.slice("change:".length);
+    return { ...blank, kind: "change", on_record: record, on_action: records().find((r) => r.record === record)?.actions[0] ?? "created" };
+  };
+  // The kinds of start the server takes; the start being shown keeps its own.
+  const startOptions = (current?: WorkflowStart) => {
+    const list: [string, string][] = [];
+    if (props.triggers.includes("change")) for (const r of records()) list.push([`change:${r.record}`, capital(article(r.label))]);
+    for (const kind of ["schedule", "interval", "call"] as const) if (props.triggers.includes(kind)) list.push([kind, START_LABELS[kind]]);
+    if (current && !list.some(([v]) => v === startValue(current))) {
+      const label = current.kind === "change" ? capital(article(records().find((r) => r.record === current.on_record)?.label ?? recordLabel(current.on_record))) : START_LABELS[current.kind];
+      list.push([startValue(current), label ?? current.kind]);
+    }
+    return list;
+  };
+  const startable = () => startOptions().length > 0;
+  function addStart() {
+    // The first kind offered that is not already a start.
+    const candidates = startOptions().flatMap(([value]) => (value.startsWith("change:")
+      ? (records().find((r) => `change:${r.record}` === value)?.actions ?? []).map((action) => ({ ...fresh(value), on_action: action }))
+      : [fresh(value)]));
+    const start = candidates.find((c) => !draft().starts.some((s) => sameStart(s.start, c))) ?? candidates[0];
+    if (!start) return;
+    const key = cardKey++;
+    set("starts", (list) => [...list, { key, start }]);
+    focusCard(key);
+  }
+  const startAt = (key: number) => draft().starts.findIndex((s) => s.key === key);
+  function chooseStart(key: number, value: string) {
+    const at = startAt(key);
+    const before = draft().starts[at].start;
+    const next = fresh(value);
+    // A start on another kind of record keeps its action where it can.
+    if (before.kind === "change" && next.kind === "change" && records().find((r) => r.record === next.on_record)?.actions.includes(before.on_action!)) next.on_action = before.on_action;
+    // Replaced, not merged, so no field of the old kind (or its id) stays.
+    set(produce((d) => { d.starts[at].start = next; }));
+  }
+  function removeStart(key: number) {
+    const refocus = leaving(key, () => button("Add start")());
+    set("starts", (list) => list.filter((s) => s.key !== key));
+    refocus();
+  }
+
+  // MCP clients that can write each kind of record a change start watches,
+  // asked once per kind. No answer shows nothing.
+  const [writers, setWriters] = createSignal<Record<string, string[]>>({});
+  const watched = createMemo(() => changeRecords().join(","));
+  createEffect(on(watched, () => {
+    setWriters({});
+    let current = true;
+    onCleanup(() => (current = false));
+    for (const record of changeRecords()) {
+      void props.store.api.workflowWriters(record).then((answer) => {
+        if (current && answer?.mcp_writers?.length) setWriters({ ...writers(), [record]: answer.mcp_writers });
+      }, () => {});
+    }
+  }));
+
+  // ---- Conditions ----
+  const count = () => conditionsIn(draft()).length;
+  const groups = () => draft().items.filter(isGroup).length;
+  const full = () => count() >= MAX_CONDITIONS;
+  const hasConditions = () => draft().clock.length + draft().items.length > 0;
+  const clockFree = () => KINDS.filter((k) => k.clock && offered().has(k.kind) && !draft().clock.some((c) => c.c.kind === k.kind));
+  const recordKinds = () => KINDS.filter((k) => !k.clock && offered().has(k.kind) && !(isTitle(k) && sealed(k.record)));
+  const conditionable = () => recordKinds().length > 0 || clockFree().length > 0;
+  const initial = (k: Kind): WorkflowCondition => ({ kind: k.kind, ...structuredClone(k.initial) });
+  // A new condition is a tag where the server checks one; at the limit, a clock condition.
+  const newCondition = () => {
+    const kinds = recordKinds();
+    if (!full() && kinds.length) return initial(kinds.find((k) => k.kind === "tag") ?? kinds[0]);
+    return clockFree()[0] ? initial(clockFree()[0]) : null;
+  };
+  function addCondition() {
+    const c = newCondition();
+    if (!c) return;
+    const key = cardKey++;
+    if (kindOf(c.kind)?.clock) set("clock", (list) => [...list, { key, c }]);
+    else set("items", (list) => [...list, { key, c }]);
+    focusCard(key);
+  }
+  function addGroup() {
+    const kinds = recordKinds();
+    if (!kinds.length) return;
+    const key = cardKey++;
+    set("items", (list) => [...list, { key: cardKey++, items: [{ key, c: initial(kinds.find((k) => k.kind === "tag") ?? kinds[0]) }] }]);
+    focusCard(key);
+  }
+  // Edits change the cards in place, so a card being typed in is not drawn again.
+  const edit = (change: (d: BlocksDraft) => void) => set(produce(change));
+  function addToGroup(group: number) {
+    const kinds = recordKinds();
+    if (!kinds.length) return;
+    const key = cardKey++;
+    edit((d) => (d.items.find((item) => item.key === group) as GroupCard).items.push({ key, c: initial(kinds.find((k) => k.kind === "tag") ?? kinds[0]) }));
+    focusCard(key);
+  }
+  // A condition card in the draft and the list that holds it.
+  function locate(d: BlocksDraft, key: number): { list: ConditionCard[]; card: ConditionCard; group?: GroupCard } | null {
+    const clock = d.clock.find((c) => c.key === key);
+    if (clock) return { list: d.clock, card: clock };
+    for (const item of d.items) {
+      if (item.key === key && !isGroup(item)) return { list: d.items as ConditionCard[], card: item };
+      if (isGroup(item)) {
+        const inner = item.items.find((c) => c.key === key);
+        if (inner) return { list: item.items, card: inner, group: item };
+      }
+    }
+    return null;
+  }
+  // `undefined` takes a field out.
+  function patch(key: number, values: Record<string, unknown>) {
+    edit((d) => {
+      const found = locate(d, key);
+      if (!found) return;
+      for (const [k, v] of Object.entries(values)) {
+        if (v === undefined) delete found.card.c[k];
+        else found.card.c[k] = v;
+      }
+    });
+  }
+  function removeCondition(key: number) {
+    const found = locate(draft(), key);
+    if (!found) return;
+    // A group left with nothing in it goes too.
+    if (found.group && found.group.items.length === 1) return removeGroup(found.group.key);
+    const refocus = leaving(key, () => button("Add condition")() ?? button("Add start")());
+    edit((d) => {
+      const at = locate(d, key)!;
+      at.list.splice(at.list.indexOf(at.card), 1);
+    });
+    refocus();
+  }
+  function removeGroup(key: number) {
+    const refocus = leaving(key, () => button("Add condition")() ?? button("Add start")());
+    set("items", (list) => list.filter((c) => c.key !== key));
+    refocus();
+  }
+  // Choosing a clock kind moves the card to the clock conditions, which are
+  // joined by "and" outside the record conditions.
+  function chooseKind(key: number, kind: string) {
+    const k = kindOf(kind);
+    const found = locate(draft(), key);
+    if (!k || !found) return;
+    if (k.clock && found.list !== draft().clock) {
+      removeCondition(key);
+      const next = cardKey++;
+      set("clock", (list) => [...list, { key: next, c: initial(k) }]);
+      focusCard(next);
+      return;
+    }
+    edit((d) => (locate(d, key)!.card.c = initial(k)));
+  }
+
+  // ---- Notes beside the conditions ----
+  const startWord = (record: string) => {
+    const n = draft().starts.filter((s) => s.start.kind === "change" && s.start.on_record === record).length;
+    return `the ${recordLabel(record)} ${n === 1 ? "start" : "starts"}`;
+  };
+  // Which change starts a condition, or a group of them, is checked for,
+  // when that is not all of them.
+  function applies(kinds: string[]) {
+    const own = [...new Set(kinds.map((k) => kindOf(k)?.record))];
+    if (own.length !== 1 || !own[0]) return null;
+    const record = own[0];
+    const watched = changeRecords();
+    if (!watched.length) return null;
+    if (!watched.includes(record)) return `Not checked: no start is on a ${recordLabel(record)}`;
+    return watched.length > 1 ? `Applies to ${startWord(record)} only` : null;
+  }
+  // Time starts and outside asks change no record, so record conditions pass for them.
+  const unchecked = () => {
+    if (!draft().items.length) return null;
+    const parts = draft().starts.map((s) => s.start).filter((s) => timed(s)).map((s) => (s.kind === "schedule" ? `the ${fmtTime(`2000-01-01T${s.run_at}`, props.store.timeFormat)} start` : `the start every ${s.every_hours === 1 ? "hour" : `${s.every_hours} hours`}`));
+    if (draft().starts.some((s) => s.start.kind === "call")) parts.push("when an outside client asks");
+    return parts.length ? `Not checked for ${either(parts)}.` : null;
+  };
+  const hasTimed = () => draft().starts.some((s) => timed(s.start));
+  const hasEvent = () => draft().starts.some((s) => !timed(s.start));
+
+  // ---- Cards ----
+  const remove = (label: string, run: () => void) => <IconButton size="sm" label={label} class="wf-remove" onClick={run}><X size={16} aria-hidden="true" /></IconButton>;
+
+  const startCard = (s: StartCard, i: () => number) => (
+    <div class="wf-card" data-card={s.key} role="group" aria-label={`Start ${i() + 1}`}>
+      <div class="wf-fields">
+        <Field label="Start">
+          <select value={startValue(s.start)} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
+            <For each={startOptions(s.start)}>{([value, label]) => <option value={value} selected={value === startValue(s.start)}>{label}</option>}</For>
+          </select>
+        </Field>
+        <Show when={s.start.kind === "change"}>
+          <Field label="Change">
+            <select value={s.start.on_action ?? ""} onChange={(e) => set("starts", startAt(s.key), "start", "on_action", e.currentTarget.value)}>
+              <For each={records().find((r) => r.record === s.start.on_record)?.actions ?? [s.start.on_action ?? ""]}>{(a) => <option value={a} selected={a === s.start.on_action}>{ACTIONS[a]?.[0] ?? a}</option>}</For>
+            </select>
+          </Field>
+        </Show>
+        <Show when={s.start.kind === "schedule"}>
+          <Field label="Days">
+            <select value={s.start.days === "daily" || s.start.days === "weekdays" ? s.start.days : "chosen"} onChange={(e) => set("starts", startAt(s.key), "start", "days", e.currentTarget.value === "chosen" ? "" : e.currentTarget.value)}>
+              <option value="daily">Every day</option>
+              <option value="weekdays">Weekdays</option>
+              <option value="chosen">Chosen days</option>
+            </select>
+          </Field>
+          <Field label="Time">
+            <input type="time" required value={s.start.run_at ?? ""} onInput={(e) => set("starts", startAt(s.key), "start", "run_at", e.currentTarget.value)} />
+          </Field>
+        </Show>
+        <Show when={s.start.kind === "interval"}>
+          <Field label="Hours">
+            <input type="number" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => set("starts", startAt(s.key), "start", "every_hours", e.currentTarget.valueAsNumber)} />
+          </Field>
+        </Show>
+      </div>
+      <Show when={s.start.kind === "schedule" && s.start.days !== "daily" && s.start.days !== "weekdays"}>
+        <DayChecks codes={(s.start.days || "").split(",").filter(Boolean)} onChange={(codes) => set("starts", startAt(s.key), "start", "days", DAYS.map(([code]) => code as string).filter((code) => codes.includes(code)).join(","))} values={DAYS.map(([code, label]) => [code, label])} />
+      </Show>
+      <Show when={s.start.kind === "change" && s.start.on_record === "Page" && s.start.on_action === "updated"}>
+        <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
+      </Show>
+      <Show when={s.start.id && props.warning?.starts.includes(s.start.id)}>
+        <div class="hint">Never falls within the clock conditions</div>
+      </Show>
+      {remove("Remove start", () => removeStart(s.key))}
+    </div>
+  );
+
+  const clockCard = (x: ConditionCard, i: () => number) => (
+    <div class="wf-card" data-card={x.key} role="group" aria-label={`Clock condition ${i() + 1}`}>
+      <div class="wf-fields">
+        <Show when={x.c.kind === "time_between"} fallback={
+          <Show when={x.c.kind === "day_in"} fallback={<span class="hint">{conditionPhrase(x.c, names(), props.store.timeFormat)}</span>}>
+            <Field label="Days">
+              <select value={clockDays(x.c.days) === "weekdays" ? "weekdays" : clockDays(x.c.days) === "weekends" ? "weekends" : "chosen"} onChange={(e) => {
+                const v = e.currentTarget.value;
+                patch(x.key, { days: v === "weekdays" ? WEEKDAYS : v === "weekends" ? WEEKEND : [] });
+              }}>
+                <option value="weekdays">Weekdays</option>
+                <option value="weekends">Weekends</option>
+                <option value="chosen">Chosen days</option>
+              </select>
+            </Field>
+          </Show>
+        }>
+          <Field label="From">
+            <input type="time" required value={String(x.c.from ?? "")} onInput={(e) => patch(x.key, { from: e.currentTarget.value })} />
+          </Field>
+          <Field label="To">
+            <input type="time" required value={String(x.c.to ?? "")} onInput={(e) => patch(x.key, { to: e.currentTarget.value })} />
+          </Field>
+        </Show>
+      </div>
+      <Show when={x.c.kind === "day_in" && !["weekdays", "weekends"].includes(clockDays(x.c.days))}>
+        <DayChecks codes={(x.c.days as string[] | undefined) ?? []} values={DAYS.map(([, label, name]) => [name, label])} onChange={(days) => patch(x.key, { days: DAY_NAMES_IN_ORDER.filter((d) => days.includes(d)) })} />
+      </Show>
+      {remove("Remove condition", () => removeCondition(x.key))}
+    </div>
+  );
+
+  const names = (): Names => ({
+    project: (id) => props.store.projects.get(id)?.name,
+    note: (id) => { const p = props.store.pages.get(id); return p ? p.title || "Untitled" : undefined; }
+  });
+
+  // The value of a maker or record condition, entered as its kind needs.
+  function valueField(x: ConditionCard, k: Kind, off: boolean) {
+    const key = k.key!;
+    const v = () => x.c[key];
+    // `required`: it starts blank, to be chosen. A saved choice missing from
+    // the options (a tag still loading, a deleted project) stays chosen under
+    // `missing`. Accessors, so a choice made or a list that arrives keeps the
+    // select in place.
+    const pick = (options: () => [string, string][], required = false, missing?: () => string) => (
+      <select required={required} value={String(v() ?? "")} onChange={(e) => patch(x.key, { [key]: e.currentTarget.value })}>
+        <Show when={required}><option value="" /></Show>
+        <For each={options()}>{([value, label]) => <option value={value} selected={value === String(v() ?? "")}>{label}</option>}</For>
+        <Show when={v() && !options().some(([value]) => value === v())}><option value={String(v())} selected>{missing?.() ?? String(v())}</option></Show>
+      </select>
+    );
+    switch (k.value) {
+      case "maker": return (
+        <>
+          <Field label={k.compare!}>
+            <select value={String(v())} onChange={(e) => patch(x.key, { by: e.currentTarget.value, client: undefined })}>
+              <For each={MAKERS}>{([value, label]) => <option value={value} selected={value === v()}>{label}</option>}</For>
+            </select>
+          </Field>
+          <Show when={v() === "client"}>
+            <Field label="Client">
+              <input type="text" maxLength={MAX_TEXT} placeholder="Any" value={String(x.c.client ?? "")} onInput={(e) => patch(x.key, { client: e.currentTarget.value.trim() ? e.currentTarget.value : undefined })} />
+            </Field>
+          </Show>
+        </>
+      );
+      case "tag": return <Field label={k.compare!}>{pick(() => tags().map((t) => [t.name, t.name]), true)}</Field>;
+      case "project": return <Field label={k.compare!}>{pick(() => projects().map((p) => [p.id, p.name]), true, () => names().project(String(v())) ?? "Deleted project")}</Field>;
+      case "note": return <Field label={k.compare!}>{pick(() => folders().map((p) => [p.id, p.title || "Untitled"]), true, () => names().note(String(v())) ?? "Deleted folder")}</Field>;
+      case "priority": return (
+        <Field label={k.compare!}>
+          <select value={String(v())} onChange={(e) => patch(x.key, { priority: Number(e.currentTarget.value) })}>
+            <For each={PRIORITIES}>{(label, i) => <option value={i()} selected={i() === v()}>{label}</option>}</For>
+          </select>
+        </Field>
+      );
+      case "bool": return (
+        <Field label={k.compare!}>
+          <select value={v() === false ? "no" : "yes"} onChange={(e) => patch(x.key, { is: e.currentTarget.value === "yes" })}>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </Field>
+      );
+      case "source": return <Field label={k.compare!}>{pick(() => SOURCES.map(([a, b]) => [a, b]))}</Field>;
+      case "days": return (
+        <Field label={k.compare!}>
+          <span class="wf-unit"><input type="number" required min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: e.currentTarget.valueAsNumber })} />days</span>
+        </Field>
+      );
+      default: return (
+        <Field label={k.compare!}>
+          <input type="text" required disabled={off} maxLength={MAX_TEXT} value={String(v() ?? "")} onInput={(e) => patch(x.key, { [key]: e.currentTarget.value })} />
+        </Field>
+      );
+    }
+  }
+
+  // `inGroup`: clock kinds are not offered, and the group carries the "Applies to" note.
+  const conditionCard = (x: ConditionCard, i: () => number, inGroup: boolean) => {
+    const k = () => kindOf(x.c.kind);
+    // A title the server can't read: kept as saved, but it never passes.
+    const off = () => isTitle(k()) && sealed(k()!.record);
+    const fieldKinds = () => KINDS.filter((kind) => kind.kind === x.c.kind || (offered().has(kind.kind) && (!kind.clock || (!inGroup && clockFree().includes(kind)))));
+    const group = (record: string | null) => fieldKinds().filter((kind) => !kind.clock && kind.record === record);
+    const option = (kind: Kind) => <option value={kind.kind} selected={kind.kind === x.c.kind} disabled={kind.kind !== x.c.kind && isTitle(kind) && sealed(kind.record)}>{kind.label}</option>;
+    const note = () => (off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read` : !inGroup && k() ? applies([x.c.kind]) : null);
+    return (
+      <div class="wf-card" data-card={x.key} role="group" aria-label={`Condition ${i() + 1}`}>
+        <Show when={k()} fallback={<div class="hint">{conditionPhrase(x.c, names())}</div>}>
+          <div class="wf-fields wf-pair">
+            <Field label="Field">
+              <select value={x.c.kind} disabled={off()} onChange={(e) => chooseKind(x.key, e.currentTarget.value)}>
+                <Show when={!inGroup && fieldKinds().some((kind) => kind.clock)}>
+                  <optgroup label="Clock"><For each={fieldKinds().filter((kind) => kind.clock)}>{option}</For></optgroup>
+                </Show>
+                <For each={group(null)}>{option}</For>
+                <For each={records()}>{(r) => (
+                  <Show when={group(r.record).length}>
+                    <optgroup label={capital(r.label)}><For each={group(r.record)}>{option}</For></optgroup>
+                  </Show>
+                )}</For>
+              </select>
+            </Field>
+            {valueField(x, k()!, off())}
+          </div>
+        </Show>
+        <Show when={note()}><div class="hint">{note()}</div></Show>
+        {remove("Remove condition", () => removeCondition(x.key))}
+      </div>
+    );
+  };
+
+  const groupCard = (g: GroupCard) => {
+    const word = () => (draft().match === "any" ? "All of" : "Any of");
+    const note = () => applies(g.items.map((x) => x.c.kind));
+    const number = () => draft().items.filter(isGroup).indexOf(g) + 1;
+    return (
+      <div class="wf-card wf-group" data-card={g.key} role="group" aria-label={`Group ${number()}, ${word().toLowerCase()}`}>
+        <div class="wf-group-head">{word()}</div>
+        <Show when={note()}><div class="hint">{note()}</div></Show>
+        <div class="wf-list">
+          <For each={g.items}>{(x, j) => (
+            <>
+              <Show when={j() > 0}><div class="wf-join">{draft().match === "any" ? "and" : "or"}</div></Show>
+              {conditionCard(x, j, true)}
+            </>
+          )}</For>
+        </div>
+        <div class="wf-adds">
+          <Button size="sm" variant="ghost" type="button" disabled={full()} onClick={() => addToGroup(g.key)}>Add condition</Button>
+        </div>
+        {remove("Remove group", () => removeGroup(g.key))}
+      </div>
+    );
+  };
+
+  if (props.owned) {
+    return (
+      <div class="ai-fields" ref={root}>
+        <div class="field wide">
+          <span class="label">When</span>
+          <div class="hint">{blocksHint({ starts: draft().starts.map((s) => s.start), conditions: conditionsOf(draft()) }, names(), props.store.timeFormat).join(" · ")}</div>
+        </div>
+        <For each={draft().starts}>{(s) => (
+          <Show when={s.start.kind === "schedule"}>
+            <Field label="Time">
+              <input type="time" required value={s.start.run_at ?? ""} onInput={(e) => set("starts", startAt(s.key), "start", "run_at", e.currentTarget.value)} />
+            </Field>
+          </Show>
+        )}</For>
+      </div>
+    );
+  }
+
+  const top = () => (draft().match === "any" ? "or" : "and");
+  return (
+    <div class="wf-blocks" ref={root}>
+      <div class="wf-section" role="group" aria-labelledby="workflow-when">
+        <span class="label" id="workflow-when">When</span>
+        <Show when={draft().starts.length} fallback={
+          <div class="wf-empty">
+            <span class="quiet">Only when you run it</span>
+            <Show when={startable()}><Button size="sm" variant="ghost" type="button" onClick={addStart}>Add start</Button></Show>
+          </div>
+        }>
+          <div class="wf-list">
+            <For each={draft().starts}>{(s, i) => (
+              <>
+                <Show when={i() > 0}><div class="wf-join">or</div></Show>
+                {startCard(s, i)}
+              </>
+            )}</For>
+          </div>
+          <div class="wf-adds">
+            <Show when={startable()}>
+              <Button size="sm" variant="ghost" type="button" disabled={draft().starts.length >= MAX_STARTS} onClick={addStart}>Add start</Button>
+            </Show>
+            <Show when={!hasConditions() && conditionable()}><Button size="sm" variant="ghost" type="button" onClick={addCondition}>Add condition</Button></Show>
+            <Show when={draft().starts.length >= MAX_STARTS}><span class="quiet">At most {MAX_STARTS} starts</span></Show>
+          </div>
+        </Show>
+        <For each={changeRecords().filter((r) => writers()[r]?.length)}>{(record) => (
+          <div class="hint">{writersHint(writers()[record], record, draft().starts.filter((s) => s.start.kind === "change" && s.start.on_record === record).map((s) => s.start.on_action!))}</div>
+        )}</For>
+        <Show when={hasTimed() && hasEvent()}>
+          <div class="hint">Time starts don't count toward the 5-minute gap or the limit of 24 runs a day.</div>
+        </Show>
+      </div>
+      <Show when={hasConditions()}>
+        <div class="wf-section" role="group" aria-labelledby="workflow-only-if">
+          <span class="label" id="workflow-only-if">Only if</span>
+          <Show when={draft().clock.length}>
+            <div class="wf-list">
+              <For each={draft().clock}>{(x, i) => (
+                <>
+                  <Show when={i() > 0}><div class="wf-join">and</div></Show>
+                  {clockCard(x, i)}
+                </>
+              )}</For>
+            </div>
+          </Show>
+          <Show when={draft().clock.length && draft().items.length}><div class="wf-join">and</div></Show>
+          <Show when={unchecked()}><div class="hint">{unchecked()}</div></Show>
+          <Show when={draft().items.length > 1}>
+            <div>
+              <select aria-label="Match" value={draft().match} onChange={(e) => set("match", e.currentTarget.value as "all" | "any")}>
+                <option value="all">All of</option>
+                <option value="any">Any of</option>
+              </select>
+            </div>
+          </Show>
+          <Show when={draft().items.length}>
+            <div class="wf-list">
+              <For each={draft().items}>{(item, i) => (
+                <>
+                  <Show when={i() > 0}><div class="wf-join">{top()}</div></Show>
+                  {isGroup(item) ? groupCard(item) : conditionCard(item, i, false)}
+                </>
+              )}</For>
+            </div>
+          </Show>
+          <div class="wf-adds">
+            <Button size="sm" variant="ghost" type="button" disabled={!newCondition()} onClick={addCondition}>Add condition</Button>
+            <Show when={recordKinds().length}>
+              <Button size="sm" variant="ghost" type="button" disabled={full() || groups() >= MAX_GROUPS} title={!full() && groups() >= MAX_GROUPS ? `At most ${MAX_GROUPS} groups` : undefined} onClick={addGroup}>Add group</Button>
+            </Show>
+            <Show when={full()}><span class="quiet">At most {MAX_CONDITIONS} conditions</span></Show>
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+// Day checkboxes: `values` pairs each value with its label.
+function DayChecks(props: { codes: string[]; values: (readonly [string, string])[]; onChange: (codes: string[]) => void }): JSX.Element {
+  return (
+    <div class="checks" role="group" aria-label="Days">
+      <For each={props.values}>{([value, label]) => (
+        <label><input type="checkbox" checked={props.codes.includes(value)} onChange={(e) => props.onChange(e.currentTarget.checked ? [...props.codes, value] : props.codes.filter((c) => c !== value))} />{label}</label>
+      )}</For>
+    </div>
+  );
+}

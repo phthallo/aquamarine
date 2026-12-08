@@ -73,13 +73,14 @@ export function Secret(props: { value: string }) {
 // One settings line: a label with an optional hint on the left, the control
 // on the right. `block` stacks them for wide controls. `for` names the
 // control's id; its label then gets the id `<for>-label` for grouped
-// controls to point at with aria-labelledby.
-export function Row(props: { label: JSX.Element; hint?: string | null; block?: boolean; for?: string; ref?: (el: HTMLDivElement) => void; children?: JSX.Element }) {
+// controls to point at with aria-labelledby. `clamp` cuts the hint to two
+// lines; the whole text stays in the DOM and in its title.
+export function Row(props: { label: JSX.Element; hint?: string | null; clamp?: boolean; block?: boolean; for?: string; ref?: (el: HTMLDivElement) => void; children?: JSX.Element }) {
   return (
     <div class={props.block ? "row block" : "row"} ref={props.ref}>
       <div>
         <label for={props.for} id={props.for ? `${props.for}-label` : undefined}>{props.label}</label>
-        <Show when={props.hint}><div class="hint">{props.hint}</div></Show>
+        <Show when={props.hint}><div class={props.clamp ? "hint clamp" : "hint"} title={props.clamp ? props.hint! : undefined}>{props.hint}</div></Show>
       </div>
       {props.children}
     </div>

@@ -571,6 +571,18 @@ export interface AiSettings {
   decision_key_set: boolean;
   // The kinds of start a workflow may have. An older server leaves it out.
   workflow_triggers?: WorkflowTrigger[];
+  // The record kinds a change start may watch and the kinds of condition
+  // the server checks. An older server leaves it out.
+  workflow_blocks?: WorkflowBlocks;
+}
+
+export interface WorkflowBlocks {
+  // `sealed`: the kind's collection is end-to-end encrypted, so the server
+  // can't read its titles.
+  records: { record: string; label: string; actions: string[]; sealed: boolean }[];
+  // Each names a kind of condition, as a string or as `{ kind, ... }`; see
+  // `offeredConditions` in settings/workflow_blocks.
+  conditions: unknown[];
 }
 
 export interface AiAction {
@@ -737,10 +749,41 @@ export type AiBlock =
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
 
-export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change";
+// "manual" is a workflow with no start.
+export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call";
 
-// What a workflow form sends. The fields of the other kinds of start are
-// sent as null.
+// One of the things that start a workflow; any one of them starts it. The
+// fields its kind does not use are null.
+export interface WorkflowStart {
+  // Set by the server; a write does not send it.
+  id?: string;
+  kind: "schedule" | "interval" | "change" | "call";
+  // schedule: "daily", "weekdays", or day codes such as "MO,WE".
+  days: string | null;
+  // schedule: HH:MM in the workspace's time zone.
+  run_at: string | null;
+  // interval: 1 to 168.
+  every_hours: number | null;
+  // change: "Task", "CalendarEvent" or "Page".
+  on_record: string | null;
+  // change: "created", "updated", "deleted", or "completed" for a task.
+  on_action: string | null;
+  extension_id?: string | null;
+  collection?: string | null;
+}
+
+// A condition: its kind and that kind's fields, such as `{ kind: "tag", tag: "work" }`.
+export type WorkflowCondition = { kind: string } & Record<string, unknown>;
+
+// What must hold for a start to start the workflow. Clock conditions are
+// always joined by "and"; `items` by `match`, and a group's by the other word.
+export interface WorkflowConditions {
+  clock: WorkflowCondition[];
+  match: "all" | "any";
+  items: (WorkflowCondition | { items: WorkflowCondition[] })[];
+}
+
+// What a workflow form sends.
 export interface WorkflowAttrs {
   name: string;
   // Exactly one of `instructions` and `tool` is set. A workflow with a
@@ -753,17 +796,9 @@ export interface WorkflowAttrs {
   // May fetch web pages.
   fetches: boolean;
   remote_server_ids: string[];
-  trigger: WorkflowTrigger;
-  // schedule: "daily", "weekdays", or day codes such as "MO,WE".
-  days: string | null;
-  // schedule: HH:MM in the workspace's time zone.
-  run_at: string | null;
-  // interval: 1 to 168.
-  every_hours: number | null;
-  // change: "Task", "CalendarEvent" or "Page".
-  on_record: string | null;
-  // change: "created", "updated" or "deleted".
-  on_action: string | null;
+  // None: it runs only from "Run now".
+  starts: WorkflowStart[];
+  conditions: WorkflowConditions | null;
   // "device": one of the member's open apps starts it, with the notes it
   // decrypted. An older server leaves it out.
   runs_on?: "server" | "device";
@@ -801,9 +836,11 @@ export interface Workflow extends WorkflowAttrs {
   // False while paused; the server pauses a workflow after 3 failed runs in a row.
   enabled: boolean;
   failures: number;
-  // The next start by time, with its offset. Null for a paused workflow and
-  // for one no time starts.
+  // The earliest next start of its time starts, with its offset. Null for a
+  // paused workflow and for one no time starts.
   next_run_at?: string | null;
+  // Set when the clock conditions never let one of its time starts through.
+  warning?: { message: string; starts: string[] } | null;
   // Set while the server has paused the workflow because its last runs each
   // followed a change this MCP client made. Resuming clears it.
   may_loop?: { client: string } | null;

@@ -1665,6 +1665,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .switch-cell { display: inline-flex; align-items: center; flex: none; }
 .settings .group-hint { margin: -2px 0 4px; font-size: var(--text-xs); color: var(--ink-3); }
 .settings .row .hint { max-width: 60ch; }
+.settings .row .hint.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .settings .settings-title { display: flex; align-items: center; gap: 4px; min-height: 32px; }
 .settings .settings-crumb { border: 0; background: none; padding: 2px 6px; margin-left: -6px; border-radius: var(--radius); font: inherit; color: var(--ink-2); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .settings .settings-crumb:hover { background: var(--state-hover); color: var(--ink); } }
@@ -1959,6 +1960,32 @@ span.ai-due { cursor: default; line-height: 22px; }
 .workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
 .workflows .row .row.key-status { justify-content: space-between; }
 .workflows label.check.sub { padding-left: 22px; }
+/* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */
+.wf-blocks, .wf-section { display: flex; flex-direction: column; gap: 6px; }
+.wf-blocks { gap: 14px; align-self: stretch; }
+.wf-section > .label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.wf-list { display: flex; flex-direction: column; }
+.wf-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 44px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.wf-card > .wf-remove { position: absolute; top: 4px; right: 4px; }
+.wf-group { background: var(--bg); padding-right: 12px; }
+.wf-group-head { min-height: 28px; display: flex; align-items: center; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.wf-group .wf-adds { margin-left: -6px; }
+.wf-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px 10px; }
+/* A condition's value (a long tag or folder name) takes half the card, not a third. */
+.wf-fields.wf-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.wf-fields .field { margin: 0; min-width: 0; }
+.wf-card :is(input, select):disabled { opacity: 0.6; cursor: not-allowed; }
+.wf-fields .field > :is(input, select) { width: 100%; }
+.wf-fields .field input[type="number"] { width: 80px; }
+.wf-unit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.wf-card .checks { justify-content: flex-start; }
+.wf-card .hint { overflow-wrap: anywhere; }
+.wf-join { align-self: flex-start; margin-left: 12px; padding: 2px 0 2px 14px; border-left: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); }
+.wf-adds, .wf-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+.wf-adds { margin-left: -10px; }
+.wf-empty .quiet, .wf-adds .quiet { font-size: var(--text-sm); color: var(--ink-3); }
+.wf-adds .quiet { margin-left: 6px; }
+.wf-section select[aria-label="Match"] { width: auto; min-width: 0; }
 /* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
 :is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
 .workflows .row:has(> .row) > div:first-child { min-width: 0; }
