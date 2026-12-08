@@ -518,7 +518,12 @@ async fn reschedule(
                 .as_str()
                 .unwrap_or("UTC"),
         );
-        let clock = workflow_conditions::of_row(&row)?.map_or_else(Vec::new, |c| c.clock);
+        // Unreadable conditions hold nothing back here: such a workflow does
+        // not start anyway (`begin`).
+        let clock = workflow_conditions::of_row(&row)?
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |c| c.clock);
         sqlx::query("UPDATE workflow_starts SET next_run_at = $2 WHERE id = $1")
             .bind(start.id)
             .bind(

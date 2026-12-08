@@ -195,6 +195,9 @@ struct Workflow {
     /// In their order. None: the workflow starts only from "Run now".
     starts: Vec<Start>,
     conditions: Option<Conditions>,
+    /// The stored conditions do not parse: the workflow does not start, and
+    /// a write that does not send conditions keeps the stored ones.
+    unreadable: bool,
     /// The MCP client the workflow may be in a loop with, which paused it.
     may_loop: Option<String>,
     /// The extension whose manifest declares it, and its id there.
@@ -235,6 +238,7 @@ impl Workflow {
             failures: 0,
             starts: Vec::new(),
             conditions: None,
+            unreadable: false,
             may_loop: None,
             extension: None,
             runs_on: "server".into(),
@@ -244,6 +248,10 @@ impl Workflow {
 
     /// The row's columns, without its starts.
     fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        let (conditions, unreadable) = match workflow_conditions::of_row(row)? {
+            Ok(conditions) => (conditions, false),
+            Err(_) => (None, true),
+        };
         Ok(Self {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
@@ -256,7 +264,8 @@ impl Workflow {
             fetches: row.try_get("fetches")?,
             failures: row.try_get("failures")?,
             starts: Vec::new(),
-            conditions: workflow_conditions::of_row(row)?,
+            conditions,
+            unreadable,
             may_loop: row.try_get("may_loop_client")?,
             extension: row
                 .try_get::<Option<String>, _>("extension_id")?
@@ -284,7 +293,10 @@ impl Workflow {
 
 /// `warning` of a workflow's JSON: the time starts its clock conditions never
 /// let through, which never start it. Null when there are none.
-fn warning(held: &[&Start]) -> Value {
+fn warning(held: &[&Start], unreadable: bool) -> Value {
+    if unreadable {
+        return json!({ "message": workflow_conditions::UNREADABLE, "starts": [] });
+    }
     if held.is_empty() {
         return Value::Null;
     }
@@ -343,7 +355,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "fetches": workflow.fetches,
         "starts": workflow.starts.iter().map(Start::json).collect::<Vec<_>>(),
         "conditions": workflow.conditions.as_ref().map(Conditions::json),
-        "warning": warning(&held),
+        "warning": warning(&held, workflow.unreadable),
         "tool": workflow.tool,
         "tool_arguments": workflow.tool_arguments,
         "next_run_at": next_run_at.map(|at| time::json(at, zone)),
@@ -466,6 +478,7 @@ impl Workflow {
         if let Some(sent) = params.get("conditions") {
             self.conditions =
                 workflow_conditions::parse(sent).map_err(|errors| params::invalid(&errors))?;
+            self.unreadable = false;
         }
         if let Some(name) = p.name.sent() {
             self.name = params::strip(&name.unwrap_or_default()).to_string();
@@ -1099,7 +1112,7 @@ async fn update_once<C>(
          may_loop_client = CASE WHEN $8 THEN NULL ELSE may_loop_client END, tool = $10, \
          tool_arguments = $11, resumed_at = CASE WHEN $8 THEN $9 ELSE resumed_at END, \
          runs_on = $12, claimed_until = CASE WHEN $5 THEN claimed_until END, \
-         conditions = $13, proposed_by = $14, \
+         conditions = CASE WHEN $17 THEN conditions ELSE $13 END, proposed_by = $14, \
          proposed_session_id = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_session_id END, \
          proposed_at = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_at END, \
          proposed_saves = $15, proposed_fetches = $16 WHERE id = $1",
@@ -1120,6 +1133,7 @@ async fn update_once<C>(
     .bind(workflow.proposal.as_ref().map(|p| &p.by))
     .bind(workflow.proposal.as_ref().is_some_and(|p| p.saves))
     .bind(workflow.proposal.as_ref().is_some_and(|p| p.fetches))
+    .bind(workflow.unreadable)
     .execute(&mut *tx)
     .await?;
     // New clock conditions may let through a time they held back before.
@@ -1704,7 +1718,14 @@ async fn due(
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for (id, name, conditions) in rows {
-        let clock = workflow_conditions::stored(conditions).map_or_else(Vec::new, |c| c.clock);
+        let clock = match workflow_conditions::stored(conditions) {
+            Ok(conditions) => conditions.map_or_else(Vec::new, |c| c.clock),
+            Err(_) => {
+                workflow_conditions::log_unreadable(id);
+                workflow_starts::move_on(&mut conn, id, now, minute(now)).await?;
+                continue;
+            }
+        };
         if !workflow_conditions::allows(&clock, now, ctx.zone) {
             // Skipped, as the job skips a server workflow's held-back start.
             workflow_starts::move_on(&mut conn, id, now, minute(now)).await?;
@@ -2431,7 +2452,22 @@ async fn begin(
     if trigger == Trigger::Due && !due {
         return Ok(None);
     }
-    let conditions = workflow_conditions::of_row(&row)?;
+    let Ok(conditions) = workflow_conditions::of_row(&row)? else {
+        workflow_conditions::log_unreadable(workflow_id);
+        return match trigger {
+            // The time is skipped, so that the scheduler does not pick it up
+            // again every minute; changes stay unread.
+            Trigger::Due => {
+                workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
+                Ok(None)
+            }
+            Trigger::Changed => Ok(None),
+            Trigger::Asked | Trigger::Called(_) => Err(ApiError::new(
+                StatusCode::CONFLICT,
+                workflow_conditions::UNREADABLE,
+            )),
+        };
+    };
     let zone = time::zone(
         preferences::get(&row.try_get("preferences")?, "timezone")
             .as_str()
@@ -3611,7 +3647,10 @@ pub(crate) async fn started_by_write(
     let mut workflows = Vec::new();
     for (id, name, recent, conditions) in candidates {
         let watched = workflow_starts::watched(&starts.remove(&id).unwrap_or_default());
-        let conditions = workflow_conditions::stored(conditions);
+        // A workflow whose conditions cannot be read starts on nothing.
+        let Ok(conditions) = workflow_conditions::stored(conditions) else {
+            continue;
+        };
         let starts_it = changed.iter().any(|(kind, action, record)| {
             let change = workflow_conditions::Changed {
                 kind,

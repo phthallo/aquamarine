@@ -869,9 +869,35 @@ impl Conditions {
     }
 }
 
-/// The conditions as stored in `workflows.conditions`.
-pub(crate) fn stored(value: Option<Value>) -> Option<Conditions> {
-    parse(&value?).ok().flatten()
+/// The conditions as stored in `workflows.conditions`. `Err` when they
+/// cannot be read, for example after a release changed their form: such a
+/// workflow does not start (fail closed), rather than start with no
+/// conditions.
+pub(crate) fn stored(value: Option<Value>) -> Result<Option<Conditions>, Unreadable> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => parse(&value).map_err(|_| Unreadable),
+    }
+}
+
+/// Stored conditions that do not parse.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Unreadable;
+
+pub(crate) const UNREADABLE: &str =
+    "This workflow's conditions could not be read, so it does not start. Set its conditions again.";
+
+/// Logs a workflow whose conditions cannot be read, once per process.
+pub(crate) fn log_unreadable(workflow: Uuid) {
+    static LOGGED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<Uuid>>> =
+        std::sync::LazyLock::new(Default::default);
+    if LOGGED
+        .lock()
+        .map(|mut logged| logged.insert(workflow))
+        .unwrap_or(false)
+    {
+        tracing::error!(%workflow, "a workflow's stored conditions could not be read");
+    }
 }
 
 /// Whether the clock conditions let a start through at `at` (UTC).
@@ -1404,7 +1430,9 @@ async fn load_extension_records(
 }
 
 /// The stored conditions of a workflow row's `conditions` column.
-pub(crate) fn of_row(row: &sqlx::postgres::PgRow) -> Result<Option<Conditions>, sqlx::Error> {
+pub(crate) fn of_row(
+    row: &sqlx::postgres::PgRow,
+) -> Result<Result<Option<Conditions>, Unreadable>, sqlx::Error> {
     Ok(stored(row.try_get::<Option<Value>, _>("conditions")?))
 }
 
@@ -1785,6 +1813,25 @@ mod tests {
         }
         assert!(!columns("CalendarEvent", true).contains(&"title"));
         assert!(!columns("Page", true).contains(&"title"));
+    }
+
+    #[test]
+    fn stored_conditions_that_do_not_parse_are_unreadable_not_absent() {
+        assert_eq!(stored(None), Ok(None));
+        assert_eq!(stored(Some(Value::Null)), Ok(None));
+        let kept = parsed(json!({"clock": [{"kind": "day_in", "days": ["tue"]}]}));
+        assert_eq!(stored(Some(kept.json())), Ok(Some(kept)));
+        for unreadable in [
+            json!("night"),
+            json!({"clock": [{"kind": "moon_phase", "is": "full"}]}),
+            json!({"items": [{"kind": "task_priority", "priority": 4}]}),
+        ] {
+            assert_eq!(
+                stored(Some(unreadable.clone())),
+                Err(Unreadable),
+                "{unreadable}"
+            );
+        }
     }
 
     #[test]
