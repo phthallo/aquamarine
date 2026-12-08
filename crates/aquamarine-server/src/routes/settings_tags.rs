@@ -190,15 +190,25 @@ async fn retag(
     new: Option<&str>,
 ) -> Result<(), ApiError> {
     let pattern = format!("%{}%", like_escape(old));
-    let now = time::now();
+    // Locked until the rename commits, so that a note or task saved in the
+    // meantime waits for it and is not overwritten with the body read here.
     let pages = sqlx::query(
         "SELECT id, body FROM pages WHERE account_id = $1 AND COALESCE(btrim(ciphertext), '') = '' \
-         AND body ILIKE $2",
+         AND body ILIKE $2 ORDER BY id FOR UPDATE",
     )
     .bind(account)
     .bind(&pattern)
     .fetch_all(&mut *conn)
     .await?;
+    let tasks = sqlx::query(
+        "SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2 \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .bind(format!("%#{}%", like_escape(old)))
+    .fetch_all(&mut *conn)
+    .await?;
+    let now = time::now();
     for row in pages {
         let id: Uuid = row.try_get("id")?;
         let body: Option<String> = row.try_get("body")?;
@@ -213,11 +223,6 @@ async fn retag(
             .await?;
         changes.updated("Page", id);
     }
-    let tasks = sqlx::query("SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2")
-        .bind(account)
-        .bind(format!("%#{}%", like_escape(old)))
-        .fetch_all(&mut *conn)
-        .await?;
     for row in tasks {
         let id: Uuid = row.try_get("id")?;
         let title: String = row.try_get("title")?;
