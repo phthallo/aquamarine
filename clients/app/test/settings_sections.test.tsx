@@ -145,8 +145,13 @@ describe("settings sections", () => {
     expect(posted()).toHaveLength(1);
     check("Notes", "Read");
     check("Calendar", "Change");
-    check("Workflows", "Start workflows that allow it");
-    check("Workflows", "Propose workflows for you to review");
+    // Workflows is laid out as the families are: its name, then its boxes.
+    const groups = [...form().querySelectorAll<HTMLElement>("[role=group]")];
+    expect(groups.map((g) => [g.getAttribute("aria-label"), g.firstElementChild!.textContent, g.className])).toEqual(
+      ["Notes", "Calendar", "Extensions", "Workflows"].map((name) => [name, name, "row"])
+    );
+    check("Workflows", "Start workflows");
+    check("Workflows", "Propose workflows");
     submit(form());
     await tick();
     expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar", "run:workflows", "propose:workflows"]);

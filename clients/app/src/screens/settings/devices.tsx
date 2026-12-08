@@ -15,9 +15,8 @@ const EXPIRY_DAYS = [7, 30, 90, 365];
 const FAMILIES = [["notes", "Notes"], ["calendar", "Calendar"], ["extensions", "Extensions"]] as const;
 type Family = typeof FAMILIES[number][0];
 const familyScopes = (family: Family, write: boolean) => write ? [`read:${family}`, `write:${family}`] : [`read:${family}`];
-// Workflow scopes a limited token can be given, each on its own, worded as
-// the server's MCP consent page words them.
-const WORKFLOW_SCOPES = [["run:workflows", "Start workflows that allow it"], ["propose:workflows", "Propose workflows for you to review"]] as const;
+// Workflow scopes a limited token can be given, each on its own.
+const WORKFLOW_SCOPES = [["run:workflows", "Start workflows"], ["propose:workflows", "Propose workflows"]] as const;
 
 // "notes (read and change), calendar (read)".
 function scopeSummary(scopes: string[]) {
@@ -147,7 +146,8 @@ export function Devices(props: { store: Store }) {
                       <label class="row"><input type="checkbox" checked={level(f) === 2} onChange={(e) => setLevel(f, e.currentTarget.checked ? 2 : 1)} /> Change</label>
                     </div>
                   )}</For>
-                  <div class="check-list" role="group" aria-label="Workflows">
+                  <div class="row" role="group" aria-label="Workflows">
+                    <span style={{ "min-width": "6rem" }}>Workflows</span>
                     <For each={WORKFLOW_SCOPES}>{([scope, title]) => (
                       <label class="row"><input type="checkbox" checked={workflowScopes().includes(scope)} onChange={(e) => setWorkflowScopes(e.currentTarget.checked ? [...workflowScopes(), scope] : workflowScopes().filter((s) => s !== scope))} /> {title}</label>
                     )}</For>
