@@ -2,6 +2,7 @@
 //! (`Api::V1::Settings::MembersController` and `InvitationsController`).
 //! Both answer the whole member and invitation list.
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::StatusCode;
@@ -18,6 +19,9 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
 use crate::{ApiError, AppState, jobs, time};
+
+/// Per user, in any workspace, counted in process memory.
+const INVITATIONS_PER_HOUR: u32 = 20;
 
 pub struct MembersController;
 
@@ -267,6 +271,18 @@ async fn invite(
         let mut conn = state.pool.acquire().await?;
         require_manager(&mut conn, &ctx).await?;
     }
+    if state.rate_limits.exceeded_for(
+        "settings/invitations",
+        None,
+        Some(ctx.user.id),
+        INVITATIONS_PER_HOUR,
+        Duration::from_secs(3600),
+    ) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "You can send 20 invitations an hour. Try again later.",
+        ));
+    }
     // Rails reads the body only once the manager check has passed.
     let params = Params::from_request(request, &state).await?;
     // `params.require`: absent or blank is a 400, but `false` passes.
@@ -318,12 +334,22 @@ async fn invite(
                 .await?
             }
         };
-        let job = Job::new(
-            jobs::INVITATION_MAIL,
-            json!({ "invitation_id": invitation }),
-        )
-        .attempts(3);
-        queue::enqueue(&mut tx, job).await?;
+        // Inviting the same address again within 10 minutes answers as
+        // usual but sends no second mail.
+        if !state.rate_limits.exceeded_for(
+            "settings/invitations/mail",
+            None,
+            Some(invitation),
+            1,
+            Duration::from_secs(600),
+        ) {
+            let job = Job::new(
+                jobs::INVITATION_MAIL,
+                json!({ "invitation_id": invitation }),
+            )
+            .attempts(3);
+            queue::enqueue(&mut tx, job).await?;
+        }
     }
     let out = payload(&mut tx, &ctx).await?;
     tx.commit().await?;

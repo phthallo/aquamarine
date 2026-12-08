@@ -1900,7 +1900,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Invites `email_address`. Someone with a profile joins at once, and anyone else gets an email. Admins only."
+          "description": "Invites `email_address`: the address gets a pending invitation and an email, and joins only by accepting it. Inviting a pending address again within 10 minutes answers as usual and sends no second email. Answers 429 past 20 invitations an hour from one member. Admins only."
         },
         {
           "verbs": [

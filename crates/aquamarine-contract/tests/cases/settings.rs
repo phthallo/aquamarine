@@ -27,6 +27,7 @@ pub const CASES: &[Case] = &[
     ),
     case("settings/invitations-check-the-address", invitations),
     case("settings/invitations-mail-the-address", invitation_mail),
+    case("settings/invitations-are-limited", invitations_limited),
     case("settings/passkeys", passkeys),
     case("settings/passkeys-registration", passkey_registration),
     case("settings/passkeys-refusals", passkey_refusals),
@@ -808,6 +809,34 @@ fn invitations(env: &Env) -> Outcome {
     .status(204)?;
     ws.get("/settings/members")?
         .same("/invitations/1", Value::Null)
+}
+
+/// Inviting a pending address again within 10 minutes mails it nothing new,
+/// and a member sends at most 20 invitations an hour.
+fn invitations_limited(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let address = format!("zoe-{}@contract.test", Uuid::new_v4().simple());
+    let invite =
+        |address: &str| ws.post("/settings/invitations", json!({ "email_address": address }));
+    let invitation = id_of(invite(&address)?.at("/invitations/0"))?;
+    mail::to(&address)?;
+    mail::forget(&address);
+    invite(&address)?.same("/invitations/0/id", json!(invitation))?;
+    // A job queued with the answer is either still queued or has already
+    // written its message.
+    let queued: i64 = env.scalar(
+        sqlx::query_scalar("SELECT COUNT(*) FROM queue_jobs WHERE args ->> 'invitation_id' = $1")
+            .bind(invitation.clone()),
+    )?;
+    let dir = std::env::var("CONTRACT_MAIL_DIR").map_err(|e| e.to_string())?;
+    if queued != 0 || std::path::Path::new(&dir).join(&address).exists() {
+        return Err("inviting the address again mailed it again".into());
+    }
+    for _ in 2..20 {
+        invite(&format!("cy-{}@contract.test", Uuid::new_v4().simple()))?.status(201)?;
+    }
+    invite(&format!("dee-{}@contract.test", Uuid::new_v4().simple()))?
+        .refused(429, "You can send 20 invitations an hour. Try again later.")
 }
 
 /// Asks for creation options and answers them with `ceremony` changed by
