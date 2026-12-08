@@ -21,7 +21,7 @@ import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
-import { Api, ApiError, secureAddress } from "../api";
+import { Api, ApiError, Superseded, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
 import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
 import type { LocalFs } from "../platform";
@@ -613,22 +613,36 @@ export class ExtensionHost extends EventTarget {
     this.busy.add(id);
     const picked = this.choiceField(id, choice);
     const scopes = this.scopesOf(id, picked.choice ?? null);
+    // Fixed now: the token is kept for the workspace it was minted in.
+    const account = this.store.accountId;
+    const key = (name: string) => this.key(name, id);
+    const moved = () => {
+      if (this.store.accountId !== account) throw new Superseded();
+    };
     try {
-      if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest, scopes);
-      if (!this.store.read(this.key("ext_token", id))) {
+      if (this.store.read(key("ext_registered")) !== ext.manifest.version) await this.registerData(ext.manifest, scopes);
+      moved();
+      if (!this.store.read(key("ext_token"))) {
         const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
           name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
         });
-        this.store.write(this.key("ext_token", id), device.token);
-        this.store.write(this.key("ext_device", id), device.id);
-        this.store.write(this.key("ext_scopes", id), JSON.stringify(scopes));
-        this.store.write(this.key("ext_choice", id), picked.choice ?? null);
+        if (this.store.accountId !== account) {
+          // Minted for the workspace left: revoked, not kept under the next one.
+          new Api({ server: this.store.server!, token: device.token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
+          throw new Superseded();
+        }
+        this.store.write(key("ext_token"), device.token);
+        this.store.write(key("ext_device"), device.id);
+        this.store.write(key("ext_scopes"), JSON.stringify(scopes));
+        this.store.write(key("ext_choice"), picked.choice ?? null);
       }
       if (!followed) this.approve(id, { scopes, source: this.sourceOf(id), ...picked });
       this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
     } finally {
       if (owned) this.busy.delete(id);
     }
+    // Turned on again, so an earlier end of access no longer applies.
+    this.ended.delete(key("ended"));
     this.errors.delete(id);
     this.start(id);
     this.changed();
@@ -724,6 +738,7 @@ export class ExtensionHost extends EventTarget {
   // in every workspace, running or not, and so do extension settings.
   private revokeAll() {
     for (const id of [...this.running.keys()]) this.stop(id);
+    this.ended.clear();
     for (const key of this.storedKeys("ext_token:")) {
       const token = this.store.read(key);
       if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
@@ -813,21 +828,29 @@ export class ExtensionHost extends EventTarget {
     if (!ext || !this.canReconnect(id)) throw new Error("It can't reconnect. Turn it off and on again.");
     if (this.busy.has(id)) throw this.stillSwitching(id);
     this.busy.add(id);
+    // Fixed now: the token is kept for the workspace it was minted in.
+    const account = this.store.accountId;
+    const key = (name: string) => this.key(name, id);
     try {
-      const old = this.store.read(this.key("ext_device", id));
+      const old = this.store.read(key("ext_device"));
       const declared = this.scopesOf(id);
-      const scopes = this.list(this.key("ext_scopes", id)).filter((s) => declared.includes(s));
-      const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
+      const scopes = this.list(key("ext_scopes")).filter((s) => declared.includes(s));
+      const api = this.store.api;
+      const device = await api.post<{ id: string; token: string }>("/settings/devices", {
         name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
       });
-      this.store.write(this.key("ext_scopes", id), JSON.stringify(scopes));
-      this.store.write(this.key("ext_token", id), device.token);
-      this.store.write(this.key("ext_device", id), device.id);
-      if (old && old !== device.id) this.store.api.deleteDevice(old).catch(() => { /* it is refused already */ });
+      if (this.store.accountId !== account) {
+        new Api({ server: this.store.server!, token: device.token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
+        throw new Superseded();
+      }
+      this.store.write(key("ext_scopes"), JSON.stringify(scopes));
+      this.store.write(key("ext_token"), device.token);
+      this.store.write(key("ext_device"), device.id);
+      if (old && old !== device.id) api.deleteDevice(old).catch(() => { /* it is refused already */ });
     } finally {
       this.busy.delete(id);
     }
-    this.ended.delete(this.key("ended", id));
+    this.ended.delete(key("ended"));
     this.errors.delete(id);
     this.start(id);
     this.changed();
