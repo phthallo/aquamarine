@@ -1132,7 +1132,10 @@ async fn run_now(
         )
         .await?;
         if !reach.changed_notes {
+            // `more` too, so that an old client that still sends notes
+            // does not leave the workflow due again at once.
             notes.notes.clear();
+            notes.more = false;
         }
         if let Some(sent) = notes.context.as_mut() {
             sent.narrow(&reach);
