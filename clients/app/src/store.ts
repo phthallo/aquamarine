@@ -648,6 +648,24 @@ export class Store extends EventTarget {
     if (this._flushing) await within(this._flushing, SEND_WAIT);
   }
 
+  // Text kept beside the outbox for the open workspace and person under
+  // `name`, which a reload must not lose but which is not a write to send.
+  // It expires and is dropped with the outbox (dropOldOutboxes,
+  // forgetWorkspace), so it holds an object with `saved_at`.
+  private keptKey(name: string) {
+    const user = this.me?.user?.id;
+    return user && this.hasWorkspace ? `${this.server}|${this.accountId}|${user}|${name}` : null;
+  }
+  async readKept(name: string): Promise<string | null> {
+    const key = this.keptKey(name);
+    return key == null ? null : this._outboxDb.read(key);
+  }
+  async writeKept(name: string, text: string | null) {
+    const key = this.keptKey(name);
+    if (key == null) throw new Error("Couldn't keep this on the device.");
+    await this._outboxDb.write(key, text);
+  }
+
   // Resolves once a sign-out in progress, if any, has finished.
   whenSignedOut() { return this._signingOut ?? Promise.resolve(); }
 
@@ -3242,8 +3260,9 @@ export class Store extends EventTarget {
   // A sealed save is still running, so closing now would lose the latest
   // changes. An outbox write already started finishes after the page goes.
   // Writes queued with nowhere yet to keep them count too, as do writes
-  // that could not be sealed for keeping.
-  get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0; }
+  // that could not be sealed for keeping, and capture messages held only in
+  // memory (CaptureChat.unkept).
+  get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0 || this.captureChat.unkept; }
 
   // Asks open editors for drafts still waiting on their timers ("save-drafts"
   // event), then resolves once the newest state is in storage.

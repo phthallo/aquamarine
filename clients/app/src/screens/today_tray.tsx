@@ -86,6 +86,8 @@ export function DayTray(props: {
     if (props.docked) { before = document.activeElement; input.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
   });
+  // Messages a reload left unwritten; read once the workspace's person is known.
+  createEffect(() => { if (store().me && isToday()) void props.store.captureChat.restore(); });
   onCleanup(() => {
     const now = document.activeElement;
     if (!(before instanceof HTMLElement) || !before.isConnected || tray.contains(before)) return;
@@ -211,6 +213,11 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
         <Show when={m()?.plain && !m()!.chip && !m()!.tasks}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
+        <Show when={m()?.failed}>{(failed) => <>
+          <span class="error">Not in {!m()!.day || m()!.day === store().today?.date ? "today's note" : "the daily note"}: {failed()}</span>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.retry(m()!.id)}>Try again</Button>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
+        </>}</Show>
         <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
         <Show when={m()?.leftOut}>
           <span>Not in today's note</span>

@@ -2,7 +2,8 @@ import { isLocal, type Store } from "./store";
 import { isoDate } from "./format";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
-import { note, undoNote } from "./notify";
+import { errorText, note, undoNote } from "./notify";
+import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
@@ -41,9 +42,18 @@ export interface CaptureMessage {
   // The server ids of the tasks made from checkbox lines before the AI run.
   quick: string[];
   error: string | null;
+  // The date of the daily note it goes to, from when it was sent.
+  day: string | null;
+  // Why it could not be written to the daily note. It is then kept on this
+  // device until Try again writes it or it is discarded.
+  failed: string | null;
 }
 
-let count = 0;
+// Where the messages not written to the daily note are kept (Store.readKept),
+// and the id they are sealed under while notes are encrypted.
+const KEPT = "capture_unwritten";
+const KEPT_ID = "capture-unwritten";
+interface Kept { id: string; text: string; sent: string; day: string | null; failed: string }
 
 // A message that was one task and nothing else, which leaves the journal:
 // a second line, or a second change, may say how the day went.
@@ -119,6 +129,114 @@ export class CaptureChat {
     this.sweptTo = null;
     this.consent = null;
     this.declined = false;
+    this.restoring = null;
+    this.unread = false;
+    this.unkept = false;
+  }
+
+  // True while a message not written to the note could not be kept on this
+  // device either (notes encrypted and no key here), so closing warns.
+  unkept = false;
+  // The kept messages could not be read, so they are not written over.
+  private unread = false;
+  private restoring: { generation: number; done: Promise<void> } | null = null;
+  private keeping: Promise<void> = Promise.resolve();
+
+  // Reads back, once per workspace, the messages that were not written to
+  // the daily note before the app last closed.
+  restore(): Promise<void> {
+    const store = this.store;
+    if (!store.me) return Promise.resolve();
+    if (this.restoring?.generation === store.generation) return this.restoring.done;
+    const generation = store.generation;
+    const done = (async () => {
+      let kept: Kept[];
+      try {
+        kept = await this.readKept();
+      } catch {
+        this.unread = true;
+        return;
+      }
+      if (store.stale(generation) || !kept.length) return;
+      const known = new Set(this.live.keys());
+      const back = kept.filter((k) => !known.has(k.id)).map((k): CaptureMessage => ({
+        id: k.id, text: k.text, chip: false, pageId: null, written: null, leftOut: false, sent: new Date(k.sent), run: null,
+        plain: false, tasks: 0, quick: [], error: null, day: k.day, failed: k.failed
+      }));
+      for (const m of back) this.live.set(m.id, m);
+      this.messages = [...back.map((m) => ({ ...m })), ...this.messages];
+      store.changed();
+    })();
+    this.restoring = { generation, done };
+    return done;
+  }
+
+  private async readKept(): Promise<Kept[]> {
+    const text = await this.store.readKept(KEPT);
+    const saved = text ? JSON.parse(text) as { captures?: Kept[]; sealed?: { ciphertext: string; key_version: number } } : null;
+    if (!saved?.sealed) return saved?.captures ?? [];
+    const keys = keysFor(this.store);
+    await keys.ready();
+    const at = new Date().toISOString();
+    const [row] = await keys.openAll([{ id: KEPT_ID, extension_id: CORE, collection: "pages", created_at: at, updated_at: at, ...saved.sealed }]);
+    return (row.data?.captures as Kept[] | undefined) ?? [];
+  }
+
+  // Keeps the messages not in the daily note on this device, sealed while
+  // notes are encrypted. With no key to seal them they stay in memory only.
+  private persist() {
+    const store = this.store;
+    const generation = store.generation;
+    this.keeping = this.keeping.then(async () => {
+      await this.restore();
+      if (store.stale(generation)) return;
+      if (this.unread) throw new Error("The kept messages could not be read.");
+      const captures: Kept[] = [...this.live.values()].filter((m) => m.failed)
+        .map((m) => ({ id: m.id, text: m.text, sent: m.sent.toISOString(), day: m.day, failed: m.failed! }));
+      let text: string | null = null;
+      if (captures.length) {
+        const saved_at = Date.now();
+        if (await notesSealed(store)) {
+          const { ciphertext, key_version } = await keysFor(store).seal(CORE, "pages", KEPT_ID, { captures });
+          text = JSON.stringify({ saved_at, sealed: { ciphertext, key_version } });
+        } else {
+          text = JSON.stringify({ saved_at, captures });
+        }
+      }
+      await store.writeKept(KEPT, text);
+      if (!store.stale(generation)) this.unkept = false;
+    }).catch(() => {
+      if (!store.stale(generation)) this.unkept = true;
+    }).finally(() => store.changed());
+    return this.keeping;
+  }
+
+  // Writes a message that could not be written to the daily note again.
+  retry(id: string) {
+    const message = this.live.get(id);
+    if (!message?.failed) return this.queue;
+    const generation = this.store.generation;
+    const next = async () => { if (!this.store.stale(generation)) await this.journal(message); };
+    this.queue = this.queue.then(next, next);
+    return this.queue;
+  }
+
+  // Drops a message that could not be written to the daily note, with Undo.
+  discard(id: string) {
+    const message = this.live.get(id);
+    if (!message?.failed) return;
+    const generation = this.store.generation;
+    this.live.delete(id);
+    this.messages = this.messages.filter((m) => m.id !== id);
+    this.store.changed();
+    void this.persist();
+    undoNote("Entry discarded", () => {
+      if (this.store.stale(generation) || this.live.has(id)) return;
+      this.live.set(id, message);
+      this.messages = [...this.messages, { ...message }].sort((a, b) => a.sent.getTime() - b.sent.getTime());
+      this.store.changed();
+      return this.persist();
+    });
   }
 
   // Run when the chat opens, from the hour the workspace chose, or the next
@@ -204,7 +322,11 @@ export class CaptureChat {
     text = text.trim();
     if (!text) return this.queue;
     const generation = this.store.generation;
-    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null, plain: false, tasks: 0, quick: [], error: null };
+    // Kept messages come back after a reload, so ids must not repeat across sessions.
+    const message: CaptureMessage = {
+      id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
+      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null
+    };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
@@ -340,19 +462,25 @@ export class CaptureChat {
     await this.journal(message);
   }
 
+  // A message kept from an earlier day goes to that day's note.
   private async journal(message: CaptureMessage) {
+    const store = this.store;
+    const kept = !!message.failed;
     try {
-      const page = await this.store.dailyPage();
+      const today = !message.day || message.day === store.today?.date;
+      const page = today ? await store.dailyPage() : store.dailyPageFor(message.day!);
       const body = await this.body(page.id);
-      if (body == null) throw new Error("Today's note couldn't be opened.");
+      if (body == null) throw new Error("The daily note couldn't be opened.");
       const entry = journalEntry(message.sent, message.text, body);
-      await this.store.updatePage(page.id, { body: withJournalEntry(body, entry) });
+      await store.updatePage(page.id, { body: withJournalEntry(body, entry) });
       message.pageId = page.id;
       message.written = entry;
+      message.failed = null;
     } catch (e) {
-      message.error = `Not in today's note: ${(e as Error).message}`;
+      message.failed = errorText(e);
     }
     this.update(message);
+    if (kept || message.failed) await this.persist();
   }
 
   // After the run, done or failed: saves the events the server left to
