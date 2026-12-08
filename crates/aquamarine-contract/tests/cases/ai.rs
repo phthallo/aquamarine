@@ -307,6 +307,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         let accepted = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
         accepted.same("/status", json!("applied"))?;
         accepted.same("/result/created_by", json!("Workflow: Morning"))?;
+        accepted.same("/result/created_by_kind", json!("workflow"))?;
 
         // The step's own task is a change of the kind the workflow watches.
         ws.patch(

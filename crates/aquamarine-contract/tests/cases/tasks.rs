@@ -102,15 +102,24 @@ fn update(env: &Env) -> Outcome {
 }
 
 /// A token limited to some scopes is an agent's, and the tasks it makes
-/// carry its name; the next task of a recurring one is the workspace's.
+/// carry its name as a client's, whatever the name says; the next task of a
+/// recurring one is the workspace's.
 fn agent_creator(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let device = ws.post(
-        "/settings/devices",
-        json!({ "name": "Raycast", "scopes": ["read:tasks", "write:tasks"] }),
-    )?;
-    let token = device.at("/token").as_str().ok_or("no token")?.to_string();
-    let body = json!({ "title": "Water the fig", "recurrence": "daily", "created_by": "Someone" });
+    let token_named = |name: &str| -> Result<String, String> {
+        let device = ws.post(
+            "/settings/devices",
+            json!({ "name": name, "scopes": ["read:tasks", "write:tasks"] }),
+        )?;
+        Ok(device.at("/token").as_str().ok_or("no token")?.to_string())
+    };
+    let token = token_named("Raycast")?;
+    let body = json!({
+        "title": "Water the fig",
+        "recurrence": "daily",
+        "created_by": "Someone",
+        "created_by_kind": "workflow",
+    });
     let made = env.call(
         "POST",
         "/tasks",
@@ -120,6 +129,7 @@ fn agent_creator(env: &Env) -> Outcome {
     )?;
     made.status(201)?;
     made.same("/created_by", json!("Raycast"))?;
+    made.same("/created_by_kind", json!("client"))?;
     let id = made.at("/id").as_str().unwrap_or_default().to_string();
     ws.patch(
         &format!("/tasks/{id}"),
@@ -131,11 +141,24 @@ fn agent_creator(env: &Env) -> Outcome {
     let next = ws.get("/tasks?status=inbox")?;
     next.same("/0/title", json!("Water the figs"))?;
     next.same("/0/created_by", json!(null))?;
+    next.same("/0/created_by_kind", json!(null))?;
     ws.post(
         "/tasks",
         json!({ "title": "Mine", "created_by": "Someone" }),
     )?
-    .same("/created_by", json!(null))
+    .same("/created_by", json!(null))?;
+    // A combining grapheme joiner gets a name past the "Workflow:" check;
+    // the task still reads as a client's.
+    let look_alike = "Work\u{34f}flow: Tidy";
+    let sown = env.call(
+        "POST",
+        "/tasks",
+        Some(&token_named(look_alike)?),
+        Some(&ws.account()),
+        Body::Json(&json!({ "title": "Sow the beans" })),
+    )?;
+    sown.same("/created_by", json!(look_alike))?;
+    sown.same("/created_by_kind", json!("client"))
 }
 
 /// A task made from a journal entry keeps the entry's time; the time names

@@ -1622,7 +1622,9 @@ guess. Only changes logged as `mcp` are counted: a loop through the REST API
 or a webhook is not flagged, only held to 24 runs in 24 hours. In a shared
 workspace another member's change starts the workflow too, so the
 notification and `may_loop` can name that member's token; and a task a
-workflow made shows `created_by` `Workflow: <name>` to every member.
+workflow made shows `created_by` `Workflow: <name>` and `created_by_kind`
+`workflow` to every member. A task a token made has `created_by_kind`
+`client` whatever its name, so clients tell the two apart by the kind.
 `GET /workflows/writers?record=Task` answers `{"mcp_writers":
 [names]}`: the member's own tokens that are limited to scopes or to a
 workspace, are not an extension's, may write that record kind in this
