@@ -71,6 +71,12 @@ function refusalText(status: number) {
   return `The server refused this (${status}).`;
 }
 
+// Work started in a workspace the person has since left: it stops and
+// writes nothing, with no message.
+export class Superseded extends Error {
+  constructor() { super("Stopped after a workspace switch."); }
+}
+
 export class ApiError extends Error {
   status: number;
   // The parsed error body, e.g. the publications a 409 names.

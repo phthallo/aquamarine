@@ -1,5 +1,6 @@
 // A short status line at the bottom of the window, for saves and failures.
 import type { Store } from "./store";
+import { Superseded } from "./api";
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 // The change whose Undo the note shows, if any.
@@ -184,7 +185,7 @@ export async function attempt(action: () => unknown) {
     await action();
     return true;
   } catch (e) {
-    note(errorText(e), "error");
+    if (!(e instanceof Superseded)) note(errorText(e), "error");
     return false;
   }
 }

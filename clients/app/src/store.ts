@@ -1,4 +1,4 @@
-import { Api, ApiError, serverAddress, type SignInResult } from "./api";
+import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./api";
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
@@ -874,8 +874,8 @@ export class Store extends EventTarget {
       const api = this.api;
       const server = this.server;
       this.commitHolds();
+      if (this.captureChat.keepsPending) await this.settleCapture();
       if (this.outbox.length) await this.holdWrites();
-      if (this.captureChat.keepsPending) await within(this.captureChat.keeping, HOLD_WAIT);
       this.dropSession();
       this.changed();
       try {
@@ -927,10 +927,20 @@ export class Store extends EventTarget {
   async switchWorkspace(id: string) {
     this.stop();
     this.commitHolds();
+    if (this.captureChat.keepsPending) await this.settleCapture();
     if (this.outbox.length) await this.keepWrites();
-    // Capture messages being kept land in this workspace before the chat is cleared.
-    if (this.captureChat.keepsPending) await within(this.captureChat.keeping, HOLD_WAIT);
     this.chooseWorkspace(id);
+  }
+
+  // Capture messages being written to the note or kept land in this
+  // workspace before it is left, ahead of the outbox they write into. A
+  // write still under way after the wait writes nothing and its message is
+  // kept here instead.
+  private async settleCapture() {
+    const chat = this.captureChat;
+    await within(chat.settled, HOLD_WAIT);
+    chat.abandonWrites();
+    if (chat.keepsPending) await within(chat.keeping, HOLD_WAIT);
   }
 
   // Sync -------------------------------------------------------------------
@@ -2366,28 +2376,39 @@ export class Store extends EventTarget {
   // It is made here, under the same folder and from the same template the
   // server would use, when the server cannot read titles (encrypted pages)
   // or cannot be reached.
-  async dailyPage() {
+  // `generation`: the workspace the caller started in; after a switch
+  // nothing is found or made and Superseded is thrown.
+  async dailyPage(generation = this._generation) {
     const date = this.today?.date;
     if (date && (await this.encryptsPages())) {
+      this.current(generation);
       if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
       // Titles are only known once the encrypted pages are open here.
       await this._encryptedLoad;
+      this.current(generation);
       const known = this.pageByTitle(date);
       return known && !known.template ? known : this.makeDailyPage(date);
     }
+    this.current(generation);
     const known = date ? this.pageByTitle(date) : null;
     if (known && !known.template) return known;
     try {
       const page = await this.api.dailyPage();
+      this.current(generation);
       this.pages.set(page.id, page);
       this.snapshot();
       this.changed();
       return page;
     } catch (e) {
       if (!(e instanceof ApiError && e.unreachable && date)) throw e;
+      this.current(generation);
       this.fail(e);
       return this.makeDailyPage(date);
     }
+  }
+
+  private current(generation: number) {
+    if (this.stale(generation)) throw new Superseded();
   }
 
   // The daily note for any date. The server only finds today's, so another
@@ -2395,12 +2416,14 @@ export class Store extends EventTarget {
   // made only when this device has every note, with a title it can read, as
   // a message kept from an earlier day must not make a second note.
   // An archived one is not used.
-  async dailyPageFor(date: string, { sure = false } = {}): Promise<Page> {
-    if (date === this.today?.date) return this.dailyPage();
+  async dailyPageFor(date: string, { sure = false, generation = this._generation } = {}): Promise<Page> {
+    if (date === this.today?.date) return this.dailyPage(generation);
     if (await this.encryptsPages()) {
+      this.current(generation);
       if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
       await this._encryptedLoad;
     }
+    this.current(generation);
     const wanted = date.toLowerCase();
     const named = [...this.pages.values()].filter((p) => isNote(p) && !p.template && p.title?.toLowerCase() === wanted);
     const open = named.find((p) => !p.archived_at);
@@ -3348,8 +3371,11 @@ export class Store extends EventTarget {
     // The page is going, so the Undo window ends and held deletes are queued.
     this.commitHolds();
     if (this._batching) this.snapshot();
-    // A load of the kept outbox in progress saves it with the queued writes.
-    return (this._outboxLoad ?? Promise.resolve()).then(() => this._saving).then(() => this._outboxWrites)
+    // A capture message being written queues its note write first. A load
+    // of the kept outbox in progress saves it with the queued writes.
+    return (this.captureChat.keepsPending ? within(this.captureChat.settled, HOLD_WAIT) : Promise.resolve())
+      .then(() => this._outboxLoad)
+      .then(() => this._saving).then(() => this._outboxWrites)
       .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
   }
 

@@ -1,4 +1,5 @@
 import { isLocal, type Store } from "./store";
+import { Superseded } from "./api";
 import { isoDate } from "./format";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
@@ -148,13 +149,18 @@ export class CaptureChat {
     this.keepIds.clear();
     this.removed.clear();
     this.writing.clear();
+    this.writes.clear();
+    this.abandoned.clear();
     this.onDisk.clear();
   }
 
   // True while a message not written to the note is not yet kept on this
   // device, or could not be (notes encrypted and no key here), so closing warns.
-  get unkept() { return this.notKept || this.keepsRunning > 0; }
-  get keepsPending() { return this.keepsRunning > 0; }
+  get unkept() { return this.notKept || this.keepsRunning > 0 || this.writing.size > 0; }
+  get keepsPending() { return this.keepsRunning > 0 || this.writing.size > 0; }
+  // Settles once the note writes under way have finished and the kept list
+  // has every change made so far.
+  get settled(): Promise<unknown> { return Promise.all(this.writes.values()).then(() => this.keeping); }
   private notKept = false;
   private keepsRunning = 0;
   private restoring: { generation: number; done: Promise<void> } | null = null;
@@ -167,8 +173,12 @@ export class CaptureChat {
   private keepIds = new Map<string, string>();
   // Ids this session removed from the kept list.
   private removed = new Set<string>();
-  // Messages Try again is writing to the note: off the kept list meanwhile.
+  // Messages being written to the note. One Try again is writing is off
+  // the kept list meanwhile.
   private writing = new Set<string>();
+  private writes = new Map<string, Promise<void>>();
+  // Writes given up before a switch or sign-out: they write nothing.
+  private abandoned = new Set<string>();
   // Ids on the kept list as last read or written.
   private onDisk = new Set<string>();
   private keepId(message: CaptureMessage) { return this.keepIds.get(message.id) ?? message.id; }
@@ -308,7 +318,7 @@ export class CaptureChat {
           if (!this.store.stale(generation)) message.failed = "The copy kept on this device couldn't be updated.";
           return;
         }
-        if (!this.store.stale(generation)) await this.journal(message);
+        if (!this.store.stale(generation)) await this.journal(message, generation);
       } finally {
         this.writing.delete(id);
         message.retrying = false;
@@ -449,8 +459,8 @@ export class CaptureChat {
   private async handle(message: CaptureMessage, generation: number) {
     const store = this.store;
     if (store.stale(generation)) return;
-    if (!message.chip) await this.journal(message);
-    if (store.stale(generation)) return;
+    if (!message.chip) await this.journal(message, generation);
+    if (store.stale(generation) || this.abandoned.has(message.id)) return;
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
     if (!store.aiEnabled || store.offline || !(await this.mayRun())) {
       if (store.stale(generation)) return;
@@ -559,23 +569,60 @@ export class CaptureChat {
     const message = this.live.get(id);
     if (!message?.leftOut) return;
     message.leftOut = false;
-    await this.journal(message);
+    await this.journal(message, this.store.generation);
   }
 
-  // A message kept from an earlier day goes to that day's note.
-  private async journal(message: CaptureMessage) {
+  // Before a switch or sign-out, once the wait for `settled` is over: a
+  // write still under way writes nothing, and its message is kept on this
+  // device for this workspace, to try again there.
+  abandonWrites() {
+    const left = [...this.writing].map((id) => this.live.get(id)).filter((m): m is CaptureMessage => !!m && !m.written);
+    if (!left.length) return;
+    for (const m of left) {
+      this.abandoned.add(m.id);
+      this.writing.delete(m.id);
+      m.failed ??= "Not written: you left this workspace before it was saved.";
+      this.update(m);
+    }
+    void this.persist();
+  }
+
+  // A message kept from an earlier day goes to that day's note. Nothing is
+  // written after a switch, or once the write was abandoned.
+  private journal(message: CaptureMessage, generation: number) {
+    this.writing.add(message.id);
+    const run = this.write(message, generation).finally(() => {
+      this.writing.delete(message.id);
+      this.writes.delete(message.id);
+    });
+    this.writes.set(message.id, run);
+    return run;
+  }
+
+  private async write(message: CaptureMessage, generation: number) {
     const store = this.store;
     const kept = !!message.failed;
+    const current = () => { if (store.stale(generation) || this.abandoned.has(message.id)) throw new Superseded(); };
     try {
-      const page = message.day ? await store.dailyPageFor(message.day, { sure: true }) : await store.dailyPage();
+      current();
+      const page = message.day ? await store.dailyPageFor(message.day, { sure: true, generation }) : await store.dailyPage(generation);
+      current();
       const body = await this.body(page.id);
+      current();
       if (body == null) throw new Error("The daily note couldn't be opened.");
       const entry = journalEntry(message.sent, message.text, body);
-      await store.updatePage(page.id, { body: withJournalEntry(body, entry) });
+      // The write is queued before updatePage first waits; marked written
+      // at once, so abandonWrites never keeps a message already in the note.
+      const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry) });
       message.pageId = page.id;
       message.written = entry;
       message.failed = null;
+      await queued;
     } catch (e) {
+      if (e instanceof Superseded) return;
+      // Only a message not in the note is written here.
+      message.pageId = null;
+      message.written = null;
       message.failed = errorText(e);
     }
     this.update(message);

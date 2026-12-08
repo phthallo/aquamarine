@@ -191,6 +191,51 @@ describe("today's tray when the daily note can't be written", () => {
     }
   });
 
+  it("writes nothing into the next workspace when Try again is still writing at a switch, and keeps the words for the first", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    try {
+      const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
+      let gate: Promise<void> | null = null;
+      let opens = 0;
+      const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+        if (new URL(String(url)).pathname.endsWith("/pages/p1") && (init.method ?? "GET") === "GET") {
+          if (!gate) return new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 });
+          opens++;
+          await gate;
+        }
+        return server.fetch(url, init);
+      };
+      const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+      const store = new Store(storage, { fetch });
+      await store.refresh();
+      const chat = store.captureChat;
+      await chat.restore();
+      await chat.send("lunch with Sam");
+      await vi.waitFor(() => expect(store.unsaved).toBe(false));
+
+      let open!: () => void;
+      gate = new Promise((r) => (open = r));
+      void chat.retry(chat.messages[0].id);
+      // The note is being opened when the person switches.
+      await vi.waitFor(() => expect(opens).toBe(1));
+      expect(store.unsaved).toBe(true);
+      const switching = store.switchWorkspace("a2");
+      await vi.advanceTimersByTimeAsync(3000);
+      await switching;
+      expect(store.accountId).toBe("a2");
+      open();
+      await vi.advanceTimersByTimeAsync(100);
+      await store.flush();
+
+      expect(server.state.pages.filter((p: { body?: string }) => p.body?.includes("lunch with Sam"))).toEqual([]);
+      const kept = [...Array(storage.length).keys()].map((i) => storage.key(i)!).find((key) => key.endsWith("capture_unwritten") && key.split("|")[1] === "a1")!;
+      expect(storage.getItem(kept)).toContain("lunch with Sam");
+      store.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("writes an entry on Try again when it couldn't be kept on this device", async () => {
     const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
     let noteOpens = false;
