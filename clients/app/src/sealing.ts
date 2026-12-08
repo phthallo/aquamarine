@@ -68,8 +68,13 @@ function collect(value: unknown, out: Row[], plain: Row[]) {
 
 export class Sealing {
   private owner: KeyOwner;
+  // Told the id of each calendar event that arrives with its text sealed.
+  private sealedEvent: (id: string) => void;
 
-  constructor(owner: KeyOwner) { this.owner = owner; }
+  constructor(owner: KeyOwner, sealedEvent: (id: string) => void = () => {}) {
+    this.owner = owner;
+    this.sealedEvent = sealedEvent;
+  }
 
   private get keys() { return keysFor(this.owner); }
 
@@ -136,6 +141,7 @@ export class Sealing {
       for (const row of plain) Object.assign(row, { title: "", body: null, locked: true });
     }
     if (!rows.length) return json;
+    for (const row of rows) if (collectionOf(row) === "calendar_events" && typeof row.id === "string") this.sealedEvent(row.id);
     await this.keys.ready();
     const records: StoredRecord[] = rows.map((r) => ({
       id: r.id, extension_id: CORE, collection: collectionOf(r)!, created_at: "", updated_at: "", ciphertext: r.ciphertext, key_version: r.key_version
@@ -198,7 +204,9 @@ export class Sealing {
   }
 
   // The body of an event write. A sealed event's text is replaced as a
-  // whole, so `attrs` must carry all of it when it carries any.
+  // whole, so `attrs` must carry all of it when it carries any. `external`:
+  // the event's text arrived plain from a connected calendar (see
+  // Store.plainEvent), and stays plain.
   async event(id: string, attrs: Row, external = false) {
     if (external || !EVENT_FIELDS.some((f) => f in attrs) || !(await this.encrypts("calendar_events"))) return attrs;
     const rest = { ...attrs };

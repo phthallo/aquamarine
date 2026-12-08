@@ -352,6 +352,9 @@ export class Store extends EventTarget {
   // Records restored sealed, standing in for their text until it opens.
   private _unopened = new Map<object, SavedSeal>();
   private _opening: Promise<void> | null = null;
+  // Ids of calendar events whose text arrived sealed. Their text is always
+  // sent and kept sealed, whatever `source` the server gives them later.
+  private _sealedEvents = new Set<string>();
   // The last sealed form of each record's text, reused while it is unchanged.
   private _sealCache = new WeakMap<object, { plain: string; form: SavedSeal }>();
   private _linkCache: { pages: Page[]; names: Map<string, string>; graph: Map<string, LinkEdges>; referrers: Map<string, Set<string>> } | null = null;
@@ -526,7 +529,7 @@ export class Store extends EventTarget {
       server: this.server!, token: this.token, account: this.accountId, fetch: this.fetchFn,
       onUnauthenticated: (e) => this.fail(e)
     });
-    this._api.sealing ??= new Sealing(this);
+    this._api.sealing ??= new Sealing(this, (id) => this._sealedEvents.add(id));
     return this._api;
   }
 
@@ -1305,13 +1308,20 @@ export class Store extends EventTarget {
   updateEvent(id: string, attrs: Partial<CalendarEvent>) {
     const known = this.findEvent(id, []);
     if (known) this.placeOnToday(id, { ...writtenEvent(known, attrs), id });
-    const external = known != null && known.source != null && known.source !== "aquamarine";
+    const external = known != null && this.plainEvent(known);
     // An encrypted event's text is sealed as a whole, so a change to one
     // field sends them all. A connected calendar's event is never sealed.
     if (known && !external && EVENT_FIELDS.some((f) => f in attrs)) {
       attrs = { ...Object.fromEntries(EVENT_FIELDS.map((f) => [f, known[f] ?? (f === "record_refs" ? [] : "")])), ...attrs };
     }
     this.enqueue({ kind: "event.update", id, attrs, ...(external ? { external } : {}) });
+  }
+
+  // A connected calendar's event, whose text stays plain. One whose text
+  // ever arrived sealed is not, so a server that relabels it cannot have
+  // its next edit sent in plain.
+  private plainEvent(event: CalendarEvent) {
+    return event.source != null && event.source !== "aquamarine" && !this._sealedEvents.has(event.id);
   }
 
   deleteEvent(id: string) {
@@ -3233,7 +3243,8 @@ export class Store extends EventTarget {
       focusSessions: [...this.focusSessions.values()],
       notifications: [...this.notifications.values()],
       calendars: [...this.calendars],
-      adopted: [...this.adopted]
+      adopted: [...this.adopted],
+      sealedEvents: [...this._sealedEvents]
     };
     const outbox = [...this.outbox];
     // Where to keep it, fixed now: a switch or sign-out may come before a
@@ -3443,7 +3454,7 @@ export class Store extends EventTarget {
     }
     const days = [...(data.today ? [{ events: data.today.events }] : []), ...data.calendars.flatMap(([, c]) => c.days)];
     for (const event of days.flatMap((d) => d.events)) {
-      if (event.locked || (event.source != null && event.source !== "aquamarine")) continue;
+      if (event.locked || this.plainEvent(event)) continue;
       add(event, "calendar_events", event.id, pick(event, EVENT_FIELDS), (form) => ({ ...withoutText(event, EVENT_FIELDS), sealed: form }), { ...withoutText(event, EVENT_FIELDS), text_dropped: true });
     }
     // A queued write that fails to seal is not kept at all (see keepOutbox).
@@ -3477,13 +3488,17 @@ export class Store extends EventTarget {
     try {
       const data = JSON.parse(raw);
       this.me = data.me;
+      this._sealedEvents = new Set(Array.isArray(data.sealedEvents) ? data.sealedEvents : []);
       // Saved without its text; the next sync fetches everything again.
       const kept = (r: object) => {
         const dropped = "text_dropped" in r;
         if (dropped) this.write("refreshed_at", null);
         return !dropped;
       };
-      const events = (list: CalendarEvent[]) => list.filter(kept).map((e) => this.unopened(e, EVENT_FIELDS));
+      const events = (list: CalendarEvent[]) => list.filter(kept).map((e) => {
+        if ("sealed" in e) this._sealedEvents.add(e.id);
+        return this.unopened(e, EVENT_FIELDS);
+      });
       const days = (list: CalendarDay[]) => list.map((d) => ({ ...d, events: events(d.events) }));
       this.today = data.today && { ...data.today, events: events(data.today.events || []) };
       this.replaceRecords(this.tasks, data.tasks || []);
@@ -3582,6 +3597,7 @@ export class Store extends EventTarget {
     this.subtasks.clear();
     this.calendars.clear();
     this._unopened = new Map();
+    this._sealedEvents.clear();
     this._savedSeq = ++this._saveSeq;
     for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications] as Map<string, unknown>[]) map.clear();
     this.write("snapshot", null);
