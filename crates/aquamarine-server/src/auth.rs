@@ -706,12 +706,22 @@ fn session_query(condition: &str) -> String {
 }
 
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+    let scopes: Option<Vec<String>> = row.try_get("scopes")?;
+    // An extension's token made before its scopes were required has none
+    // stored; it reaches only its own extension's records, as one made with
+    // an empty list does, and never every scope.
+    let scopes = if kind == "extension" {
+        Some(scopes.unwrap_or_default())
+    } else {
+        scopes
+    };
     Ok(Session {
         id: row.try_get("id")?,
         identity_id: row.try_get("identity_id")?,
-        kind: row.try_get("kind")?,
+        kind,
         name: row.try_get("name")?,
-        scopes: row.try_get("scopes")?,
+        scopes,
         account_id: row.try_get("account_id")?,
         extension_id: row.try_get("extension_id")?,
         secret_digest: row.try_get("secret_digest")?,

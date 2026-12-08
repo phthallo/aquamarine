@@ -37,6 +37,10 @@ pub const CASES: &[Case] = &[
     case("settings/passkeys-refusals", passkey_refusals),
     case("settings/passkeys-other-identity", passkey_other_identity),
     case("settings/devices-refusals", device_refusals),
+    case(
+        "settings/devices-old-extension-token-reaches-its-own-only",
+        old_extension_token,
+    ),
     case("settings/webhooks-refusals", webhook_refusals),
     case("settings/webhooks-delivery", webhook_delivery),
     case("settings/ask", ask),
@@ -1061,6 +1065,37 @@ fn passkey_other_identity(env: &Env) -> Outcome {
     other
         .get("/settings/passkeys")?
         .same("/0/name", json!("Theirs"))
+}
+
+/// An extension's token stored without scopes, as tokens were made before
+/// scopes were required, reaches nothing beyond its own records.
+fn old_extension_token(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let token = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, account_id, extension_id, created_at, updated_at) VALUES ($1, $2, 'extension', 'Tally (extension)', $3, 'tally', now(), now())")
+            .bind(ws.identity_id)
+            .bind(aquamarine_contract::token_digest(&token))
+            .bind(ws.account_id),
+    )?;
+    let (token, account) = (Some(token.as_str()), Some(ws.account()));
+    env.call("GET", "/tasks", token, account.as_deref(), Body::None)?
+        .status(403)?;
+    // Nor can it make a token with more than it has.
+    for child in [
+        json!({ "name": "Child" }),
+        json!({ "name": "Child", "scopes": ["read:tasks"] }),
+    ] {
+        env.call(
+            "POST",
+            "/settings/devices",
+            token,
+            account.as_deref(),
+            Body::Json(&child),
+        )?
+        .status(403)?;
+    }
+    Ok(())
 }
 
 fn device_refusals(env: &Env) -> Outcome {
