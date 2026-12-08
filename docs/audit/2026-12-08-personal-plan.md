@@ -119,7 +119,7 @@ The agent first confirms that a note created through `notes.create` in an encryp
 
 Check: rewrite the kept tests (below). The new tests cover an empty workspace, 3 themes, 2 years and 1 project grouped correctly, "New page" frontmatter, and the "People close to you" row.
 
-### Phase 6a: extensions can set up workflows (owner's pick, about 8 hours, server and client, runs alongside 1 to 4)
+### Phase 6a: extensions can set up workflows (owner's pick, about 12 hours, server and client, runs alongside 1 to 4)
 
 Files:
 
@@ -136,6 +136,14 @@ Files:
 5. Settings, Workflows has two groups: "Yours", the existing list, and "Set up by extensions", where each row names its extension. These rows have no Delete.
 6. Pausing an extension workflow opens the app's confirm dialog: "Pause Update Personal pages? Personal uses it to keep your Personal pages up to date. They stop updating until you resume it." The buttons are "Pause" (danger) and "Keep running". The same warning appears when the extension's own switch turns it off.
 7. Loop detection, failure pausing, the daily run cap and run history apply as they do to user workflows. The 20-per-member limit counts only user workflows.
+8. Where a run happens (owner picked C on 2026-12-08: on the device by default, with a server key as an opt-in). Add `runs_on text NOT NULL DEFAULT 'server'` (`server` or `device`). A manifest workflow may set `runs_on: device`, and Personal's does.
+   - For a `device` workflow, the scheduler does not start the run. When `next_run_at` passes it marks the workflow due.
+   - A signed-in app with the workspace's keys asks for due device workflows on start and every 15 minutes while it is open. It claims one with `POST /workflows/:id/claim`, which succeeds for exactly one device and expires after 10 minutes if no run follows.
+   - The device then decrypts the notes changed since the last successful run and starts the run with them as context. It uses the same request size limits and splitting as the old `personal_summary` path, which this replaces.
+   - The run is the normal agent run on the server. Writes to encrypted notes are proposals that the device seals, as encrypted writes from the assistant already are. With Ask first on, they wait for the user as usual.
+   - If the user grants a workflow key ("Run while my devices are off"), the workflow switches to `server` and runs on schedule like a user workflow. Removing the key switches it back to `device`.
+   - A user workflow can also be set to `device` in its form, labelled "Run on this device when the app is open". This costs nothing extra and makes the option general. It is the only option change user workflows get.
+   - Check: a contract or unit test that two claims give one winner, and a client test that a due device workflow is claimed, run with decrypted notes and its encrypted writes sealed.
 
 Check:
 
@@ -155,7 +163,7 @@ Files: `community/personal/manifest.json`, `community/personal/main.js`, `host.t
 
 2. The run needs to know when the last successful run started. `start()` in `workflows.rs` gets that time from `ai_runs` and appends it to the prompt for every workflow, user or extension, as "Last successful run: <time>". `notes_list` gains an `updated_since` argument (update `reference.json`).
 3. The Personal index shows a status line from `workflows.status("daily")`, in `--ink-3` text: "Updated this morning", "Last update failed: <reason>" or "Paused". It ends with a text button: "Update now" (starts a run), "Turn on" (calls `ensure`) or "Resume".
-4. Encrypted workspace: a server run can't read encrypted notes without a workflow key. When the workspace is encrypted and the workflow has no key, the status line reads "Needs a key to read encrypted notes". Its text button opens that workflow on the workflow-key screen, which already states what a key changes. This depends on open question 2.
+4. Encrypted workspace: the workflow runs on the device (`runs_on: device`, Phase 6a step 8), so it needs no key. The status line says when it last ran. When it is due and no device has run it yet, the line reads "Runs the next time the app is open". Settings, Workflows offers "Run while my devices are off", which grants a workflow key through the existing key screen.
 5. Delete the device path: `dailySummary`, `summarise`, the `personal_summary_sent` storage, `PersonalSummary*` in `api.ts`, the route and its tests.
 
 Check:
@@ -207,5 +215,5 @@ Every agent runs `test-audit` before writing tests. Tests in `clients/app/test/e
 ## Open questions
 
 1. (Answered 2026-12-08: both. See Phase 3.)
-2. In an encrypted workspace, is "Needs a key" the right answer for Personal's workflow, or should extension workflows also be able to run on a device that holds the keys?
+2. (Answered 2026-12-08: C, on the device by default, with a server key as an opt-in. See Phase 6a, step 8.)
 3. (Answered 2026-12-08: convert. See Phase 5, step 1.)
