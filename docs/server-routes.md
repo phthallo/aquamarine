@@ -1716,7 +1716,11 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   sentence, e.g. "There is no tag named <tag> in this workspace". A
   `propose:workflows` token reads nothing else: `GET /ai/settings`,
   `/settings/tags` and `/extensions` answer 403.
-- Saved with `enabled` false, `proposed_by` the token's name,
+- Saved with `enabled` false, `proposed_by` the token's name (as
+  `auth::token_name` cleans it, also for a token named before that check,
+  which `session_from` reads as unnamed, "MCP client", when it would be
+  refused; the same name marks `asked_by`, `<outside_input client>` and the
+  notification),
   `proposed_session_id`, `proposed_at`, and the asked-for `saves` and
   `fetches` in `proposed_saves` and `proposed_fetches`; the workflow's own
   `saves` and `fetches` are false. `enabled: true` is ignored. Waiting

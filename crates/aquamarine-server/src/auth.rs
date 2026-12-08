@@ -722,11 +722,17 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
     } else {
         scopes
     };
+    // A token named before names were checked is read as `token_name` would
+    // have saved it, and as unnamed when that refuses it, so that what marks
+    // its changes, tasks, proposals and asks never passes for a workflow.
+    let name = row
+        .try_get::<Option<String>, _>("name")?
+        .and_then(|name| token_name(&name).ok());
     Ok(Session {
         id: row.try_get("id")?,
         identity_id: row.try_get("identity_id")?,
         kind,
-        name: row.try_get("name")?,
+        name,
         scopes,
         account_id: row.try_get("account_id")?,
         extension_id: row.try_get("extension_id")?,

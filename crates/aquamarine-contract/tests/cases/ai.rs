@@ -4569,7 +4569,7 @@ fn workflow_device_changed_notes(env: &Env) -> Outcome {
         let run_claimed = |more: bool| -> Result<(String, String), String> {
             env.exec(
                 sqlx::query(
-                    "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' WHERE id = $1",
+                    "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' WHERE workflow_id = $1",
                 )
                 .bind(workflow),
             )?;
@@ -4606,7 +4606,8 @@ fn workflow_device_changed_notes(env: &Env) -> Outcome {
             // The notes it was not sent are not waiting to be sent.
             let due: bool = env.scalar(
                 sqlx::query_scalar(
-                    "SELECT next_run_at <= now() AT TIME ZONE 'UTC' FROM workflows WHERE id = $1",
+                    "SELECT COALESCE(bool_or(next_run_at <= now() AT TIME ZONE 'UTC'), false) \
+                     FROM workflow_starts WHERE workflow_id = $1",
                 )
                 .bind(workflow),
             )?;
@@ -5910,8 +5911,13 @@ fn workflow_schedule(env: &Env) -> Outcome {
     both.same("/starts/1/every_hours", json!(6))?;
     let next = next_start(&both.body)?;
     let six = chrono::TimeDelta::hours(6);
+    // Within 6 hours of a Monday or Wednesday 07:00 the schedule comes first.
+    let scheduled = next_start(&moved.body[0])?;
+    let schedule_first = scheduled < before + six && next == scheduled;
     // The answer has milliseconds, so it can be just under `before` + 6 hours.
-    if next > chrono::Utc::now() + six || next < before + six - chrono::TimeDelta::seconds(1) {
+    if !schedule_first
+        && (next > chrono::Utc::now() + six || next < before + six - chrono::TimeDelta::seconds(1))
+    {
         return Err(format!("an interval of 6 hours next starts {next}"));
     }
     let renamed = ws.patch(&path, json!({ "name": "News" }))?;
@@ -8404,6 +8410,38 @@ fn workflow_proposed(env: &Env) -> Outcome {
         }),
     )?
     .refused(422, "There is no tag named nowhere in this workspace")?;
+    // Signing the proposing token out leaves its proposals for the review.
+    env.exec(
+        sqlx::query("DELETE FROM sessions WHERE token = $1")
+            .bind(aquamarine_contract::token_digest(&prober)),
+    )?;
+    let kept = ws.get("/workflows")?;
+    if !kept.body.as_array().is_some_and(|all| {
+        all.iter()
+            .any(|w| w["id"] == json!(missing) && w["proposed_by"] == json!("Contract"))
+    }) {
+        return Err("a proposal went with the token that made it".to_string());
+    }
+    // A token named before names were checked proposes under the default.
+    let named = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO sessions (identity_id, token, kind, name, scopes, account_id, \
+             created_at, updated_at) VALUES ($1, $2, 'device', 'Workflow: Tidy', \
+             ARRAY['propose:workflows'], $3, now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(aquamarine_contract::token_digest(&named))
+        .bind(ws.account_id),
+    )?;
+    let renamed = as_client(
+        &named,
+        "POST",
+        "/workflows",
+        json!({ "name": "Named", "instructions": "Look." }),
+    )?;
+    renamed.status(201)?;
+    renamed.same("/proposed_by", json!("MCP client"))?;
 
     let mcp = super::mcp::rpc(
         &ws,
