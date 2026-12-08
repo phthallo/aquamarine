@@ -112,6 +112,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-start-failures", workflow_start_failures),
     case("ai/workflows-daily-limit", workflow_daily_limit),
     case("ai/workflows-starts", workflow_starts),
+    case("ai/workflows-due-read-after-lock", workflow_due_after_lock),
     case("ai/workflows-key-change-starts", workflow_key_change_starts),
     case(
         "ai/workflows-key-extension-scopes",
@@ -7055,6 +7056,54 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
         return Err("the waiting changes started no run a day later".into());
     }
     ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// The scheduler decides whether a workflow is due once it holds its row:
+/// a start another process moved on while the scheduler waited for the row
+/// starts nothing.
+fn workflow_due_after_lock(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let timed = ws.create(
+        "/workflows",
+        json!({
+            "name": "Timed", "instructions": null, "tool": "tasks_create",
+            "tool_arguments": { "title": "Timed ran" }, "starts": [interval_start(1)],
+        }),
+    )?;
+    let id = Uuid::parse_str(&timed).map_err(|e| e.to_string())?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(id),
+    )?;
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT 1 FROM workflows WHERE id = $1 FOR UPDATE").bind(id),
+    )?;
+    std::thread::scope(|scope| {
+        let job = scope.spawn(|| workflows_job(env));
+        env.wait_for_lock("SELECT account_id, user_id, name")?;
+        env.exec_in(
+            &mut tx,
+            sqlx::query(
+                "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' + interval '1 hour' \
+                 WHERE workflow_id = $1",
+            )
+            .bind(id),
+        )?;
+        env.commit(tx)?;
+        job.join().map_err(|_| "the job panicked".to_string())?
+    })?;
+    let runs = workflow_runs(&ws, &timed)?.len();
+    if runs != 0 {
+        return Err(format!(
+            "a start moved on while the job waited started {runs} runs"
+        ));
+    }
+    ws.delete(&format!("/workflows/{timed}"))?.status(204)
 }
 
 /// A workflow with several starts. Each of two time starts starts it on its

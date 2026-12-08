@@ -2398,19 +2398,28 @@ async fn begin(
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(&format!(
         "SELECT account_id, user_id, name, instructions, tool, saves, remote_server_ids, fetches, \
-         enabled, enabled AND EXISTS (SELECT 1 FROM workflow_starts s \
-         WHERE s.workflow_id = workflows.id AND s.next_run_at <= $2) AS due, \
-         last_change_id, limit_notified_at, conditions, (SELECT a.preferences \
+         enabled, last_change_id, limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
          {CALLABLE} AS callable, \
          EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id) AS key_copy, \
          proposed_by IS NOT NULL AS proposed FROM workflows WHERE id = $1 FOR UPDATE",
     ))
     .bind(workflow_id)
-    .bind(now)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
+    // A statement of its own, after the lock: in the locking statement this
+    // would read the starts as they were before another process that held
+    // the lock moved them on.
+    let due = trigger == Trigger::Due
+        && row.try_get::<bool, _>("enabled")?
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM workflow_starts WHERE workflow_id = $1 AND next_run_at <= $2)",
+        )
+        .bind(workflow_id)
+        .bind(now)
+        .fetch_one(&mut *conn)
+        .await?;
     // Whatever else let it through: a proposal runs only once reviewed.
     if row.try_get::<bool, _>("proposed")? {
         return match trigger {
@@ -2419,7 +2428,7 @@ async fn begin(
             Trigger::Called(_) => Err(not_callable()),
         };
     }
-    if trigger == Trigger::Due && !row.try_get::<bool, _>("due")? {
+    if trigger == Trigger::Due && !due {
         return Ok(None);
     }
     let conditions = workflow_conditions::of_row(&row)?;
