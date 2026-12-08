@@ -11,9 +11,13 @@ const CLOSE_WAIT_MS = 3000;
 // save that did not finish, writes it could not seal, capture messages held
 // in memory) are lost on closing, so the desktop window asks `closeAnyway`
 // first and stays open unless it answers true.
+// Deletes waiting out their Undo window are sent only once the page is
+// really going (pagehide, the desktop window closing): a hidden page, or
+// one whose "leave site?" is answered with stay, can still undo them.
 // Resolves to a function that removes the listeners.
 export async function saveOnClose(store: Store, closeAnyway: () => Promise<boolean> = async () => false): Promise<() => void> {
   const save = () => { void store.saveNow(); };
+  const gone = () => { void store.saveNow(true); };
   const hidden = () => { if (document.hidden) save(); };
   const leaving = (e: BeforeUnloadEvent) => {
     save();
@@ -23,7 +27,7 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
   // saves without asking.
   const prompt = !inTauri();
   window.addEventListener("beforeunload", prompt ? leaving : save);
-  window.addEventListener("pagehide", save);
+  window.addEventListener("pagehide", gone);
   document.addEventListener("visibilitychange", hidden);
   let unlisten = () => {};
   if (inTauri()) {
@@ -35,7 +39,7 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
       // Another close while the question is open waits for that answer.
       if (asking) { e.preventDefault(); return; }
       let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([store.saveNow(), new Promise((r) => { timer = setTimeout(r, CLOSE_WAIT_MS); })]);
+      await Promise.race([store.saveNow(true), new Promise((r) => { timer = setTimeout(r, CLOSE_WAIT_MS); })]);
       clearTimeout(timer);
       if (!store.unsaved) return;
       asking = true;
@@ -49,7 +53,7 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
   }
   return () => {
     window.removeEventListener("beforeunload", prompt ? leaving : save);
-    window.removeEventListener("pagehide", save);
+    window.removeEventListener("pagehide", gone);
     document.removeEventListener("visibilitychange", hidden);
     unlisten();
   };

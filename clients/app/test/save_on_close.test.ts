@@ -72,6 +72,32 @@ describe("saving on close", () => {
     expect(leave()).toBe(false);
   });
 
+  it("keeps a delete undoable while the page is only hidden, and sends it once the page goes", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    stop = await saveOnClose(store);
+    const deletes = () => server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path);
+    const held = store.holdDelete("task", "t1", new Promise(() => {}));
+
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      delete (document as { hidden?: boolean }).hidden;
+    }
+    await store.saveNow();
+    await store.flush();
+    expect(deletes()).toEqual([]);
+    held.undo();
+    expect(store.tasks.has("t1")).toBe(true);
+
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    window.dispatchEvent(new Event("pagehide"));
+    await store.flush();
+    expect(deletes()).toEqual(["/tasks/t1"]);
+  });
+
   it("never holds the page for a workspace that saves without sealing", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

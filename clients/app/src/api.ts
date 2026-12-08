@@ -144,8 +144,9 @@ export class Api {
 
   // The response, with network failures and 4xx/5xx turned into ApiErrors.
   // A FormData body goes as multipart, a Blob or bytes as they are with
-  // `contentType`; anything else as JSON.
-  async request(method: string, path: string, { query, body, contentType, timeout }: { query?: Query; body?: unknown; contentType?: string; timeout?: number } = {}): Promise<Response> {
+  // `contentType`; anything else as JSON. `keepalive`: sent even if the
+  // page closes meanwhile.
+  async request(method: string, path: string, { query, body, contentType, timeout, keepalive }: { query?: Query; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } = {}): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
     for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -163,7 +164,8 @@ export class Api {
         method,
         headers,
         body: body === undefined ? undefined : multipart || raw ? (body as BodyInit) : JSON.stringify(body),
-        signal: AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000))
+        signal: AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000)),
+        ...(keepalive && { keepalive })
       });
     } catch {
       recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
@@ -182,7 +184,7 @@ export class Api {
     return response;
   }
 
-  async send<T = any>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<T> {
+  async send<T = any>(method: string, path: string, options: { query?: Query; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
     const response = await this.request(method, path, options);
     if (response.status === 204) return null as T;
     const text = await response.text();
@@ -201,7 +203,7 @@ export class Api {
   post<T = any>(path: string, body: unknown = {}) { return this.send<T>("POST", path, { body }); }
   patch<T = any>(path: string, body: unknown) { return this.send<T>("PATCH", path, { body }); }
   put<T = any>(path: string, body: unknown) { return this.send<T>("PUT", path, { body }); }
-  delete<T = any>(path: string) { return this.send<T>("DELETE", path); }
+  delete<T = any>(path: string, keepalive = false) { return this.send<T>("DELETE", path, { keepalive }); }
 
   // Sign-in
   serverInfo() { return this.get("/server"); }
@@ -529,7 +531,7 @@ export class Api {
   }
   tagUses() { return this.get<TagUse[]>("/settings/tags"); }
   updateTag(id: string, attrs: { name?: string; color?: string }) { return this.patch<TagUse>(`/settings/tags/${id}`, attrs); }
-  deleteTag(id: string) { return this.delete(`/settings/tags/${id}`); }
+  deleteTag(id: string, keepalive = false) { return this.delete(`/settings/tags/${id}`, keepalive); }
   connections() { return this.get<Provider[]>("/settings/connections"); }
   // The browser URL that starts the provider's OAuth flow.
   connect(provider: string) { return this.post<{ url: string }>("/settings/connections", { provider }); }
@@ -586,7 +588,7 @@ export class Api {
   removeWorkflowKey(id: string) { return this.delete(`/workflows/${id}/key`); }
   // Every workflow in the workspace that holds copies, for any member.
   workflowKeys() { return this.get<WorkflowKeyEntry[]>("/workflows/keys"); }
-  deleteWorkflow(id: string) { return this.delete(`/workflows/${id}`); }
+  deleteWorkflow(id: string, keepalive = false) { return this.delete(`/workflows/${id}`, keepalive); }
   // The tools a workflow may run by itself, with no AI.
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run

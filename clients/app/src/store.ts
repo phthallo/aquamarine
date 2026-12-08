@@ -1599,7 +1599,8 @@ export class Store extends EventTarget {
   // once `until` settles, so Undo puts back the same record. The server
   // has no restore for these. Closing the page (saveNow), switching the
   // workspace, signing out and a 401 end the window early and queue them.
-  private holds = new Map<string, { commit: () => unknown; handle: { undo: () => void; settled: Promise<void> } }>();
+  // `closing`: the page is going, so a request sent now must outlive it.
+  private holds = new Map<string, { commit: (closing?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void> } }>();
 
   private heldBack(id: string) {
     for (const key of this.holds.keys()) if (key === id || this.serverId(key) === id) return true;
@@ -1607,13 +1608,14 @@ export class Store extends EventTarget {
   }
 
   // Settles once the deletes sent straight to the server are answered.
-  private commitHolds() {
-    return Promise.all([...this.holds.values()].map(({ commit }) => commit()));
+  private commitHolds(closing = false) {
+    return Promise.all([...this.holds.values()].map(({ commit }) => commit(closing)));
   }
 
-  holdDelete(kind: "task" | "project" | "routine", id: string, until: Promise<unknown> = undoWindow()) {
+  holdDelete(kind: "task" | "project" | "routine", id: string, wait?: Promise<unknown>) {
     const already = this.holds.get(id);
     if (already) return already.handle;
+    const until = wait ?? undoWindow();
     const generation = this._generation;
     const restore = this.removeForHold(kind, id);
     let settle!: () => void;
@@ -1660,10 +1662,11 @@ export class Store extends EventTarget {
   // back (the delete also takes the "#" out of titles and bodies), and it
   // has no outbox entry, so it is sent when the window ends; a failure puts
   // the tag back and says which one.
-  holdTagDelete(tag: { id: string; name: string }, until: Promise<unknown> = undoWindow()) {
+  holdTagDelete(tag: { id: string; name: string }, wait?: Promise<unknown>) {
     const key = `tag:${tag.id}`;
     const already = this.holds.get(key);
     if (already) return already.handle;
+    const until = wait ?? undoWindow();
     const generation = this._generation;
     let settle!: () => void;
     const settled = new Promise<void>((done) => (settle = done));
@@ -1673,7 +1676,7 @@ export class Store extends EventTarget {
       this.heldTags.delete(tag.name);
       this.changed();
     };
-    const commit = () => {
+    const commit = (closing = false) => {
       settle();
       if (!current()) return;
       this.holds.delete(key);
@@ -1686,7 +1689,7 @@ export class Store extends EventTarget {
         putBack();
       };
       // A 404: another device deleted it first.
-      return this.api.deleteTag(tag.id).then(done, (e) => {
+      return this.api.deleteTag(tag.id, closing).then(done, (e) => {
         if (e instanceof ApiError && e.status === 404) return done();
         putBack();
         note(`#${tag.name} wasn't deleted: ${errorText(e)}`, "error");
@@ -1703,7 +1706,8 @@ export class Store extends EventTarget {
     };
     this.holds.set(key, { commit, handle });
     this.heldTags.add(tag.name);
-    void until.then(commit, commit);
+    const end = () => commit();
+    void until.then(end, end);
     this.changed();
     return handle;
   }
@@ -3097,8 +3101,7 @@ export class Store extends EventTarget {
     // Preferences are independent of the other writes, so a burst (a colour
     // picker drag, a pane resize) folds into the queued entry that has not
     // been sent yet instead of sending one request each.
-    const sending = this._flushing ? this.outbox[0] : null;
-    const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "prefs" }> => e.kind === "prefs" && e !== sending);
+    const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "prefs" }> => e.kind === "prefs" && e !== this._sending);
     if (waiting) {
       Object.assign(waiting.prefs, prefs);
       this.snapshot();
@@ -3117,8 +3120,7 @@ export class Store extends EventTarget {
       const preferences = this.me.account.preferences;
       this.me = { ...this.me, account: { ...this.me.account, preferences: { ...preferences, extensions: withApprovals(preferences?.extensions, change) } } };
     }
-    const sending = this._flushing ? this.outbox[0] : null;
-    const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "ext_approvals" }> => e.kind === "ext_approvals" && e !== sending);
+    const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "ext_approvals" }> => e.kind === "ext_approvals" && e !== this._sending);
     if (waiting) {
       Object.assign(waiting.approvals, change);
       this.snapshot();
@@ -3708,10 +3710,11 @@ export class Store extends EventTarget {
 
   // Asks open editors for drafts still waiting on their timers ("save-drafts"
   // event), then resolves once the newest state is in storage.
-  saveNow(): Promise<void> {
+  // `closing`: the page or window is going, so the Undo window ends and
+  // held deletes are queued or sent. A hidden page may come back to Undo.
+  saveNow(closing = false): Promise<void> {
     this.dispatchEvent(new Event("save-drafts"));
-    // The page is going, so the Undo window ends and held deletes are queued.
-    this.commitHolds();
+    if (closing) this.commitHolds(true);
     // A capture message being written queues its note write first. A load
     // of the kept outbox in progress saves it with the queued writes.
     return (this.captureChat.keepsPending ? within(this.captureChat.settled, HOLD_WAIT) : Promise.resolve())

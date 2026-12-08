@@ -358,10 +358,10 @@ describe("sync", () => {
     await store.refresh();
     const writes = () => server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH");
     store.updatePreferences({ accent: "teal" });
+    // Once the first is on the wire, the other two wait as one entry.
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
     store.updatePreferences({ accent: "rose" });
     store.updatePreferences({ accent: "green", font: "serif" });
-    // The first is on the wire; the other two wait as one entry.
-    expect(store.pending).toBe(2);
     const seen = [];
     const off = store.subscribe(() => seen.push(store.pref("accent")));
     await store.flush();
@@ -576,7 +576,7 @@ describe("held deletes", () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     store.holdDelete("task", "t1", new Promise(() => {}));
-    await store.saveNow();
+    await store.saveNow(true);
     await store.flush();
     expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/tasks/t1"]);
   });

@@ -218,7 +218,7 @@ describe("tag screen", () => {
     expect(store.holdTagDelete(tag, new Promise(() => {}))).toBe(first);
     expect(knownTags(store)).toEqual([]);
 
-    await store.saveNow();
+    await store.saveNow(true);
     await wait(50);
     expect(sent(server, "DELETE").length).toBe(1);
     const shown = document.getElementById("note")?.hidden === false ? document.getElementById("note")!.textContent! : "";
