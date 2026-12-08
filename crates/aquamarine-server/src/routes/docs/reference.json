@@ -1875,7 +1875,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Removes a member. Admins only. The owner cannot be removed."
+          "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed."
         },
         {
           "verbs": [

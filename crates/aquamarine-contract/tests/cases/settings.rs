@@ -15,6 +15,10 @@ pub const CASES: &[Case] = &[
     case("settings/members-and-invitations", members),
     case("settings/members-managed-by-admins-only", members_managers),
     case("settings/members-owner-stays", members_owner),
+    case(
+        "settings/members-removed-tokens-signed-out",
+        members_removed_tokens,
+    ),
     case("settings/members-roles-set-by-the-owner", members_roles),
     case(
         "settings/workspace-settings-managed-by-admins-only",
@@ -437,6 +441,48 @@ fn members(env: &Env) -> Outcome {
     ws.delete(&format!("/settings/invitations/{invitation}"))?
         .status(204)?;
     ws.get("/settings/members")?.same("/invitations", json!([]))
+}
+
+/// Removing a member signs out their tokens bound to the workspace, so
+/// inviting them back does not bring those tokens back.
+fn members_removed_tokens(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (ana_identity, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana = ana.ok_or("a user")?;
+    let ana_account = env.account("Ana's workspace", ana)?.to_string();
+    let membership = env.member(ws.account_id, ana, 0)?;
+    let bound = env.session(ana_identity, Some(&["read:tasks"]), Some(ws.account_id))?;
+    let account = ws.account();
+    let tasks = || env.call("GET", "/tasks", Some(&bound), Some(&account), Body::None);
+    tasks()?.status(200)?;
+    ws.delete(&format!("/settings/members/{membership}"))?
+        .status(204)?;
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": ana_email }),
+    )?
+    .status(201)?;
+    let me = env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ana_account),
+        Body::None,
+    )?;
+    let invitation = me
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no invitation in /me")?
+        .to_string();
+    env.call(
+        "POST",
+        &format!("/invitations/{invitation}/accept"),
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(200)?;
+    tasks()?.status(401)
 }
 
 const ADMINS_ONLY: &str = "Only workspace admins can do that.";

@@ -434,7 +434,9 @@ ActiveRecord encryption (`encryption.rs`).
 Cases: `settings/members-and-invitations`,
 `settings/members-managed-by-admins-only`, `settings/members-owner-stays`,
 `settings/members-roles-set-by-the-owner`,
-`settings/invitations-check-the-address`, `settings/import`,
+`settings/members-removed-tokens-signed-out`,
+`settings/invitations-check-the-address`, `settings/invitations-are-limited`,
+`settings/import`,
 `settings/import-vault-zip`, `settings/import-refuses-no-files-and-bad-zips`,
 `settings/export`, `settings/export-vault-zip`,
 `settings/export-zip-refuses-sealed-pages`. Import (`VaultImport`) creates
@@ -444,7 +446,9 @@ or zip inline; Rails runs no job for it. The Rust server accepts an import
 body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 
 - [x] GET /api/v1/settings/members
-- [x] DELETE /api/v1/settings/members/:id
+- [x] DELETE /api/v1/settings/members/:id (also signs the member's clients
+  out of the workspace: their scoped, MCP and key tokens bound to it are
+  deleted, so inviting them back does not bring those tokens back)
 - [x] PATCH /api/v1/settings/members/:id (owner only; sets `role` to `admin` or `member`)
 - [x] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
 - [x] DELETE /api/v1/settings/invitations/:id

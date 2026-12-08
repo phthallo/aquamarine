@@ -121,7 +121,8 @@ async fn lock_account(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiE
 
 /// `DELETE /settings/members/:id`. The member's collection keys go, and
 /// each collection they held a key for is listed for re-keying
-/// (`Membership` `after_destroy`).
+/// (`Membership` `after_destroy`). Their tokens bound to the workspace are
+/// signed out.
 async fn destroy_member(
     ctx: Ctx<MembersController>,
     State(state): State<AppState>,
@@ -193,6 +194,15 @@ async fn destroy_member(
     sqlx::query("UPDATE accounts SET collections_to_rekey = $2 WHERE id = $1")
         .bind(account)
         .bind(&rekey)
+        .execute(&mut *tx)
+        .await?;
+    // Their tokens bound to this workspace (scoped, MCP and key tokens) go
+    // too, so that being invited back does not bring them back. Grants and
+    // collection keys to them go by cascade. After the re-key list, which
+    // reads those collection keys.
+    sqlx::query("DELETE FROM sessions WHERE identity_id = $1 AND account_id = $2")
+        .bind(identity)
+        .bind(account)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
