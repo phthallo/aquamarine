@@ -374,7 +374,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);
-  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id}>{project.name}</span>);
+  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id} title={project.name}>{project.name}</span>);
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
   if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);

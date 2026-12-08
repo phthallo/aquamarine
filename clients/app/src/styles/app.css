@@ -1204,6 +1204,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .project-bar .chip.drop-after { box-shadow: 3px 0 0 var(--accent); }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
 :is(.project-bar, .linked-chips) .chip.project .dot { background: var(--c); }
+/* A long project name is cut to the bar's width; the chip's title has it whole. */
+.project-bar .chip.project { max-width: 100%; min-width: 0; }
+.project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Tag screen */
 .tag-edit { margin: 0 0 12px; }

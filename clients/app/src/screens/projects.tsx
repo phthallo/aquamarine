@@ -108,9 +108,10 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
           ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "project", project_id: p.id })}
           onClick={() => pickProject(p.id)}
           onDblClick={() => edit(p.id)}
+          title={p.name}
           {...draggable({ type: "project", project_id: p.id }, p.name)}
         >
-          <span class="dot" />{p.name}<Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
+          <span class="dot" /><span class="name">{p.name}</span><Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
         </Chip>
       )}</For>
       <Chip size="md" class="add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></Chip>
