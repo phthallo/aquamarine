@@ -44,6 +44,8 @@ const CUT_SHARE = 0.2;
 const CUT_MIN = 200;
 export const EARLIER_VERSION = " (earlier version)";
 export const FROM_FOLDER = " (from folder)";
+// Past this many differing files, none is kept as a new note unasked.
+const FROM_FOLDER_UNASKED = 5;
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
   "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
@@ -55,7 +57,10 @@ const RESTORED_FIELDS = [
 // on, so a change made elsewhere since then is kept as a conflict copy.
 // `plain`: the file holds `body` as read, with no frontmatter but the id
 // added by the mirror.
-interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean }
+// `hash` "": the file was matched to its note by id alone (adoptIds), and
+// pull has not compared them yet. `held`: one of too many such files that
+// differ from their notes, left as they are until the person imports them.
+interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean; held?: boolean }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
 interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
@@ -276,6 +281,10 @@ export class Vault extends EventTarget {
   // A failed run shows a note; the runs after it stay quiet until one works.
   private failing = false;
   private queued = false;
+  // Held files differing from their notes (IndexEntry.held): whether this
+  // session said so, and whether the person asked to import them.
+  private toldDiffering = false;
+  private importDiffering = false;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
   private cached: Index | null = null;
@@ -574,7 +583,7 @@ export class Vault extends EventTarget {
       const unread = index.pages[page.id]?.hash === "";
       if (page.body == null || unread) {
         if (index.pages[page.id]) next[page.id] = index.pages[page.id];
-        if (unread && page.body != null) { this.dirty = true; this.queued = true; }
+        if (unread && page.body != null && !index.pages[page.id].held) { this.dirty = true; this.queued = true; }
         continue;
       }
       let path = kept.get(page.id);
@@ -595,7 +604,8 @@ export class Vault extends EventTarget {
     // Until the workspace has synced, a page missing from the store may
     // only not be loaded yet; its file stays. So does the file of a note
     // made from the folder and lost before it was sent: pull reads it back.
-    // One dropped on purpose goes, unless it was edited since.
+    // One dropped on purpose goes, unless it was edited since: pull then
+    // reads it back as a new note.
     const keptPaths = new Set(Object.values(next).map((e) => e.path));
     for (const [id, old] of Object.entries(index.pages)) {
       if (next[id] || keptPaths.has(old.path)) continue;
@@ -962,13 +972,12 @@ export class Vault extends EventTarget {
     // edited since it was written, becomes a new note. Until the workspace
     // has synced, a note with a server id may only not be loaded yet.
     // A note made on this device and then dropped on purpose (discarded, or
-    // refused by the server) is never read back; the mirror removes its file
-    // unless it was edited.
+    // refused by the server) is not read back: the mirror removes its file.
+    // A file edited since is the person's text, so it becomes a new note.
     for (const [id, e] of Object.entries(index.pages)) {
       if (store.pages.has(id) || !onDisk.has(e.path) || (!isLocal(id) && !store.syncedAt)) continue;
-      if (isLocal(id) && store.droppedNote(id)) continue;
       const text = await this.fs!.readText(this.file(e.path));
-      if (!isLocal(id) && unchanged(text, e)) continue;
+      if ((!isLocal(id) || store.droppedNote(id)) && unchanged(text, e)) continue;
       delete index.pages[id];
       added.push([e.path, text]);
     }
@@ -979,28 +988,58 @@ export class Vault extends EventTarget {
       index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
       touched = true;
     }
-    let fromFolder = 0;
+    // Files matched to their notes by id alone, as when the index was lost:
+    // nothing tells an edit from an older copy (a backup, a clone), so such
+    // a file is never applied to its note. One that holds what the note
+    // holds becomes its file; one that differs is kept as a note of its
+    // own, and the note's text then replaces it. Past FROM_FOLDER_UNASKED
+    // differing files, nothing changes until the person asks for the copies.
+    const differing: [IndexEntry, Page, string][] = [];
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
-      if (!onDisk.has(e.path) || !page) continue;
+      if (e.hash !== "" || !onDisk.has(e.path) || page?.body == null) continue;
+      const text = await this.fs!.readText(this.file(e.path));
+      if (sameText(text, page)) {
+        Object.assign(e, { hash: hash(text), body: page.body, plain: normal(stripId(text)) === normal(page.body) });
+        delete e.held;
+        touched = true;
+      } else {
+        differing.push([e, page, text]);
+      }
+    }
+    let fromFolder = 0;
+    if (differing.length > FROM_FOLDER_UNASKED && !this.importDiffering) {
+      const fresh = differing.some(([e]) => !e.held);
+      for (const [e] of differing) e.held = true;
+      if (fresh || !this.toldDiffering) {
+        this.toldDiffering = true;
+        touched = true;
+        note(`${differing.length} files in the folder differ from your notes. Nothing was changed.`, "warning", {
+          label: "Import as new notes",
+          run: () => { this.importDiffering = true; this.dirty = true; void this.run(); }
+        });
+      }
+    } else {
+      for (const [e, page, text] of differing) {
+        const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
+        const body = fileBody(text);
+        // A run that stopped before writing the index may have queued it already.
+        if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(body))) {
+          store.createPage(title, body, page.parent_id ?? null);
+        }
+        Object.assign(e, { hash: hash(text), body: page.body, plain: false });
+        delete e.held;
+        fromFolder++;
+        touched = true;
+      }
+      this.importDiffering = false;
+    }
+    for (const [id, e] of Object.entries(index.pages)) {
+      const page = store.pages.get(id);
+      if (!onDisk.has(e.path) || !page || e.hash === "") continue;
       const text = await this.fs!.readText(this.file(e.path));
       if (e.hash === hash(text)) continue;
       const body = stripId(text);
-      // With no body it was last written from, as when the index was lost,
-      // nothing tells an edit from an older copy (a backup, a clone), so the
-      // file is never applied to the note. One that holds what the note
-      // holds becomes its file; one that differs is kept as a note of its
-      // own, and the note's text then replaces it.
-      if (e.body == null) {
-        if (page.body == null) continue;
-        if (!sameText(text, page)) {
-          store.createPage(`${page.title || "Untitled"}${FROM_FOLDER}`, fileBody(text), page.parent_id ?? null);
-          fromFolder++;
-        }
-        Object.assign(e, { hash: hash(text), body: page.body, plain: normal(body) === normal(page.body) });
-        touched = true;
-        continue;
-      }
       e.hash = hash(text);
       touched = true;
       // A file that differs only by its id line, or by the frontmatter the

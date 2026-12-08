@@ -582,6 +582,89 @@ describe("vault", () => {
     expect(fs.files.get("/v/Trip.md")).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
   });
 
+  it("changes nothing, and asks, when more than five files differ from their notes after the folder's index is lost", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    const stale = new Map();
+    for (let i = 1; i <= 6; i++) {
+      const text = fs.files.get(`/v/Day ${i}.md`).replace(`Day ${i} notes`, `Day ${i} notes from a backup`);
+      fs.files.set(`/v/Day ${i}.md`, text);
+      stale.set(`/v/Day ${i}.md`, text);
+    }
+    const titles = () => server.state.pages.map((p) => p.title).filter((t) => t.endsWith("(from folder)"));
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    expect(titles()).toEqual([]);
+    for (const [path, text] of stale) expect(fs.files.get(path)).toBe(text);
+    expect(server.state.pages.find((p) => p.id === "n1").body).toBe("Day 1 notes\n");
+    const notice = document.getElementById("note");
+    expect(notice.textContent).toBe("6 files in the folder differ from your notes. Nothing was changed.Import as new notes");
+
+    notice.querySelector("button").click();
+    await vi.waitFor(() => expect([...store.pages.values()].filter((p) => p.title.endsWith("(from folder)"))).toHaveLength(6));
+    await store.flush();
+    expect(titles().sort()).toEqual([1, 2, 3, 4, 5, 6].map((i) => `Day ${i} (from folder)`));
+    expect(server.state.pages.find((p) => p.title === "Day 1 (from folder)").body).toBe("Day 1 notes from a backup\n");
+    await vault.run();
+    expect(fs.files.get("/v/Day 1.md")).toContain("Day 1 notes\n");
+  });
+
+  it("sends an edit to a file whose index entry, from an earlier version, has no body", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
+    delete index.pages.p1.body;
+    fs.files.set("/v/.aquamarine/index.json", JSON.stringify(index));
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace("# Plan", "# Plan\nBook the hotel"));
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.find((p) => p.id === "p1").body).toContain("Book the hotel");
+    expect(server.state.pages.map((p) => p.title)).not.toContain("Trip (from folder)");
+  });
+
+  it("makes one copy of a differing file when the run that made it stopped before the folder's index was written", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace("# Plan", "# Plan\nOld line"));
+    // The app closes once the copy is queued, before anything else is written.
+    const writeText = fs.writeText;
+    fs.writeText = async (path, text) => {
+      if ([...store.pages.values()].some((p) => p.title.endsWith("(from folder)"))) throw new Error("The app was closed.");
+      return writeText(path, text);
+    };
+    await new Vault(store, fs).run();
+    fs.writeText = writeText;
+    expect(fs.files.get("/v/Trip.md")).toContain("Old line");
+    expect([...store.pages.values()].filter((p) => p.title === "Trip (from folder)")).toHaveLength(1);
+    await new Vault(store, fs).run();
+    await store.flush();
+    expect(server.state.pages.filter((p) => p.title === "Trip (from folder)")).toHaveLength(1);
+  });
+
+  it("keeps a file whose note was deleted or archived elsewhere as a new note when the folder's index is lost", async () => {
+    for (const gone of ["deleted", "archived"]) {
+      const { server, store, fs, vault: first } = await setup();
+      await first.run();
+      fs.files.delete("/v/.aquamarine/index.json");
+      fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace("# Plan", "# Plan\nBook the hotel"));
+      if (gone === "deleted") server.state.pages = server.state.pages.filter((p) => p.id !== "p1");
+      else server.state.pages.find((p) => p.id === "p1").archived_at = "2026-11-03T10:00:00Z";
+      await store.refresh();
+      const vault = new Vault(store, fs);
+      await vault.run();
+      await vault.run();
+      await store.flush();
+      expect(server.state.pages.filter((p) => p.id !== "p1" && p.body.includes("Book the hotel")).length, gone).toBe(1);
+    }
+  });
+
   it("removes the file of a page that is gone", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
@@ -624,7 +707,7 @@ describe("vault", () => {
     expect(server.state.pages.find((p) => p.title === "Lists")?.body).toBe("Socks\n");
   });
 
-  it("removes the file of a note made on this device and discarded, and never reads it back unless it was edited", async () => {
+  it("removes the file of a note made on this device and discarded, and reads it back once as a new note only when it was edited", async () => {
     for (const edited of [false, true]) {
       const { server, store: first, fs, vault: firstVault } = await setup();
       await firstVault.run();
@@ -632,7 +715,7 @@ describe("vault", () => {
       // The server refuses the note, which stays as a draft until discarded.
       const fetch = async (url, init = {}) => {
         const body = init.body ? JSON.parse(init.body) : null;
-        if (init.method === "POST" && new URL(url).pathname.endsWith("/pages") && body?.title === "Plans") {
+        if (init.method === "POST" && new URL(url).pathname.endsWith("/pages") && body?.body === "Dinner with Bob\n") {
           return new Response(JSON.stringify({ error: "Title is not allowed" }), { status: 422 });
         }
         return server.fetch(url, init);
@@ -649,9 +732,12 @@ describe("vault", () => {
       await vault.run();
       await store.flush();
       await vault.run();
+      await vault.run();
+      await store.flush();
       const label = edited ? "edited" : "unedited";
-      expect(server.state.pages.map((p) => p.title), label).not.toContain("Plans");
-      expect([...store.pages.values()].map((p) => p.title), label).not.toContain("Plans");
+      const plans = server.state.pages.filter((p) => p.title === "Plans");
+      expect(plans.length, label).toBe(edited ? 1 : 0);
+      if (edited) expect(plans[0].body).toContain("Dinner with Bob\nAnd Ann\n");
       expect(fs.files.has("/v/Plans.md"), label).toBe(edited);
     }
   });
