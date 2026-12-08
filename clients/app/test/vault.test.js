@@ -999,10 +999,24 @@ describe("vault", () => {
     expect(vault.needsFolder).toBe(true);
     for (const same of ["/v/", "/v\\"]) await expect(vault.open(same), same).rejects.toThrow("belongs to Personal");
     for (const nested of ["/v/Work", "/"]) await expect(vault.open(nested), nested).rejects.toThrow("inside the folder of Personal, or holds it");
+    // As the desktop app's scope does, a folder's .aquamarine opens only
+    // once the folder is kept.
+    const kept = new Set();
+    const readText = fs.readText;
+    Object.assign(fs, {
+      keepFolder: async (p) => { kept.add(p); },
+      forgetFolder: async (p) => { kept.delete(p); },
+      readText: async (p) => {
+        const meta = p.indexOf("/.aquamarine/");
+        if (meta >= 0 && !kept.has(p.slice(0, meta))) throw new Error("forbidden path");
+        return readText(p);
+      }
+    });
     // Synced from another device, where Personal wrote it.
     fs.files.set("/synced/.aquamarine/index.json", JSON.stringify({ pages: {}, account: "a1" }));
     await expect(vault.open("/synced")).rejects.toThrow("belongs to Personal");
     expect(vault.path).toBeNull();
+    expect(kept.has("/synced")).toBe(false);
     await vault.open("/v2");
     expect(vault.path).toBe("/v2");
     // Written by a workspace this person no longer has.

@@ -8,10 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::Mutex,
 };
-use tauri::{
-    scope::fs::{Event, Scope},
-    AppHandle, Manager, Runtime,
-};
+use tauri::{scope::fs::Scope, AppHandle, Manager, Runtime};
 use tauri_plugin_fs::FsExt;
 
 const FILE: &str = "workspace_folders.json";
@@ -27,23 +24,14 @@ fn list_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         .join(FILE))
 }
 
-// On unix the scope requires a literal leading dot, so a folder's `**` grant
-// leaves out its `.aquamarine` directory, where the workspace keeps its
-// index. Whenever a folder is allowed with everything in it (at start, when
-// one is made, or when one is picked in the dialog, before the webview can
-// read it), its `.aquamarine` is allowed by name as well. Other dot paths
-// such as `.git` stay closed.
-fn allow_meta_with_folders(scope: &Scope) {
-    let inner = scope.clone();
-    scope.listen(move |event| {
-        let Event::PathAllowed(path) = event else {
-            return;
-        };
-        if path.file_name() == Some(META.as_ref()) || !inner.is_allowed(path.join("a").join("b")) {
-            return;
-        }
-        let _ = inner.allow_directory(path.join(META), true);
-    });
+// Allows a workspace folder with everything in it. On unix the scope
+// requires a literal leading dot, so the folder's `**` grant leaves out its
+// `.aquamarine` directory, where the workspace keeps its index; that one is
+// allowed by name. Other dot paths such as `.git` stay closed, and a folder
+// picked only to import from gets no `.aquamarine` grant.
+fn allow_workspace_folder(scope: &Scope, folder: &Path) -> Result<(), String> {
+    scope.allow_directory(folder, true).map_err(|e| e.to_string())?;
+    scope.allow_directory(folder.join(META), true).map_err(|e| e.to_string())
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
@@ -53,9 +41,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let scope = app.fs_scope();
-    allow_meta_with_folders(&scope);
     for folder in &folders {
-        let _ = scope.allow_directory(folder, true);
+        let _ = allow_workspace_folder(&scope, folder);
     }
     app.manage(Folders(Mutex::new(folders)));
 }
@@ -116,22 +103,22 @@ pub fn create_workspace_folder<R: Runtime>(
         }
         Err(e) => return Err(e.to_string()),
     }
-    app.fs_scope()
-        .allow_directory(&folder, true)
-        .map_err(|e| e.to_string())?;
+    allow_workspace_folder(&app.fs_scope(), &folder)?;
     remember(&app, &folder)?;
     Ok(folder)
 }
 
-// Keeps a folder allowed after a restart. Only one whose contents are
-// allowed already, as a folder picked in the dialog with them is, can be
-// kept; a folder the parent's pick only lists is refused.
+// Keeps a folder allowed after a restart, and allows its `.aquamarine`
+// now. Only one whose contents are allowed already, as a folder picked in
+// the dialog with them is, can be kept; a folder the parent's pick only
+// lists is refused.
 #[tauri::command]
 pub fn keep_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> Result<(), String> {
     let inside = path.join("a").join("b");
     if !path.is_absolute() || !path.is_dir() || !app.fs_scope().is_allowed(&inside) {
         return Err("Choose the folder again.".into());
     }
+    allow_workspace_folder(&app.fs_scope(), &path)?;
     remember(&app, &path)
 }
 
@@ -151,11 +138,15 @@ pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{allow_meta_with_folders, single_name};
+    use super::{allow_workspace_folder, single_name, META};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
     use tauri::{scope::fs::Scope, utils::config::FsScope};
+    use tauri_plugin_fs::FsExt;
 
-    // Built as the fs plugin builds its scope, with no config. The paths do
-    // not exist, so the scope matches them as written.
+    // Built as the fs plugin builds its scope, with no config.
     fn plugin_scope() -> Scope {
         let app = tauri::test::mock_app();
         Scope::new(
@@ -169,36 +160,100 @@ mod tests {
         .unwrap()
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_folder_grant_opens_its_index_directory_and_no_other_dot_path() {
-        let folder = "/nonexistent/aquamarine-test/Notes";
-        let index = format!("{folder}/.aquamarine/index.json");
+    // A directory under the system's temporary directory, removed on drop.
+    // The scope resolves paths that exist, so the tests need real ones.
+    struct TempDir(PathBuf);
 
-        let bare = plugin_scope();
-        bare.allow_directory(folder, true).unwrap();
-        assert!(!bare.is_allowed(&index));
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "aquamarine-scope-{}-{name}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
 
-        let scope = plugin_scope();
-        allow_meta_with_folders(&scope);
-        scope.allow_directory(folder, true).unwrap();
-        assert!(scope.is_allowed(&index));
-        assert!(scope.is_allowed(format!("{index}.aquamarine-tmp")));
-        assert!(scope.is_allowed(format!("{folder}/Trip plan.md")));
-        assert!(!scope.is_allowed(format!("{folder}/.git/config")));
-        assert!(!scope.is_allowed(format!("{folder}/.aquamarine/.hidden")));
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // The fs plugin allows a rename when both paths are in the scope.
+    fn may_rename(scope: &Scope, to: &Path) -> bool {
+        let mut from = to.as_os_str().to_owned();
+        from.push(".aquamarine-tmp");
+        scope.is_allowed(Path::new(&from)) && scope.is_allowed(to)
+    }
+
+    // The writes of a run: the index and a note, each a copy renamed over
+    // the file, before the files exist and once they do.
+    fn assert_run_allowed(scope: &Scope, folder: &Path) {
+        let index = folder.join(META).join("index.json");
+        let note = folder.join("Note.md");
+        assert!(may_rename(scope, &index));
+        assert!(may_rename(scope, &note));
+        fs::create_dir_all(folder.join(META)).unwrap();
+        for file in [&index, &note] {
+            fs::write(file, "x").unwrap();
+            let mut temp = file.as_os_str().to_owned();
+            temp.push(".aquamarine-tmp");
+            fs::write(Path::new(&temp), "y").unwrap();
+            assert!(may_rename(scope, file), "{}", file.display());
+        }
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_grant_of_only_the_folder_itself_opens_no_index_directory() {
-        let parent = "/nonexistent/aquamarine-test";
+    fn a_workspace_folder_opens_its_index_directory_and_no_other_dot_path() {
+        let root = TempDir::new("workspace");
+        let folder = root.0.join("Notes");
+        fs::create_dir(&folder).unwrap();
         let scope = plugin_scope();
-        allow_meta_with_folders(&scope);
-        scope.allow_directory(parent, false).unwrap();
-        scope.allow_file(format!("{parent}/export.md")).unwrap();
-        assert!(!scope.is_allowed(format!("{parent}/.aquamarine/index.json")));
-        assert!(!scope.is_allowed(format!("{parent}/export.md/.aquamarine/x")));
+        allow_workspace_folder(&scope, &folder).unwrap();
+        assert_run_allowed(&scope, &folder);
+        for hidden in [folder.join(".git"), folder.join(META).join(".hidden")] {
+            fs::create_dir_all(&hidden).unwrap();
+            fs::write(hidden.join("config"), "x").unwrap();
+            assert!(!scope.is_allowed(hidden.join("config")), "{}", hidden.display());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_folder_reached_through_a_link_opens_its_index_directory() {
+        let root = TempDir::new("linked");
+        fs::create_dir_all(root.0.join("real").join("Notes")).unwrap();
+        std::os::unix::fs::symlink(root.0.join("real"), root.0.join("link")).unwrap();
+        let folder = root.0.join("link").join("Notes");
+        let scope = plugin_scope();
+        allow_workspace_folder(&scope, &folder).unwrap();
+        assert_run_allowed(&scope, &folder);
+    }
+
+    // A folder picked to import from, or a home directory picked by
+    // mistake, is allowed with its contents, as the dialog allows a pick,
+    // but is no workspace folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_folder_that_is_no_workspace_folder_keeps_its_index_directory_closed() {
+        let root = TempDir::new("import");
+        let meta = root.0.join(META);
+        fs::create_dir(&meta).unwrap();
+        fs::write(meta.join("index.json"), "{}").unwrap();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_fs::init())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        super::init(app.handle());
+        let scope = app.fs_scope();
+        scope.allow_directory(&root.0, true).unwrap();
+        assert!(scope.is_allowed(root.0.join("Note.md")));
+        assert!(!scope.is_allowed(meta.join("index.json")));
+        assert!(!may_rename(&scope, &meta.join("index.json")));
     }
 
     #[test]

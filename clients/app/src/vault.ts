@@ -361,16 +361,21 @@ export class Vault extends EventTarget {
     const owner = this.ownerOf(path);
     if (owner?.same) throw new Error(`That folder belongs to ${owner.account.name}. Each workspace needs its own folder.`);
     if (owner) throw new Error(`That folder is inside the folder of ${owner.account.name}, or holds it. Each workspace needs its own folder.`);
+    this.follow();
+    const old = this.path;
+    // Keeping the folder also opens its .aquamarine to the app, which the
+    // check below reads.
+    await this.fs!.keepFolder?.(path);
     // A folder synced from another device names the workspace that wrote
     // it. One no longer listed (deleted, or left) can be taken over.
     const writer = await this.fs!.readText(`${path.replace(/[\\/]+$/, "")}/${META}/index.json`)
       .then((text) => (JSON.parse(text) as Partial<Index>).account)
       .catch(() => undefined);
     const other = writer && writer !== this.store.accountId ? this.store.accounts.find((a) => a.id === writer) : null;
-    if (other) throw new Error(`That folder belongs to ${other.name}. Each workspace needs its own folder.`);
-    this.follow();
-    const old = this.path;
-    await this.fs!.keepFolder?.(path);
+    if (other) {
+      if (path !== old) await this.fs!.forgetFolder?.(path).catch(() => {});
+      throw new Error(`That folder belongs to ${other.name}. Each workspace needs its own folder.`);
+    }
     await this.fs!.mkdir(path);
     this.store.write(pathKey(this.account!), path);
     if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
