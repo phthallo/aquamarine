@@ -182,6 +182,17 @@ describe("sign-in", () => {
     store.stop();
   });
 
+  it("sends a workflow delete still in its Undo window to the workspace left, before the switch", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const hold = store.holdWorkflowDelete("w9", new Promise(() => {}));
+    await store.switchWorkspace("a2");
+    const deletes = server.state.requests.filter((r) => r.method === "DELETE" && r.path === "/workflows/w9");
+    expect(deletes.map((r) => r.headers["X-Aquamarine-Account"])).toEqual(["a1"]);
+    await expect(hold.sent).resolves.toBe(true);
+    store.stop();
+  });
+
   // A create repeats harmlessly by its client id; a stretch or a completion
   // still unanswered after 10 s is sent again the same way, and repeats.
   it("a write still unanswered 10 s into a workspace switch is sent again on the way back and its late answer stays out of the new one", async () => {

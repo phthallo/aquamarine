@@ -101,8 +101,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [sealed, setSealed] = createSignal(false);
   void notesSealed(props.store).then(setSealed);
 
-  // Deleted workflows whose DELETE waits for the Undo window, by id.
-  const held = new Map<string, () => void>();
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
   const list = () => (loaded() ?? []).filter((w) => !hidden().has(w.id));
   // Rows are kept by id, so a list read again leaves an open menu open.
@@ -402,40 +400,31 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const waitingWrites = w.waiting_for_device ?? (open() === w.id ? runs().flatMap((r) => r.actions).filter((a) => a.auto_apply && store().ai.latest(a).status === "proposed").length : 0);
     if (editing()?.id === w.id) reset();
     if (open() === w.id) setOpen(null);
-    let settle!: () => void;
-    const settled = new Promise<void>((done) => (settle = done));
     const show = () => setHidden(toggled(hidden(), w.id, false));
-    // An earlier delete of the same workflow, since undone, still has its timer.
-    const current = () => held.get(w.id) === commit;
-    const commit = async () => {
-      if (!current()) return;
-      held.delete(w.id);
-      settle();
-      if (await attempt(() => api().deleteWorkflow(w.id))) setList((loaded() ?? []).filter((x) => x.id !== w.id));
+    const hold = props.store.holdWorkflowDelete(w.id);
+    held.add(hold.end);
+    void hold.sent.then((deleted) => {
+      held.delete(hold.end);
+      if (deleted) setList((loaded() ?? []).filter((x) => x.id !== w.id));
       show();
-    };
-    held.set(w.id, commit);
+    });
     // A discarded proposal hands focus to the next proposal's Review, else
     // the one before, else Add workflow.
     const proposals = proposalIds();
     const after = w.proposed_by ? proposals[proposals.indexOf(w.id) + 1] ?? proposals[proposals.indexOf(w.id) - 1] : undefined;
     setHidden(toggled(hidden(), w.id, true));
     if (w.proposed_by) requestAnimationFrame(() => (after ? rows.get(after)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
-    void undoWindow().then(commit);
     const discarded = !waitingWrites ? ""
       : waitingWrites === 1 ? " Its change waiting for one of your devices is discarded."
       : ` Its ${waitingWrites.toLocaleString()} changes waiting for one of your devices are discarded.`;
     deleteNote(w.proposed_by ? `Discarded ${w.name}` : `Deleted ${w.name}. Its run history goes with it.${discarded}`, {
-      undo: () => {
-        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
-        held.delete(w.id);
-        settle();
-        show();
-      },
-      settled
+      undo: hold.undo,
+      settled: hold.settled
     });
   }
-  onCleanup(() => { for (const commit of [...held.values()]) void commit(); });
+  // Leaving Settings ends the Undo window.
+  const held = new Set<() => unknown>();
+  onCleanup(() => { for (const end of [...held]) void end(); });
 
   // The server runs only timed or hand-started instructions on a device, and
   // a proposal on the server.

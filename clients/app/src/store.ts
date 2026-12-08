@@ -1711,6 +1711,40 @@ export class Store extends EventTarget {
     return handle;
   }
 
+  // A workflow's delete, held like a tag's. `sent` answers whether the
+  // server deleted it (true for a 404: another device did).
+  holdWorkflowDelete(id: string, wait?: Promise<unknown>) {
+    const key = `workflow:${id}`;
+    let settle!: () => void;
+    const settled = new Promise<void>((done) => (settle = done));
+    let answer!: (deleted: boolean) => void;
+    const sent = new Promise<boolean>((done) => (answer = done));
+    const current = () => this.holds.get(key)?.commit === commit;
+    const commit = (closing = false) => {
+      settle();
+      if (!current()) return;
+      this.holds.delete(key);
+      return this.api.deleteWorkflow(id, closing).then(() => answer(true), (e) => {
+        if (e instanceof ApiError && e.status === 404) return answer(true);
+        answer(false);
+        note(`The workflow wasn't deleted: ${errorText(e)}`, "error");
+      });
+    };
+    const handle = {
+      undo: () => {
+        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
+        this.holds.delete(key);
+        settle();
+        answer(false);
+      },
+      settled
+    };
+    this.holds.set(key, { commit, handle });
+    const end = () => commit();
+    void (wait ?? undoWindow()).then(end, end);
+    return { ...handle, sent, end };
+  }
+
   // Takes a record out of the maps as its delete would, and answers how to
   // put it back under its id at that time.
   private removeForHold(kind: "task" | "project" | "routine", id: string): (now: string) => void {
