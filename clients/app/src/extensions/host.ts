@@ -203,6 +203,8 @@ export class ExtensionHost extends EventTarget {
   // offered this session, so a failure is not retried on every change.
   private busy = new Set<string>();
   private autoTried = new Set<string>();
+  // When each extension's token was last renewed after the server refused it.
+  private renewed = new Map<string, number>();
 
   constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame }: HostOptions = {}) {
     super();
@@ -764,7 +766,10 @@ export class ExtensionHost extends EventTarget {
     const granted = this.list(this.key("ext_scopes", id));
     const added = this.scopesOf(id).filter((s) => !granted.includes(s));
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")} and stays off until you choose Allow access.`); return; }
-    const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
+    const api = new Api({
+      server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn,
+      onUnauthenticated: () => void this.renewToken(id, token)
+    });
     // An extension granted notes or calendar access reads and writes them
     // decrypted, as the app does; the keys never enter its frame.
     api.sealing = this.store.api.sealing;
@@ -779,6 +784,25 @@ export class ExtensionHost extends EventTarget {
       this.registerData(manifest).catch((e) => { this.errors.set(id, `The server did not take its data: ${(e as Error).message}`); this.changed(); });
     }
     if (manifest.scopes.includes("read:notes")) void this.warnPlainCollections(manifest);
+  }
+
+  // The server no longer takes its token, as after the person was removed
+  // from the workspace and invited back: a new one with the same scopes,
+  // at most once a minute so that a token refused at once stops there.
+  private async renewToken(id: string, token: string) {
+    if (this.store.read(this.key("ext_token", id)) !== token) return;
+    if (Date.now() - (this.renewed.get(id) ?? 0) < 60_000) {
+      this.errors.set(id, "Its access ended. Turn it off and on again.");
+      this.changed();
+      return;
+    }
+    this.renewed.set(id, Date.now());
+    try {
+      await this.regrant(id, this.choiceOf(id));
+    } catch (e) {
+      this.errors.set(id, `Its access ended and could not be renewed: ${(e as Error).message}`);
+      this.changed();
+    }
   }
 
   // The server refuses its writes to a plain collection while notes are end

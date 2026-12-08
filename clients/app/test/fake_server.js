@@ -28,6 +28,8 @@ export function fakeServer(options = {}) {
     // The tools GET /workflows/tools offers a workflow to run by itself.
     workflowTools: /** @type {any[]} */ (options.workflowTools || []),
     events: options.events || [],
+    // Tokens answered 401, as the server does once it signs them out.
+    signedOut: /** @type {(string | null)[]} */ ([]),
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
     connections: options.connections || [],
@@ -116,6 +118,7 @@ export function fakeServer(options = {}) {
     if (state.down) throw new TypeError("fetch failed");
     if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, state.refuse === true ? 422 : state.refuse);
     if (state.unauthorized) return json({ error: "Sign in again" }, 401);
+    if (state.signedOut.includes(init.headers?.Authorization?.replace(/^Bearer /, ""))) return json({ error: "unauthenticated" }, 401);
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
     if (path === "/session/code" && method === "POST") return json({ ok: true });

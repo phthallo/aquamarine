@@ -790,6 +790,26 @@ describe("the aquamarine object", () => {
     expect(store.tasks.get(task.id)?.title).toBe("From probe");
   });
 
+  it("mints a new token when the server signs its own out, as removing the person from the workspace does", async () => {
+    const { call, server, store } = await running("", ["write:tasks"]);
+    const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
+    server.state.signedOut = ["tok-d2"];
+    await expect(call("tasks.create", { title: "Refused" })).rejects.toThrow();
+    await settle();
+    await settle();
+    expect(mints().map((r: any) => r.body.scopes)).toEqual([["write:tasks"], ["write:tasks"]]);
+    expect(store.read("ext_token:a1:probe")).not.toBeNull();
+    // The fake server numbers the new device as the old one, so its token
+    // reads the same.
+    server.state.signedOut = [];
+    await call("tasks.create", { title: "Again" });
+    // A token refused again within the minute is not renewed again.
+    server.state.signedOut = [store.read("ext_token:a1:probe")];
+    await expect(call("tasks.create", { title: "Refused again" })).rejects.toThrow();
+    await settle();
+    expect(mints()).toHaveLength(2);
+  });
+
   it("keeps per-extension settings and opens routes only from a command", async () => {
     const code = `
       aquamarine.commands.register({ id: "go", name: "Go", run: () => aquamarine.workspace.open("page/abc") });
