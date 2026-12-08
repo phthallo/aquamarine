@@ -747,6 +747,79 @@ describe("settings sections", () => {
     }
   });
 
+  it("refuses a proposal's review save that names a missing tag, and one past 20 workflows", async () => {
+    vi.useFakeTimers();
+    try {
+      const mine = Array.from({ length: 19 }, (_, i) => ({ ...saved, id: `m${i}`, name: `Mine ${i}` }));
+      const { server, el, wait, form, formButton } = await workflows({
+        workflows: [...mine, proposal({ conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "nowhere" }] } }), proposal({ id: "p2", name: "Sort mail" })]
+      });
+      const review = async (name: string) => {
+        button(rowOf(el, name)!, "Review").click();
+        await wait();
+        formButton("Save and turn on")[0].click();
+        await wait();
+      };
+      await review("Tidy inbox");
+      expect(document.getElementById("note")?.textContent).toContain("There is no tag named nowhere in this workspace");
+      expect(form()).not.toBeNull();
+
+      server.state.workflows.push({ ...saved, id: "m19", name: "Mine 19" });
+      formButton("Cancel")[0].click();
+      await wait();
+      await review("Sort mail");
+      expect(document.getElementById("note")?.textContent).toContain("You can have at most 20 workflows. Delete one first.");
+      expect(server.state.workflows.find((w: { id: string }) => w.id === "p2")).toMatchObject({ proposed_by: "Claude" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks a condition whose tag or project was deleted, and stops a save that changes the conditions until it is removed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, wait, form, pick, hint, card, choose, formButton } = await workflows({
+        tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }],
+        workflows: [{ ...saved, id: "g1", name: "Sort", starts: [taskAdded], conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "work" }, { items: [{ kind: "task_project", project_id: "gone" }, { kind: "tag", tag: "old" }] }] } }]
+      });
+      expect(hint("Sort")).toMatch(/^A condition names something that was deleted · when a task is added/);
+      await pick("Sort", "Edit");
+      const notes = (name: string) => [...card(name).querySelectorAll(".hint")].map((h) => h.textContent);
+      expect(notes("Group 1, any of")).toEqual(expect.arrayContaining(["This project no longer exists.", "This tag no longer exists."]));
+      expect(notes("Condition 1")).not.toContain("This tag no longer exists.");
+
+      // Left alone, the save goes through.
+      submit(form());
+      await wait();
+      const patches = () => server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/g1");
+      expect(patches()).toHaveLength(1);
+
+      await pick("Sort", "Edit");
+      const match = [...form().querySelectorAll<HTMLElement>(".field")].find((f) => f.querySelector(".label")?.textContent === "Conditions that must hold")!.querySelector("select")!;
+      choose(match, "any");
+      await wait();
+      submit(form());
+      await wait();
+      expect(document.getElementById("note")?.textContent).toContain("A condition names a project that no longer exists. Remove it.");
+      expect(patches()).toHaveLength(1);
+
+      // With "any of", the group joins its members with "and".
+      card("Group 1, all of").querySelector<HTMLButtonElement>('[aria-label="Remove condition: In a deleted project"]')!.click();
+      await wait();
+      submit(form());
+      await wait();
+      expect(document.getElementById("note")?.textContent).toContain("There is no tag named old in this workspace");
+      card("Group 1, all of").querySelector<HTMLButtonElement>('[aria-label="Remove condition: Tagged old"]')!.click();
+      await wait();
+      submit(form());
+      await wait();
+      expect(patches()).toHaveLength(2);
+      expect(hint("Sort")).not.toContain("deleted");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends a start and a condition this app version doesn't know back as the server sent them", async () => {
     vi.useFakeTimers();
     try {

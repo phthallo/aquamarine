@@ -23,7 +23,7 @@ const sentence = (/** @type {string[]} */ m) => (m.length < 3 ? m.join(" and ") 
 // the installed extensions' collections (`workflow_blocks.records` entries),
 // and the starts and conditions stored before, which are not checked again
 // unchanged.
-function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; sealed: string[]; collections?: any[]; before?: any; starts?: any[] }} */ known = { tags: [], sealed: [] }) {
+function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; sealed: string[]; projects?: string[]; folders?: string[]; collections?: any[]; before?: any; starts?: any[] }} */ known = { tags: [], sealed: [] }) {
   const collections = known.collections ?? [];
   const collectionOf = (/** @type {any} */ s) => collections.find((r) => r.extension_id === s.extension_id && r.collection === s.collection);
   if (["trigger", "days", "run_at", "every_hours", "on_record", "on_action"].some((key) => key in body)) return "Send starts in place of trigger, days, run_at, every_hours, on_record and on_action";
@@ -83,6 +83,8 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
     if (restarted || JSON.stringify(c ?? null) !== JSON.stringify(known.before ?? null)) {
       for (const x of conditions) {
         if (x.kind === "tag" && !known.tags.includes(x.tag)) add(`There is no tag named ${x.tag} in this workspace`);
+        if (x.kind === "task_project" && known.projects && !known.projects.includes(x.project_id)) add("A condition names a project that no longer exists. Remove it.");
+        if (x.kind === "note_folder" && known.folders && !known.folders.includes(x.page_id)) add("A condition names a folder that no longer exists. Remove it.");
         const record = x.kind === "event_title_contains" ? "CalendarEvent" : x.kind === "note_title_contains" ? "Page" : null;
         if (record && known.sealed.includes(record)) add(`Title contains can't be used for a ${record === "Page" ? "note" : "calendar event"}: they are end-to-end encrypted in this workspace, so the server can't read their titles`);
         if (x.kind === "record_field") {
@@ -693,7 +695,19 @@ export function fakeServer(options = {}) {
     // Workflows. A run ends at once, and no next start is worked out.
     // `waiting_for_device` counts, across its runs, the changes a device applies by itself.
     const waitingForDevice = (/** @type {any} */ w) => (state.workflowRuns[w.id] || []).flatMap((r) => r.actions || []).filter((a) => a.auto_apply && a.status === "proposed").length;
-    if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...w })));
+    const tagNames = () => [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || []);
+    // The places of the conditions whose tag, project or folder is gone (`workflow_conditions::gone`).
+    const conditionsGone = (/** @type {any} */ w) => {
+      const gone = (/** @type {any} */ c) => (c.kind === "tag" && !tagNames().includes(c.tag))
+        || (c.kind === "task_project" && !state.projects.some((p) => p.id === c.project_id))
+        || (c.kind === "note_folder" && !state.pages.some((p) => p.id === c.page_id));
+      return (w.conditions?.items ?? []).flatMap((/** @type {any} */ item, /** @type {number} */ i) => ("kind" in item ? (gone(item) ? [[i]] : [])
+        : item.items.flatMap((/** @type {any} */ c, /** @type {number} */ j) => (gone(c) ? [[i, j]] : []))));
+    };
+    const answer = (/** @type {any} */ w) => ({ ...w, conditions_gone: conditionsGone(w) });
+    // A member's own workflows, not an extension's; waiting proposals don't count.
+    const tooMany = () => state.workflows.filter((w) => !w.proposed_by && !w.extension).length >= 20 && json({ error: "You can have at most 20 workflows. Delete one first." }, 422);
+    if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...answer(w) })));
     if (path === "/workflows/tools" && method === "GET") return json(state.workflowTools);
     // A workflow has instructions or one tool to run, never both. The tool
     // must be offered, with its required arguments, and a remote one's
@@ -711,8 +725,10 @@ export function fakeServer(options = {}) {
       return missing.length === 1 ? `${missing[0]} is required` : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)} are required`;
     };
     const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
-    const known = (/** @type {any} */ before, /** @type {any[] | undefined} */ starts = undefined) => ({
-      tags: [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || []),
+    const known =(/** @type {any} */ before, /** @type {any[] | undefined} */ starts = undefined) => ({
+      tags: tagNames(),
+      projects: state.projects.map((p) => p.id),
+      folders: state.pages.map((p) => p.id),
       sealed: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.sealed && r.record !== "ExtensionRecord").map((/** @type {any} */ r) => r.record) ?? [],
       collections: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.record === "ExtensionRecord") ?? [],
       before,
@@ -725,17 +741,20 @@ export function fakeServer(options = {}) {
     if (path === "/workflows" && method === "POST" && body?.proposed_by) {
       if (state.workflows.filter((w) => w.proposed_by).length >= 10) return json({ error: "10 proposed workflows already wait for review. Withdraw one first." }, 422);
       const workflow = { id: `w${state.workflows.length + 1}`, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, ...body, enabled: false, saves: false, fetches: false, proposed_saves: !!body.saves, proposed_fetches: !!body.fetches };
+      // Stored as sent: nothing it names is looked up until the review save.
       state.workflows.push(workflow);
-      return json(workflow, 201);
+      return json({ ...workflow, conditions_gone: [] }, 201);
     }
     if (path === "/workflows" && method === "POST") {
+      const full = tooMany();
+      if (full) return full;
       const blocks = workflowBlocks(body, known(null));
       if (typeof blocks === "string") return json({ error: blocks }, 422);
       const refusal = stepRefusal(body);
       if (refusal) return json({ error: refusal }, 422);
       const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body, starts: [], conditions: null, ...blocks };
       state.workflows.push(workflow);
-      return json(workflow, 201);
+      return json(answer(workflow), 201);
     }
     if (path === "/workflows/writers" && method === "GET") {
       const writers = state.workflowWriters[u.searchParams.get("record")] ?? [];
@@ -856,11 +875,17 @@ export function fakeServer(options = {}) {
         const { key: grant, ...sent } = body;
         if (workflow.proposed_by && grant) return json({ error: "A proposed workflow can't hold a key copy. Review and save it first." }, 422);
         if (workflow.proposed_by && !reviewed(sent) && sent.enabled) return json({ error: REVIEW_EVERY_SETTING }, 422);
-        const blocks = workflowBlocks(sent, known(workflow.conditions, workflow.starts));
+        // The review save looks up all the proposal names, and counts toward 20.
+        const review = workflow.proposed_by && reviewed(sent);
+        if (review) {
+          const full = tooMany();
+          if (full) return full;
+        }
+        const blocks = workflowBlocks(sent, review ? known(null) : known(workflow.conditions, workflow.starts));
         if (typeof blocks === "string") return json({ error: blocks }, 422);
         const attrs = { ...sent, ...blocks };
         const next = { ...workflow, ...attrs };
-        const refusal = stepSent(attrs) && stepRefusal(next);
+        const refusal = (stepSent(attrs) || review) && stepRefusal(next);
         if (refusal) return json({ error: refusal }, 422);
         // Without a grant, a change to what the copies were given for deletes them.
         let key = workflow.key ?? null;
@@ -873,8 +898,8 @@ export function fakeServer(options = {}) {
           return json({ error: "A workflow that reads encrypted data can't fetch web pages or use remote servers." }, 422);
         }
         // A save with every setting is the review: it clears the mark.
-        const review = workflow.proposed_by && reviewed(sent) ? { proposed_by: null, proposed_saves: false, proposed_fetches: false } : {};
-        return json(Object.assign(workflow, attrs, { key }, review, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {}));
+        const cleared = review ? { proposed_by: null, proposed_saves: false, proposed_fetches: false } : {};
+        return json(answer(Object.assign(workflow, attrs, { key }, cleared, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {})));
       }
       if (method === "DELETE") {
         state.workflows = state.workflows.filter((w) => w !== workflow);

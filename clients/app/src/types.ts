@@ -859,6 +859,9 @@ export interface Workflow extends WorkflowAttrs {
   next_run_at?: string | null;
   // Set when the clock conditions never let one of its time starts through.
   warning?: { message: string; starts: string[] } | null;
+  // The conditions whose tag, project or folder was deleted: `[i]` for item
+  // `i` of `conditions.items`, `[i, j]` for member `j` of the group at `i`.
+  conditions_gone?: number[][];
   // Set while the server has paused the workflow because its last runs each
   // followed a change this MCP client made. Resuming clears it.
   may_loop?: { client: string } | null;

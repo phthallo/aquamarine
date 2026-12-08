@@ -217,23 +217,26 @@ function writersHint(names: string[], record: string, actions: string[]) {
 // ---- The draft the form edits ----
 
 interface StartCard { key: number; start: WorkflowStart }
-interface ConditionCard { key: number; c: WorkflowCondition }
+// `gone`: the server found its tag, project or folder deleted; cleared once
+// the card is edited.
+interface ConditionCard { key: number; c: WorkflowCondition; gone?: boolean }
 interface GroupCard { key: number; items: ConditionCard[] }
 type ItemCard = ConditionCard | GroupCard;
 export interface BlocksDraft { starts: StartCard[]; clock: ConditionCard[]; match: "all" | "any"; items: ItemCard[] }
 
 let cardKey = 0;
 const isGroup = (item: ItemCard): item is GroupCard => "items" in item;
-const card = (c: WorkflowCondition): ConditionCard => ({ key: cardKey++, c: structuredClone(c) });
+const card = (c: WorkflowCondition, gone = false): ConditionCard => ({ key: cardKey++, c: structuredClone(c), ...(gone ? { gone } : {}) });
 
 // The workflow's starts and conditions as the form edits them; a new one has none.
-export function draftOf(w: Pick<Workflow, "starts" | "conditions"> | null): BlocksDraft {
+export function draftOf(w: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null): BlocksDraft {
   const c = w?.conditions;
+  const gone = (...at: number[]) => (w?.conditions_gone ?? []).some((p) => p.length === at.length && p.every((n, i) => n === at[i]));
   return {
     starts: (w?.starts ?? []).map((start) => ({ key: cardKey++, start: structuredClone(start) })),
-    clock: (c?.clock ?? []).map(card),
+    clock: (c?.clock ?? []).map((x) => card(x)),
     match: c?.match === "any" ? "any" : "all",
-    items: (c?.items ?? []).map((item) => ("kind" in item ? card(item as WorkflowCondition) : { key: cardKey++, items: item.items.map(card) }))
+    items: (c?.items ?? []).map((item, i) => ("kind" in item ? card(item as WorkflowCondition, gone(i)) : { key: cardKey++, items: item.items.map((x, j) => card(x, gone(i, j))) }))
   };
 }
 
@@ -266,8 +269,22 @@ const sameStart = (a: WorkflowStart, b: WorkflowStart) =>
 
 const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGroup(item) ? item.items : [item]));
 
-// What keeps the draft from being saved, in the words of a note; null when nothing.
-export function blocksProblem(draft: BlocksDraft): string | null {
+const GONE: Record<string, (c: WorkflowCondition) => string> = {
+  tag: (c) => `There is no tag named ${String(c.tag)} in this workspace`,
+  task_project: () => "A condition names a project that no longer exists. Remove it.",
+  note_folder: () => "A condition names a folder that no longer exists. Remove it."
+};
+
+// What keeps the draft from being saved, in the words of a note; null when
+// nothing. `before`: the saved workflow, whose deleted tag, project or folder
+// the server lets stand only while the starts and conditions are left alone.
+export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null): string | null {
+  const gone = conditionsIn(draft).find((x) => x.gone);
+  if (gone && before) {
+    const was = draftOf(before);
+    const same = (a: BlocksDraft, b: BlocksDraft) => JSON.stringify([startsOf(a), conditionsOf(a)]) === JSON.stringify([startsOf(b), conditionsOf(b)]);
+    if (!same(draft, was)) return GONE[gone.c.kind]?.(gone.c) ?? null;
+  }
   const starts = draft.starts.map((s) => s.start);
   if (starts.some((s) => s.kind === "schedule" && !s.days)) return "Choose at least one day.";
   if (starts.some((s) => s.kind === "interval" && !(Number.isInteger(s.every_hours) && s.every_hours! >= 1 && s.every_hours! <= 168))) return "Hours must be a whole number from 1 to 168.";
@@ -497,6 +514,7 @@ export function WorkflowBlocksForm(props: Props) {
     edit((d) => {
       const found = locate(d, key);
       if (!found) return;
+      delete found.card.gone;
       for (const [k, v] of Object.entries(values)) {
         if (v === undefined) delete found.card.c[k];
         else found.card.c[k] = v;
@@ -526,7 +544,7 @@ export function WorkflowBlocksForm(props: Props) {
     // "record_field:<field>": a field of a watched collection.
     if (kind.startsWith("record_field:")) {
       const field = kind.slice("record_field:".length);
-      edit((d) => (locate(d, key)!.card.c = { kind: "record_field", field, ...fieldStart(fieldOf(field)?.type) }));
+      edit((d) => { const found = locate(d, key)!; delete found.card.gone; found.card.c = { kind: "record_field", field, ...fieldStart(fieldOf(field)?.type) }; });
       return;
     }
     const k = kindOf(kind);
@@ -539,7 +557,7 @@ export function WorkflowBlocksForm(props: Props) {
       focusCard(next);
       return;
     }
-    edit((d) => (locate(d, key)!.card.c = initial(k)));
+    edit((d) => { const found = locate(d, key)!; delete found.card.gone; found.card.c = initial(k); });
   }
 
   // ---- Notes beside the conditions ----
@@ -804,7 +822,8 @@ export function WorkflowBlocksForm(props: Props) {
       return list;
     };
     const fieldGroup = () => (watchedCollections().length === 1 ? titleAndExtension(watchedCollections()[0])[0] : "Extension records");
-    const note = () => (off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read.`
+    const note = () => (x.gone ? `This ${x.c.kind === "tag" ? "tag" : x.c.kind === "task_project" ? "project" : "folder"} no longer exists.`
+      : off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read.`
       : !inGroup && deletedOnly() && x.c.kind !== "made_by" ? NEVER_ON_DELETE
       : !inGroup && k() ? applies([x.c.kind]) : null);
     return (

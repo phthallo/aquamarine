@@ -74,7 +74,8 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
   const missing = starts.find((s) => s.missing);
   const gone = missing && (names.records?.some((r) => r.extension_id === missing.extension_id) ? "a start's collection is gone" : "a start's extension is no longer installed");
   // What needs the member goes first, so the two-line clamp never hides it.
-  const first = [status, aiOff, gone, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
+  const deleted = w.conditions_gone?.length ? "a condition names something that was deleted" : null;
+  const first = [status, aiOff, gone, deleted, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
   const blocks = blocksHint({ ...w, starts }, names, timeFormat);
   if (first.length) {
     first[0] = first[0].charAt(0).toUpperCase() + first[0].slice(1);
@@ -276,7 +277,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   let asking = false;
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    const problem = blocksProblem(draft);
+    const problem = blocksProblem(draft, editing());
     if (problem) return note(problem, "error");
     let step = null;
     if (fixed()) {
