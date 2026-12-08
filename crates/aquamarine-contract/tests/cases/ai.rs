@@ -1519,6 +1519,7 @@ fn action_refusals(env: &Env) -> Outcome {
     for sealed in [
         json!({ "id": "not-a-uuid", "ciphertext": "x", "key_version": 1 }),
         json!({ "id": Uuid::new_v4().to_string(), "ciphertext": "x" }),
+        json!({ "id": Uuid::new_v4().to_string(), "ciphertext": "x", "key_version": 4_294_967_296_i64 }),
     ] {
         ws.post(
             &format!("/ai/actions/{weed}/apply"),
