@@ -624,6 +624,57 @@ describe("vault", () => {
     expect(server.state.pages.find((p) => p.title === "Lists")?.body).toBe("Socks\n");
   });
 
+  it("removes the file of a note made on this device and discarded, and never reads it back unless it was edited", async () => {
+    for (const edited of [false, true]) {
+      const { server, store: first, fs, vault: firstVault } = await setup();
+      await firstVault.run();
+      first.stop();
+      // The server refuses the note, which stays as a draft until discarded.
+      const fetch = async (url, init = {}) => {
+        const body = init.body ? JSON.parse(init.body) : null;
+        if (init.method === "POST" && new URL(url).pathname.endsWith("/pages") && body?.title === "Plans") {
+          return new Response(JSON.stringify({ error: "Title is not allowed" }), { status: 422 });
+        }
+        return server.fetch(url, init);
+      };
+      const store = new Store(first.storage, { fetch });
+      await store.refresh();
+      const vault = new Vault(store, fs);
+      const page = store.createPage("Plans", "Dinner with Bob\n");
+      await store.flush();
+      await vault.run();
+      expect(fs.files.get("/v/Plans.md")).toContain("Dinner with Bob");
+      store.discardDraft(page.id);
+      if (edited) fs.files.set("/v/Plans.md", fs.files.get("/v/Plans.md") + "And Ann\n");
+      await vault.run();
+      await store.flush();
+      await vault.run();
+      const label = edited ? "edited" : "unedited";
+      expect(server.state.pages.map((p) => p.title), label).not.toContain("Plans");
+      expect([...store.pages.values()].map((p) => p.title), label).not.toContain("Plans");
+      expect(fs.files.has("/v/Plans.md"), label).toBe(edited);
+    }
+  });
+
+  it("reads the file of a deleted note back only when its text changed, not its line endings", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    server.state.pages = server.state.pages.filter((p) => p.id !== "p1");
+    await store.refresh();
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace(/\n/g, "\r\n").replace(/\r\n$/, ""));
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.map((p) => p.title)).not.toContain("Trip");
+  });
+
+  it("removes a copy left by a note write cut short", async () => {
+    const { fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Trip.md.aquamarine-tmp", "# Pl");
+    await vault.run();
+    expect(fs.files.has("/v/Trip.md.aquamarine-tmp")).toBe(false);
+  });
+
   // The read drops an index entry whose file is not in the folder before
   // anything is written or removed by its path.
   it("leaves alone a file outside the folder that the index names", async () => {

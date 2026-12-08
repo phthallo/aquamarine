@@ -86,6 +86,8 @@ const KEPT_FOR = 30 * 24 * 60 * 60 * 1000;
 // Marks a queued write that had to be sealed to be kept and could not be.
 const WITHHELD = Symbol("withheld");
 const SWITCHED = "Not saved: the workspace changed.";
+const DROPPED = "dropped_notes";
+const DROPPED_KEPT = 200;
 // How many times a locked keychain is asked for the session token at launch.
 const KEYCHAIN_TRIES = 3;
 const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
@@ -527,6 +529,28 @@ export class Store extends EventTarget {
     const reason = this._refusals.get(id) ?? null;
     this._refusals.delete(id);
     return reason;
+  }
+
+  // Notes made on this device and dropped on purpose (discarded, or refused
+  // by the server), by local id, so the workspace folder does not read
+  // their files back as notes. The newest DROPPED_KEPT are kept.
+  droppedNote(id: string) {
+    try {
+      return (JSON.parse(this.read(DROPPED) || "[]") as string[]).includes(id);
+    } catch {
+      return false;
+    }
+  }
+
+  private dropNote(id: string) {
+    if (!isLocal(id) || this.droppedNote(id)) return;
+    let ids: string[] = [];
+    try { ids = JSON.parse(this.read(DROPPED) || "[]"); } catch { /* starts over */ }
+    try {
+      this.write(DROPPED, JSON.stringify([...ids, id].slice(-DROPPED_KEPT)));
+    } catch (e) {
+      console.warn("The dropped notes could not be saved", e);
+    }
   }
 
   // Drops a draft and the writes that wait for it.
@@ -1735,6 +1759,7 @@ export class Store extends EventTarget {
     const api = this.liveApi(generation);
     try {
       if ("id" in entry && isLocal(entry.id)) {
+        if (this.pages.has(entry.id)) this.dropNote(entry.id);
         this.placeOnToday(entry.id, null);
         this.tasks.delete(entry.id);
         this.dropSubtask(entry.id);
@@ -2331,6 +2356,7 @@ export class Store extends EventTarget {
   discardPage(id: string) {
     const unsent = isLocal(id) && this.outbox.some((e) => e.kind === "page.create" && e.id === id && !e.tried);
     if (!unsent) return this.archivePage(id);
+    this.dropNote(id);
     this.pages.delete(id);
     this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
     this.snapshot();

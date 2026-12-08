@@ -243,6 +243,14 @@ function sameText(text: string, page: Page) {
   return normal(stripId(text)) === body || normal(fileBody(text)) === body;
 }
 
+// Whether a file still holds what was last written to it: an editor that
+// only changed line endings or trailing newlines made no edit.
+function unchanged(text: string, entry: IndexEntry) {
+  if (!entry.hash) return false;
+  const lines = normal(text);
+  return [text, lines, `${lines}\n`].some((t) => hash(t) === entry.hash);
+}
+
 function cutOff(before: string, after: string) {
   const was = before.trim().length;
   const now = after.trim().length;
@@ -587,10 +595,12 @@ export class Vault extends EventTarget {
     // Until the workspace has synced, a page missing from the store may
     // only not be loaded yet; its file stays. So does the file of a note
     // made from the folder and lost before it was sent: pull reads it back.
+    // One dropped on purpose goes, unless it was edited since.
     const keptPaths = new Set(Object.values(next).map((e) => e.path));
     for (const [id, old] of Object.entries(index.pages)) {
       if (next[id] || keptPaths.has(old.path)) continue;
-      if (store.syncedAt && !isLocal(id)) removals.push(old);
+      const dropped = isLocal(id) && store.droppedNote(id);
+      if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) removals.push(old);
       else next[id] = old;
     }
     // The watcher reports a folder edit only after it settles, so a file
@@ -695,7 +705,7 @@ export class Vault extends EventTarget {
     for (const entry of entries) {
       let text: string;
       try { text = await this.fs!.readText(this.file(entry.path)); } catch { continue; }
-      if (hash(text) !== entry.hash) return true;
+      if (!unchanged(text, entry)) return true;
     }
     return false;
   }
@@ -951,10 +961,14 @@ export class Vault extends EventTarget {
     // device lost before sending it, or one deleted elsewhere whose file was
     // edited since it was written, becomes a new note. Until the workspace
     // has synced, a note with a server id may only not be loaded yet.
+    // A note made on this device and then dropped on purpose (discarded, or
+    // refused by the server) is never read back; the mirror removes its file
+    // unless it was edited.
     for (const [id, e] of Object.entries(index.pages)) {
       if (store.pages.has(id) || !onDisk.has(e.path) || (!isLocal(id) && !store.syncedAt)) continue;
+      if (isLocal(id) && store.droppedNote(id)) continue;
       const text = await this.fs!.readText(this.file(e.path));
-      if (!isLocal(id) && e.hash === hash(text)) continue;
+      if (!isLocal(id) && unchanged(text, e)) continue;
       delete index.pages[id];
       added.push([e.path, text]);
     }
@@ -1117,6 +1131,8 @@ export class Vault extends EventTarget {
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.isDirectory) out.push(...await this.notes(rel));
       else if (entry.name.endsWith(".md") && !TASK_PATHS.has(rel)) out.push(rel);
+      // Left by a write cut short before its rename; the file it was for is whole.
+      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) await this.fs!.remove(this.file(rel));
     }
     return out;
   }
