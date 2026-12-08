@@ -1,7 +1,7 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "minAppVersion": "0.1.0",
   "description": "A Personal tab over your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
   "author": "Aquamarine",

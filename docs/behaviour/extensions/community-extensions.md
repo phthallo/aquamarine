@@ -2,7 +2,7 @@
 
 ## Summary
 
-Four extensions ship in the repository's `community/` folder and appear in the index every server serves at `/extensions/index.json`: Word count 1.0.1, Recipes 1.7.1, People 2.5.0 and Personal 2.0.2. They are installed and turned on like any other extension ([manage extensions](manage-extensions.md)). They return HTML, which the app cleans and draws in a sandboxed frame ([views and widgets](extension-views-and-widgets.md)). They keep their data in records ([extension records](extension-records.md)) and claim reference prefixes for notes ([reference picker](reference-picker.md)). The extension index lists each by name, description and author "Aquamarine". The server's index carries the "Official" badge.
+Four extensions ship in the repository's `community/` folder and appear in the index every server serves at `/extensions/index.json`: Word count 1.0.1, Recipes 1.7.1, People 2.5.0 and Personal 2.0.3. They are installed and turned on like any other extension ([manage extensions](manage-extensions.md)). They return HTML, which the app cleans and draws in a sandboxed frame ([views and widgets](extension-views-and-widgets.md)). They keep their data in records ([extension records](extension-records.md)) and claim reference prefixes for notes ([reference picker](reference-picker.md)). The extension index lists each by name, description and author "Aquamarine". The server's index carries the "Official" badge.
 
 | Extension | Adds | Scopes | Reference prefix |
 |---|---|---|---|

@@ -25,7 +25,8 @@ const CONTEXT_CHARS = 100_000;
 const TITLE_CHARS = 400;
 const MAX_PEOPLE = 500;
 const NAME_CHARS = 200;
-// A workflow's first run reads the notes changed this long ago.
+// A workflow's first run reads the notes changed this long ago, and at
+// least the MAX_NOTES changed most recently, so that older notes feed it too.
 const FIRST_RUN_DAYS = 30;
 
 // Cut by code point, as the server counts.
@@ -38,10 +39,17 @@ export interface NotesBatch { notes: DeviceNote[]; since: string | null; through
 // limits. `through` is the newest change sent, where the next run starts;
 // `more` says some were left for it.
 export async function notesSince(store: Store, since: string | null, now = Date.now()): Promise<NotesBatch> {
-  const floor = since ? Date.parse(since) : now - FIRST_RUN_DAYS * 86_400_000;
-  const changed = [...store.pages.values()]
-    .filter((p) => (p.kind ?? "page") === "page" && !p.template && !p.archived_at && p.updated_at && Date.parse(p.updated_at) > floor)
+  const notesByAge = [...store.pages.values()]
+    .filter((p) => (p.kind ?? "page") === "page" && !p.template && !p.archived_at && p.updated_at && !Number.isNaN(Date.parse(p.updated_at)))
     .sort((a, b) => Date.parse(a.updated_at!) - Date.parse(b.updated_at!));
+  let floor: number;
+  if (since) {
+    floor = Date.parse(since);
+  } else {
+    const recent = notesByAge[notesByAge.length - MAX_NOTES];
+    floor = recent ? Math.min(now - FIRST_RUN_DAYS * 86_400_000, Date.parse(recent.updated_at!) - 1) : -Infinity;
+  }
+  const changed = notesByAge.filter((p) => Date.parse(p.updated_at!) > floor);
   const notes: DeviceNote[] = [];
   let total = 0;
   let through: string | null = null;

@@ -568,6 +568,8 @@ describe("install, enable, disable, uninstall", () => {
       await vi.waitFor(() => expect(host.states()[0]).toMatchObject({ enabled: true, running: true }));
       expect(personalMints(server)).toEqual([NOTES]);
       expect(declaredScopes(server)).toEqual(NOTES);
+      // A tool-less extension reaches the assistant's prompt only through its description.
+      expect(server.state.extensions.personal.description).toMatch(/^A Personal tab over your notes tagged personal/);
       await store.flush();
       expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: NOTES, source: "official", choice: "none" } });
 

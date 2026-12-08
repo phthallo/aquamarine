@@ -19,7 +19,7 @@ use crate::changes::Maker;
 use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::tasks::Ws;
-use crate::routes::{sealed, workflow_keys};
+use crate::routes::{extensions, sealed, workflow_keys};
 use crate::{ApiError, params, time};
 
 pub(crate) mod device;
@@ -407,6 +407,9 @@ pub(super) struct Toolbox {
     after_read: AfterRead,
     /// What the device of a device run sent, for the tools `on_device` adds.
     device: Option<device::Sent>,
+    /// For a run of an extension's workflow: that extension and the scopes
+    /// the run is limited to.
+    limited: Option<(String, Vec<String>)>,
 }
 
 /// What `search` reads, so all of them are needed for it.
@@ -539,7 +542,49 @@ impl Toolbox {
             read: AtomicBool::new(false),
             after_read: AfterRead::default(),
             device: None,
+            limited: None,
         })
+    }
+
+    /// The system prompt's list of the extensions the member turned on that
+    /// this run may know of: one with tools when one of its tools is
+    /// offered, and a tool-less one when the run may read notes or that
+    /// extension's records. A keyed run gets none, as a manager can change
+    /// a description without a key.
+    pub(super) async fn extension_listing(
+        &self,
+        conn: &mut PgConnection,
+        account: Uuid,
+    ) -> Result<String, ApiError> {
+        if self.reads.is_some() {
+            return Ok(String::new());
+        }
+        let installs = extensions::all(conn, account).await?;
+        let shown: Vec<&extensions::Install> = installs
+            .iter()
+            .filter(|install| {
+                let id = &install.extension_id;
+                let offered = self.tools.iter().any(|t| {
+                    t.extension
+                        .as_ref()
+                        .is_some_and(|d| &d.install.extension_id == id)
+                });
+                let (own, scopes) = match &self.limited {
+                    Some((extension, scopes)) => (extension == id, Some(scopes)),
+                    None => (false, None),
+                };
+                let allows = |scope: &str| {
+                    scopes.is_none_or(|scopes| {
+                        scopes
+                            .iter()
+                            .any(|granted| crate::auth::covers(granted, scope))
+                    })
+                };
+                extensions::enabled_for(&self.author.preferences, id)
+                    && extensions::visible(install, own, offered, allows)
+            })
+            .collect();
+        Ok(extensions::listing(&shown))
     }
 
     /// For a keyed run, after every other mode: reads of the collections in
@@ -758,6 +803,7 @@ impl Toolbox {
         self.remote.clear();
         self.loaded.clear();
         self.search = None;
+        self.limited = Some((extension, scopes));
         Ok(())
     }
 

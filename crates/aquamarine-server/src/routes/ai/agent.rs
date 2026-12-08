@@ -591,9 +591,15 @@ async fn drive(
         let memory = memory(&mut conn, run.account_id, sent).await?;
         personal_prompt(&instructions, &about_me, memory.as_deref())
     };
+    let extensions = tools.extension_listing(&mut conn, run.account_id).await?;
     drop(conn);
-    let system = system_prompt(&account.name, &user_name, &timezone, &tools.services())
-        + &mode_prompt(capture, unattended, saves)
+    let system = system_prompt(
+        &account.name,
+        &user_name,
+        &timezone,
+        &tools.services(),
+        &extensions,
+    ) + &mode_prompt(capture, unattended, saves)
         + &tools.after_read_prompt(saves)
         + &personal;
 
@@ -2153,7 +2159,13 @@ fn mode_prompt(capture: bool, unattended: bool, saves: bool) -> String {
 }
 
 /// `system_prompt`.
-fn system_prompt(workspace: &str, user: &str, timezone: &str, services: &[String]) -> String {
+fn system_prompt(
+    workspace: &str,
+    user: &str,
+    timezone: &str,
+    services: &[String],
+    extensions: &str,
+) -> String {
     let services = if services.is_empty() {
         String::new()
     } else {
@@ -2169,10 +2181,10 @@ The user's time zone is {timezone}; read and write times in that zone. Each user
 
 Use the tools to look things up before changing them, and use ids the tools gave you. Tools that change anything are not run
 when you call them: each call becomes a proposed change the user reviews, so propose exactly the changes they asked for,
-once each. Besides notes, tasks and events, the workspace holds records of installed extensions (such as people or recipes),
-which their own tools read and change. Tools whose names start with another service's prefix act on that service, not on
-Aquamarine.
-{services}
+once each. Besides notes, tasks and events, the workspace has installed extensions. Some keep records (such as people or
+recipes) that their own tools read and change; others work on ordinary notes, which the notes tools reach. Tools whose
+names start with another service's prefix act on that service, not on Aquamarine.
+{extensions}{services}
 Requests are often typed fast or dictated, with typos, misheard words and loose phrasing. Work out what the user meant
 and match it to the names and titles in the workspace; ask only when two readings would lead to different changes.
 The <context> says which screen the user is on. When it names an extension, a request there is about that extension's
@@ -2841,12 +2853,12 @@ mod tests {
             now_line(chrono_tz::Europe::Berlin, at),
             "\n\nNow is Sunday 15 November 2026, 13:40."
         );
-        let system = system_prompt("Home", "Ada", "Europe/Berlin", &[]);
+        let system = system_prompt("Home", "Ada", "Europe/Berlin", &[], "");
         assert!(system.contains("The user's time zone is Europe/Berlin;"));
         assert!(!system.contains("Now is"));
         assert!(!system.contains("find_tools"));
         let services = ["- Slack (slack_ab12__): 2 tools, including post, search".to_string()];
-        let system = system_prompt("Home", "Ada", "Europe/Berlin", &services);
+        let system = system_prompt("Home", "Ada", "Europe/Berlin", &services, "");
         assert!(system.contains("Other services' tools load with find_tools. Use them when they help with the request, not only when the user\nnames the service. The user's other services:\n- Slack (slack_ab12__): 2 tools, including post, search\n"));
     }
 
