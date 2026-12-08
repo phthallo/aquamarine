@@ -85,12 +85,12 @@ export interface Nav {
 export const NAV: [string, string, Icon][] = [
   ["today", "Today", Sun],
   ["calendar", "Calendar", CalendarDays],
-  ["tasks", "Lists", ListChecks],
-  ["pages", "Notes", FileText]
+  ["tasks", "Lists", ListChecks]
 ];
 // Reached from a task or the palette, and from the sidebar once shown there.
 // The palette and notifications open over the app from the sidebar header.
 const MORE: [string, string, Icon][] = [
+  ["pages", "Notes", FileText],
   ["focus", "Focus", Timer]
 ];
 
@@ -110,7 +110,13 @@ function webKey(e: KeyboardEvent): string | null {
 let lastRoute: string | null = null;
 export const closedOnRoute = () => lastRoute;
 
-const navKeys = (i: number) => (desktopKeys() ? `Mod+${i}` : `Alt+${i}`);
+// The routes the digit keys open, in key order.
+const KEYED = [...NAV.map(([route]) => route), "pages"];
+const navKeys = (route: string) => {
+  const digit = KEYED.indexOf(route) + 1;
+  if (!digit) return undefined;
+  return desktopKeys() ? `Mod+${digit}` : `Alt+${digit}`;
+};
 const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 
 // The signed-in app: sidebar on the left and the workspace (tabs, panes and
@@ -336,9 +342,9 @@ export function Shell(props: { store: Store }) {
       s.refresh();
     } else {
       const digit = web ?? (desktopKeys() && mod ? e.key : null);
-      if (digit && digit >= "1" && digit <= String(NAV.length)) {
+      if (digit && digit >= "1" && digit <= String(KEYED.length)) {
         e.preventDefault();
-        nav.go(NAV[Number(digit) - 1][0]);
+        nav.go(KEYED[Number(digit) - 1]);
       }
     }
   }
@@ -478,7 +484,7 @@ export function Shell(props: { store: Store }) {
     const vault = st.vault;
     return [
       ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
-      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? navKeys(i + 1) : undefined)),
+      ...[...NAV, ...MORE].map(([key, label, glyph]) => go(label, glyph, key, navKeys(key))),
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
       go("Search", Search, "search"),

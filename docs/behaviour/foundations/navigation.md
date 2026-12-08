@@ -50,7 +50,7 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Lists | `tasks`, `tasks/<view>` | Sidebar, Ctrl+3 (Alt+3); the palette's "Unscheduled" and project rows, the Unscheduled counts and project chips open it filtered |
 | Calendar | `calendar` | Sidebar, Ctrl+2 (Alt+2) |
 | Routines | `routines`, `routines/<id>` (a run, or its Start view); `routines/<id>/start` (from a Start button, replaced by `routines/<id>`) | The sidebar once shown, the "Routines" button on Lists, a routine row. No key and no palette "Go" row. |
-| Notes | `pages` | Sidebar, Ctrl+4 (Alt+4) |
+| Notes | `pages` | Ctrl+4 (Alt+4), the palette, the sidebar once shown |
 | A note | `page/<id>`, `page/new` | Page tree, favourites, links, palette, search |
 | Focus | `focus`, `focus/<id>` | A task, the palette, the sidebar once shown |
 | Search | `search`, `search/<query>` | Palette, the sidebar once shown |

@@ -121,13 +121,14 @@ if (app) {
       if (on) $("[data-tab-name]").textContent = t.textContent
     }
   }
-  tabs.forEach((tab, i) => {
+  tabs.forEach((tab) => {
     tab.addEventListener("click", () => showTab(tab.id))
     tab.addEventListener("keydown", (e) => {
       const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]
       if (!step) return
       e.preventDefault()
-      const next = tabs[(i + step + tabs.length) % tabs.length]
+      const shown = tabs.filter((t) => t.offsetParent)
+      const next = shown[(shown.indexOf(tab) + step + shown.length) % shown.length]
       showTab(next.id)
       next.focus()
     })
