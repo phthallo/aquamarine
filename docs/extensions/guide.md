@@ -34,7 +34,8 @@ Create `<workspace folder>/.aquamarine/extensions/reading-list/manifest.json`:
 
 The folder name must match `id`. Leave `scopes` empty until the code calls
 something that needs one. Every scope is shown to the person when they
-enable the extension.
+enable the extension. To let them pick between more and less access, see
+[Let the person choose what it reaches](#let-the-person-choose-what-it-reaches).
 
 ## 2. Add a widget
 
@@ -427,7 +428,39 @@ run now.
 
 A run can use only the tools the extension's `scopes` allow, its own
 manifest tools, and other extensions' tools with `read:extensions` or
-`write:extensions`. It gets no remote servers, web search or web pages.
+`write:extensions`. `read:extensions:<id>` and `write:extensions:<id>`
+allow the tools of extension `<id>` only. It gets no remote servers, web
+search or web pages.
+
+### Let the person choose what it reaches
+
+When the extension works with less access but does more with it, let the
+person decide with `scopeChoices`: one question, asked when they enable
+it and changeable later in Settings, Extensions.
+
+```json
+"scopeChoices": {
+  "question": "What can Personal reach in your other extensions?",
+  "default": "people",
+  "options": [
+    { "id": "none", "label": "No other extensions", "scopes": [],
+      "allows": "Personal reads and writes only your notes.",
+      "limits": "It can't see or change People, so what people are to you is not kept up to date." },
+    { "id": "people", "label": "People only",
+      "scopes": ["read:extensions:people", "write:extensions:people"],
+      "allows": "Personal can read and update what people are to you in People.",
+      "limits": "It can't see any other extension's records." }
+  ]
+}
+```
+
+A manifest has at most one question, with 2 to 5 options. `id` is
+lowercase letters, digits, dashes and underscores, `default` names one of
+the options, and `label` (up to 60 characters), `allows` and `limits` (one
+plain sentence each, up to 200 characters) are shown under each radio.
+The token and the workflow runs get `scopes` plus the picked option's
+`scopes`. Write the workflow's instructions so they still work with the
+smallest option, for example "Skip this when those tools are not offered".
 
 The person sees the workflow in Settings, Workflows, under "Set up by
 extensions". They can change Ask first and the time, and pause it, but not

@@ -21,7 +21,7 @@ use uuid::Uuid;
 use aquamarine_core::{crypto, messages};
 
 use super::keys;
-use crate::auth::{ALL_SCOPES, Controller, Ctx, Rule};
+use crate::auth::{Controller, Ctx, Rule, covers, extension_scope, known_scope, scopes_message};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time, token};
 
@@ -242,7 +242,8 @@ async fn create(
         .filter(|v| params::present(v))
         .and_then(params::string);
     if let Some(extension_id) = &requested_extension
-        && !(session.allows("read:extensions") && session.allows("write:extensions"))
+        && !(session.allows(&extension_scope("read:extensions", extension_id))
+            && session.allows(&extension_scope("write:extensions", extension_id)))
         && session.extension_id() != Some(extension_id.as_str())
     {
         return Err(ApiError::forbidden(format!(
@@ -276,12 +277,9 @@ async fn create(
         ));
     }
     if let Some(scopes) = &scopes
-        && !scopes.iter().all(|s| ALL_SCOPES.contains(&s.as_str()))
+        && !scopes.iter().all(|s| known_scope(s))
     {
-        return Err(params::invalid(&[format!(
-            "Scopes must be from {}",
-            ALL_SCOPES.join(", ")
-        )]));
+        return Err(params::invalid(&[scopes_message()]));
     }
     let name = params
         .get("name")
@@ -383,8 +381,8 @@ async fn create_key_token(
         .and_then(|t| time::parse_time(&t, Tz::UTC));
     let scopes = scopes.unwrap_or_default();
     let mut errors = Vec::new();
-    if !scopes.iter().all(|s| ALL_SCOPES.contains(&s.as_str())) {
-        errors.push(format!("Scopes must be from {}", ALL_SCOPES.join(", ")));
+    if !scopes.iter().all(|s| known_scope(s)) {
+        errors.push(scopes_message());
     }
     let blank = |s: &Option<String>| s.as_deref().is_none_or(params::blank);
     if blank(&secret_digest) {
@@ -400,7 +398,7 @@ async fn create_key_token(
         if !(scopes.iter().any(|s| s.starts_with("read:"))
             && scopes
                 .iter()
-                .all(|s| KEY_TOKEN_SCOPES.contains(&s.as_str())))
+                .all(|s| KEY_TOKEN_SCOPES.iter().any(|k| covers(k, s))))
         {
             errors.push(format!(
                 "Scopes must be from {}, with at least one read scope, for a token that carries keys",

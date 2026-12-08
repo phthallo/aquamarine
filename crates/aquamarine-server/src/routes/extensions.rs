@@ -435,12 +435,12 @@ async fn validate(
     problems.extend(super::workflows::manifest_problems(
         &declaration["workflows"],
     ));
-    // The scopes its workflows' runs are limited to.
+    // The scopes its workflows' runs are limited to: the manifest's, with
+    // those of the person's answer to its scope choice.
     let known = declaration["scopes"].as_array().is_some_and(|scopes| {
-        scopes.iter().all(|s| {
-            s.as_str()
-                .is_some_and(|s| crate::auth::ALL_SCOPES.contains(&s))
-        })
+        scopes
+            .iter()
+            .all(|s| s.as_str().is_some_and(crate::auth::known_scope))
     });
     if !known {
         problems.push("scopes must be a list of known scopes".to_string());

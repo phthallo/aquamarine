@@ -32,7 +32,19 @@ export interface Manifest {
   // Workflows the extension may set up for the member with
   // `aquamarine.workflows.ensure`. The server checks them in full.
   workflows: ManifestWorkflow[];
+  // One question the person answers when enabling it, each option adding
+  // scopes to `scopes`.
+  scopeChoices: ScopeChoices | null;
 }
+
+export interface ScopeChoices {
+  question: string;
+  default: string;
+  options: ScopeOption[];
+}
+
+// `allows` and `limits` are one sentence each, shown under the option.
+export interface ScopeOption { id: string; label: string; scopes: string[]; allows: string; limits: string }
 
 // `purpose` finishes "<Extension> uses it to …" when the member pauses it.
 export interface ManifestWorkflow {
@@ -66,6 +78,66 @@ function singular(name: string) {
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const ID = /^[a-z0-9][a-z0-9-]{1,63}$/;
+const NARROW_SCOPE = /^(read|write):extensions:([a-z0-9][a-z0-9-]{1,63})$/;
+const OPTION_ID = /^[a-z][a-z0-9_-]{0,30}$/;
+const MAX_OPTIONS = 5;
+
+// A scope in spec.json, or `read:extensions:<id>` or `write:extensions:<id>`
+// for one extension's records.
+export function knownScope(scope: string) {
+  return SCOPES.includes(scope) || NARROW_SCOPE.test(scope);
+}
+
+// The extension one of those narrow scopes is limited to.
+export function narrowScope(scope: string) {
+  const match = NARROW_SCOPE.exec(scope);
+  return match ? { verb: match[1], extension: match[2] } : null;
+}
+
+// The option `choice` names, or the default when it names none.
+export function chosenOption(manifest: Manifest, choice: string | null | undefined) {
+  const choices = manifest.scopeChoices;
+  if (!choices) return null;
+  return choices.options.find((o) => o.id === choice) ?? choices.options.find((o) => o.id === choices.default)!;
+}
+
+// The scopes an extension's token gets: its manifest's, with the chosen option's.
+export function effectiveScopes(manifest: Manifest, choice: string | null | undefined) {
+  return [...new Set([...manifest.scopes, ...(chosenOption(manifest, choice)?.scopes ?? [])])];
+}
+
+function validateScopeChoices(raw: unknown): ScopeChoices | null {
+  if (raw == null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error('manifest.json "scopeChoices" must be an object with "question", "default" and "options"');
+  const c = raw as Record<string, unknown>;
+  const sentence = (value: unknown, what: string, max: number) => {
+    if (typeof value !== "string" || !value.trim()) throw new Error(`manifest.json "scopeChoices" needs ${what}`);
+    if (value.length > max) throw new Error(`manifest.json "scopeChoices" ${what} is longer than ${max} characters`);
+    return value;
+  };
+  const question = sentence(c.question, '"question"', 200);
+  if (!Array.isArray(c.options) || c.options.length < 2 || c.options.length > MAX_OPTIONS) throw new Error(`manifest.json "scopeChoices" needs "options", a list of 2 to ${MAX_OPTIONS}`);
+  const options = c.options.map((o: Record<string, unknown> | null): ScopeOption => {
+    const id = String(o?.id ?? "");
+    if (!OPTION_ID.test(id)) throw new Error(`manifest.json scope option ${JSON.stringify(o?.id)} needs an "id" of lowercase letters, digits, dashes and underscores`);
+    const scopes = o!.scopes;
+    if (!Array.isArray(scopes)) throw new Error(`manifest.json scope option ${id} needs "scopes", a list`);
+    for (const scope of scopes) {
+      if (typeof scope !== "string" || !knownScope(scope)) throw new Error(`manifest.json scope option ${id} asks for an unknown scope ${JSON.stringify(scope)}`);
+    }
+    return {
+      id,
+      label: sentence(o!.label, `"label" for ${id}`, 60),
+      scopes: [...new Set(scopes as string[])],
+      allows: sentence(o!.allows, `"allows" for ${id}`, 200),
+      limits: sentence(o!.limits, `"limits" for ${id}`, 200)
+    };
+  });
+  if (new Set(options.map((o) => o.id)).size < options.length) throw new Error('manifest.json "scopeChoices" names one option id twice');
+  const fallback = String(c.default ?? "");
+  if (!options.some((o) => o.id === fallback)) throw new Error('manifest.json "scopeChoices" "default" must name one of its options');
+  return { question, default: fallback, options };
+}
 
 export function compareVersions(a: string, b: string) {
   const pa = a.split(".").map(Number);
@@ -100,7 +172,7 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   if (m.scopes !== undefined && !Array.isArray(m.scopes)) throw new Error('manifest.json "scopes" must be a list');
   const scopes = [...new Set((m.scopes as unknown[] | undefined) || [])];
   for (const scope of scopes) {
-    if (typeof scope !== "string" || !SCOPES.includes(scope)) throw new Error(`manifest.json asks for an unknown scope ${JSON.stringify(scope)}`);
+    if (typeof scope !== "string" || !knownScope(scope)) throw new Error(`manifest.json asks for an unknown scope ${JSON.stringify(scope)}`);
   }
   const main = text("main", 100, false) || "main.js";
   if (!/^[\w.-]+\.js$/.test(main)) throw new Error('manifest.json "main" must be a .js file in the extension folder');
@@ -171,7 +243,8 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
     return w as unknown as ManifestWorkflow;
   });
   if (new Set(workflows.map((w) => w.id)).size < workflows.length) throw new Error("manifest.json declares one workflow id twice");
-  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows };
+  const scopeChoices = validateScopeChoices(m.scopeChoices);
+  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices };
 }
 
 export interface IndexEntry {

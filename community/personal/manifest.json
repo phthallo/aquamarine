@@ -1,11 +1,38 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "minAppVersion": "0.1.0",
   "description": "A Personal tab over your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
   "author": "Aquamarine",
-  "scopes": ["read:notes", "write:notes", "read:extensions", "write:extensions"],
+  "scopes": ["read:notes", "write:notes"],
+  "scopeChoices": {
+    "question": "What can Personal reach in your other extensions?",
+    "default": "people",
+    "options": [
+      {
+        "id": "none",
+        "label": "No other extensions",
+        "scopes": [],
+        "allows": "Personal reads and writes only your notes.",
+        "limits": "It can't see or change People, so what people are to you is not kept up to date."
+      },
+      {
+        "id": "people",
+        "label": "People only",
+        "scopes": ["read:extensions:people", "write:extensions:people"],
+        "allows": "Personal can read and update what people are to you in People.",
+        "limits": "It can't see any other extension's records."
+      },
+      {
+        "id": "all",
+        "label": "All extensions",
+        "scopes": ["read:extensions", "write:extensions"],
+        "allows": "Personal can read and change every extension's records, such as Recipes, not only People.",
+        "limits": "Nothing is kept from it, so any extension's records can end up in your Personal pages."
+      }
+    ]
+  },
   "main": "main.js",
   "workflows": [
     {

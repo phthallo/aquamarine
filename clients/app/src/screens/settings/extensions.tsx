@@ -3,7 +3,7 @@ import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Chip, type ChipTone } from "~/ui/chip";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
-import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } from "~/ui/dialog";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { MoreMenu, Row } from "./row";
@@ -11,7 +11,7 @@ import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
 import { hostFor, manifestChanges, type AutoEnable, type ExtensionHost, type ExtensionState } from "../../extensions/host";
-import type { IndexEntry, Manifest } from "../../extensions/manifest";
+import { chosenOption, effectiveScopes, narrowScope, type IndexEntry, type Manifest } from "../../extensions/manifest";
 
 // Scopes that reach beyond the family name suggests.
 const LABELS: Record<string, string> = {
@@ -27,17 +27,74 @@ const LABELS: Record<string, string> = {
 // so a member could install one and then neither enable nor remove it.
 const MANAGERS_ONLY = "Only the workspace owner and admins can change these.";
 
-// "read:notes" as a sentence fragment for the permission prompt.
-export function scopeLabel(scope: string) {
+// "read:notes" as a sentence fragment for the permission prompt. A scope
+// limited to one extension names it with `name`.
+export function scopeLabel(scope: string, name: (id: string) => string = (id) => id) {
+  const narrow = narrowScope(scope);
+  if (narrow) return `${narrow.verb === "write" ? "Change" : "Read"} ${name(narrow.extension)}'s records`;
   const [verb, family] = scope.split(":");
   return LABELS[scope] || `${verb === "write" ? "Change" : "Read"} ${family}`;
 }
 
-// The prompt before enabling, listing the scopes the token gets.
+const labelIn = (host: ExtensionHost) => (scope: string) => scopeLabel(scope, (id) => host.installed.get(id)?.manifest.name ?? id);
+
+function asks(host: ExtensionHost, scopes: string[]) {
+  return scopes.length ? `It asks to: ${scopes.map(labelIn(host)).join(", ").toLowerCase()}. It can do only these things.` : "It asks for no access to your data.";
+}
+
+// The manifest's scope question, one radio per option with what it allows
+// and what it can't do, and the permissions the picked option gives.
+// Resolves the option picked, or null when the dialog was dismissed.
+function chooseScopes(host: ExtensionHost, manifest: Manifest, title: string, action: string): Promise<string | null> {
+  const choices = manifest.scopeChoices!;
+  const current = host.choiceOf(manifest.id);
+  return openDialog<string | null>((close) => {
+    const [picked, setPicked] = createSignal(choices.options.some((o) => o.id === current) ? current! : choices.default);
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
+        <DialogContent class="confirm" closeButton={false}>
+          <DialogTitle>{title}</DialogTitle>
+          <form class="stack" onSubmit={(e) => { e.preventDefault(); close(picked()); }}>
+            <fieldset class="scope-choice">
+              <legend>{choices.question}</legend>
+              <For each={choices.options}>{(option) => (
+                <label class="scope-option">
+                  <input type="radio" name="scope-choice" value={option.id} checked={picked() === option.id} onChange={() => setPicked(option.id)} />
+                  <span class="stack">
+                    <span>{option.label}</span>
+                    <span class="muted">{option.allows}</span>
+                    <span class="muted">{option.limits}</span>
+                  </span>
+                </label>
+              )}</For>
+            </fieldset>
+            <DialogDescription>{asks(host, effectiveScopes(manifest, picked()))}</DialogDescription>
+            <div class="form-actions">
+              <Button type="submit">{action}</Button>
+              <Button variant="outline" onClick={() => close(null)}>Cancel</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+}
+
+// The prompt before enabling, listing the scopes the token gets. A
+// manifest with a scope question asks it first.
 export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
-  const scopes = manifest.scopes;
-  const body = scopes.length ? `It asks to: ${scopes.map(scopeLabel).join(", ").toLowerCase()}. It can do only these things.` : "It asks for no access to your data.";
-  if (await confirm(`Enable ${manifest.name}?`, { body, action: "Enable" })) await attempt(() => host.enable(manifest.id));
+  if (manifest.scopeChoices) {
+    const choice = await chooseScopes(host, manifest, `Enable ${manifest.name}?`, "Enable");
+    if (choice) await attempt(() => host.enable(manifest.id, false, choice));
+    return;
+  }
+  if (await confirm(`Enable ${manifest.name}?`, { body: asks(host, manifest.scopes), action: "Enable" })) await attempt(() => host.enable(manifest.id));
+}
+
+// A new answer mints a new token and limits its workflows to the new scopes.
+async function changeScopes(host: ExtensionHost, manifest: Manifest) {
+  const choice = await chooseScopes(host, manifest, `Change what ${manifest.name} can reach?`, "Save");
+  if (choice && choice !== host.choiceOf(manifest.id)) await attempt(() => host.setScopeChoice(manifest.id, choice));
 }
 
 // Notes the extensions that turned on by themselves, with a way to turn
@@ -83,11 +140,12 @@ function sourceOf(state: ExtensionState) {
 
 // Asks before an update, listing what it changes in where the extension
 // comes from, what it may read and change, and the AI tools it adds.
-function reviewUpdate(state: ExtensionState, next: Manifest): Promise<boolean> {
-  const c = manifestChanges(state.manifest, next);
+function reviewUpdate(host: ExtensionHost, state: ExtensionState, next: Manifest): Promise<boolean> {
+  const c = manifestChanges(state.manifest, next, host.choiceOf(state.id));
+  const label = labelIn(host);
   const lines: [ChipTone, string, string][] = [
-    ...c.scopesAdded.map((s): [ChipTone, string, string] => ["warn", "Adds", scopeLabel(s)]),
-    ...c.scopesRemoved.map((s): [ChipTone, string, string] => ["neutral", "Removes", scopeLabel(s)]),
+    ...c.scopesAdded.map((s): [ChipTone, string, string] => ["warn", "Adds", label(s)]),
+    ...c.scopesRemoved.map((s): [ChipTone, string, string] => ["neutral", "Removes", label(s)]),
     ...c.toolsAdded.map((t): [ChipTone, string, string] => ["warn", "Adds", `AI tool ${t}`]),
     ...c.toolsRemoved.map((t): [ChipTone, string, string] => ["neutral", "Removes", `AI tool ${t}`]),
     ...c.toolsChanged.map((t): [ChipTone, string, string] => ["warn", "Changes", `AI tool ${t}`]),
@@ -135,7 +193,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
   async function allowNewScopes(id: string, name: string) {
     const added = host()!.missingScopes(id);
     if (!added.length) return;
-    const body = `It now also asks to: ${added.map(scopeLabel).join(", ").toLowerCase()}. It stays off until you allow this.`;
+    const body = `It now also asks to: ${added.map(labelIn(host()!)).join(", ").toLowerCase()}. It stays off until you allow this.`;
     if (await confirm(`Allow ${name} more access?`, { body, action: "Allow" })) await attempt(() => host()!.grantScopes(id));
   }
 
@@ -143,7 +201,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
   // the scopes it adds.
   async function update(state: ExtensionState, entry: IndexEntry) {
     let next: Manifest | undefined;
-    if (!await attempt(async () => { next = await host()!.preview(entry); }) || !await reviewUpdate(state, next!)) return;
+    if (!await attempt(async () => { next = await host()!.preview(entry); }) || !await reviewUpdate(host()!, state, next!)) return;
     if (!await attempt(() => host()!.install(entry, next))) return;
     if (host()!.missingScopes(entry.id).length) await attempt(() => host()!.grantScopes(entry.id));
   }
@@ -165,7 +223,10 @@ export function Extensions(props: { store: Store; focus?: string }) {
     const body = state.enabled ? "It stays on for your other devices. To turn it off everywhere, use its switch." : "Its settings on this device are removed.";
     if (await confirm(`Uninstall ${state.manifest.name} from this device?`, { body, action: "Uninstall here", danger: true })) await attempt(() => host()!.uninstall(state.id));
   }
-  const hint = (state: ExtensionState) => [state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", sourceOf(state), state.error].filter(Boolean).join(" · ");
+  const hint = (state: ExtensionState) => {
+    const scopes = host()!.scopesOf(state.id);
+    return [state.manifest.description, scopes.length ? scopes.map(labelIn(host()!)).join(", ") : "No data access", sourceOf(state), state.error].filter(Boolean).join(" · ");
+  };
   const replacementFor = (id: string) => host()?.replacements(index() || []).find((entry) => entry.id === id);
 
   return (
@@ -183,6 +244,11 @@ export function Extensions(props: { store: Store; focus?: string }) {
               <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
+              <Show when={state.enabled && state.manifest.scopeChoices}>{(choices) => (
+                <Button size="sm" variant="outline" disabled={!store().manager} title={store().manager ? choices().question : MANAGERS_ONLY}
+                  aria-label={`${choices().question} ${chosenOption(state.manifest, host()!.choiceOf(state.id))!.label}. Change`}
+                  onClick={() => changeScopes(host()!, state.manifest)}>{chosenOption(state.manifest, host()!.choiceOf(state.id))!.label}</Button>
+              )}</Show>
               <Switch title="On for all your devices" checked={state.enabled} disabled={!state.enabled && !store().manager}
                 onChange={() => { if (state.enabled) void turnOff(state); else void confirmEnable(host()!, state.manifest); }}>
                 <SwitchControl size="sm" label={`${state.manifest.name} on for all your devices`}><SwitchThumb /></SwitchControl>

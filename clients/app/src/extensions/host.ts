@@ -12,12 +12,13 @@
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took),
-// `ext_auto_noted:<account>:<id>` (the device said it turned on by itself).
+// `ext_auto_noted:<account>:<id>` (the device said it turned on by itself),
+// `ext_choice:<account>:<id>` (the scope option its token was minted with).
 // `ext_enabled` lists what runs on this device. The member's `extensions`
-// preference syncs what they enabled, with the scopes and source approved;
-// a device that has the same code turns those on by itself.
+// preference syncs what they enabled, with the scopes, scope option and
+// source approved; a device that has the same code turns those on by itself.
 import spec from "./spec.json";
-import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
+import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
 import { Api, ApiError, secureAddress } from "../api";
@@ -90,27 +91,29 @@ export interface ExtensionState {
 
 // What installing `after` over `before` changes in what the extension may
 // do. A tool that keeps its name but acts on another collection or action
-// is changed.
-export function manifestChanges(before: Manifest, after: Manifest) {
+// is changed. Scopes are compared with the scope option `choice` applied.
+export function manifestChanges(before: Manifest, after: Manifest, choice: string | null = null) {
   const added = (a: string[], b: string[]) => b.filter((x) => !a.includes(x));
   const names = (m: Manifest) => m.tools.map((t) => t.name);
+  const [was, now] = [effectiveScopes(before, choice), effectiveScopes(after, choice)];
   const toolsChanged = after.tools.filter((t) => before.tools.some((o) => o.name === t.name && (o.collection !== t.collection || o.action !== t.action))).map((t) => t.name);
   // A workflow's instructions run unattended as the member, so new or
   // changed ones are named too.
   const declared = (m: Manifest) => new Map((m.workflows ?? []).map((w) => [w.id, JSON.stringify(w)]));
-  const was = declared(before);
+  const wasDeclared = declared(before);
   return {
-    scopesAdded: added(before.scopes, after.scopes),
-    scopesRemoved: added(after.scopes, before.scopes),
+    scopesAdded: added(was, now),
+    scopesRemoved: added(now, was),
     toolsAdded: added(names(before), names(after)),
     toolsRemoved: added(names(after), names(before)),
     toolsChanged,
-    workflowsChanged: [...declared(after)].filter(([id, w]) => was.get(id) !== w).map(([id]) => after.workflows.find((w) => w.id === id)!.name)
+    workflowsChanged: [...declared(after)].filter(([id, w]) => wasDeclared.get(id) !== w).map(([id]) => after.workflows.find((w) => w.id === id)!.name)
   };
 }
 
-// One entry of the synced `extensions` preference.
-interface Approval { scopes: string[]; source: string }
+// One entry of the synced `extensions` preference. `choice` is the option
+// picked for the manifest's `scopeChoices`.
+interface Approval { scopes: string[]; source: string; choice?: string }
 
 // The `auto-enable` event's detail: `enabled` false means the copy here
 // asks for more scopes than were approved, or comes from another source,
@@ -140,7 +143,7 @@ interface Running {
 }
 
 const NO_VIEW: View = { route: "", pageId: null };
-const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes"];
+const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes", "ext_choice"];
 
 export interface HostOptions {
   fs?: LocalFs | null;
@@ -288,7 +291,7 @@ export class ExtensionHost extends EventTarget {
     return Object.fromEntries(Object.entries(value as Record<string, any>).flatMap(([id, a]) => {
       if (!a || typeof a !== "object" || typeof a.source !== "string") return [];
       const scopes = Array.isArray(a.scopes) ? a.scopes.filter((s: unknown) => typeof s === "string") : [];
-      return [[id, { scopes, source: a.source }]];
+      return [[id, { scopes, source: a.source, ...(typeof a.choice === "string" ? { choice: a.choice } : {}) }]];
     }));
   }
 
@@ -312,7 +315,7 @@ export class ExtensionHost extends EventTarget {
       const ext = this.installed.get(id);
       if (approved[id] || !ext) continue;
       const granted = this.list(this.key("ext_scopes", id));
-      const approval = { scopes: ext.manifest.scopes.filter((s) => granted.includes(s)), source: this.sourceOf(id) };
+      const approval = { scopes: this.scopesOf(id).filter((s) => granted.includes(s)), source: this.sourceOf(id), ...this.choiceField(id, this.choiceOf(id)) };
       approved[id] = approval;
       this.approve(id, approval);
     }
@@ -337,7 +340,18 @@ export class ExtensionHost extends EventTarget {
     this.seedApprovals(approved);
     const here = this.list(this.enabledKey);
     for (const id of here) {
-      if (approved[id] || this.busy.has(id)) continue;
+      if (this.busy.has(id)) continue;
+      const approval = approved[id];
+      // The scope option was changed on another device, so this device's
+      // token takes the scopes of the new one.
+      if (approval) {
+        const choice = approval.choice;
+        // A copy here without that option, such as an older version, keeps its token.
+        const offered = !!this.installed.get(id)?.manifest.scopeChoices?.options.some((o) => o.id === choice);
+        const changed = offered && this.store.read(this.key("ext_token", id)) && this.store.read(this.key("ext_choice", id)) !== choice;
+        if (changed && this.approvalCovers(id, approval)) this.regrant(id, choice ?? null).catch((e) => { this.errors.set(id, (e as Error).message); this.changed(); });
+        continue;
+      }
       // Turned off elsewhere, so enabling it there again turns it on here again.
       this.autoTried.delete(`${this.store.accountId}:${id}`);
       // The device that turned it off took its MCP tools away, so enabling it
@@ -352,10 +366,36 @@ export class ExtensionHost extends EventTarget {
       const tried = `${this.store.accountId}:${id}`;
       if (!ext || here.includes(id) || this.busy.has(id) || this.autoTried.has(tried)) continue;
       this.autoTried.add(tried);
-      const same = approval.source === this.sourceOf(id) && ext.manifest.scopes.every((s) => approval.scopes.includes(s));
-      if (same) void this.autoEnable(id);
+      if (this.approvalCovers(id, approval)) void this.autoEnable(id);
       else this.announce({ id, name: ext.manifest.name, enabled: false });
     }
+  }
+
+  // The copy here comes from the approved source and asks for no more than
+  // was approved, with the approved scope option.
+  private approvalCovers(id: string, approval: Approval) {
+    const ext = this.installed.get(id);
+    return !!ext && approval.source === this.sourceOf(id) && effectiveScopes(ext.manifest, approval.choice).every((s) => approval.scopes.includes(s));
+  }
+
+  // The scope option `choice` picks for the extension, or null for its default.
+  // This device's own token says what it was minted with; before it has
+  // one, the synced approval does.
+  choiceOf(id: string): string | null {
+    return this.store.read(this.key("ext_choice", id)) || this.approvals()?.[id]?.choice || null;
+  }
+
+  // The scopes the extension's token gets with `choice`, or with its current option.
+  scopesOf(id: string, choice: string | null = this.choiceOf(id)) {
+    const ext = this.installed.get(id);
+    return ext ? effectiveScopes(ext.manifest, choice) : [];
+  }
+
+  // The approval's `choice`, for a manifest that asks a scope question.
+  private choiceField(id: string, choice: string | null): { choice?: string } {
+    const choices = this.installed.get(id)?.manifest.scopeChoices;
+    if (!choices) return {};
+    return { choice: choices.options.some((o) => o.id === choice) ? choice! : choices.default };
   }
 
   private async autoEnable(id: string) {
@@ -494,7 +534,7 @@ export class ExtensionHost extends EventTarget {
     const manifest = await this.preview(entry);
     const current = this.installed.get(manifest.id);
     if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the extensions folder`);
-    if (reviewed && Object.values(manifestChanges(reviewed, manifest)).some((list) => list.length)) {
+    if (reviewed && Object.values(manifestChanges(reviewed, manifest, this.choiceOf(manifest.id))).some((list) => list.length)) {
       throw new Error(`${manifest.name} changed since you reviewed it. Try again.`);
     }
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
@@ -559,25 +599,29 @@ export class ExtensionHost extends EventTarget {
 
   // Enable and disable -------------------------------------------------------
 
-  // Mints a token with the manifest's scopes, then starts the extension.
+  // Mints a token with the manifest's scopes and those of the scope option
+  // `choice` (by default the current one), then starts the extension.
   // The person's own enable also approves it for their other devices; one
   // that follows an approval leaves it as it was.
-  async enable(id: string, followed = false) {
+  async enable(id: string, followed = false, choice: string | null = this.choiceOf(id)) {
     const ext = this.installed.get(id);
     if (!ext) throw new Error("That extension is not installed");
     const owned = !this.busy.has(id);
     this.busy.add(id);
+    const picked = this.choiceField(id, choice);
+    const scopes = this.scopesOf(id, picked.choice ?? null);
     try {
-      if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest);
+      if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest, scopes);
       if (!this.store.read(this.key("ext_token", id))) {
         const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
-          name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: ext.manifest.scopes
+          name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
         });
         this.store.write(this.key("ext_token", id), device.token);
         this.store.write(this.key("ext_device", id), device.id);
-        this.store.write(this.key("ext_scopes", id), JSON.stringify(ext.manifest.scopes));
+        this.store.write(this.key("ext_scopes", id), JSON.stringify(scopes));
+        this.store.write(this.key("ext_choice", id), picked.choice ?? null);
       }
-      if (!followed) this.approve(id, { scopes: ext.manifest.scopes, source: this.sourceOf(id) });
+      if (!followed) this.approve(id, { scopes, source: this.sourceOf(id), ...picked });
       this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
     } finally {
       if (owned) this.busy.delete(id);
@@ -593,15 +637,30 @@ export class ExtensionHost extends EventTarget {
     const ext = this.installed.get(id);
     if (!ext || !this.list(this.enabledKey).includes(id)) return [];
     const granted = this.list(this.key("ext_scopes", id));
-    return ext.manifest.scopes.filter((s) => !granted.includes(s));
+    return this.scopesOf(id).filter((s) => !granted.includes(s));
   }
 
   // A new token with the manifest's scopes in place of the old one.
   async grantScopes(id: string) {
+    await this.regrant(id, this.choiceOf(id), false);
+  }
+
+  // Changes the scope option the person picked: a new token with its
+  // scopes, the declaration sent again so the server limits the
+  // extension's workflows to them, and the approval for the other devices.
+  async setScopeChoice(id: string, choice: string) {
+    if (!this.list(this.enabledKey).includes(id)) throw new Error("Turn it on to change what it can reach");
+    await this.regrant(id, choice, false);
+  }
+
+  private async regrant(id: string, choice: string | null, followed = true) {
+    if (this.busy.has(id)) return;
     this.busy.add(id);
     try {
       await this.turnOffHere(id);
-      await this.enable(id);
+      // The device that changed the choice already sent the declaration.
+      if (!followed) this.store.write(this.key("ext_registered", id), null);
+      await this.enable(id, followed, choice);
     } finally {
       this.busy.delete(id);
     }
@@ -697,7 +756,7 @@ export class ExtensionHost extends EventTarget {
     if (!ext || !token || this.running.has(id)) return;
     const { manifest } = ext;
     const granted = this.list(this.key("ext_scopes", id));
-    const added = manifest.scopes.filter((s) => !granted.includes(s));
+    const added = this.scopesOf(id).filter((s) => !granted.includes(s));
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")} and stays off until you choose Allow access.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
     // An extension granted notes or calendar access reads and writes them
@@ -730,14 +789,14 @@ export class ExtensionHost extends EventTarget {
 
   // Tells the server the collections and tools the manifest declares, so
   // it can store the extension's records and offer its MCP tools.
-  private async registerData(manifest: Manifest) {
+  private async registerData(manifest: Manifest, scopes = effectiveScopes(manifest, this.choiceOf(manifest.id))) {
     const key = this.key("ext_registered", manifest.id);
     if (!Object.keys(manifest.collections).length && !manifest.workflows.length) {
       // A version that no longer declares data takes its MCP tools away.
       if (this.store.read(key)) { await this.store.api.delete(`/extensions/${manifest.id}`); this.store.write(key, null); }
       return;
     }
-    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes: manifest.scopes });
+    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes });
     this.store.write(key, manifest.version);
   }
 

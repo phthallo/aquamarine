@@ -223,7 +223,7 @@ pub(crate) fn require_extension_data_scope<C>(
     } else {
         "write:extensions"
     };
-    if session.allows(scope) {
+    if session.allows(&crate::auth::extension_scope(scope, extension_id)) {
         return Ok(());
     }
     Err(ApiError::with(
