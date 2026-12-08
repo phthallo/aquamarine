@@ -11,6 +11,7 @@ import { Chip } from "~/ui/chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { RecordRow } from "~/ui/record-row";
+import { EmptyState } from "~/ui/empty-state";
 import { TaskRow } from "./tasks";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
@@ -203,7 +204,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
         const r = () => results()!;
         return (
           <>
-            <Show when={total() === 0 && !searching()}><div class="empty">{r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"}</div></Show>
+            <Show when={total() === 0 && !searching()}><EmptyState title={r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"} /></Show>
             <Show when={r().pages.length}>
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>

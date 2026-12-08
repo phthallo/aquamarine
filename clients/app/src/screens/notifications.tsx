@@ -4,6 +4,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Notification } from "../types";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 
@@ -53,7 +54,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>
       </div>
-      <For each={store().notificationList} fallback={<div class="empty">No notifications</div>}>{(n) => (
+      <For each={store().notificationList} fallback={<EmptyState size="line" title="No notifications" />}>{(n) => (
         // A notification with nowhere to go is text with its own "Mark read",
         // not a button that opens nothing.
         <Show

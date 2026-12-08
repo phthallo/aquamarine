@@ -1595,7 +1595,7 @@ export class Store extends EventTarget {
         }
         // Published from another device after this one queued the archive.
         const refusal = e.status === 409 && entry.kind === "page.archive"
-          ? new ApiError(409, "Not archived: this page was published from another device.") : e;
+          ? new ApiError(409, "Not archived: this note was published from another device.") : e;
         this.fail(refusal);
         // A timeout or a rate limit says nothing about the write itself: it
         // stays queued for the next sync.
@@ -2278,7 +2278,7 @@ export class Store extends EventTarget {
   // first so the snapshot has them.
   async publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
     await this.flush();
-    if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this page has edits that haven't synced yet.");
+    if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this note has edits that haven't synced yet.");
     return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm, await this.textToPublish(pageId)));
   }
 

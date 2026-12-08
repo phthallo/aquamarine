@@ -53,10 +53,10 @@ export function describe(context: AiContext) {
   const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   return [
     context.selection ? "selected text" : null,
-    context.page_id ? "this page" : null,
+    context.page_id ? "this note" : null,
     count(context.task_ids?.length, "task"),
     count(context.event_ids?.length, "event"),
-    count(context.page_ids?.length, "page")
+    count(context.page_ids?.length, "note")
   ].filter(Boolean).join(", ");
 }
 

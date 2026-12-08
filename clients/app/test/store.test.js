@@ -1233,7 +1233,7 @@ describe("outbox", () => {
     await store.sync();
     expect(store.pending).toBe(0);
     expect(store.pages.get("p1").archived_at).toBeFalsy();
-    expect(refusals).toEqual(["Not archived: this page was published from another device."]);
+    expect(refusals).toEqual(["Not archived: this note was published from another device."]);
 
     await store.archivePage("p1", { confirmTakedown: true });
     await store.flush();
@@ -1248,7 +1248,7 @@ describe("outbox", () => {
     server.state.down = true;
     await store.updatePage("p1", { body: "latest" });
     await store.flush();
-    await expect(store.publish("p1", {}, false)).rejects.toThrow("Not published: this page has edits that haven't synced yet.");
+    await expect(store.publish("p1", {}, false)).rejects.toThrow("Not published: this note has edits that haven't synced yet.");
     expect(server.state.pages.find((p) => p.id === "p1").published_body).toBeUndefined();
 
     server.state.down = false;
