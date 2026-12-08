@@ -791,7 +791,7 @@ describe("the aquamarine object", () => {
   });
 
   it("stops once when the server signs its own token out, and Reconnect mints one with the approved scopes", async () => {
-    const { call, host, server } = await running("", ["write:tasks"]);
+    const { call, host, server, store } = await running("", ["write:tasks"], { description: "Counts words" });
     const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
     server.state.signedOut = ["tok-d2"];
     await Promise.allSettled([call("tasks.create", { title: "Refused" }), call("tasks.create", { title: "Refused too" })].map((p) => p.catch(() => {})));
@@ -799,6 +799,32 @@ describe("the aquamarine object", () => {
     expect(mints()).toHaveLength(1);
     expect(host.states()[0]).toMatchObject({ enabled: true, running: false, error: "Its access ended." });
     expect(host.canReconnect("probe")).toBe(true);
+
+    // In Settings the reason has its own line under the name, and the description goes.
+    // With an update offered too, Reconnect is the row's second, outlined, button.
+    const fetchBefore = host.fetchFn;
+    const newer = { ...MANIFEST, scopes: ["write:tasks"], description: "Counts words", version: "1.1.0" };
+    host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(newer) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/", version: "1.1.0" }]) : ""))) as typeof fetch;
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    try {
+      const warning = await vi.waitFor(() => el.querySelector<HTMLElement>(".row label .row-warning") ?? Promise.reject(new Error("not shown yet")));
+      expect(warning.textContent).toBe("Its access ended.");
+      const row = warning.closest(".row")!;
+      expect(row.querySelector(".hint")!.textContent).not.toContain("Counts words");
+      expect(row.querySelector(".hint")!.textContent).not.toContain("Its access ended.");
+      const buttons = await vi.waitFor(() => {
+        const list = [...row.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent);
+        if (!list.some((b) => b.textContent?.startsWith("Update to"))) throw new Error("no update yet");
+        return list;
+      });
+      expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([["Update to 1.1.0", "default"], ["Reconnect", "outline"]]);
+    } finally {
+      dispose();
+      el.remove();
+      host.fetchFn = fetchBefore;
+    }
 
     server.state.signedOut = [];
     await host.reconnect("probe");
