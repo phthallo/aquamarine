@@ -561,6 +561,9 @@ export interface AiSettings {
   servers: AiServer[];
   web_search: AiWebSearch | null;
   ai_instructions: string;
+  // What the member wrote about themselves for the assistant; "" when
+  // nothing. An older server leaves it out.
+  ai_about_me?: string;
   decision_format: "system_one" | "cloudflare";
   /** Null means the format's default. */
   decision_base_url: string | null;
@@ -861,6 +864,9 @@ export interface AiContext {
   // written as. Sent with every message; tasks the run makes link to it.
   journal_page_id?: string;
   journal_anchor?: string;
+  // The memory note's text, sent when it is end-to-end encrypted, since the
+  // server can't read it.
+  memory?: string;
 }
 
 export interface TagUse {

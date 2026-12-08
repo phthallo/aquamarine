@@ -536,7 +536,7 @@ export class Api {
 
   // AI, per user
   aiSettings() { return this.get<AiSettings>("/ai/settings"); }
-  updateAiSettings(attrs: { ai_enabled?: boolean; ai_instructions?: string; decision_format?: string; decision_base_url?: string; decision_model?: string; decision_api_key?: string; clear_decision_key?: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
+  updateAiSettings(attrs: { ai_enabled?: boolean; ai_instructions?: string; ai_about_me?: string; decision_format?: string; decision_base_url?: string; decision_model?: string; decision_api_key?: string; clear_decision_key?: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
   createAiProvider(attrs: Partial<AiProvider> & { api_key?: string }) { return this.post<AiProvider>("/ai/providers", attrs); }
   // A blank `api_key` keeps the saved one; `clear_key` removes it.
   updateAiProvider(id: string, attrs: Partial<AiProvider> & { api_key?: string; clear_key?: boolean }) { return this.patch<AiProvider>(`/ai/providers/${id}`, attrs); }
