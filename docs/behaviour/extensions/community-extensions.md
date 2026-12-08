@@ -2,7 +2,7 @@
 
 ## Summary
 
-Four extensions ship in the repository's `community/` folder and appear in the index every server serves at `/extensions/index.json`: Word count 1.0.1, Recipes 1.7.1, People 2.4.0 and Personal 1.0.0. They are installed and turned on like any other extension ([manage extensions](manage-extensions.md)). They return HTML, which the app cleans and draws in a sandboxed frame ([views and widgets](extension-views-and-widgets.md)). They keep their data in records ([extension records](extension-records.md)) and claim reference prefixes for notes ([reference picker](reference-picker.md)). The extension index lists each by name, description and author "Aquamarine". The server's index carries the "Official" badge.
+Four extensions ship in the repository's `community/` folder and appear in the index every server serves at `/extensions/index.json`: Word count 1.0.1, Recipes 1.7.1, People 2.5.0 and Personal 1.0.0. They are installed and turned on like any other extension ([manage extensions](manage-extensions.md)). They return HTML, which the app cleans and draws in a sandboxed frame ([views and widgets](extension-views-and-widgets.md)). They keep their data in records ([extension records](extension-records.md)) and claim reference prefixes for notes ([reference picker](reference-picker.md)). The extension index lists each by name, description and author "Aquamarine". The server's index carries the "Official" badge.
 
 | Extension | Adds | Scopes | Reference prefix |
 |---|---|---|---|
@@ -31,7 +31,7 @@ stateDiagram-v2
 
 ### Starting
 
-The index lists the four extensions when the server's index is in use. Each description reads as in `community/index.json`: Word count counts the open note's words, characters and reading time; Recipes has photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe; People has photos, ways to reach them, birthdays on the calendar, hangouts, who knows whom, gift ideas, money owed and a timeline; Personal has pages about the person, grouped into themes, years and projects, the people close to them and a short briefing.
+The index lists the four extensions when the server's index is in use. Each description reads as in `community/index.json`: Word count counts the open note's words, characters and reading time; Recipes has photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe; People has photos, ways to reach them, birthdays on the calendar, hangouts, who knows whom, what the people close to the person are to them, gift ideas, money owed and a timeline; Personal has pages about the person, grouped into themes, years and projects, the people close to them and a short briefing.
 
 ### Ending at once
 
@@ -51,7 +51,7 @@ Word count's widget shows "Loading" while the note body is still being fetched. 
 
 - **Word count:** after "Count every note" the widget shows "Every note: <n> words" above the button. The total is saved in the extension's settings for this workspace on this device.
 - **Recipes:** a saved recipe appears in the list and in the `%` picker. An MCP client can import a recipe from the web.
-- **People:** a saved person appears in the list and the `@` picker. A birthday creates or moves one yearly calendar event.
+- **People:** a saved person appears in the list and the `@` picker. A birthday creates or moves one yearly calendar event. Under "How you met", the edit form has "What they are to you", "Since" and "About the two of you". When the first is filled, the person's Overview tab opens with a muted line such as "Climbing partner, since 2021" and the Markdown summary below it, and the list's "Show" menu finds them under "Close to you". "Since" takes a year, a year and month, or a full date; another value, or a "Since" or summary without "What they are to you", keeps the form open with an error. Clearing "What they are to you" and the other two removes the block.
 - **Personal:** the status line reads "Updating soon." after "Update now", "Runs the next time the app opens on this device." before the first run, and "Last run <date>: <n> changes." or "nothing new." afterwards. A failed run reads "Last run <date> failed: <reason>". A record whose new text is much shorter than the old one, or too long to save, keeps its old text and the status line counts it.
 
 ## Modifiers
@@ -105,7 +105,7 @@ The person is left on the tab or the record.
 
 **Extensions.** Owned here.
 
-**AI and MCP.** Recipes, People and Personal declare MCP tools. A client that is signed in with a token for `read:extensions` or `write:extensions` sees tools such as `recipes_list` and `personal_briefing`. An assistant's proposal to add a Personal record is sealed on the device when the collection is encrypted, and one that duplicates an existing Personal page, relationship or briefing is refused. Personal's daily update goes through `POST /ai/personal_summary`, which keeps none of the text.
+**AI and MCP.** Recipes, People and Personal declare MCP tools. A client that is signed in with a token for `read:extensions` or `write:extensions` sees tools such as `recipes_list` and `personal_briefing`. People's `update` tool tells the assistant to write what a person is to you in `close`, with `kind`, `since` and a Markdown `summary`. An assistant's proposal to add a Personal record is sealed on the device when the collection is encrypted, and one that duplicates an existing Personal page, relationship or briefing is refused. Personal's daily update goes through `POST /ai/personal_summary`, which keeps none of the text.
 
 **Notifications and webhooks.** None.
 
@@ -120,7 +120,7 @@ The person is left on the tab or the record.
 ## Open questions and verification
 
 - Not confirmed: that another member's turned-on state is visible to an admin.
-- The index entry versions in this document (1.0.1, 1.7.1, 2.4.0, 1.0.0) will change when an extension updates; `community/index.json` is the source.
-- Kept tests in `clients/app/test/extensions.test.tsx`: "installs the sample word-count extension from the index and runs it", "registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", "groups a recipe's ingredients by category and filters and sorts the recipe list", "keeps the people extension's log with each person and turns a date into a task", "saves a Personal page and relationship from their forms and draws the page's Markdown and record links", "updates Personal from notes changed since its last run, once a day, and only for the official extension", "sends a backlog of long notes over several Personal updates, within what the route takes", "encrypts a Personal page the assistant proposed when it is accepted, and refuses one already there", "links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", "puts an extension's yearly event on the calendar and lets it change only its own". Contract case `extensions/community-index` in `crates/aquamarine-contract/tests/cases/extensions.rs`.
+- The index entry versions in this document (1.0.1, 1.7.1, 2.5.0, 1.0.0) will change when an extension updates; `community/index.json` is the source.
+- Kept tests in `clients/app/test/extensions.test.tsx`: "installs the sample word-count extension from the index and runs it", "registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", "groups a recipe's ingredients by category and filters and sorts the recipe list", "keeps the people extension's log with each person and turns a date into a task", "saves what a person is to you from the edit form, shows it on their overview and lists them under Close to you", "saves a Personal page and relationship from their forms and draws the page's Markdown and record links", "updates Personal from notes changed since its last run, once a day, and only for the official extension", "sends a backlog of long notes over several Personal updates, within what the route takes", "encrypts a Personal page the assistant proposed when it is accepted, and refuses one already there", "links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", "puts an extension's yearly event on the calendar and lets it change only its own". Contract case `extensions/community-index` in `crates/aquamarine-contract/tests/cases/extensions.rs`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
