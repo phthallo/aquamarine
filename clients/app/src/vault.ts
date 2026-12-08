@@ -43,6 +43,7 @@ const TEMP_SUFFIX = ".aquamarine-tmp";
 const CUT_SHARE = 0.2;
 const CUT_MIN = 200;
 export const EARLIER_VERSION = " (earlier version)";
+export const FROM_FOLDER = " (from folder)";
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
   "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
@@ -216,6 +217,30 @@ function sharedLines(a: string, b: string) {
     if (n) { shared++; counts.set(line, n - 1); }
   }
   return shared / longer;
+}
+
+// Line endings and trailing newlines, which editors change on save.
+function normal(text: string) {
+  return text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+}
+
+// The front matter pageMarkdown writes holds only these lines.
+const MIRROR_LINE = /^(?:tags:|  - .*|icon: .*|category: .*|date: .*|updated: .*)$/;
+
+// A note file's text without its id line and without front matter the
+// mirror wrote, which may be out of date.
+function fileBody(text: string) {
+  const body = stripId(text);
+  const block = FRONTMATTER.exec(body)?.[0];
+  if (!block) return body;
+  const inner = block.replace(/\n$/, "").split("\n").slice(1, -1);
+  return inner.every((line) => MIRROR_LINE.test(line)) ? body.slice(block.length) : body;
+}
+
+// Whether a file holds what the note holds, front matter and line endings aside.
+function sameText(text: string, page: Page) {
+  const body = normal(page.body ?? "");
+  return normal(stripId(text)) === body || normal(fileBody(text)) === body;
 }
 
 function cutOff(before: string, after: string) {
@@ -527,7 +552,7 @@ export class Vault extends EventTarget {
     const kept = new Map<string, string>();
     for (const page of pages.values()) {
       const old = index.pages[page.id];
-      if (old && old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)) kept.set(page.id, old.path);
+      if (old && (old.hash === "" || (old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)))) kept.set(page.id, old.path);
     }
     // The task lists' files are never a page's, or a page "Unscheduled" under "Tasks" would overwrite one.
     const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
@@ -536,8 +561,12 @@ export class Vault extends EventTarget {
     const writes: { id: string; path: string; text: string; old: IndexEntry | null }[] = [];
     const removals: IndexEntry[] = [];
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
-      if (page.body == null) {
+      // A file matched by its id alone is not written over before pull has
+      // compared it with the note's body, which is here now: pull next.
+      const unread = index.pages[page.id]?.hash === "";
+      if (page.body == null || unread) {
         if (index.pages[page.id]) next[page.id] = index.pages[page.id];
+        if (unread && page.body != null) { this.dirty = true; this.queued = true; }
         continue;
       }
       let path = kept.get(page.id);
@@ -882,8 +911,9 @@ export class Vault extends EventTarget {
       if (at < 0) at = missing.findIndex((m) => index.pages[m].hash === hash(text));
       if (at < 0) at = this.renamedFrom(rel, text, missing, index);
       // A lost or unreadable index: a file that names a note of this
-      // workspace the index does not list is that note's again. Its text is
-      // compared with the note below, with no base of its own.
+      // workspace the index does not list is that note's again. It has no
+      // base, so below it is only compared with the note, never applied, and
+      // the mirror leaves it alone until then (an empty hash).
       const owner = at < 0 && named ? store.pages.get(store.serverId(named)) : undefined;
       if (owner && !owner.archived_at && isNote(owner) && !index.pages[owner.id]) {
         index.pages[owner.id] = { path: rel, hash: "", title: owner.title, parent: owner.parent_id ?? null };
@@ -935,22 +965,27 @@ export class Vault extends EventTarget {
       index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
       touched = true;
     }
+    let fromFolder = 0;
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
       if (!onDisk.has(e.path) || !page) continue;
       const text = await this.fs!.readText(this.file(e.path));
       if (e.hash === hash(text)) continue;
       const body = stripId(text);
-      // With no body it was last written from, the note as this device has
-      // it is the base: once its body is here, a file that matches it holds
-      // no edit.
+      // With no body it was last written from, as when the index was lost,
+      // nothing tells an edit from an older copy (a backup, a clone), so the
+      // file is never applied to the note. One that holds what the note
+      // holds becomes its file; one that differs is kept as a note of its
+      // own, and the note's text then replaces it.
       if (e.body == null) {
         if (page.body == null) continue;
-        if (body === page.body || body === pageMarkdown(page)) {
-          Object.assign(e, { hash: hash(text), body: page.body, plain: body === page.body });
-          touched = true;
-          continue;
+        if (!sameText(text, page)) {
+          store.createPage(`${page.title || "Untitled"}${FROM_FOLDER}`, fileBody(text), page.parent_id ?? null);
+          fromFolder++;
         }
+        Object.assign(e, { hash: hash(text), body: page.body, plain: normal(body) === normal(page.body) });
+        touched = true;
+        continue;
       }
       e.hash = hash(text);
       touched = true;
@@ -968,6 +1003,9 @@ export class Vault extends EventTarget {
       await store.updatePage(id, { body }, { base: e.body ?? page.body });
       e.body = body;
       e.plain = true;
+    }
+    if (fromFolder) {
+      note(`${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".`, "warning");
     }
     if (await this.pullSections(index)) touched = true;
     if (touched) await this.writeIndex(index);

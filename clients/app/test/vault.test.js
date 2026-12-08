@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault";
@@ -519,12 +519,17 @@ describe("vault", () => {
     expect([...store.pages.values()].map((p) => p.title)).not.toContain("Trip (earlier version)");
   });
 
-  it("matches the files to their notes by id when the folder's index is lost or cut off", async () => {
+  // With the index lost there is no base to tell a file's edit from an older
+  // copy of the note (a backup, a clone), so a file is never applied to its
+  // note: it is matched by id, and kept as a note of its own if it differs.
+  it("keeps a file older than its note as a note of its own when the folder's index is lost or cut off", async () => {
     for (const [name, damage] of [["deleted", (fs) => fs.files.delete("/v/.aquamarine/index.json")], ["cut off", (fs) => fs.files.set("/v/.aquamarine/index.json", fs.files.get("/v/.aquamarine/index.json").slice(0, 40))]]) {
       const { server, store, fs, vault: first } = await setup();
       await first.run();
+      // Changed on another device since the folder was copied.
+      await store.updatePage("p1", { body: "# Plan\nFly on Monday\n" });
+      await store.flush();
       damage(fs);
-      fs.files.set("/v/Trip/Packing.md", fs.files.get("/v/Trip/Packing.md") + "- hat\n");
       // Names a note this workspace does not have.
       fs.files.set("/v/Stray.md", "---\naquamarine-id: elsewhere\n---\nFrom another workspace\n");
       // The next start reads the index again.
@@ -532,13 +537,49 @@ describe("vault", () => {
       await vault.run();
       await store.flush();
       expect(vault.error, name).toBeNull();
-      expect(server.state.pages.map((p) => p.title).sort(), name).toEqual(["A/B test?", "Packing", "Reading", "Stray", "Trip", "Work"]);
-      expect(server.state.pages.find((p) => p.id === "p2").body, name).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+      expect(server.state.pages.map((p) => p.title).sort(), name).toEqual(["A/B test?", "Packing", "Reading", "Stray", "Trip", "Trip (from folder)", "Work"]);
+      expect(server.state.pages.find((p) => p.id === "p1").body, name).toBe("# Plan\nFly on Monday\n");
+      expect(server.state.pages.find((p) => p.title === "Trip (from folder)").body, name).toBe("# Plan\n");
       expect(server.state.pages.find((p) => p.title === "Stray").body, name).toBe("From another workspace\n");
-      const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
-      expect(index.pages.p1.path, name).toBe("Trip.md");
-      expect(fs.files.get("/v/Trip.md"), name).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+      expect(server.state.pages.find((p) => p.id === "p2").body, name).toBe("---\ntags: [list]\n---\n- socks\n");
+      await vault.run();
+      expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages.p1.path, name).toBe("Trip.md");
+      expect(fs.files.get("/v/Trip.md"), name).toContain("Fly on Monday");
     }
+  });
+
+  it("keeps an edit to a file whose note's text is not on this device yet when the folder's index is lost", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    fs.files.set("/v/Trip/Packing.md", fs.files.get("/v/Trip/Packing.md") + "- hat\n");
+    first.stop();
+    // A new start: the note list comes without bodies.
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    await store.refresh();
+    expect(store.pages.get("p2").body).toBeUndefined();
+    const vault = new Vault(store, fs);
+    await vault.run();
+    // Once the bodies are fetched, the run goes again to compare the file.
+    await vi.waitFor(() => expect([...store.pages.values()].map((p) => p.title)).toContain("Packing (from folder)"));
+    await store.flush();
+    expect(vault.error).toBeNull();
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe("---\ntags: [list]\n---\n- socks\n");
+    expect(server.state.pages.find((p) => p.title === "Packing (from folder)")?.body).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+  });
+
+  it("takes a file whose only difference is the front matter the app wrote as its note's file when the folder's index is lost", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    fs.files.set("/v/Trip.md", "---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-10-01\n---\n# Plan\r\n\r\n");
+    const patches = () => server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/pages/p1");
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await store.flush();
+    expect(patches()).toEqual([]);
+    expect(server.state.pages.map((p) => p.title)).not.toContain("Trip (from folder)");
+    expect(fs.files.get("/v/Trip.md")).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
   });
 
   it("removes the file of a page that is gone", async () => {
