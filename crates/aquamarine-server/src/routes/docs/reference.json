@@ -170,6 +170,14 @@
           "path": "/profile",
           "scope": "full",
           "description": "Sets up a new identity's profile from `name` and `timezone`, which also makes their personal workspace, named `workspace` or after them when that is blank. Answers 409 when the profile exists."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/profile",
+          "scope": "full",
+          "description": "Deletes the signed-in person's account, confirmed with `code`, a sign-in code from `POST /session/code` for their own address; a missing, wrong or expired code answers 422 with the sign-in message, and a wrong one counts as a wrong guess. Answers 422 while they own a workspace with other members. A workspace they own alone is deleted as `DELETE /accounts/:id` deletes it (409 with its live publications unless `confirm_takedown` is true); every other workspace they leave as `DELETE /settings/membership`. Then their user, AI providers, search provider, remote servers, runs, sessions, keys, passkeys and codes are deleted. A token bound to a workspace or made for an extension cannot."
         }
       ]
     },
@@ -1892,6 +1900,14 @@
             "write:settings"
           ],
           "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/membership",
+          "scope": "full",
+          "description": "The signed-in member leaves the workspace, as if removed: their workflows and the proposals they made here (with any key copies) are deleted, their collection keys here are deleted and those collections listed for re-keying, and their tokens bound to this workspace (scoped, MCP, key and extension tokens) are signed out, which ends the key grants to them. Answers 422 for the owner."
         },
         {
           "verbs": [

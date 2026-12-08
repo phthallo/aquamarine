@@ -55,7 +55,7 @@ The user can keep typing, and can use the rest of Settings. The list does not re
 
 **Role.** The owner sees a drop-down labelled "Role of <name>" with "Member" and "Admin" in place of the role chip on every other member's row. Choosing one sends it at once; the list is replaced by the server's list. If the server refuses, an error note shows and the drop-down goes back to the old role. The owner's own role cannot be changed, and no one else can change a role: the server answers "Only the workspace owner can change roles."
 
-There is no way to leave the workspace from this group.
+There is no way to leave the workspace from this group yet. The server lets a member other than the owner leave (`DELETE /settings/membership`, answered 422 "The owner cannot leave the workspace. Delete it instead, once it has no other members." for the owner), with the same clean-up as being removed, and lets a person delete their own account with a fresh sign-in code (`DELETE /profile`); the app shows neither.
 
 When a request is refused, an error note shows the server's message for 6 seconds and the list is unchanged. A removed member loses access to the workspace at once; what they had made stays in the workspace.
 

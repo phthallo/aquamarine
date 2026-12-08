@@ -143,6 +143,12 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/web
 - [x] POST /api/v1/session/github/web/token
 - [x] POST /api/v1/profile
+- [x] DELETE /api/v1/profile (new in Rust: deletes one's own account,
+  confirmed with a fresh sign-in code; refused while the person owns a
+  workspace with other members; workspaces they own alone go through the
+  same path as `DELETE /accounts/:id`, files and grant revocations
+  included; the others they leave as `DELETE /settings/membership`. Case:
+  `settings/profile-delete`)
 - [x] POST /api/v1/accounts
 - [x] DELETE /api/v1/accounts/:id (once the delete commits, one task off
   the request deletes the workspace's files and revokes each connection's
@@ -472,6 +478,9 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 - [x] DELETE /api/v1/settings/members/:id (also signs the member's clients
   out of the workspace: their scoped, MCP and key tokens bound to it are
   deleted, so inviting them back does not bring those tokens back)
+- [x] DELETE /api/v1/settings/membership (new in Rust: a member other than
+  the owner leaves, with the same clean-up as being removed. Case:
+  `settings/members-leave`)
 - [x] PATCH /api/v1/settings/members/:id (owner only; sets `role` to `admin` or `member`)
 - [x] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
 - [x] DELETE /api/v1/settings/invitations/:id

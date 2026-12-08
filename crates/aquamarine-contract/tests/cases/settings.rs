@@ -15,6 +15,8 @@ pub const CASES: &[Case] = &[
     case("settings/members-and-invitations", members),
     case("settings/members-managed-by-admins-only", members_managers),
     case("settings/members-owner-stays", members_owner),
+    case("settings/members-leave", members_leave),
+    case("settings/profile-delete", profile_delete),
     case(
         "settings/members-removed-tokens-signed-out",
         members_removed_tokens,
@@ -737,6 +739,117 @@ fn members_owner(env: &Env) -> Outcome {
         .refused(422, "The owner cannot be removed.")?;
     ws.delete(&format!("/settings/members/{}", Uuid::new_v4()))?
         .status(404)
+}
+
+/// A member leaves with the clean-up of being removed: their tokens bound
+/// to the workspace stop working. The owner cannot leave.
+fn members_leave(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (ana_identity, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.ok_or("a user")?, 0)?;
+    let bound = env.session(ana_identity, Some(&["read:tasks"]), Some(ws.account_id))?;
+    let account = ws.account();
+    let tasks = || env.call("GET", "/tasks", Some(&bound), Some(&account), Body::None);
+    tasks()?.status(200)?;
+    let leave = |token: &str| {
+        env.call(
+            "DELETE",
+            "/settings/membership",
+            Some(token),
+            Some(&account),
+            Body::None,
+        )
+    };
+    let settings = env.session(ana_identity, Some(&["write:settings"]), Some(ws.account_id))?;
+    leave(&settings)?.refused(403, "Only a full sign-in can leave a workspace.")?;
+    leave(&ws.token)?.refused(
+        422,
+        "The owner cannot leave the workspace. Delete it instead, once it has no other members.",
+    )?;
+    leave(&ana_token)?.status(204)?;
+    tasks()?.status(401)?;
+    let names = ws.get("/settings/members")?.pluck("/members", "name");
+    if names != vec![json!("Kim")] {
+        return Err(format!("members after leaving: {names:?}"));
+    }
+    Ok(())
+}
+
+/// Deleting one's account takes a fresh sign-in code, and is refused while
+/// the person owns a workspace with other members. Then the workspace they
+/// own alone goes, they leave the others, and their token stops working.
+fn profile_delete(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana = ana.ok_or("a user")?;
+    let own = env.account("Ana's workspace", ana)?;
+    let shared = env.account("Ana's club", ana)?;
+    let (_, cy, _, _) = env.identity("cy", Some("Cy"))?;
+    env.member(shared, cy.ok_or("a user")?, 0)?;
+    env.member(ws.account_id, ana, 0)?;
+    let code = || -> Result<String, String> {
+        env.call_out(
+            "POST",
+            "/api/v1/session/code",
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", "203.0.113.200"),
+            ],
+            Some(json!({ "email_address": ana_email }).to_string().as_bytes()),
+        )?
+        .status(202)?;
+        let sent = mail::to(&ana_email)?;
+        Ok(sent
+            .subject
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .to_string())
+    };
+    let delete = |body: Value| {
+        env.call(
+            "DELETE",
+            "/profile",
+            Some(&ana_token),
+            None,
+            Body::Json(&body),
+        )
+    };
+    delete(json!({}))?.refused(422, "That code has expired. Request a new one.")?;
+    let first = code()?;
+    delete(json!({ "code": "WRONG123" }))?
+        .refused(422, "That code is not right. Check it and try again.")?;
+    delete(json!({ "code": first }))?.refused(
+        422,
+        "You own Ana's club, which has other members. Remove them or delete that workspace first.",
+    )?;
+    // The refused delete used nothing up: the same code still confirms.
+    env.exec(
+        sqlx::query("DELETE FROM memberships WHERE account_id = $1 AND user_id <> $2")
+            .bind(shared)
+            .bind(ana),
+    )?;
+    delete(json!({ "code": first }))?.status(204)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM accounts WHERE id = ANY($1)")
+            .bind(vec![own, shared]),
+    )?;
+    if left != 0 {
+        return Err(format!("{left} of Ana's own workspaces are left"));
+    }
+    let names = ws.get("/settings/members")?.pluck("/members", "name");
+    if names != vec![json!("Kim")] {
+        return Err(format!("members after deleting Ana: {names:?}"));
+    }
+    env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(401)
 }
 
 /// The invited address gets a message naming the workspace, escaped in the

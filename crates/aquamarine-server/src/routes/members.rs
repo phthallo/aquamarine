@@ -46,6 +46,7 @@ pub fn router() -> Router<AppState> {
             "/settings/members/{id}",
             delete(destroy_member).patch(update_member),
         )
+        .route("/settings/membership", delete(leave))
         .route("/settings/invitations", post(invite))
         .route("/settings/invitations/{id}", delete(destroy_invitation))
 }
@@ -157,13 +158,72 @@ async fn destroy_member(
             "The owner cannot be removed.",
         ));
     }
-    let identity: Uuid = row.try_get("identity_id")?;
-    lock_account(&mut tx, account).await?;
+    remove(
+        &mut tx,
+        account,
+        id,
+        row.try_get("user_id")?,
+        row.try_get("identity_id")?,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /settings/membership`: the signed-in member leaves the
+/// workspace, with the same clean-up as being removed. The owner cannot
+/// leave; alone, they delete the workspace instead.
+async fn leave(
+    ctx: Ctx<MembersController>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(
+            "Only a full sign-in can leave a workspace.",
+        ));
+    }
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let (id, role): (Uuid, i32) =
+        sqlx::query_as("SELECT id, role FROM memberships WHERE account_id = $1 AND user_id = $2")
+            .bind(account)
+            .bind(ctx.user.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+    if role == OWNER {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            OWNER_CANNOT_LEAVE,
+        ));
+    }
+    remove(&mut tx, account, id, ctx.user.id, ctx.session.identity_id).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+const OWNER_CANNOT_LEAVE: &str =
+    "The owner cannot leave the workspace. Delete it instead, once it has no other members.";
+
+/// What removing a member does (`Membership` `after_destroy`), with the
+/// account row locked: the membership and the workflows and proposals they
+/// made here go (their key copies with them); their collection keys here
+/// go, each collection listed for re-keying; and their tokens bound to this
+/// workspace (scoped, MCP, key and extension tokens) are signed out, which
+/// takes the key grants to those sessions with them.
+pub(crate) async fn remove(
+    tx: &mut PgConnection,
+    account: Uuid,
+    membership: Uuid,
+    user: Uuid,
+    identity: Uuid,
+) -> Result<(), ApiError> {
+    lock_account(&mut *tx, account).await?;
     sqlx::query("DELETE FROM memberships WHERE id = $1")
-        .bind(id)
+        .bind(membership)
         .execute(&mut *tx)
         .await?;
-    super::workflows::delete_of_member(&mut tx, account, row.try_get("user_id")?).await?;
+    super::workflows::delete_of_member(&mut *tx, account, user).await?;
     let theirs = "account_id = $1 AND (identity_key_id IN (SELECT id FROM identity_keys WHERE identity_id = $2) \
                   OR session_id IN (SELECT id FROM sessions WHERE identity_id = $2))";
     let held = sqlx::query(&format!(
@@ -215,8 +275,7 @@ async fn destroy_member(
         .bind(account)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 /// `PATCH /settings/members/:id`: the owner makes a member an admin or an
