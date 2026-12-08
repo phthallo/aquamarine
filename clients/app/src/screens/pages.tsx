@@ -108,7 +108,7 @@ async function deleteForever(store: Store, page: Page) {
 }
 
 export function pagesScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Pages store={store} nav={nav} />);
+  return mountScreen(() => <Pages store={store} nav={nav} />, "page wide");
 }
 
 type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai">;

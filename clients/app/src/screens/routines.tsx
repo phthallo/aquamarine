@@ -100,7 +100,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
 }
 
 export function routinesScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Routines store={store} nav={nav} />, "page routines");
+  return mountScreen(() => <Routines store={store} nav={nav} />, "page wide routines");
 }
 
 // Makes a routine, or edits the one with `id`: name, icon, colour, days, cues
