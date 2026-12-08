@@ -315,8 +315,17 @@ async fn update(
             .bind(time::now())
             .fetch_one(&mut *tx)
             .await?;
-            super::workflows::redeclare(&mut tx, ctx.account.id, &extension_id, &declaration)
-                .await?;
+            let scopes = params
+                .get("scopes")
+                .map(|_| (ctx.user.id, &declaration["scopes"]));
+            super::workflows::redeclare(
+                &mut tx,
+                ctx.account.id,
+                &extension_id,
+                &declaration,
+                scopes,
+            )
+            .await?;
             Install::from(&row)?
         }
         None => {

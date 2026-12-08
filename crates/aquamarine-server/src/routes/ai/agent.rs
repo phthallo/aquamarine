@@ -204,10 +204,18 @@ pub(crate) fn auto_apply_sql() -> String {
         .iter()
         .map(|name| format!("'{name}'"))
         .collect();
+    // A change made from a note the device read, which has changed since,
+    // waits for the member, who can only skip it.
     format!(
         "(a.remote_mcp_server_id IS NULL AND NOT a.waits_for_member AND a.tool IN ({}) \
          AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
-         AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) AND {})",
+         AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) AND {} \
+         AND NOT (a.read_on_device AND EXISTS (SELECT 1 FROM pages p \
+         WHERE p.account_id = a.account_id AND p.id = (CASE WHEN a.arguments->>'id' \
+         ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$' \
+         THEN (a.arguments->>'id')::uuid END) \
+         AND date_trunc('milliseconds', p.updated_at) \
+         <> date_trunc('milliseconds', a.page_updated_at))))",
         tools.join(", "),
         sealed_notes_sql("a.account_id")
     )
@@ -553,6 +561,9 @@ async fn drive(
     }
     if let Some(workflow) = run.workflow_id {
         tools.for_extension_workflow(&mut conn, workflow).await?;
+    }
+    if run.context.get("device_notes") == Some(&Value::Bool(true)) {
+        tools.no_outbound();
     }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
@@ -1635,6 +1646,9 @@ async fn handle(
         toolbox::device::Check::Sealed => true,
         toolbox::device::Check::Other => false,
     };
+    if !on_device && writes_memory(conn, run, tool, &args).await? {
+        return Ok(result(&call.id, toolbox::device::MEMORY_REFUSED, true));
+    }
     // A device run checked the body against the note its device sent.
     if tool.server.is_none() && !on_device && replaces_body(&tool.name, &args) {
         if seen.notes.only_sections(&args) {
@@ -1703,7 +1717,14 @@ async fn handle(
     let sealed_record = on_device && tool.extension.is_some();
     let save = save.filter(|_| !waits && !held && !sealed_record);
     let by = (run.id, run.user_id, run.account_id);
+    let read_at = on_device.then(|| tools.device_read_at(&args)).flatten();
+    let record = args
+        .get("id")
+        .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok());
     let action = propose(conn, by, tool, Value::Object(args), &summary, now).await?;
+    if let (Some(read_at), Some(record)) = (read_at, record) {
+        read_on_device(conn, action, run.account_id, record, read_at).await?;
+    }
     if waits {
         sqlx::query("UPDATE ai_actions SET waits_for_member = true WHERE id = $1")
             .bind(action)
@@ -1904,6 +1925,79 @@ pub(super) async fn propose(
     .bind(page)
     .fetch_one(&mut *conn)
     .await
+}
+
+/// Marks a device run's change as made from its note or record as the
+/// device read it at `read_at`. The device sends milliseconds, so the
+/// record's own `updated_at` is kept when it is the same instant, as the
+/// comparisons of `actions` and `carry_siblings` need.
+async fn read_on_device(
+    conn: &mut PgConnection,
+    action: Uuid,
+    account: Uuid,
+    record: Uuid,
+    read_at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_actions SET read_on_device = true, page_updated_at = COALESCE(( \
+         SELECT x.updated_at FROM (SELECT updated_at FROM pages WHERE account_id = $2 AND id = $3 \
+         UNION ALL SELECT updated_at FROM extension_records WHERE account_id = $2 AND id = $3) x \
+         WHERE date_trunc('milliseconds', x.updated_at) = date_trunc('milliseconds', $4::timestamp) \
+         LIMIT 1), $4) WHERE id = $1",
+    )
+    .bind(action)
+    .bind(account)
+    .bind(record)
+    .bind(read_at)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether an extension's workflow run asks to write the note titled
+/// "memory", which it never may. A device run's writes to the notes it was
+/// sent are checked by `check_device`.
+async fn writes_memory(
+    conn: &mut PgConnection,
+    run: &Run,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+) -> Result<bool, ApiError> {
+    let Some(workflow) = run.workflow_id else {
+        return Ok(false);
+    };
+    if tool.server.is_some() || tool.extension.is_some() || !tool.name.starts_with("notes_") {
+        return Ok(false);
+    }
+    let extension: Option<bool> =
+        sqlx::query_scalar("SELECT extension_id IS NOT NULL FROM workflows WHERE id = $1")
+            .bind(workflow)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if extension != Some(true) {
+        return Ok(false);
+    }
+    if tool.name == "notes_create" {
+        let title = args.get("title").map(params::to_s).unwrap_or_default();
+        return Ok(toolbox::device::is_memory(&title));
+    }
+    let Some(id) = args
+        .get("id")
+        .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok())
+    else {
+        return Ok(false);
+    };
+    let sent = run.context.get("memory_notes").and_then(Value::as_array);
+    if sent.is_some_and(|ids| ids.iter().any(|m| m.as_str() == Some(&id.to_string()))) {
+        return Ok(true);
+    }
+    let title: Option<String> =
+        sqlx::query_scalar("SELECT title FROM pages WHERE account_id = $1 AND id = $2")
+            .bind(run.account_id)
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(title.is_some_and(|title| toolbox::device::is_memory(&title)))
 }
 
 const WHOLE_BODY_REFUSED: &str = "This note is longer than a read shows, so a new body would \

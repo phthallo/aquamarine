@@ -47,7 +47,7 @@ fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, s.name AS server_name, (SELECT w.name FROM ai_runs r \
+         a.page_updated_at, a.read_on_device, s.name AS server_name, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          {} AS auto_apply",
         agent::auto_apply_sql()
@@ -73,6 +73,9 @@ pub(super) struct Action {
     client: Option<String>,
     created_at: NaiveDateTime,
     page_updated_at: Option<NaiveDateTime>,
+    /// A device run made it from what the device sent: `page_updated_at`
+    /// is then its note's or record's as the device read it.
+    read_on_device: bool,
     server_name: Option<String>,
     /// The workflow whose run made the change.
     pub(super) workflow_name: Option<String>,
@@ -98,6 +101,7 @@ impl Action {
             client: row.try_get("client")?,
             created_at: row.try_get("created_at")?,
             page_updated_at: row.try_get("page_updated_at")?,
+            read_on_device: row.try_get("read_on_device")?,
             server_name: row.try_get("server_name")?,
             workflow_name: row.try_get("workflow_name")?,
             auto_apply: row.try_get("auto_apply")?,
@@ -119,7 +123,9 @@ impl Action {
             .is_none_or(|at| at <= time::now() - UNDO_KEPT)
     }
 
-    /// `workflow_name` is answered only for a workflow's change.
+    /// `workflow_name` is answered only for a workflow's change, and
+    /// `read_updated_at` only for a device run's change made from what its
+    /// device sent: the note's or record's `updated_at` as it was read.
     pub(super) fn json(&self, zone: Tz) -> Value {
         let mut out = json!({
             "id": self.id.to_string(),
@@ -139,6 +145,9 @@ impl Action {
         });
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
+        }
+        if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
+            out["read_updated_at"] = json!(time::json(at, zone));
         }
         out
     }
@@ -405,8 +414,20 @@ async fn decide_one(
     let ws = Ws::of(ctx);
     let mut tx = state.pool.begin().await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
+    // Unlike the check below, the base stays: the run never read the record
+    // as it is now, so the change cannot be accepted after it changed.
     if matches!(step, Step::Apply(_))
         && action.status == "proposed"
+        && let Some(refusal) = read_on_device_stale(&mut tx, &action, ctx.account.id).await?
+    {
+        tx.rollback().await?;
+        let mut conn = state.pool.acquire().await?;
+        let body = reload(&mut conn, action.id).await?.json(ctx.zone);
+        return Ok(Decided::Refused(refusal.into(), body));
+    }
+    if matches!(step, Step::Apply(_))
+        && action.status == "proposed"
+        && !action.read_on_device
         && let Some(now) = changed_since(&mut tx, &action, ctx.account.id).await?
     {
         sqlx::query("UPDATE ai_actions SET page_updated_at = $2 WHERE id = $1")
@@ -431,7 +452,7 @@ async fn decide_one(
                 maker: Maker::agent(),
             };
             let before = match page_of(&action) {
-                Some(page) => page_updated_at(&mut tx, ctx.account.id, page).await?,
+                Some(page) => record_updated_at(&mut tx, ctx.account.id, page).await?,
                 None => None,
             };
             let applied = executor::apply(&mut tx, &action, &ws, sealed?, &by).await;
@@ -493,12 +514,41 @@ async fn changed_since(
     Ok(now.filter(|now| stale(action.page_updated_at, *now)))
 }
 
-/// The note an action's `id` argument names.
+pub(crate) const NOTE_READ_STALE: &str = "This note changed after the update read it.";
+pub(crate) const RECORD_READ_STALE: &str = "This record changed after the update read it.";
+
+/// For a change made from what a device sent, why accepting it is refused:
+/// its note or record was saved after the device read it. One that is gone
+/// is not refused here: accepting it then fails as not found.
+async fn read_on_device_stale(
+    conn: &mut PgConnection,
+    action: &Action,
+    account: Uuid,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let (true, Some(read), Some(record)) = (
+        action.read_on_device,
+        action.page_updated_at,
+        page_of(action),
+    ) else {
+        return Ok(None);
+    };
+    let millis = |at: NaiveDateTime| at.and_utc().timestamp_millis();
+    let now = record_updated_at(conn, account, record).await?;
+    Ok(now.filter(|now| millis(*now) != millis(read)).map(|_| {
+        if action.tool.starts_with("notes_") {
+            NOTE_READ_STALE
+        } else {
+            RECORD_READ_STALE
+        }
+    }))
+}
+
+/// The note or record an action's `id` argument names.
 fn page_of(action: &Action) -> Option<Uuid> {
     action
         .arguments
         .get("id")
-        .and_then(|id| Uuid::parse_str(&params::to_s(id)).ok())
+        .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok())
 }
 
 async fn page_updated_at(
@@ -513,9 +563,25 @@ async fn page_updated_at(
         .await
 }
 
-/// After `applied` saved its note, the other edits its run proposed for
-/// that note were made against the note as it was before, so their base
-/// moves to the save. A base that was already older than the note stays,
+/// The `updated_at` of the note or extension record `id`.
+async fn record_updated_at(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<NaiveDateTime>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT updated_at FROM pages WHERE account_id = $1 AND id = $2 UNION ALL \
+         SELECT updated_at FROM extension_records WHERE account_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+/// After `applied` saved its note, or a device run's record, the other
+/// changes its run proposed for it were made against it as it was before,
+/// so their base moves to the save. A base that was already older stays,
 /// as does that of a whole-body `notes_update`, which would undo the save.
 async fn carry_siblings(
     conn: &mut PgConnection,
@@ -526,7 +592,8 @@ async fn carry_siblings(
     let Some(page) = page_of(applied) else {
         return Ok(());
     };
-    let (Some(before), Some(after)) = (before, page_updated_at(conn, account, page).await?) else {
+    let (Some(before), Some(after)) = (before, record_updated_at(conn, account, page).await?)
+    else {
         return Ok(());
     };
     if after <= before {

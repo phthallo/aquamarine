@@ -34,7 +34,7 @@ describe("device workflows", () => {
     expect(sent("POST", "/workflows/d1/run")).toEqual([{
       notes: [{ id, title: "Diary", body: "Lunch with Anna", updated_at: "2026-11-01T10:00:00Z" }],
       since: "2026-10-01T00:00:00Z", through: "2026-11-01T10:00:00Z", more: false,
-      context: { notes: [{ id, title: "Diary", body: "Lunch with Anna", cut: false }] }
+      context: { notes: [{ id, title: "Diary", body: "Lunch with Anna", cut: false, updated_at: "2026-11-01T10:00:00Z" }] }
     }]);
     expect(sent("POST", "/workflows/d2/run")).toEqual([]);
     store.stop();

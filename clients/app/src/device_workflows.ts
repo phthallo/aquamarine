@@ -84,14 +84,16 @@ export async function deviceContext(store: Store, reach: DeviceContextReach | nu
     for (const page of tagged) {
       if (notes.length === CONTEXT_NOTES) break;
       const loaded = await store.loadPage(page.id).catch(() => null);
-      if (typeof loaded?.body !== "string") continue;
+      // Without the time it was saved, a change made from it could not be checked when accepted.
+      const updatedAt = loaded?.updated_at;
+      if (typeof loaded?.body !== "string" || !updatedAt) continue;
       const title = cut((loaded.title ?? "").trim(), TITLE_CHARS);
       const whole = loaded.body.trim();
       const body = cut(whole, NOTE_CHARS);
       const size = length(title) + length(body);
       if (total + size > CONTEXT_CHARS) continue;
       total += size;
-      notes.push({ id: page.id, title, body, cut: body.length < whole.length });
+      notes.push({ id: page.id, title, body, cut: body.length < whole.length, updated_at: updatedAt });
     }
     if (notes.length) context.notes = notes;
   }

@@ -1634,9 +1634,14 @@ describe("extension tabs", () => {
     const texts = (el: Element, selector: string) => [...el.querySelectorAll(selector)].map((n) => n.textContent!.trim());
     const notesTitled = (title: string) => server.state.pages.filter((p: any) => p.title === title);
     let refuse = true;
+    // As the server refuses a write to a plain collection where notes are end-to-end encrypted.
+    let plainRefused = false;
     const serve = server.fetch;
     server.fetch = (async (url: string, init?: RequestInit) => {
       if (refuse && init?.method === "DELETE" && new URL(url).pathname.endsWith(`/${year}`)) return new Response("{}", { status: 500 });
+      if (plainRefused && (init?.method === "POST" || init?.method === "PATCH") && new URL(url).pathname.includes("/records/relationships")) {
+        return new Response(JSON.stringify({ error: "notes are end-to-end encrypted" }), { status: 403 });
+      }
       // The server gives a new note a UUID, which notes.get needs; the fake server numbers them.
       if (init?.method === "POST" && new URL(url).pathname.endsWith("/pages")) init = { ...init, body: JSON.stringify({ id: crypto.randomUUID(), ...JSON.parse(String(init.body)) }) };
       return serve(url, init);
@@ -1661,6 +1666,10 @@ describe("extension tabs", () => {
     expect(copy.querySelector(".ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
     expect(texts(copy, ".personal-copy .personal-hint")).toEqual(["best friend, since 2019"]);
     expect(texts(copy, ".personal-copy .personal-para")).toEqual(["Met at uni.\nStill close."]);
+    plainRefused = true;
+    await expect(host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships")).rejects.toThrow("Not removed, because it could not be put back: notes are end-to-end encrypted");
+    expect(server.state.records.map((r: any) => r.id)).toEqual([anna]);
+    plainRefused = false;
     const removed = await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
     expect(removed.toast?.undo?.action).toBe("undo_remove");
     expect(server.state.records).toEqual([]);

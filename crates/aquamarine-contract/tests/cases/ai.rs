@@ -92,6 +92,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-encrypted-cleanup", workflow_encrypted_cleanup),
     case("ai/workflows-device-context", workflow_device_context),
     case("ai/workflows-device-people", workflow_device_people),
+    case("ai/workflows-device-notes", workflow_device_notes),
     case("ai/workflows-key", workflow_key),
     case("ai/workflows-key-bound", workflow_key_bound),
     case("ai/workflows-key-text", workflow_key_text),
@@ -3991,14 +3992,38 @@ fn workflow_device_context(env: &Env) -> Outcome {
             "/0/device_context",
             json!({ "extension": "journal", "notes": true, "people": false }),
         )?;
+        // The member's own scope choice, not the declaration's, limits the run.
+        let scoped =
+            |scopes: Value| ws.patch("/workflows/extensions/journal", json!({ "scopes": scopes }));
+        scoped(json!(["read:everything"]))?.status(422)?;
+        scoped(json!(["read:tasks"]))?.status(204)?;
+        ws.get("/workflows")?
+            .same("/0/device_context/notes", json!(false))?;
+        ws.put(
+            "/workflows/extensions/journal/daily",
+            json!({ "scopes": ["read:notes", "write:notes"] }),
+        )?
+        .status(200)?;
+        ws.get("/workflows")?
+            .same("/0/device_context/notes", json!(true))?;
 
+        let read = ws.get(&format!("/pages/{page}"))?.at("/updated_at").clone();
+        // Without the time each was saved, no change made from it could be checked.
+        ws.post(
+            &format!("/workflows/{id}/run"),
+            json!({
+                "notes": [], "since": null, "through": null, "more": false,
+                "context": { "notes": [{ "id": page, "title": "Health", "body": "", "cut": false }] },
+            }),
+        )?
+        .refused(422, "Each context item needs its updated_at")?;
         let started = ws.post(
             &format!("/workflows/{id}/run"),
             json!({
                 "notes": [], "since": null, "through": null, "more": false,
                 "context": {
-                    "notes": [{ "id": page, "title": "Health", "body": "Intro\n\n## Health\nCONTEXT-TEXT twice a week.", "cut": false }],
-                    "people": [{ "id": Uuid::new_v4().to_string(), "name": "PERSON-TEXT", "close": null }],
+                    "notes": [{ "id": page, "title": "Health", "body": "Intro\n\n## Health\nCONTEXT-TEXT twice a week.", "cut": false, "updated_at": read }],
+                    "people": [{ "id": Uuid::new_v4().to_string(), "name": "PERSON-TEXT", "close": null, "updated_at": read }],
                 },
             }),
         )?;
@@ -4059,14 +4084,37 @@ fn workflow_device_context(env: &Env) -> Outcome {
             .as_str()
             .ok_or("the change has no id")?
             .to_string();
-        let base = ws.get(&format!("/pages/{page}"))?.at("/updated_at").clone();
-        let applied = ws.post(
-            &format!("/ai/actions/{action}/apply"),
-            json!({ "sealed": {
-                "id": page, "ciphertext": super::keys::blob()?, "key_version": 1,
-                "category": null, "date": null, "tag_names": [], "base_updated_at": base,
-            } }),
-        )?;
+        done.same("/actions/0/read_updated_at", read.clone())?;
+        let accept = || {
+            ws.post(
+                &format!("/ai/actions/{action}/apply"),
+                json!({ "sealed": {
+                    "id": page, "ciphertext": super::keys::blob()?, "key_version": 1,
+                    "category": null, "date": null, "tag_names": [],
+                    "base_updated_at": ws.get(&format!("/pages/{page}"))?.at("/updated_at"),
+                } }),
+            )
+        };
+        // Saved after the run read it: refused, and again on a second try,
+        // which the device sends merged on the note as it is now.
+        let page_id = Uuid::parse_str(&page).map_err(|e| e.to_string())?;
+        let shift = |by: &str| {
+            env.exec(
+                sqlx::query(&format!(
+                    "UPDATE pages SET updated_at = updated_at {by} interval '1 second' WHERE id = $1"
+                ))
+                .bind(page_id),
+            )
+        };
+        shift("+")?;
+        for _ in 0..2 {
+            let stale = accept()?;
+            stale.refused(409, "This note changed after the update read it.")?;
+            stale.same("/action/status", json!("proposed"))?;
+            stale.same("/action/read_updated_at", read.clone())?;
+        }
+        shift("-")?;
+        let applied = accept()?;
         applied.status(200)?;
         applied.same("/status", json!("applied"))?;
         applied.same("/arguments", json!({ "id": page }))?;
@@ -4159,13 +4207,17 @@ fn workflow_device_people(env: &Env) -> Outcome {
         )?;
 
         let run_on_device = || -> Result<String, String> {
+            let read = ws
+                .get(&format!("{people}/{anna}"))?
+                .at("/updated_at")
+                .clone();
             let started = ws.post(
                 &format!("/workflows/{id}/run"),
                 json!({
                     "notes": [], "since": null, "through": null, "more": false,
                     "context": {
-                        "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Life", "body": "NOTE-TEXT", "cut": false }],
-                        "people": [{ "id": anna, "name": "Anna PERSON-TEXT", "close": { "kind": "friend" } }],
+                        "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Life", "body": "NOTE-TEXT", "cut": false, "updated_at": read }],
+                        "people": [{ "id": anna, "name": "Anna PERSON-TEXT", "close": { "kind": "friend" }, "updated_at": read }],
                     },
                 }),
             )?;
@@ -4239,6 +4291,23 @@ fn workflow_device_people(env: &Env) -> Outcome {
         let stale = accept(json!("2020-01-01T00:00:00Z"))?;
         stale.status(409)?;
         stale.same("/action/status", json!("proposed"))?;
+        // Saved after the run read it, though the device merged on it as it is now.
+        let shift = |by: &str| {
+            env.exec(
+                sqlx::query(&format!(
+                    "UPDATE extension_records SET updated_at = updated_at {by} interval '1 second' \
+                     WHERE id = $1"
+                ))
+                .bind(Uuid::parse_str(&anna).map_err(|e| e.to_string())?),
+            )
+        };
+        shift("+")?;
+        let now = ws
+            .get(&format!("{people}/{anna}"))?
+            .at("/updated_at")
+            .clone();
+        accept(now)?.refused(409, "This record changed after the update read it.")?;
+        shift("-")?;
         let applied = accept(base)?;
         applied.status(200)?;
         applied.same("/status", json!("applied"))?;
@@ -4265,6 +4334,99 @@ fn workflow_device_people(env: &Env) -> Outcome {
         skipped.same("/actions/0/status", json!("rejected"))?;
         skipped.same("/actions/0/arguments", json!({ "id": anna }))?;
         skipped.same("/actions/0/summary", json!("People update"))?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A member's workflow that runs on a device, and so reads the notes the
+/// device decrypted, can't fetch web pages. Its run with changed notes alone
+/// leaves a skipped change nothing of what it wrote, as a run that was sent
+/// records does.
+fn workflow_device_notes(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let refusal =
+            "A workflow that runs on a device can't fetch web pages or use remote servers.";
+        let device =
+            json!({ "name": "Diary", "instructions": "File the notes.", "runs_on": "device" });
+        let mut fetching = device.clone();
+        fetching["fetches"] = json!(true);
+        ws.post("/workflows", fetching)?.refused(422, refusal)?;
+        let id = ws.create("/workflows", device)?;
+        ws.patch(&format!("/workflows/{id}"), json!({ "fetches": true }))?
+            .refused(422, refusal)?;
+
+        let call = json!({ "id": "call_task", "type": "function", "function": {
+            "name": "tasks_create", "arguments": json!({ "title": "MARK-TASK" }).to_string(),
+        } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [call] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Proposed." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3958,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3958/v1", "model": "llama3" }),
+        )?;
+        // A row saved before the rule still gives such a run no fetching.
+        env.exec(
+            sqlx::query("UPDATE workflows SET fetches = true WHERE id = $1")
+                .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+        )?;
+        let started = ws.post(
+            &format!("/workflows/{id}/run"),
+            json!({
+                "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Diary", "body": "Buy MARK-TASK", "updated_at": "2026-12-01T09:00:00Z" }],
+                "since": null, "through": null, "more": false,
+            }),
+        )?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/actions/0/arguments", json!({ "title": "MARK-TASK" }))?;
+        {
+            let sent = requests.lock().map_err(|e| e.to_string())?;
+            let first = sent.first().ok_or("the run reached no model")?;
+            let offered = tool_names(&serde_json::from_str(&first.body).unwrap_or(Value::Null));
+            if !offered.contains(&"tasks_create".to_string())
+                || offered.contains(&"web_fetch".to_string())
+            {
+                return Err(format!("the device run was offered {offered:?}"));
+            }
+        }
+        let action = done
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("the change has no id")?
+            .to_string();
+        let skipped = ws.post(&format!("/ai/actions/{action}/reject"), json!({}))?;
+        skipped.same("/status", json!("rejected"))?;
+        skipped.same("/arguments", json!({}))?;
+        skipped.same("/summary", json!("Tasks create"))?;
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);

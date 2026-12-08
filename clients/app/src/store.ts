@@ -187,7 +187,15 @@ const renderTemplate = (body: string, title: string, date = isoDate(new Date()))
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
-const SEALED_NOTE_WRITES = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
+export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
+
+// Accepting a device run's change after its note or record changed, as the
+// server's actions.rs refuses it.
+export const NOTE_READ_STALE = "This note changed after the update read it.";
+export const RECORD_READ_STALE = "This record changed after the update read it.";
+
+// Whether two of the server's times are the same instant: it sends milliseconds.
+export const sameInstant = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && Date.parse(a) === Date.parse(b);
 
 // `appended` in the server's routes/ai/workspace.rs: `body` with `text`
 // after it, a blank line between them.
@@ -2375,6 +2383,8 @@ export class Store extends EventTarget {
     if (!byId && (!page || page.archived_at)) return this.sealedDailyNote(date, arg("text"));
     if (!page) throw new ApiError(404, "Not added: this note was deleted.", { final: true });
     if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
+    // A device run's change was made from the note as the device sent it.
+    if (byId && action.read_updated_at && !sameInstant(action.read_updated_at, page.updated_at)) throw new ApiError(409, NOTE_READ_STALE, { read_stale: true });
     let title = page.title;
     let body: string;
     let tags = page.tags ?? [];
