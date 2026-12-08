@@ -651,9 +651,7 @@ impl ServerHandler for Handler {
         }
         let reply = match tool {
             Served::Core(tool) => call(&caller, &tool, args).await,
-            Served::Extension(declared) => call_extension(&caller, &declared, args)
-                .await
-                .map(|reply| (reply, Vec::new())),
+            Served::Extension(declared) => call_extension(&caller, &declared, args).await,
         };
         let (reply, also) = reply.map_err(internal)?;
         tool_result(caller.readable_reply(reply), also)
@@ -820,12 +818,13 @@ async fn served_tools(caller: &Caller) -> Result<Vec<Served>, ApiError> {
 
 /// `McpWorkspace#call` of an extension tool: a read runs now; a write to an
 /// end-to-end encrypted collection runs as `call_encrypted`, and any other
-/// write goes through `Ai::Executor`.
+/// write goes through `Ai::Executor`. A write answers, as [`call`] does, the
+/// workflows it starts.
 async fn call_extension(
     caller: &Caller,
     declared: &Declared,
     args: Map<String, Value>,
-) -> Result<Reply, ApiError> {
+) -> Result<(Reply, Vec<String>), ApiError> {
     let pool = &caller.state.pool;
     let ws = caller.ws();
     let session = Some(&caller.session);
@@ -833,7 +832,7 @@ async fn call_extension(
         let mut conn = pool.acquire().await?;
         // Reads only: whatever a read logs is dropped.
         let mut writes = Writes::new(ws.account_id);
-        return extension_tools::run(
+        let reply = extension_tools::run(
             &mut conn,
             ws.account_id,
             ws.zone,
@@ -842,7 +841,8 @@ async fn call_extension(
             declared,
             &args,
         )
-        .await;
+        .await?;
+        return Ok((reply, Vec::new()));
     }
     let mut tx = pool.begin().await?;
     let key_ring = caller.session.token_secret().is_some();
@@ -869,7 +869,7 @@ async fn call_extension(
                 Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
                 // Dropping the transaction drops the proposed action too.
                 Err(Failure::Refused(message)) => {
-                    return Ok(workspace::failure(&message, Map::new()));
+                    return Ok((workspace::failure(&message, Map::new()), Vec::new()));
                 }
                 Err(Failure::Api(error)) => return Err(error),
             }
@@ -907,9 +907,17 @@ async fn call_extension(
             (events, reply)
         }
     };
+    let starts = workflows::started_by_write(
+        &mut tx,
+        ws.account_id,
+        caller.user.id,
+        caller.session.client_name(),
+        events.changed(),
+    )
+    .await?;
     tx.commit().await?;
     events.send(pool);
-    Ok(reply)
+    Ok((reply, starts))
 }
 
 const SEALED_LOSS: &str = "This workspace is end-to-end encrypted, so this change keeps no \

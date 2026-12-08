@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::extensions::{self, CORE};
 use super::workflow_conditions::{self, Clock};
+use crate::changes::EXTENSION_RECORD;
 use crate::{ApiError, preferences, time};
 
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
@@ -44,6 +46,9 @@ const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 const MAX_EVERY_HOURS: i64 = 168;
 
 pub(crate) const NOT_A_RECORD: &str = "On record must be Task, CalendarEvent or Page";
+const NOT_A_START_RECORD: &str = "On record must be Task, CalendarEvent, Page or ExtensionRecord";
+const NO_COLLECTION: &str =
+    "A start on ExtensionRecord needs the extension_id and collection of an installed extension";
 pub(crate) const OLD_FIELDS: &str =
     "Send starts in place of trigger, days, run_at, every_hours, on_record and on_action";
 /// The fields a workflow had before it had starts, which a write may no
@@ -68,8 +73,13 @@ pub(crate) fn actions_of(record: &str) -> Vec<&'static str> {
 
 /// Whether a change start may watch `record` for `action`.
 pub(crate) fn watchable(record: &str, action: &str) -> bool {
-    RECORDS.iter().any(|(kind, ..)| *kind == record) && actions_of(record).contains(&action)
+    (RECORDS.iter().any(|(kind, ..)| *kind == record) || record == EXTENSION_RECORD)
+        && actions_of(record).contains(&action)
 }
+
+/// What a change start watches: the record kind, the action, and for an
+/// extension record its extension and collection.
+pub(crate) type Watch = (String, String, Option<String>, Option<String>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Start {
@@ -85,12 +95,35 @@ pub(crate) struct Start {
     pub(crate) on_record: Option<String>,
     /// `change`: one of [`actions_of`] the record.
     pub(crate) on_action: Option<String>,
+    /// `change` on `ExtensionRecord`: the extension and its collection.
+    pub(crate) extension_id: Option<String>,
+    pub(crate) collection: Option<String>,
     /// UTC; for a schedule or an interval only. Kept while the workflow is
     /// paused, which the job leaves out, and worked out again on resume.
     pub(crate) next_run_at: Option<NaiveDateTime>,
+    /// As read: the extension is no longer installed or no longer declares
+    /// the collection, so the start cannot fire.
+    pub(crate) missing: bool,
 }
 
 impl Start {
+    /// A start of `kind` with nothing else set.
+    pub(crate) fn of_kind(kind: String) -> Self {
+        Self {
+            id: Uuid::nil(),
+            kind,
+            days: None,
+            run_at: None,
+            every_hours: None,
+            on_record: None,
+            on_action: None,
+            extension_id: None,
+            collection: None,
+            next_run_at: None,
+            missing: false,
+        }
+    }
+
     /// The same start, whatever its id and next start.
     pub(crate) fn same_as(&self, other: &Start) -> bool {
         self.kind == other.kind
@@ -99,13 +132,22 @@ impl Start {
             && self.every_hours == other.every_hours
             && self.on_record == other.on_record
             && self.on_action == other.on_action
+            && self.extension_id == other.extension_id
+            && self.collection == other.collection
     }
 
-    /// The record kind and action whose changes start the workflow.
-    pub(crate) fn watched(&self) -> Option<(&str, &str)> {
+    /// What a change start watches.
+    pub(crate) fn watched(&self) -> Option<Watch> {
         let record = self.on_record.as_deref()?;
         let action = self.on_action.as_deref()?;
-        (self.kind == "change" && watchable(record, action)).then_some((record, action))
+        (self.kind == "change" && watchable(record, action)).then(|| {
+            (
+                record.to_string(),
+                action.to_string(),
+                self.extension_id.clone(),
+                self.collection.clone(),
+            )
+        })
     }
 
     /// When time starts the workflow; `None` for another kind.
@@ -132,13 +174,14 @@ impl Start {
             "every_hours": self.every_hours,
             "on_record": self.on_record,
             "on_action": self.on_action,
-            "extension_id": null,
-            "collection": null,
+            "extension_id": self.extension_id,
+            "collection": self.collection,
+            "missing": self.missing,
         })
     }
 }
 
-/// A start as a write sends it. `id` and fields of later phases are not read.
+/// A start as a write sends it. `id` and `missing` are not read.
 #[derive(Deserialize)]
 struct Sent {
     kind: Option<String>,
@@ -152,6 +195,10 @@ struct Sent {
     on_record: Option<String>,
     #[serde(default)]
     on_action: Option<String>,
+    #[serde(default)]
+    extension_id: Option<String>,
+    #[serde(default)]
+    collection: Option<String>,
 }
 
 /// The starts a write sends as `starts`, checked. The fields a kind does not
@@ -182,16 +229,7 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
             add("Start kind must be schedule, interval, change or call");
             continue;
         }
-        let mut start = Start {
-            id: Uuid::nil(),
-            kind,
-            days: None,
-            run_at: None,
-            every_hours: None,
-            on_record: None,
-            on_action: None,
-            next_run_at: None,
-        };
+        let mut start = Start::of_kind(kind);
         match start.kind.as_str() {
             "schedule" => {
                 match sent.days.as_deref().and_then(parse_days) {
@@ -212,10 +250,21 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
             "change" => {
                 let record = sent.on_record.unwrap_or_default();
                 let action = sent.on_action.unwrap_or_default();
-                if !RECORDS.iter().any(|(kind, ..)| *kind == record) {
-                    add(NOT_A_RECORD);
+                if !RECORDS.iter().any(|(kind, ..)| *kind == record) && record != EXTENSION_RECORD {
+                    add(NOT_A_START_RECORD);
                 } else if !watchable(&record, &action) {
                     add("On action must be created, updated or deleted, or completed for a task");
+                }
+                if record == EXTENSION_RECORD {
+                    let extension_id = sent.extension_id.filter(|id| extensions::routable(id));
+                    let collection = sent.collection.filter(|name| extensions::is_name(name));
+                    match (extension_id, collection) {
+                        (Some(extension_id), Some(collection)) if extension_id != CORE => {
+                            start.extension_id = Some(extension_id);
+                            start.collection = Some(collection);
+                        }
+                        _ => add(NO_COLLECTION),
+                    }
                 }
                 start.on_record = Some(record);
                 start.on_action = Some(action);
@@ -252,10 +301,16 @@ pub(crate) async fn of(
     conn: &mut PgConnection,
     workflows: &[Uuid],
 ) -> Result<HashMap<Uuid, Vec<Start>>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT id, workflow_id, kind, days, run_at, every_hours, on_record, on_action, \
-         next_run_at FROM workflow_starts WHERE workflow_id = ANY($1) ORDER BY position, id",
-    )
+    let rows = sqlx::query(&format!(
+        "SELECT s.id, s.workflow_id, s.kind, s.days, s.run_at, s.every_hours, s.on_record, \
+         s.on_action, s.extension_id, s.collection, s.next_run_at, \
+         s.extension_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extension_installs i \
+         WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
+         AND i.extension_id <> '{CORE}' AND i.declaration -> 'collections' ? s.collection) \
+         AS missing \
+         FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
+         WHERE s.workflow_id = ANY($1) ORDER BY s.position, s.id"
+    ))
     .bind(workflows)
     .fetch_all(&mut *conn)
     .await?;
@@ -273,10 +328,57 @@ pub(crate) async fn of(
                 every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
                 on_record: row.try_get("on_record")?,
                 on_action: row.try_get("on_action")?,
+                extension_id: row.try_get("extension_id")?,
+                collection: row.try_get("collection")?,
                 next_run_at: row.try_get("next_run_at")?,
+                missing: row.try_get("missing")?,
             });
     }
     Ok(out)
+}
+
+/// Why the starts can't be saved in the workspace: a start on an extension
+/// collection that no installed extension declares.
+pub(crate) async fn problems(
+    conn: &mut PgConnection,
+    account: Uuid,
+    starts: &[Start],
+) -> Result<Vec<String>, sqlx::Error> {
+    for start in starts {
+        let (Some(extension_id), Some(collection)) = (&start.extension_id, &start.collection)
+        else {
+            continue;
+        };
+        if declaration_of(conn, account, extension_id, collection)
+            .await?
+            .is_none()
+        {
+            return Ok(vec![NO_COLLECTION.to_string()]);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// An installed extension's declaration of one of its collections, and
+/// whether that collection is end-to-end encrypted. The app's own
+/// collections are not extension records.
+pub(crate) async fn declaration_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension_id: &str,
+    collection: &str,
+) -> Result<Option<(Value, bool)>, sqlx::Error> {
+    let found: Option<(Option<Value>, bool)> = sqlx::query_as(&format!(
+        "SELECT declaration -> 'collections' -> $3, encrypted_collections ? $3 \
+         FROM extension_installs WHERE account_id = $1 AND extension_id = $2 \
+         AND extension_id <> '{CORE}'"
+    ))
+    .bind(account)
+    .bind(extension_id)
+    .bind(collection)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(found.and_then(|(declared, sealed)| declared.map(|declared| (declared, sealed))))
 }
 
 /// The starts of one workflow.
@@ -290,12 +392,13 @@ pub(crate) async fn of_one(
         .unwrap_or_default())
 }
 
-/// The record kinds and actions a workflow's change starts watch.
-pub(crate) fn watched(starts: &[Start]) -> BTreeSet<(String, String)> {
+/// What a workflow's change starts watch, leaving out those on a collection
+/// no installed extension declares.
+pub(crate) fn watched(starts: &[Start]) -> BTreeSet<Watch> {
     starts
         .iter()
+        .filter(|start| !start.missing)
         .filter_map(Start::watched)
-        .map(|(record, action)| (record.to_string(), action.to_string()))
         .collect()
 }
 
@@ -354,8 +457,8 @@ pub(crate) async fn save(
     for (position, start) in after.iter().enumerate() {
         sqlx::query(
             "INSERT INTO workflow_starts (id, workflow_id, position, kind, days, run_at, \
-             every_hours, on_record, on_action, next_run_at, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+             every_hours, on_record, on_action, next_run_at, created_at, extension_id, \
+             collection) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
              ON CONFLICT (id) DO UPDATE SET position = EXCLUDED.position, \
              next_run_at = EXCLUDED.next_run_at",
         )
@@ -370,6 +473,8 @@ pub(crate) async fn save(
         .bind(&start.on_action)
         .bind(start.next_run_at)
         .bind(now)
+        .bind(&start.extension_id)
+        .bind(&start.collection)
         .execute(&mut *conn)
         .await?;
     }
@@ -401,15 +506,12 @@ async fn reschedule(
     for row in rows {
         let start = Start {
             id: row.try_get("id")?,
-            kind: row.try_get("kind")?,
             days: row.try_get("days")?,
             run_at: row
                 .try_get::<Option<NaiveTime>, _>("run_at")?
                 .map(|at| at.format("%H:%M").to_string()),
             every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
-            on_record: None,
-            on_action: None,
-            next_run_at: None,
+            ..Start::of_kind(row.try_get("kind")?)
         };
         let zone = time::zone(
             preferences::get(&row.try_get("preferences")?, "timezone")
@@ -459,8 +561,44 @@ pub(crate) async fn blocks(
             record: record.to_string(),
             label: label.to_string(),
             actions: actions_of(record).into_iter().map(String::from).collect(),
+            extension_id: None,
+            collection: None,
             sealed: workflow_conditions::sealed_kind(conn, account, record).await?,
+            fields: None,
         });
+    }
+    let installs: Vec<(String, String, Value, Value)> = sqlx::query_as(&format!(
+        "SELECT extension_id, name, declaration -> 'collections', encrypted_collections \
+         FROM extension_installs WHERE account_id = $1 AND extension_id <> '{CORE}' \
+         ORDER BY name, extension_id"
+    ))
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (extension_id, name, collections, encrypted) in installs {
+        let Some(collections) = collections.as_object() else {
+            continue;
+        };
+        for (collection, declared) in collections {
+            let sealed = encrypted.get(collection).is_some();
+            let schema = declared.get("schema").unwrap_or(&Value::Null);
+            let title = schema
+                .get("title")
+                .and_then(Value::as_str)
+                .map_or_else(|| collection.replace('_', " "), str::to_string);
+            records.push(WorkflowRecord {
+                record: EXTENSION_RECORD.to_string(),
+                label: format!("{title} ({name})"),
+                actions: actions_of(EXTENSION_RECORD)
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                extension_id: Some(extension_id.clone()),
+                collection: Some(collection.clone()),
+                sealed,
+                fields: (!sealed).then(|| workflow_conditions::schema_fields(schema)),
+            });
+        }
     }
     Ok(WorkflowBlocks {
         records,
@@ -694,13 +832,10 @@ mod tests {
         );
         let start = |kind: &str, days, run_at, every_hours| Start {
             id: Uuid::from_u128(1),
-            kind: kind.into(),
             days,
             run_at,
             every_hours,
-            on_record: None,
-            on_action: None,
-            next_run_at: None,
+            ..Start::of_kind(kind.into())
         };
         let at_seven = start("schedule", Some("daily".into()), Some("07:00".into()), None);
         let at_ten = start("schedule", Some("daily".into()), Some("10:00".into()), None);

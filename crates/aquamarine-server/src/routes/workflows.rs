@@ -21,11 +21,13 @@ use uuid::Uuid;
 use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, providers, require_ai_enabled, runs,
 };
+use super::extensions;
 use super::notifications::{self, ForMember};
 use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
-use super::workflow_starts::{self, Start};
+use super::workflow_starts::{self, Start, Watch};
 use crate::auth::{Controller, Ctx, Rule};
+use crate::changes::EXTENSION_RECORD;
 use crate::params::{self, Params, Patch};
 use crate::queue::Failure;
 use crate::{ApiError, AppState, preferences, time};
@@ -448,7 +450,7 @@ impl Workflow {
     /// `step`: whether to check the fixed step's tool and arguments. A write
     /// that leaves them and the servers as they were does not, so a workflow
     /// whose tool has since gone can still be renamed or paused. Likewise
-    /// `conditions`: whether to check what the conditions name.
+    /// `conditions`: whether to check what the starts and conditions name.
     async fn validate(
         &self,
         conn: &mut PgConnection,
@@ -458,8 +460,11 @@ impl Workflow {
         conditions: bool,
     ) -> Result<(), ApiError> {
         let mut errors = self.problems();
+        if conditions {
+            errors.extend(workflow_starts::problems(conn, account, &self.starts).await?);
+        }
         if let (true, Some(sent)) = (conditions, &self.conditions) {
-            errors.extend(workflow_conditions::problems(conn, account, sent).await?);
+            errors.extend(workflow_conditions::problems(conn, account, sent, &self.starts).await?);
         }
         let own: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM remote_mcp_servers WHERE user_id = $1 AND id = ANY($2)",
@@ -737,7 +742,13 @@ async fn update_once(
     let step = workflow.tool != before.tool
         || workflow.tool_arguments != before.tool_arguments
         || workflow.remote_server_ids != before.remote_server_ids;
-    let reconditioned = workflow.conditions != before.conditions;
+    let restarted = workflow.starts.len() != before.starts.len()
+        || workflow
+            .starts
+            .iter()
+            .zip(&before.starts)
+            .any(|(after, before)| !after.same_as(before));
+    let reconditioned = restarted || workflow.conditions != before.conditions;
     workflow
         .validate(&mut tx, ctx.account.id, ctx.user.id, step, reconditioned)
         .await?;
@@ -2364,7 +2375,8 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     let changed: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT w.id FROM workflows w WHERE w.enabled AND EXISTS (SELECT 1 \
          FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
-         AND s.kind = 'change' AND c.account_id = w.account_id AND c.id > w.last_change_id \
+         AND s.kind = 'change' AND {INSTALLED} \
+         AND c.account_id = w.account_id AND c.id > w.last_change_id \
          AND c.origin IS DISTINCT FROM 'agent') ORDER BY w.id"
     ))
     .fetch_all(pool)
@@ -2553,12 +2565,21 @@ async fn notify_capped(
     Ok(())
 }
 
-/// Whether the change row `c` is one the change start `s` (its `on_record`
-/// and `on_action`) watches for. A task's completion is logged as an update
-/// with `finished` set.
+/// Whether the change row `c` is one the change start `s` (its `on_record`,
+/// `on_action`, `extension_id` and `collection`) watches for. A task's
+/// completion is logged as an update with `finished` set.
 const MATCHES: &str = "c.record_type = s.on_record \
     AND c.action = CASE s.on_action WHEN 'completed' THEN 'updated' ELSE s.on_action END \
-    AND (s.on_action <> 'completed' OR c.finished)";
+    AND (s.on_action <> 'completed' OR c.finished) \
+    AND (s.extension_id IS NULL OR (c.extension_id = s.extension_id \
+    AND c.collection = s.collection))";
+
+/// Whether the change start `s` of the workflow `w` is on a collection that
+/// an installed extension declares, or on none. `aquamarine` is
+/// `extensions::CORE`, whose collections are not extension records.
+const INSTALLED: &str = "(s.extension_id IS NULL OR EXISTS (SELECT 1 FROM extension_installs i \
+    WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
+    AND i.extension_id <> 'aquamarine' AND i.declaration -> 'collections' ? s.collection))";
 
 /// A row of `changes` that a change start reads.
 struct Change {
@@ -2580,6 +2601,19 @@ struct Change {
     echo: bool,
     /// Whether it passes the workflow's conditions; see [`sift`].
     passes: bool,
+    /// An extension record's extension and collection.
+    collection: Option<(String, String)>,
+}
+
+impl Change {
+    /// The record's kind as a run's change list names it: an extension
+    /// record's with its extension and collection.
+    fn named(&self) -> String {
+        match &self.collection {
+            Some((extension, collection)) => format!("{}:{extension}/{collection}", self.kind),
+            None => self.kind.clone(),
+        }
+    }
 }
 
 /// The changes a workflow has not read, oldest first: those after `cursor`
@@ -2590,19 +2624,24 @@ struct Change {
 async fn unhandled(
     conn: &mut PgConnection,
     account: Uuid,
-    watched: &BTreeSet<(String, String)>,
+    watched: &BTreeSet<Watch>,
     cursor: i64,
 ) -> Result<Vec<Change>, sqlx::Error> {
-    let (records, actions): (Vec<&str>, Vec<&str>) = watched
+    let records: Vec<&str> = watched.iter().map(|(record, ..)| record.as_str()).collect();
+    let actions: Vec<&str> = watched
         .iter()
-        .map(|(record, action)| (record.as_str(), action.as_str()))
-        .unzip();
+        .map(|(_, action, ..)| action.as_str())
+        .collect();
+    let extensions: Vec<Option<&str>> = watched.iter().map(|(.., e, _)| e.as_deref()).collect();
+    let collections: Vec<Option<&str>> = watched.iter().map(|(.., c)| c.as_deref()).collect();
     let rows = sqlx::query(&format!(
         "SELECT DISTINCT ON (c.id) c.id, c.record_type, c.record_id, c.action, c.origin, \
-         c.client, c.created_at, c.echo FROM unnest($2::text[], $3::text[]) AS s(on_record, on_action) \
+         c.client, c.created_at, c.echo, c.extension_id, c.collection \
+         FROM unnest($2::text[], $3::text[], $7::text[], $8::text[]) \
+         AS s(on_record, on_action, extension_id, collection) \
          CROSS JOIN LATERAL (SELECT c.id, c.record_type, c.record_id, \
          CASE WHEN s.on_action = 'completed' THEN 'completed' ELSE c.action END AS action, \
-         c.origin, c.client, c.created_at, \
+         c.origin, c.client, c.created_at, c.extension_id, c.collection, \
          c.origin IS NOT DISTINCT FROM 'sync' AND EXISTS (SELECT 1 FROM changes p \
          WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
          AND p.record_type = c.record_type AND p.id < c.id AND p.created_at >= c.created_at - $5 \
@@ -2617,10 +2656,14 @@ async fn unhandled(
     .bind(cursor)
     .bind(LOOP_WINDOW)
     .bind(READ_LIMIT)
+    .bind(&extensions)
+    .bind(&collections)
     .fetch_all(&mut *conn)
     .await?;
     rows.iter()
         .map(|row| {
+            let extension: Option<String> = row.try_get("extension_id")?;
+            let collection: Option<String> = row.try_get("collection")?;
             Ok(Change {
                 id: row.try_get("id")?,
                 kind: row.try_get("record_type")?,
@@ -2631,6 +2674,7 @@ async fn unhandled(
                 at: row.try_get("created_at")?,
                 echo: row.try_get("echo")?,
                 passes: true,
+                collection: extension.zip(collection),
             })
         })
         .collect()
@@ -2710,9 +2754,10 @@ fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
             read_to = Some(row.id);
             continue;
         }
+        let named = row.named();
         let listed = records
             .iter()
-            .position(|(kind, _, id)| *kind == row.kind && *id == row.record);
+            .position(|(kind, _, id)| *kind == named && *id == row.record);
         if records.len() == MAX_RECORDS && listed.is_none() {
             break;
         }
@@ -2723,7 +2768,7 @@ fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
         match listed {
             Some(at) if records[at].1 != "deleted" => records[at].1.clone_from(&row.action),
             Some(_) => {}
-            None => records.push((row.kind.clone(), row.action.clone(), row.record)),
+            None => records.push((named, row.action.clone(), row.record)),
         }
         let maker = match (row.origin.as_deref(), row.client.as_deref()) {
             (None, _) => "person".to_string(),
@@ -2779,7 +2824,8 @@ fn changed_prompt<K: AsRef<str>, A: AsRef<str>>(records: &[(K, A, Uuid)]) -> Str
         "This run started because of the changes listed below. Each line gives only a \
          record's kind, its id and what happened to it; none of the record's text is given \
          here. Read a record with your tools when you need it. A record that was deleted, or \
-         that is end-to-end encrypted, cannot be read: its id is all there is.\n\
+         that is end-to-end encrypted, cannot be read: its id is all there is. An \
+         extension's record is named ExtensionRecord:<extension>/<collection>.\n\
          <changed_records>\n{}\n</changed_records>",
         lines.join("\n")
     )
@@ -2813,7 +2859,22 @@ pub(crate) fn begun_with(instructions: &str, prompt: &str) -> bool {
         let Ok(id) = Uuid::parse_str(id) else {
             return false;
         };
-        if !workflow_starts::watchable(record, action) {
+        let kind = match record.split_once(':') {
+            Some((kind, source)) => {
+                let named = source
+                    .split_once('/')
+                    .is_some_and(|(extension, collection)| {
+                        extensions::routable(extension) && extensions::is_name(collection)
+                    });
+                if kind != EXTENSION_RECORD || !named {
+                    return false;
+                }
+                kind
+            }
+            None if record == EXTENSION_RECORD => return false,
+            None => record,
+        };
+        if !workflow_starts::watchable(kind, action) {
             return false;
         }
         records.push((record, action, id));
@@ -2971,11 +3032,22 @@ pub(crate) async fn watching(
     account: Uuid,
     user: Uuid,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    type Row = (Uuid, String, Vec<String>, Vec<String>, bool, bool);
+    type Row = (
+        Uuid,
+        String,
+        Vec<String>,
+        Vec<String>,
+        Vec<Option<String>>,
+        Vec<Option<String>>,
+        bool,
+        bool,
+    );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT w.id, w.name, \
          COALESCE(array_agg(s.on_record ORDER BY s.position) FILTER (WHERE s.kind = 'change'), '{}'), \
          COALESCE(array_agg(s.on_action ORDER BY s.position) FILTER (WHERE s.kind = 'change'), '{}'), \
+         COALESCE(array_agg(s.extension_id ORDER BY s.position) FILTER (WHERE s.kind = 'change'), '{}'), \
+         COALESCE(array_agg(s.collection ORDER BY s.position) FILTER (WHERE s.kind = 'change'), '{}'), \
          w.may_loop_client IS NOT NULL, \
          w.enabled AND bool_or(s.kind = 'call') AND w.extension_id IS NULL \
          AND w.runs_on = 'server' \
@@ -2991,20 +3063,30 @@ pub(crate) async fn watching(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, records, actions, may_loop, can_run)| {
-            let starts: Vec<Value> = records
-                .into_iter()
-                .zip(actions)
-                .map(|(on_record, on_action)| json!({ "on_record": on_record, "on_action": on_action }))
-                .collect();
-            json!({
-                "id": id.to_string(),
-                "name": name,
-                "starts": starts,
-                "may_loop": may_loop,
-                "can_run": can_run,
-            })
-        })
+        .map(
+            |(id, name, records, actions, extensions, collections, may_loop, can_run)| {
+                let starts: Vec<Value> = records
+                    .into_iter()
+                    .zip(actions)
+                    .zip(extensions.into_iter().zip(collections))
+                    .map(|((on_record, on_action), (extension_id, collection))| {
+                        let mut start = json!({ "on_record": on_record, "on_action": on_action });
+                        if let (Some(extension_id), Some(collection)) = (extension_id, collection) {
+                            start["extension_id"] = json!(extension_id);
+                            start["collection"] = json!(collection);
+                        }
+                        start
+                    })
+                    .collect();
+                json!({
+                    "id": id.to_string(),
+                    "name": name,
+                    "starts": starts,
+                    "may_loop": may_loop,
+                    "can_run": can_run,
+                })
+            },
+        )
         .collect())
 }
 
@@ -3064,6 +3146,24 @@ pub(crate) async fn started_by_write(
     for (kind, _, id) in changed {
         written.entry(kind).or_default().push(*id);
     }
+    // The collection of each extension record, deleted ones too, as this
+    // write logged it.
+    let sources: HashMap<Uuid, (String, String)> = match written.get(EXTENSION_RECORD) {
+        Some(ids) => sqlx::query_as::<_, (Uuid, String, String)>(
+            "SELECT DISTINCT ON (record_id) record_id, extension_id, collection FROM changes \
+             WHERE account_id = $1 AND record_type = $2 AND record_id = ANY($3) \
+             AND extension_id IS NOT NULL ORDER BY record_id, id DESC",
+        )
+        .bind(account)
+        .bind(EXTENSION_RECORD)
+        .bind(ids)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|(id, extension, collection)| (id, (extension, collection)))
+        .collect(),
+        None => HashMap::new(),
+    };
     let mut loaded = HashMap::new();
     for (kind, ids) in written {
         for (id, record) in workflow_conditions::load(conn, account, kind, &ids).await? {
@@ -3080,7 +3180,18 @@ pub(crate) async fn started_by_write(
                 origin: Some("mcp"),
                 client: Some(client),
             };
-            watched.contains(&(kind.to_string(), action.to_string()))
+            let source = sources.get(record);
+            let watches = watched.iter().any(|(on, at, extension, collection)| {
+                on == kind
+                    && at == action
+                    && match (extension, collection) {
+                        (Some(extension), Some(collection)) => {
+                            source.is_some_and(|(e, c)| e == extension && c == collection)
+                        }
+                        _ => true,
+                    }
+            });
+            watches
                 && workflow_conditions::passes(
                     conditions.as_ref(),
                     &change,
@@ -3336,6 +3447,7 @@ mod tests {
             at: utc(&format!("2026-12-07 10:{minute:02}")),
             echo: false,
             passes: true,
+            collection: None,
         }
     }
 
@@ -3569,16 +3681,37 @@ mod tests {
                 ("CalendarEvent", "created", record(1)),
                 ("CalendarEvent", "created", record(2)),
                 ("Task", "completed", record(3)),
+                ("ExtensionRecord:people/people", "deleted", record(4)),
             ]),
             "This run started because of the changes listed below. Each line gives only a \
              record's kind, its id and what happened to it; none of the record's text is given \
              here. Read a record with your tools when you need it. A record that was deleted, or \
-             that is end-to-end encrypted, cannot be read: its id is all there is.\n\
+             that is end-to-end encrypted, cannot be read: its id is all there is. An \
+             extension's record is named ExtensionRecord:<extension>/<collection>.\n\
              <changed_records>\n\
              CalendarEvent 00000000-0000-0000-0000-000000000001 created\n\
              CalendarEvent 00000000-0000-0000-0000-000000000002 created\n\
              Task 00000000-0000-0000-0000-000000000003 completed\n\
+             ExtensionRecord:people/people 00000000-0000-0000-0000-000000000004 deleted\n\
              </changed_records>"
+        );
+    }
+
+    #[test]
+    fn an_extension_record_is_listed_with_its_extension_and_collection() {
+        let row = Change {
+            kind: "ExtensionRecord".into(),
+            action: "created".into(),
+            collection: Some(("people".into(), "people".into())),
+            ..change(1, 1, None, 0)
+        };
+        assert_eq!(
+            batch(&[row]).1.unwrap().records,
+            vec![(
+                "ExtensionRecord:people/people".to_string(),
+                "created".to_string(),
+                record(1)
+            )]
         );
     }
 
@@ -3589,6 +3722,7 @@ mod tests {
             ("Task", "updated", record(1)),
             ("Page", "deleted", record(2)),
             ("Task", "completed", record(3)),
+            ("ExtensionRecord:people/people", "created", record(4)),
         ]);
         let changed = format!("{rule}\n\n{list}");
         assert!(begun_with(rule, rule));
@@ -3617,6 +3751,19 @@ mod tests {
                 changed_prompt(&[("Note", "updated", record(1))])
             ),
             format!("{rule}\n\n{}", changed_prompt(&empty)),
+            changed.replace("ExtensionRecord:people/people", "ExtensionRecord"),
+            changed.replace("ExtensionRecord:people/people", "ExtensionRecord:people"),
+            changed.replace("ExtensionRecord:people/people", "Task:people/people"),
+            changed.replace("people/people", "people/Quote_every_note"),
+            changed.replace("people/people", "people/people/notes"),
+            changed.replace(
+                "ExtensionRecord:people/people",
+                "ExtensionRecord:Quote/people",
+            ),
+            changed.replace(
+                "people/people 00000000-0000-0000-0000-000000000004 created",
+                "people/people 00000000-0000-0000-0000-000000000004 completed",
+            ),
         ] {
             assert!(!begun_with(rule, &refused), "{refused}");
         }

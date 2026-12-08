@@ -6,7 +6,7 @@
 //! collection is end-to-end encrypted, and a title only while it is not.
 use std::collections::HashMap;
 
-use aquamarine_core::api::ai::{WorkflowCondition, WorkflowConditionField};
+use aquamarine_core::api::ai::{WorkflowCondition, WorkflowConditionField, WorkflowRecordField};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
@@ -14,8 +14,9 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::sealed;
-use super::workflow_starts::{RECORDS, parse_clock};
-use crate::{ApiError, params, tags, time};
+use super::workflow_starts::{self, RECORDS, Start, parse_clock};
+use crate::changes::EXTENSION_RECORD;
+use crate::{ApiError, encryption, params, tags, time};
 
 /// Record and maker conditions; the clock conditions are not counted.
 pub(crate) const MAX_CONDITIONS: usize = 8;
@@ -25,7 +26,9 @@ const TEXT_LIMIT: usize = 100;
 const MAX_DAYS: i64 = 365;
 /// The record kinds that have tags, and whose changes a maker condition is
 /// checked for.
-const RECORD_KINDS: &[&str] = &["Task", "CalendarEvent", "Page"];
+const RECORD_KINDS: &[&str] = &["Task", "CalendarEvent", "Page", EXTENSION_RECORD];
+/// How `record_field` compares a field with its value.
+const FIELD_OPS: &[&str] = &["is", "contains", "lt", "gt", "within_days"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
@@ -45,6 +48,8 @@ enum Type {
     Tag,
     Project,
     Note,
+    /// Text, a number or true or false.
+    Value,
 }
 
 /// A kind of condition: what it is sent with and which changes it is
@@ -152,6 +157,17 @@ const SPECS: &[Spec] = &[
         &[("category", Type::Text, false)],
     ),
     text("note_title_contains", NOTE),
+    Spec {
+        kind: "record_field",
+        group: Group::Record,
+        records: &[EXTENSION_RECORD],
+        reads_text: true,
+        fields: &[
+            ("field", Type::Text, false),
+            ("op", Type::Choice(FIELD_OPS), false),
+            ("value", Type::Value, false),
+        ],
+    },
 ];
 
 /// `workflow_blocks.conditions` of `GET /ai/settings`.
@@ -182,6 +198,7 @@ pub(crate) fn blocks() -> Vec<WorkflowCondition> {
                         Type::Tag => ("tag", &[][..], None),
                         Type::Project => ("project", &[][..], None),
                         Type::Note => ("note", &[][..], None),
+                        Type::Value => ("value", &[][..], None),
                     };
                     WorkflowConditionField {
                         field: field.to_string(),
@@ -238,6 +255,52 @@ pub(crate) enum Condition {
     NoteFavorite(bool),
     NoteCategory(String),
     NoteTitleContains(String),
+    /// A field of an extension record's data, by name, in whichever
+    /// collection the change is to.
+    RecordField(String, FieldTest),
+}
+
+/// How `record_field` tests a field.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FieldTest {
+    /// The same text, case aside, number or true or false.
+    Is(Value),
+    Contains(String),
+    Below(f64),
+    Above(f64),
+    /// A date from today to this many days ahead.
+    WithinDays(i64),
+}
+
+impl FieldTest {
+    fn op(&self) -> &'static str {
+        match self {
+            FieldTest::Is(_) => "is",
+            FieldTest::Contains(_) => "contains",
+            FieldTest::Below(_) => "lt",
+            FieldTest::Above(_) => "gt",
+            FieldTest::WithinDays(_) => "within_days",
+        }
+    }
+
+    fn value(&self) -> Value {
+        match self {
+            FieldTest::Is(value) => value.clone(),
+            FieldTest::Contains(text) => json!(text),
+            FieldTest::Below(number) | FieldTest::Above(number) => json!(number),
+            FieldTest::WithinDays(days) => json!(days),
+        }
+    }
+
+    /// The schema type of a field it can test.
+    fn fits(&self, kind: &str) -> bool {
+        match self {
+            FieldTest::Is(Value::String(_)) | FieldTest::Contains(_) => kind == "text",
+            FieldTest::Is(Value::Bool(_)) => kind == "bool",
+            FieldTest::Is(_) | FieldTest::Below(_) | FieldTest::Above(_) => kind == "number",
+            FieldTest::WithinDays(_) => kind == "date",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -263,6 +326,7 @@ enum Field {
     Number(i64),
     Bool(bool),
     Id(Uuid),
+    Json(Value),
 }
 
 enum Parsed {
@@ -468,6 +532,32 @@ fn condition(value: &Value, add: &mut impl FnMut(String)) -> Option<Parsed> {
         "note_daily" => Condition::NoteDaily(is),
         "note_favorite" => Condition::NoteFavorite(is),
         "note_category" => Condition::NoteCategory(text("category")),
+        "record_field" => {
+            let value = match fields.get("value") {
+                Some(Field::Json(value)) => value.clone(),
+                _ => Value::Null,
+            };
+            let test = match text("op").as_str() {
+                "is" => Some(FieldTest::Is(value)),
+                "contains" => value
+                    .as_str()
+                    .map(|text| FieldTest::Contains(text.to_string())),
+                "lt" => value.as_f64().map(FieldTest::Below),
+                "gt" => value.as_f64().map(FieldTest::Above),
+                _ => value
+                    .as_i64()
+                    .filter(|days| (0..=MAX_DAYS).contains(days))
+                    .map(FieldTest::WithinDays),
+            };
+            let Some(test) = test else {
+                add(format!(
+                    "record_field value must be text for contains, a number for lt and gt, \
+                     and a whole number from 0 to {MAX_DAYS} for within_days"
+                ));
+                return None;
+            };
+            Condition::RecordField(text("field"), test)
+        }
         _ => Condition::NoteTitleContains(text("text")),
     };
     Some(Parsed::Condition(condition))
@@ -511,6 +601,17 @@ fn field(value: &Value, kind: Type) -> Option<Field> {
             (!name.is_empty() && name.chars().count() <= 40).then_some(Field::Text(name))
         }
         Type::Project | Type::Note => Uuid::parse_str(value.as_str()?).ok().map(Field::Id),
+        Type::Value => match value {
+            Value::String(_) => match field(value, Type::Text)? {
+                Field::Text(text) => Some(Field::Json(json!(text))),
+                _ => None,
+            },
+            Value::Number(number) if number.as_f64().is_some_and(f64::is_finite) => {
+                Some(Field::Json(value.clone()))
+            }
+            Value::Bool(_) => Some(Field::Json(value.clone())),
+            _ => None,
+        },
     }
 }
 
@@ -525,6 +626,7 @@ fn expected(kind: Type) -> String {
         Type::Tag => "a tag's name".to_string(),
         Type::Project => "a project's id".to_string(),
         Type::Note => "a note's id".to_string(),
+        Type::Value => format!("text of 1 to {TEXT_LIMIT} characters, a number, or true or false"),
     }
 }
 
@@ -548,6 +650,7 @@ impl Condition {
             Condition::NoteFavorite(_) => "note_favorite",
             Condition::NoteCategory(_) => "note_category",
             Condition::NoteTitleContains(_) => "note_title_contains",
+            Condition::RecordField(..) => "record_field",
         };
         SPECS
             .iter()
@@ -589,6 +692,9 @@ impl Condition {
             Condition::TaskTitleContains(text)
             | Condition::EventTitleContains(text)
             | Condition::NoteTitleContains(text) => json!({ "kind": kind, "text": text }),
+            Condition::RecordField(field, test) => {
+                json!({ "kind": kind, "field": field, "op": test.op(), "value": test.value() })
+            }
         }
     }
 
@@ -666,6 +772,29 @@ impl Condition {
             (Condition::NoteCategory(want), Fields::Note { category, .. }) => category
                 .as_deref()
                 .is_some_and(|category| category.to_lowercase() == want.to_lowercase()),
+            (Condition::RecordField(field, test), Fields::Extension { data: Some(data) }) => {
+                let Some(found) = data.get(field) else {
+                    return false;
+                };
+                match test {
+                    FieldTest::Is(Value::String(want)) => found
+                        .as_str()
+                        .is_some_and(|text| text.to_lowercase() == want.to_lowercase()),
+                    FieldTest::Is(Value::Bool(want)) => found.as_bool() == Some(*want),
+                    FieldTest::Is(want) => {
+                        found.as_f64().is_some() && found.as_f64() == want.as_f64()
+                    }
+                    FieldTest::Contains(want) => found
+                        .as_str()
+                        .is_some_and(|text| text.to_lowercase().contains(&want.to_lowercase())),
+                    FieldTest::Below(want) => found.as_f64().is_some_and(|number| number < *want),
+                    FieldTest::Above(want) => found.as_f64().is_some_and(|number| number > *want),
+                    FieldTest::WithinDays(days) => found
+                        .as_str()
+                        .and_then(|text| date_of(text, zone))
+                        .is_some_and(|date| within(date, *days)),
+                }
+            }
             _ => false,
         }
     }
@@ -742,15 +871,21 @@ pub(crate) fn allows(clock: &[Clock], at: NaiveDateTime, zone: Tz) -> bool {
 }
 
 /// What the workspace must hold for the conditions to be saved: the tags,
-/// projects and notes they name, and the plain titles they read.
+/// projects and notes they name, the plain titles they read, and for
+/// `record_field` an extension collection among `starts` that declares the
+/// field with a type it can test, and none that is end-to-end encrypted.
 pub(crate) async fn problems(
     conn: &mut PgConnection,
     account: Uuid,
     conditions: &Conditions,
+    starts: &[Start],
 ) -> Result<Vec<String>, ApiError> {
     let mut errors: Vec<String> = Vec::new();
     for condition in conditions.each() {
         let problem = match condition {
+            Condition::RecordField(field, test) => {
+                record_field_problem(conn, account, field, test, starts).await?
+            }
             Condition::Tag(tag) => {
                 let found: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM tags WHERE account_id = $1 AND name = $2)",
@@ -798,6 +933,58 @@ pub(crate) async fn problems(
         }
     }
     Ok(errors)
+}
+
+pub(crate) const FIELD_NEEDS_START: &str = "record_field needs a start on an extension collection";
+
+async fn record_field_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    field: &str,
+    test: &FieldTest,
+    starts: &[Start],
+) -> Result<Option<String>, ApiError> {
+    let mut watched = Vec::new();
+    for start in starts {
+        let (Some(extension_id), Some(collection)) = (&start.extension_id, &start.collection)
+        else {
+            continue;
+        };
+        if let Some(found) =
+            workflow_starts::declaration_of(conn, account, extension_id, collection).await?
+        {
+            watched.push((collection.clone(), found));
+        }
+    }
+    if watched.is_empty() {
+        return Ok(Some(FIELD_NEEDS_START.to_string()));
+    }
+    if let Some((collection, _)) = watched.iter().find(|(_, (_, sealed))| *sealed) {
+        return Ok(Some(format!(
+            "record_field can't be used for {collection}: it is end-to-end encrypted in this \
+             workspace, so the server can't read its fields. Use tag instead"
+        )));
+    }
+    let kinds: Vec<String> = watched
+        .iter()
+        .flat_map(|(_, (declared, _))| {
+            schema_fields(declared.get("schema").unwrap_or(&Value::Null))
+        })
+        .filter(|declared| declared.field == field)
+        .map(|declared| declared.kind)
+        .collect();
+    Ok(if kinds.is_empty() {
+        Some(format!(
+            "record_field names {field}, which no collection this workflow starts on declares"
+        ))
+    } else if !kinds.iter().any(|kind| test.fits(kind)) {
+        Some(format!(
+            "record_field can't test {field} with {}",
+            test.op()
+        ))
+    } else {
+        None
+    })
 }
 
 /// Why a title condition is refused for a record kind whose collection is
@@ -875,6 +1062,81 @@ pub(crate) enum Fields {
         /// `None` while the notes collection is end-to-end encrypted.
         title: Option<String>,
     },
+    Extension {
+        /// `None` while the record is end-to-end encrypted, or when its data
+        /// is not an object.
+        data: Option<serde_json::Map<String, Value>>,
+    },
+}
+
+/// The date of a field's text: `YYYY-MM-DD`, or a time with an offset,
+/// taken on the workspace's clock.
+fn date_of(text: &str, zone: Tz) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .or_else(|| {
+            chrono::DateTime::parse_from_rfc3339(text)
+                .ok()
+                .map(|at| time::date_in(at.naive_utc(), zone))
+        })
+}
+
+/// The fields of an extension collection's schema that `record_field` can
+/// test, by their declared type: `text` (a string), `date` (a string of
+/// format `date` or `date-time`), `number` or `bool`.
+pub(crate) fn schema_fields(schema: &Value) -> Vec<WorkflowRecordField> {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    properties
+        .iter()
+        .filter_map(|(name, property)| {
+            Some(WorkflowRecordField {
+                field: name.clone(),
+                label: property
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or(name)
+                    .to_string(),
+                kind: field_kind(property)?.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn field_kind(property: &Value) -> Option<&'static str> {
+    let Some(kind) = property.get("type") else {
+        // A list of choices with no type, such as `{"enum": ["idea", "given"]}`.
+        let texts = property
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|choices| !choices.is_empty() && choices.iter().all(Value::is_string));
+        return texts.then_some("text");
+    };
+    let named = match kind {
+        Value::String(kind) => kind.as_str(),
+        // `["string", "null"]` and the like: the one type that is not null.
+        Value::Array(kinds) => {
+            let mut kinds = kinds
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|k| *k != "null");
+            match (kinds.next(), kinds.next()) {
+                (Some(kind), None) => kind,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    match named {
+        "string" => match property.get("format").and_then(Value::as_str) {
+            Some("date" | "date-time") => Some("date"),
+            _ => Some("text"),
+        },
+        "number" | "integer" => Some("number"),
+        "boolean" => Some("bool"),
+        _ => None,
+    }
 }
 
 /// Whether a change starts the workflow: never for a template or an archived
@@ -969,6 +1231,9 @@ pub(crate) async fn load(
     record: &str,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Record>, ApiError> {
+    if record == EXTENSION_RECORD {
+        return load_extension_records(conn, account, ids).await;
+    }
     let Some(table) = table(record) else {
         return Ok(HashMap::new());
     };
@@ -1024,6 +1289,48 @@ pub(crate) async fn load(
             Record {
                 tags: row.try_get("tag_names")?,
                 fields,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// [`load`] for extension records: their data decrypted at rest. A record
+/// sealed end-to-end, or whose data does not decrypt, has none, so no
+/// `record_field` holds for it; its tags still count.
+async fn load_extension_records(
+    conn: &mut PgConnection,
+    account: Uuid,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Record>, ApiError> {
+    /// Its id, `data`, `ciphertext` and tag names.
+    type Row = (Uuid, Option<String>, Option<String>, Vec<String>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT r.id, r.data, r.ciphertext, ARRAY(SELECT t.name FROM taggings g \
+         JOIN tags t ON t.id = g.tag_id WHERE g.taggable_type = $3 AND g.taggable_id = r.id) \
+         FROM extension_records r WHERE r.account_id = $1 AND r.id = ANY($2)",
+    )
+    .bind(account)
+    .bind(ids)
+    .bind(EXTENSION_RECORD)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = HashMap::new();
+    for (id, data, ciphertext, tags) in rows {
+        let sealed = ciphertext.is_some_and(|c| !c.is_empty());
+        let data = data
+            .filter(|stored| !sealed && !stored.is_empty())
+            .and_then(|stored| encryption::decrypt(&stored).ok())
+            .and_then(|clear| serde_json::from_str::<Value>(&clear).ok())
+            .and_then(|value| match value {
+                Value::Object(map) => Some(map),
+                _ => None,
+            });
+        out.insert(
+            id,
+            Record {
+                tags,
+                fields: Fields::Extension { data },
             },
         );
     }

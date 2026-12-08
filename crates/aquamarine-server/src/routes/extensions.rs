@@ -59,7 +59,7 @@ pub(crate) fn routable(id: &str) -> bool {
 }
 
 /// `ExtensionInstall::NAME`.
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     let bytes = text.as_bytes();
     (1..=31).contains(&bytes.len())
         && bytes[0].is_ascii_lowercase()

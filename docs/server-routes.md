@@ -1184,7 +1184,8 @@ extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
   change that one of the token owner's enabled workflows watches for, the
   result has a second text block after the tool's JSON: `This starts the
   workflow "<name>".` A task the write completes matches a `completed`
-  start. When that workflow's last 4 runs that changes started were each
+  start, and an extension tool's write matches a start on its record's
+  collection (case `ai/workflows-extension-records`). When that workflow's last 4 runs that changes started were each
   started by this client's changes soon after the one before, and the last
   of its runs
   ended no more than 10 minutes ago or is still running, the block instead
@@ -1197,7 +1198,8 @@ extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
   the token owner's workflows with a change start that are enabled or
   paused as a possible loop, and those with a `call` start, each as `{id,
   name, starts: [{on_record, on_action}], may_loop, can_run}`: `starts`
-  lists the change starts only, `may_loop` is a boolean, and `can_run` is
+  lists the change starts only, with `extension_id` and `collection` for
+  one on an extension's collection, `may_loop` is a boolean, and `can_run` is
   true for an enabled workflow with a `call` start that is neither an
   extension's nor a device workflow. It never answers instructions. The
   app's own AI is not offered it, nor `workflows_run`, and no saved action
@@ -1374,9 +1376,16 @@ owner presses "Run now", which `GET /ai/settings` names `manual` in
 `workflow_triggers`. A start's `kind` is `schedule` (`days` is `daily`,
 `weekdays` or day codes such as `MO,WE`, and `run_at` is `HH:MM` on the
 workspace's clock), `interval` (`every_hours`, 1 to 168), `change`
-(`on_record` is `Task`, `CalendarEvent` or `Page`, and `on_action` is
-`created`, `updated` or `deleted`, or `completed` for a task) or `call`,
-which lets an outside client ask it to run (below). The fields a kind
+(`on_record` is `Task`, `CalendarEvent`, `Page` or `ExtensionRecord`, and
+`on_action` is `created`, `updated` or `deleted`, or `completed` for a
+task) or `call`, which lets an outside client ask it to run (below). A
+change start on `ExtensionRecord` also names `extension_id` and
+`collection` (migration `20261208230000`), which a save checks an installed
+extension declares ("A start on ExtensionRecord needs the extension_id and
+collection of an installed extension"); the app's own extension is not one.
+Once the extension is uninstalled or no longer declares the collection, the
+start answers `missing: true`, starts nothing and reads no changes, and works
+again if the collection comes back; every start answers `missing`. The fields a kind
 does not use are saved as null, and the same start twice is refused.
 `POST` and `PATCH` take `starts` as a whole list; the former fields
 `trigger`, `days`, `run_at`, `every_hours`, `on_record` and `on_action` are
@@ -1396,7 +1405,15 @@ it, and that device's run moves the due starts on. An extension's manifest
 declares a workflow's one start with `trigger` and that kind's fields, and
 its member may change only a schedule start's `run_at`. `GET
 /ai/settings` also answers `workflow_blocks`: `records`, each `{record,
-label, actions, sealed}`, and `conditions`, each kind of condition as
+label, actions, sealed}`, then one `ExtensionRecord` entry per collection
+of each installed extension (by extension name, then collection name) with
+`extension_id`, `collection`, a `label` of the schema's `title` or the
+collection's name followed by the extension's name in brackets, and, unless
+the collection is end-to-end encrypted, `fields`: each `{field, label,
+type}` of the collection's schema `properties` that `record_field` can test,
+by name, where `type` is `text` (a string, or a list of text choices with
+no type), `date` (a string of format `date` or `date-time`), `number` or
+`bool`. And `conditions`, each kind of condition as
 `{kind, group, records, reads_text, fields}`, where `group` is `clock`,
 `maker` or `record`, `records` lists the record kinds it is checked for,
 `reads_text` marks a title condition, and each field is `{field, type,
@@ -1411,16 +1428,33 @@ and one `day_in {days}` (`mon` to `sun`). `match` is `all` or `any`, and
 each item is a condition or a group `{items}` joined by the other word; a
 group holds no group. At most 8 conditions in at most 4 groups, not counting
 the clock. The kinds are `made_by {by: person|client|sync, client?}`, `tag
-{tag}` (a tag's name, for tasks, events and notes), `task_project
+{tag}` (a tag's name, for tasks, events, notes and extension records), `task_project
 {project_id}`, `task_priority {priority}`, `task_completed {is}`,
 `task_has_due {is}`, `task_due_within {days}` (from today), `task_title_contains
 {text}`, `event_starts_within {days}`, `event_all_day {is}`, `event_source
 {source: google|aquamarine}`, `event_title_contains {text}`, `note_folder
 {page_id}`, `note_daily {is}`, `note_favorite {is}`, `note_category
-{category}` and `note_title_contains {text}`. A save checks that the tags,
-projects and notes named are in the workspace and refuses a title condition
-for a kind whose collection is end-to-end encrypted; an edit that leaves the
-conditions alone does not check them again. An extension's workflow keeps
+{category}`, `note_title_contains {text}` and, for extension records,
+`record_field {field, op, value}`. `op` is `is` (text, case aside, a number
+or true or false), `contains` (text), `lt` or `gt` (a number) or
+`within_days` (a whole number from 0 to 365, for a date from today). It
+tests the field of that name in the data of whichever collection the
+change is to, and fails for a record that has no such field or whose value
+is of another type. A save checks that the tags, projects and notes named
+are in the workspace and refuses a title condition for a kind whose
+collection is end-to-end encrypted. It refuses `record_field` without a
+change start on an installed extension's collection ("record_field needs a
+start on an extension collection"), when one of those collections is
+end-to-end encrypted ("record_field can't be used for <collection>: it is
+end-to-end encrypted in this workspace, so the server can't read its
+fields. Use tag instead"), when none of them declares the field ("record_field
+names <field>, which no collection this workflow starts on declares") and
+when none declares it with a type `op` can test ("record_field can't test
+<field> with <op>"). An edit that leaves the starts and conditions alone
+does not check them again. The job reads an extension record's data
+decrypted at rest; a record sealed end-to-end, or one whose data does not
+decrypt, passes no `record_field`, though its tags still count. No
+extension code decides a start or a condition. An extension's workflow keeps
 the conditions its manifest gives it, which are none.
 
 Clock conditions hold every start back while they are false. A change start
@@ -1461,13 +1495,19 @@ says who made it: `origin` is null for a person or a REST client, `agent`
 for the app's own AI (an assistant, capture or workflow run, a device that
 accepts such a run's change, and the undo of one), `mcp` for a client of
 `/mcp`, whose name is in `client`, and `sync` for a change pulled from a
-connected provider. `finished` is true for an update that finished the
+connected provider. An extension record's row also keeps its `extension_id`
+and `collection` (migration `20261208230000`): read from the record when
+the change is saved, and for a delete from the row the delete removed, so a
+delete can still start a workflow on that collection. Every write of an
+extension record (REST, MCP, the app's AI and its undo) goes through
+`extension_records::create`, `save`, `retag` or `destroy`, or the switch
+of a collection to end-to-end encryption, which update a live row. `finished` is true for an update that finished the
 record, such as a task's status moving to done; such a row is what a
 `completed` start reads, and its `action` stays `updated`. No save path
 calls the workflows: the job reads the table. A workflow keeps the id of the
 newest change it has read in `last_change_id`, one cursor for all its change
 starts. It is set to the workspace's newest change when the set of record
-kinds and actions its change starts watch changes and when the workflow is
+kinds, actions and collections its change starts watch changes and when the workflow is
 resumed, so changes made before then never start it; other edits, a time
 start's included, leave it alone.
 
@@ -1480,6 +1520,7 @@ start each other. For each workflow found it reads up to 500 such rows,
 oldest first, until they name 50 different records, and starts one run for
 them. The run's prompt is the instructions followed by a note and a
 `<changed_records>` block with one line per record, `<kind> <id> <action>`,
+where an extension record's kind is `ExtensionRecord:<extension>/<collection>`,
 each record once with its last action, `deleted` once it was deleted. A
 task's completion reads `completed` when the workflow has that start, and
 `updated` otherwise. A `sync` row is left out when any change that is not a

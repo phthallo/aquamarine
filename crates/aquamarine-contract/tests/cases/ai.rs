@@ -112,6 +112,7 @@ pub const CASES: &[Case] = &[
         "ai/workflows-conditions-refused",
         workflow_conditions_refused,
     ),
+    case("ai/workflows-extension-records", workflow_extension_records),
     case("ai/workflows-call", workflow_call),
     case("ai/workflows-call-refused", workflow_call_refused),
 ];
@@ -3794,6 +3795,7 @@ fn start_json(start: &Value) -> Value {
     let mut out = json!({
         "kind": null, "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "extension_id": null, "collection": null,
+        "missing": false,
     });
     for (key, value) in start.as_object().into_iter().flatten() {
         out[key] = value.clone();
@@ -5528,7 +5530,7 @@ fn condition_kinds() -> Value {
     let days =
         || json!([{ "field": "days", "type": "number", "optional": false, "min": 0, "max": 365 }]);
     let text = || json!([field("text", "text")]);
-    let all = json!(["Task", "CalendarEvent", "Page"]);
+    let all = json!(["Task", "CalendarEvent", "Page", "ExtensionRecord"]);
     let kind = |kind: &str, group: &str, records: Value, reads_text: bool, fields: Value| json!({ "kind": kind, "group": group, "records": records, "reads_text": reads_text, "fields": fields });
     let (task, event, note) = (json!(["Task"]), json!(["CalendarEvent"]), json!(["Page"]));
     json!([
@@ -5609,6 +5611,18 @@ fn condition_kinds() -> Value {
             json!([field("category", "text")])
         ),
         kind("note_title_contains", "record", note, true, text()),
+        kind(
+            "record_field",
+            "record",
+            json!(["ExtensionRecord"]),
+            true,
+            json!([
+                field("field", "text"),
+                { "field": "op", "type": "choice", "optional": false,
+                  "values": ["is", "contains", "lt", "gt", "within_days"] },
+                field("value", "value"),
+            ]),
+        ),
     ])
 }
 
@@ -6077,7 +6091,10 @@ fn workflow_on_change(env: &Env) -> Outcome {
             })
         };
         ws.post("/workflows", on_change("Project", "created"))?
-            .refused(422, "On record must be Task, CalendarEvent or Page")?;
+            .refused(
+                422,
+                "On record must be Task, CalendarEvent, Page or ExtensionRecord",
+            )?;
         ws.post("/workflows", on_change("Task", "renamed"))?
             .refused(
                 422,
@@ -7304,6 +7321,262 @@ fn workflow_conditions_refused(env: &Env) -> Outcome {
     ws.patch(&format!("/workflows/{id}"), json!({ "name": "Renamed" }))?
         .status(200)?;
     ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// A change start on an installed extension's collection: the settings list
+/// each collection with the fields `record_field` can test, a change in
+/// another collection starts nothing, a delete starts it, a field condition
+/// holds the changes that fail it back, and the run is told the record's
+/// extension and collection. A sealed collection takes a tag condition and
+/// refuses a field condition. An accepted AI change starts nothing, an MCP
+/// client's write is told it starts the workflow, and uninstalling the
+/// extension marks the start as missing.
+fn workflow_extension_records(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let call: &'static str = Box::leak(
+        json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_add", "type": "function", "function": { "name": "crm_add", "arguments": json!({ "name": "Sam", "company": "Initech" }).to_string() } },
+        ] } }] })
+        .to_string()
+        .into_boxed_str(),
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let model = listen_with(
+        3969,
+        Arc::new(Mutex::new(Vec::new())),
+        stop.clone(),
+        move |request, _| {
+            if request.body.contains("Add Sam") && !request.body.contains("call_add") {
+                (200, call)
+            } else {
+                (200, REPLY[0])
+            }
+        },
+    )?;
+    let result = workflow_extension_records_steps(env);
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+fn workflow_extension_records_steps(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3969/v1", "model": "llama3" }),
+    )?;
+    let schema =
+        |properties: Value| json!({ "schema": { "type": "object", "properties": properties } });
+    ws.put(
+        "/extensions/crm",
+        json!({
+            "name": "CRM", "version": "1.0.0",
+            "collections": {
+                "contacts": schema(json!({
+                    "name": { "type": "string", "title": "Name" },
+                    "company": { "type": "string" },
+                    "score": { "type": "number" },
+                    "vip": { "type": "boolean" },
+                    "met": { "type": "string", "format": "date" },
+                    "links": { "type": "array" },
+                })),
+                "notes": schema(json!({ "text": { "type": "string" } })),
+                "secrets": schema(json!({ "code": { "type": "string" } })),
+            },
+            "tools": [{ "name": "add", "collection": "contacts", "action": "create", "description": "Add a contact." }],
+        }),
+    )?
+    .status(200)?;
+    let actions = json!(["created", "updated", "deleted"]);
+    let field = |field: &str, label: &str, kind: &str| json!({ "field": field, "label": label, "type": kind });
+    let collection = |name: &str, label: &str, fields: Value| {
+        json!({ "record": "ExtensionRecord", "label": label, "actions": actions, "extension_id": "crm",
+                "collection": name, "sealed": false, "fields": fields })
+    };
+    ws.get("/ai/settings")?.same(
+        "/workflow_blocks/records/3",
+        collection(
+            "contacts",
+            "contacts (CRM)",
+            json!([
+                field("company", "company", "text"),
+                field("met", "met", "date"),
+                field("name", "Name", "text"),
+                field("score", "score", "number"),
+                field("vip", "vip", "bool"),
+            ]),
+        ),
+    )?;
+
+    let on = |action: &str, collection: &str| {
+        json!({ "kind": "change", "on_record": "ExtensionRecord", "on_action": action,
+                "extension_id": "crm", "collection": collection })
+    };
+    let mut body = watcher("Contacts", "Task", "created");
+    body["starts"] = json!([on("created", "contacts"), on("deleted", "contacts")]);
+    let contacts = ws.create("/workflows", body)?;
+    let acme = ws.create(
+        "/workflows",
+        json!({
+            "name": "Acme", "instructions": "Log it.", "starts": [on("created", "contacts")],
+            "conditions": { "items": [{ "kind": "record_field", "field": "company", "op": "contains", "value": "acme" }] },
+        }),
+    )?;
+    let runs = |workflow: &str, count: usize, what: &str| -> Outcome {
+        match workflow_runs(&ws, workflow)?.len() {
+            found if found == count => Ok(()),
+            found => Err(format!(
+                "{what}: the workflow has {found} runs, not {count}"
+            )),
+        }
+    };
+
+    ws.create(
+        "/extensions/crm/records/notes",
+        json!({ "data": { "text": "Call back" } }),
+    )?;
+    workflows_job(env)?;
+    runs(&contacts, 0, "a record of another collection")?;
+    let globex = ws.create(
+        "/extensions/crm/records/contacts",
+        json!({ "data": { "name": "Lee", "company": "Globex" } }),
+    )?;
+    workflows_job(env)?;
+    step_run(&ws, &contacts, 1)?;
+    runs(&acme, 0, "a contact that fails the field condition")?;
+
+    age_runs(env, &contacts)?;
+    let made = ws.create(
+        "/extensions/crm/records/contacts",
+        json!({ "data": { "name": "Kim", "company": "Acme Corp" } }),
+    )?;
+    workflows_job(env)?;
+    step_run(&ws, &contacts, 2)?;
+    let prompt = newest_run(&ws, &acme, 1)?.at("/prompt").clone();
+    let block = format!(
+        "<changed_records>\nExtensionRecord:crm/contacts {made} created\n</changed_records>"
+    );
+    if !prompt
+        .as_str()
+        .is_some_and(|prompt| prompt.ends_with(&block))
+    {
+        return Err(format!("the run was given {prompt}"));
+    }
+    age_runs(env, &contacts)?;
+    ws.delete(&format!("/extensions/crm/records/contacts/{globex}"))?
+        .ok()?;
+    workflows_job(env)?;
+    step_run(&ws, &contacts, 3)?;
+
+    let refused = |conditions: Value, starts: Value, message: &str| -> Outcome {
+        let mut body = watcher("Refused", "Task", "created");
+        body["starts"] = starts;
+        body["conditions"] = conditions;
+        ws.post("/workflows", body)?.refused(422, message)
+    };
+    let field_is = |field: &str, op: &str, value: Value| json!({ "items": [{ "kind": "record_field", "field": field, "op": op, "value": value }] });
+    refused(
+        field_is("phone", "is", json!("1")),
+        json!([on("created", "contacts")]),
+        "record_field names phone, which no collection this workflow starts on declares",
+    )?;
+    refused(
+        field_is("company", "lt", json!(3)),
+        json!([on("created", "contacts")]),
+        "record_field can't test company with lt",
+    )?;
+    refused(
+        field_is("company", "is", json!("Acme")),
+        json!([change_start("Task", "created")]),
+        "record_field needs a start on an extension collection",
+    )?;
+    refused(
+        Value::Null,
+        json!([on("created", "invoices")]),
+        "A start on ExtensionRecord needs the extension_id and collection of an installed extension",
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"secrets\": 1}' \
+             WHERE account_id = $1 AND extension_id = 'crm'",
+        )
+        .bind(ws.account_id),
+    )?;
+    ws.get("/ai/settings")?.same(
+        "/workflow_blocks/records/5",
+        json!({ "record": "ExtensionRecord", "label": "secrets (CRM)", "actions": actions,
+                "extension_id": "crm", "collection": "secrets", "sealed": true }),
+    )?;
+    refused(
+        field_is("code", "is", json!("1234")),
+        json!([on("created", "secrets")]),
+        "record_field can't be used for secrets: it is end-to-end encrypted in this workspace, \
+         so the server can't read its fields. Use tag instead",
+    )?;
+    ws.create("/tasks", json!({ "title": "Tagged", "tags": ["vip"] }))?;
+    let mut tagged = watcher("Sealed", "Task", "created");
+    tagged["starts"] = json!([on("created", "secrets")]);
+    tagged["conditions"] = json!({ "items": [{ "kind": "tag", "tag": "vip" }] });
+    let sealed = ws.create("/workflows", tagged)?;
+    ws.delete(&format!("/workflows/{sealed}"))?.status(204)?;
+
+    // The AI's change, once accepted, is the agent's.
+    age_runs(env, &contacts)?;
+    let started = ws.post("/ai/runs", json!({ "prompt": "Add Sam from Initech" }))?;
+    let done = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+    done.same("/actions/0/tool", json!("crm_add"))?;
+    let add = done
+        .at("/actions/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.post(&format!("/ai/actions/{add}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    workflows_job(env)?;
+    runs(&contacts, 3, "an accepted AI change")?;
+
+    let tool = |name: &str, arguments: Value| {
+        super::mcp::rpc(
+            &ws,
+            &ws.token,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    let listed = tool("workflows_list", json!({}))?;
+    listed.same(
+        "/result/structuredContent/items/0/starts",
+        json!([
+            { "on_record": "ExtensionRecord", "on_action": "created", "extension_id": "crm", "collection": "contacts" },
+            { "on_record": "ExtensionRecord", "on_action": "deleted", "extension_id": "crm", "collection": "contacts" },
+        ]),
+    )?;
+    let written = tool("crm_add", json!({ "name": "Ana", "company": "Hooli" }))?;
+    written.same(
+        "/result/content/1/text",
+        json!("This starts the workflow \"Contacts\"."),
+    )?;
+    written.same("/result/content/2", Value::Null)?;
+
+    ws.delete("/extensions/crm")?.status(204)?;
+    let listed = ws.get("/workflows")?;
+    let after = listed
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|w| w["id"] == json!(contacts)))
+        .ok_or("the workflow is gone after uninstalling")?;
+    if after["starts"][0]["missing"] != json!(true) {
+        return Err(format!(
+            "after uninstalling, the starts are {}",
+            after["starts"]
+        ));
+    }
+    ws.get("/ai/settings")?
+        .same("/workflow_blocks/records/3", Value::Null)?;
+    ws.delete(&format!("/workflows/{acme}"))?.status(204)?;
+    ws.delete(&format!("/workflows/{contacts}"))?.status(204)
 }
 
 const NOT_CALLABLE: &str = "This workflow cannot be started from outside. Only a workflow of \

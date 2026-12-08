@@ -170,14 +170,34 @@ pub struct WorkflowConditionField {
 /// A kind of record whose changes may start a workflow.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct WorkflowRecord {
-    /// As `changes.record_type` names it: `Task`, `CalendarEvent` or `Page`.
+    /// As `changes.record_type` names it: `Task`, `CalendarEvent`, `Page`,
+    /// or `ExtensionRecord` once per installed extension's collection.
     pub record: String,
     pub label: String,
     /// What may happen to it: `created`, `updated`, `deleted`, and
     /// `completed` for a task.
     pub actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
     /// The kind's collection is end-to-end encrypted in this workspace.
     pub sealed: bool,
+    /// An extension collection's fields that `record_field` may test; none
+    /// while it is end-to-end encrypted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<WorkflowRecordField>>,
+}
+
+/// A field of an extension collection's declared schema.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkflowRecordField {
+    pub field: String,
+    /// The schema's `title`, else the field's name.
+    pub label: String,
+    /// `text`, `number`, `bool` or `date`.
+    #[serde(rename = "type")]
+    pub kind: String,
 }
 
 fn system_one() -> String {
