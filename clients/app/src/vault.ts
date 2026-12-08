@@ -46,6 +46,8 @@ export const EARLIER_VERSION = " (earlier version)";
 export const FROM_FOLDER = " (from folder)";
 // Past this many differing files, none is kept as a new note unasked.
 const FROM_FOLDER_UNASKED = 5;
+// Past this many notes with no file in one run, none is archived unasked.
+const MISSING_UNASKED = 5;
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
   "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
@@ -289,6 +291,10 @@ export class Vault extends EventTarget {
   // session said so, and whether the person asked to import them.
   private toldDiffering = false;
   private importDiffering = false;
+  // Notes with no file, past MISSING_UNASKED: the ids this session told the
+  // person about, and those they asked to archive.
+  private toldMissing = "";
+  private archiveMissing: Set<string> | null = null;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
   private cached: Index | null = null;
@@ -1009,11 +1015,28 @@ export class Vault extends EventTarget {
       index.pages[id].path = rel;
       relocated.push(id);
     }
+    // Many files gone at once are more likely not here yet (a sync tool that
+    // brought the index first, a partial restore) than deleted: past
+    // MISSING_UNASKED, those notes and their entries stay until the person
+    // asks to archive them.
+    const active = (id: string) => { const page = store.pages.get(id); return !!page && !page.archived_at; };
+    const asked = this.archiveMissing ?? new Set<string>();
+    this.archiveMissing = null;
+    const unasked = missing.filter((id) => active(id) && !asked.has(id));
+    const hold = unasked.length > MISSING_UNASKED ? new Set(unasked) : new Set<string>();
     for (const id of missing) {
+      if (hold.has(id)) continue;
       delete index.pages[id];
-      const page = store.pages.get(id);
-      if (page && !page.archived_at) await store.archivePage(id);
+      if (active(id)) await store.archivePage(id);
       touched = true;
+    }
+    const told = [...hold].sort().join("\n");
+    if (hold.size && told !== this.toldMissing) {
+      this.toldMissing = told;
+      note(`${hold.size} notes have no file in the folder. Nothing was changed.`, "warning", {
+        label: "Archive those notes",
+        run: () => { this.archiveMissing = hold; this.dirty = true; void this.run(); }
+      });
     }
     const dirs = this.dirs();
     for (const id of relocated) {

@@ -483,6 +483,28 @@ describe("vault", () => {
     expect(store.pages.get("p3").archived_at).toBeFalsy();
   });
 
+  it("archives nothing, and asks, when more than five notes have no file", async () => {
+    const { server, store, fs, vault } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    // A sync tool has brought the index but not these notes yet.
+    for (let i = 1; i <= 6; i++) fs.files.delete(`/v/Day ${i}.md`);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    const archived = () => server.state.pages.filter((p) => /^Day \d$/.test(p.title) && p.archived_at).length;
+    expect(archived()).toBe(0);
+    expect(fs.files.has("/v/Day 1.md")).toBe(false);
+    const notice = document.getElementById("note");
+    expect(notice.textContent).toBe("6 notes have no file in the folder. Nothing was changed.Archive those notes");
+
+    notice.querySelector("button").click();
+    await vi.waitFor(() => expect([...store.pages.values()].filter((p) => /^Day \d$/.test(p.title) && p.archived_at)).toHaveLength(6));
+    await store.flush();
+    expect(archived()).toBe(6);
+  });
+
   it("leaves a note file and the index whole when a write fails part way", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
