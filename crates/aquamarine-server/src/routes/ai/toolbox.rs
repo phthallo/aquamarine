@@ -596,7 +596,8 @@ impl Toolbox {
     /// anywhere but the model stays, whatever the context asked for: no
     /// remote servers, no `web_fetch`, and `web_search` only when the grant
     /// allows it and the search is still the one it was given with: the same
-    /// kind, address and key.
+    /// kind, address and key. For an extension's workflow, after
+    /// `for_extension_workflow`, only the held collections its scopes reach.
     pub(super) async fn keyed(
         &mut self,
         conn: &mut PgConnection,
@@ -651,6 +652,13 @@ impl Toolbox {
                 continue;
             }
             let mut tool = Tool::of_extension(declared);
+            // An extension's workflow reads only what both its key copies
+            // and the scopes its member approved reach.
+            if let Some((extension, scopes)) = &self.limited
+                && !extension_allows(&tool, None, extension, scopes)
+            {
+                continue;
+            }
             tool.description = format!("{} {KEYED_NOTE}", tool.description)
                 .chars()
                 .take(1_200)

@@ -113,6 +113,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-daily-limit", workflow_daily_limit),
     case("ai/workflows-starts", workflow_starts),
     case("ai/workflows-key-change-starts", workflow_key_change_starts),
+    case(
+        "ai/workflows-key-extension-scopes",
+        workflow_key_extension_scopes,
+    ),
     case("ai/workflows-conditions", workflow_conditions),
     case("ai/workflows-conditions-clock", workflow_conditions_clock),
     case("ai/workflows-conditions-notes", workflow_conditions_notes),
@@ -8727,6 +8731,126 @@ fn workflow_key_change_starts(env: &Env) -> Outcome {
         }
         drop(sent);
         ws.delete(&path)?.status(204)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A keyed workflow an extension declares reads only what both its key
+/// copies and the scopes its member approved reach: a copy of another
+/// extension's encrypted collection adds that collection's read tool only
+/// once the scopes cover it.
+fn workflow_key_extension_scopes(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 3977, false)?;
+        let ws = &keyed.ws;
+        let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } }] })
+            .to_string();
+        let done: &'static str = Box::leak(done.into_boxed_str());
+        model = Some(listen_in_turn(
+            3977,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(vec![done, done].into_boxed_slice()),
+        )?);
+        let account = Uuid::parse_str(&ws.account()).map_err(|e| e.to_string())?;
+        ws.put(
+            "/extensions/vault",
+            json!({
+                "name": "Vault", "version": "1.0.0",
+                "collections": { "secrets": { "schema": { "type": "object", "properties": { "code": { "type": "string" } } } } },
+                "tools": [{ "name": "list", "collection": "secrets", "action": "list", "description": "List secrets." }],
+            }),
+        )?
+        .status(200)?;
+        ws.put(
+            "/extensions/crm",
+            json!({ "name": "CRM", "version": "1.0.0", "scopes": ["read:tasks"] }),
+        )?
+        .status(200)?;
+        // Vault's secrets sealed under a key the desktop holds as it holds
+        // the Notes key.
+        env.exec(
+            sqlx::query(
+                "UPDATE extension_installs SET encrypted_collections = '{\"secrets\": 1}' \
+                 WHERE account_id = $1 AND extension_id = 'vault'",
+            )
+            .bind(account),
+        )?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO collection_keys (session_id, account_id, extension_id, collection, \
+                 key_version, ephemeral_public_key, wrapped_key, created_at, updated_at, \
+                 identity_key_id, signer_id, signature) \
+                 SELECT session_id, account_id, 'vault', 'secrets', 1, ephemeral_public_key, \
+                 wrapped_key, now(), now(), identity_key_id, signer_id, signature \
+                 FROM collection_keys WHERE account_id = $1 AND extension_id = 'aquamarine' \
+                 AND collection = 'pages'",
+            )
+            .bind(account),
+        )?;
+        let scoped = |scopes: Value| {
+            env.exec(
+                sqlx::query(
+                    "UPDATE workflows SET extension_id = 'crm', extension_key = 'digest', \
+                     extension_scopes = $2 WHERE id = $1",
+                )
+                .bind(Uuid::parse_str(&keyed.workflow).map_err(|e| e.to_string())?)
+                .bind(scopes),
+            )
+        };
+        scoped(json!(["read:tasks"]))?;
+        let given = keyed.given(false);
+        let mut body = keyed.body(&given)?;
+        // `body` wraps for Notes; the same copy, bound to Vault's secrets.
+        {
+            use aquamarine_core::{crypto, messages};
+            let aad = messages::workflow_key_aad(
+                &ws.account(),
+                &keyed.workflow,
+                "vault",
+                "secrets",
+                1,
+                &given.expires,
+                &given.provider_host,
+                &given.search_host,
+                false,
+                messages::AfterRead {
+                    search: false,
+                    save: false,
+                },
+            );
+            let (ephemeral, wrapped) =
+                crypto::wrap(&keyed.notes_key, &keyed.holder, &aad).map_err(|e| e.to_string())?;
+            body["collections"] = json!([{ "extension_id": "vault", "collection": "secrets", "key_version": 1, "ephemeral_public_key": ephemeral, "wrapped_key": wrapped }]);
+        }
+        ws.put(&keyed.path(), body)?.status(200)?;
+        let offered = |n: usize| -> Result<bool, String> {
+            let sent = requests.lock().map_err(|e| e.to_string())?;
+            let request = sent
+                .get(n)
+                .ok_or_else(|| format!("the model was asked {} times", sent.len()))?;
+            Ok(request.body.contains("\"vault_list\""))
+        };
+        keyed.run()?.same("/reply", json!("Done."))?;
+        if offered(0)? {
+            return Err("a run outside Vault's scope was offered vault_list".into());
+        }
+        scoped(json!(["read:tasks", "read:extensions:vault"]))?;
+        keyed.run()?.same("/reply", json!("Done."))?;
+        if !offered(1)? {
+            return Err("a run within Vault's scope was not offered vault_list".into());
+        }
+        Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
     if let Some(model) = model {
