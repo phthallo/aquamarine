@@ -728,6 +728,10 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   /* The tray's status line sits right under its words: room for the area. */
   :root .tray-entry > .tray-meta:has(> *) { min-height: 44px; }
   :root .tl-fold { margin-block: 4px; }
+  /* Records an answer lists sit one under another, too close for an area. */
+  :root .ai-records .ai-ref { min-height: 44px; }
+  /* The AI panel's last row sits on the phone's bottom bar. */
+  :root .ai-context button.link { min-height: 44px; }
   /* Targets closer together than 44px take real size instead, or spacing
      that leaves room for the area. */
   :root .color-pick { gap: 12px; }
