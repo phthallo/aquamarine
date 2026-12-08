@@ -68,7 +68,7 @@
     { "prefix": "~", "keyword": "about", "icon": "book", "collection": "pages", "title": "title", "subtitle": "summary", "view": "personal" }
   ],
   "links": [
-    { "collection": "pages", "fields": ["refs"], "title": "title" },
+    { "collection": "pages", "fields": ["refs", "sources"], "title": "title" },
     { "collection": "relationships", "fields": ["ref"], "title": "kind" }
   ]
 }

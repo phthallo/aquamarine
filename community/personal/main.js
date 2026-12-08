@@ -403,15 +403,15 @@ aquamarine.views.register({
       const found = await find(id);
       if (!found) return { go: "" };
       await aquamarine.records.delete(found.collection, id);
-      deleted = { collection: found.collection, data: found.record.data, tags: found.record.tags || [] };
+      deleted = { id, collection: found.collection, data: found.record.data, tags: found.record.tags || [] };
       const what = found.collection === PAGES ? "page" : "relationship";
       return { go: "", toast: { text: `Deleted ${what}`, undo: { action: "undo_delete", value: "", label: "Undo" } } };
     }
 
     if (name === "undo_delete" && deleted) {
-      const { collection, data: restored, tags } = deleted;
+      const { id: was, collection, data: restored, tags } = deleted;
       deleted = null;
-      const again = await aquamarine.records.create(collection, restored, { tags });
+      const again = await aquamarine.records.create(collection, restored, { tags, id: was });
       return { go: again.id };
     }
   }

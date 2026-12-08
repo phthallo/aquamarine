@@ -3,7 +3,7 @@
 // this device, so encrypted workspaces work the same as plain ones.
 import { CONFLICT_COPY, isNote, type Store } from "./store";
 import type { Page } from "./types";
-import { coreRef, parseCoreRef } from "./links";
+import { coreRef, parseCoreRef, type CoreKind } from "./links";
 import { linkIndexFor } from "./link_index";
 import { PREFIXES } from "./references";
 
@@ -60,6 +60,11 @@ function stripPrefix(label: string) {
   return label && PREFIXES.includes(label[0]) ? label.slice(1) : label;
 }
 
+// Projects and routines are drawn as records.
+function nodeKind(kind: CoreKind | undefined): NodeKind {
+  return kind === "note" || kind === "task" || kind === "event" ? kind : "record";
+}
+
 const KIND_ORDER: Record<NodeKind, number> = { note: 0, daily: 1, missing: 2, task: 3, event: 4, record: 5, more: 6 };
 
 function byKindAndLabel(a: GraphNode, b: GraphNode) {
@@ -90,8 +95,10 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
     const saved = labels.get(ref) ?? "";
     const label = core?.kind === "task" ? store.tasks.get(core.id)?.title ?? saved
       : core?.kind === "event" ? store.cachedEvents().find((e) => e.id === core.id)?.title ?? saved
+      : core?.kind === "project" ? store.projects.get(core.id)?.name ?? saved
+      : core?.kind === "routine" ? store.routines.get(core.id)?.name ?? saved
       : stripPrefix(saved);
-    leaves.push({ id: ref, kind: core ? core.kind : "record", label: label || ref, side: "out", step: 1, parent: null });
+    leaves.push({ id: ref, kind: nodeKind(core?.kind), label: label || ref, side: "out", step: 1, parent: null });
   }
   const resolve = store.linkResolver();
   const written = new Map<string, string>();
@@ -112,7 +119,7 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
   for (const e of store.cachedEvents()) if (e.record_refs?.includes(self)) inLeaf(coreRef("event", e.id), "event", e.title);
   for (const entry of linkIndexFor(store).known(self)) {
     const core = parseCoreRef(entry.target);
-    inLeaf(entry.target, core ? core.kind : "record", entry.label);
+    inLeaf(entry.target, nodeKind(core?.kind), entry.label);
   }
 
   const first: GraphNode[] = [];

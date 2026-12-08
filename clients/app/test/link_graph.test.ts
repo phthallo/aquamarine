@@ -7,7 +7,7 @@ import type { Widget } from "../src/layout";
 import { Store } from "../src/store";
 import { graphAround, labelBox, layoutLocal, MAX_NODES, type GraphNode, type LocalGraph, type Orientation } from "../src/link_graph";
 import { memoryStorage } from "./fake_server.js";
-import type { Page, Task } from "../src/types";
+import type { Page, Project, Task } from "../src/types";
 
 function workspace(pages: Partial<Page>[], extra: Record<string, string> = {}) {
   const store = new Store(memoryStorage({ account: "a1", ...extra }));
@@ -50,15 +50,16 @@ describe("graphAround", () => {
 
   it("draws tasks, events and records it links, and those that link it, as leaves", () => {
     const store = workspace([
-      { id: "n", title: "N", body: "[@Anna](aquamarine:people/p1) and [Call](aquamarine:aquamarine/task-t1) and [x](aquamarine:aquamarine/note-m)" },
+      { id: "n", title: "N", body: "[@Anna](aquamarine:people/p1) and [Call](aquamarine:aquamarine/task-t1) and [x](aquamarine:aquamarine/note-m) and [Yard](aquamarine:aquamarine/project-pr1)" },
       { id: "m", title: "M" }
     ], {
       link_index: JSON.stringify({ account: "a1", sources: { "aquamarine/calendar_events": { e9: { at: "1", refs: ["aquamarine/note-n"], target: "aquamarine/event-e9", label: "Sealed dinner" } } } })
     });
     store.tasks.set("t1", { id: "t1", title: "Call the bank", tags: [] } as unknown as Task);
     store.tasks.set("t2", { id: "t2", title: "Read N", tags: [], record_refs: ["aquamarine/note-n"] } as unknown as Task);
+    store.projects.set("pr1", { id: "pr1", name: "Garden" } as unknown as Project);
     const g = graphAround(store, "n")!;
-    expect(g.nodes.filter((n) => n.side === "out").map((n) => [n.kind, n.label])).toEqual([["note", "M"], ["task", "Call the bank"], ["record", "Anna"]]);
+    expect(g.nodes.filter((n) => n.side === "out").map((n) => [n.kind, n.label])).toEqual([["note", "M"], ["task", "Call the bank"], ["record", "Anna"], ["record", "Garden"]]);
     expect(g.nodes.filter((n) => n.side === "in").map((n) => [n.kind, n.label])).toEqual([["task", "Read N"], ["event", "Sealed dinner"]]);
   });
 
