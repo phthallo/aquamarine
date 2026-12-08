@@ -139,10 +139,13 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/web/token
 - [x] POST /api/v1/profile
 - [x] POST /api/v1/accounts
-- [x] DELETE /api/v1/accounts/:id (once deleted, and after its files are
-  deleted, revokes each connection's grant at its provider as
-  `DELETE /settings/connections/:provider` does, in a task off the request
-  that has 10 seconds for all of them and ignores failures)
+- [x] DELETE /api/v1/accounts/:id (once the delete commits, one task off
+  the request deletes the workspace's files and revokes each connection's
+  grant at its provider as `DELETE /settings/connections/:provider` does,
+  all at once, each grant with its own 10 seconds, ignoring failures. A
+  server that stops before the task ends leaves the rest: the daily file
+  sweep deletes leftover files in production, and nothing revokes a grant
+  later)
 - [x] GET /api/v1/onboarding
 - [x] PATCH and PUT /api/v1/onboarding
 
