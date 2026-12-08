@@ -117,6 +117,10 @@ pub const CASES: &[Case] = &[
         "ai/workflows-cursor-moves-past-other-changes",
         workflow_cursor_moves_on,
     ),
+    case(
+        "ai/workflows-clock-at-start-time",
+        workflow_clock_at_start_time,
+    ),
     case("ai/workflows-key-change-starts", workflow_key_change_starts),
     case(
         "ai/workflows-key-extension-scopes",
@@ -7060,6 +7064,41 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
         return Err("the waiting changes started no run a day later".into());
     }
     ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// The clock conditions are checked at a due start's own time: a job that
+/// runs after the window has closed still runs a start that fell inside it.
+fn workflow_clock_at_start_time(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.patch("/me", json!({ "preferences": { "timezone": "UTC" } }))?
+        .status(200)?;
+    let now = chrono::Utc::now();
+    let hours = chrono::TimeDelta::hours;
+    let clock = |at: chrono::DateTime<chrono::Utc>| at.format("%H:%M").to_string();
+    let timed = ws.create(
+        "/workflows",
+        json!({
+            "name": "Late job", "instructions": null, "tool": "tasks_create",
+            "tool_arguments": { "title": "Late job ran" }, "starts": [interval_start(1)],
+            "conditions": { "clock": [{ "kind": "time_between", "from": clock(now - hours(3)), "to": clock(now - hours(1)) }] },
+        }),
+    )?;
+    let id = Uuid::parse_str(&timed).map_err(|e| e.to_string())?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '2 hours' \
+             WHERE workflow_id = $1",
+        )
+        .bind(id),
+    )?;
+    workflows_job(env)?;
+    let runs = workflow_runs(&ws, &timed)?.len();
+    if runs != 1 {
+        return Err(format!(
+            "a start inside the window, run late, started {runs} runs"
+        ));
+    }
+    ws.delete(&format!("/workflows/{timed}"))?.status(204)
 }
 
 /// Changes a workflow does not watch move its cursor on, so the next probe

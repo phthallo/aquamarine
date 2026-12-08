@@ -900,7 +900,9 @@ pub(crate) fn log_unreadable(workflow: Uuid) {
     }
 }
 
-/// Whether the clock conditions let a start through at `at` (UTC).
+/// Whether the clock conditions let a start through at `at` (UTC). A time
+/// window includes both its ends to the minute: 09:00 to 17:00 lets through
+/// 17:00:59 and holds back 17:01.
 pub(crate) fn allows(clock: &[Clock], at: NaiveDateTime, zone: Tz) -> bool {
     let local = zone.from_utc_datetime(&at).naive_local();
     let minute = NaiveTime::from_hms_opt(local.hour(), local.minute(), 0).unwrap_or(local.time());

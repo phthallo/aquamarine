@@ -1698,6 +1698,30 @@ const CLAIMABLE: &str = "(w.claimed_until IS NULL OR w.claimed_until <= $3) \
      AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = w.id AND r.status = 'running') \
      AND w.proposed_by IS NULL";
 
+/// The times of the workflow's starts that are due by `now`. The clock
+/// conditions are checked at these, not at `now`, so that a job or a device
+/// that asks late does not skip a start that fell inside the window.
+async fn due_times(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    now: NaiveDateTime,
+) -> Result<Vec<NaiveDateTime>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT next_run_at FROM workflow_starts WHERE workflow_id = $1 AND next_run_at <= $2",
+    )
+    .bind(workflow)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// Whether the clock conditions let any of the due `times` through.
+fn allows_any(clock: &[workflow_conditions::Clock], times: &[NaiveDateTime], zone: Tz) -> bool {
+    times
+        .iter()
+        .any(|at| workflow_conditions::allows(clock, *at, zone))
+}
+
 /// `GET /workflows/due`: the member's workflows that run on a device, whose
 /// time has come and that no device has claimed, each as `{ id, name,
 /// since }`. An open app asks on start and every 15 minutes. One that its
@@ -1729,7 +1753,7 @@ async fn due(
                 continue;
             }
         };
-        if !workflow_conditions::allows(&clock, now, ctx.zone) {
+        if !allows_any(&clock, &due_times(&mut conn, id, now).await?, ctx.zone) {
             // Skipped, as the job skips a server workflow's held-back start.
             workflow_starts::move_on(&mut conn, id, now, minute(now)).await?;
             continue;
@@ -1751,7 +1775,9 @@ async fn claim(
     let mut tx = state.pool.begin().await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
     let now = time::now();
-    if !workflow_conditions::allows(workflow.clock(), now, ctx.zone) {
+    let times = due_times(&mut tx, workflow.id, now).await?;
+    // Not yet due: the claim below answers that.
+    if !times.is_empty() && !allows_any(workflow.clock(), &times, ctx.zone) {
         // Skipped, as the job skips a server workflow's start.
         workflow_starts::move_on(&mut tx, workflow.id, now, minute(now)).await?;
         tx.commit().await?;
@@ -2435,15 +2461,11 @@ async fn begin(
     // A statement of its own, after the lock: in the locking statement this
     // would read the starts as they were before another process that held
     // the lock moved them on.
-    let due = trigger == Trigger::Due
-        && row.try_get::<bool, _>("enabled")?
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM workflow_starts WHERE workflow_id = $1 AND next_run_at <= $2)",
-        )
-        .bind(workflow_id)
-        .bind(now)
-        .fetch_one(&mut *conn)
-        .await?;
+    let due_at = if trigger == Trigger::Due && row.try_get::<bool, _>("enabled")? {
+        due_times(conn, workflow_id, now).await?
+    } else {
+        Vec::new()
+    };
     // Whatever else let it through: a proposal runs only once reviewed.
     if row.try_get::<bool, _>("proposed")? {
         return match trigger {
@@ -2452,7 +2474,7 @@ async fn begin(
             Trigger::Called(_) => Err(not_callable()),
         };
     }
-    if trigger == Trigger::Due && !due {
+    if trigger == Trigger::Due && due_at.is_empty() {
         return Ok(None);
     }
     let Ok(conditions) = workflow_conditions::of_row(&row)? else {
@@ -2477,7 +2499,10 @@ async fn begin(
             .unwrap_or("UTC"),
     );
     let clock = conditions.as_ref().map_or(&[][..], |c| c.clock.as_slice());
-    let held = !workflow_conditions::allows(clock, now, zone);
+    let held = match trigger {
+        Trigger::Due => !allows_any(clock, &due_at, zone),
+        _ => !workflow_conditions::allows(clock, now, zone),
+    };
     let call = match trigger {
         Trigger::Called(call) => Some(call),
         _ => None,
