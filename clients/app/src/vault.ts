@@ -1132,7 +1132,7 @@ export class Vault extends EventTarget {
       if (entry.isDirectory) out.push(...await this.notes(rel));
       else if (entry.name.endsWith(".md") && !TASK_PATHS.has(rel)) out.push(rel);
       // Left by a write cut short before its rename; the file it was for is whole.
-      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) await this.fs!.remove(this.file(rel));
+      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) await this.fs!.remove(this.file(rel)).catch(() => {});
     }
     return out;
   }
