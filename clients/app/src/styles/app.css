@@ -350,6 +350,11 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .this-week .witem .time { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .this-week .witem .time:empty { display: none; }
 .this-week .witem .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.this-week .witem.wmore > button { color: var(--ink-3); }
+/* A compact tile has no room for the day column: the day sits above its items. */
+.this-week.compact .wday { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.this-week.compact .wday-head { height: 24px; padding: 0 2px; }
+.this-week.compact .witems { padding-top: 0; }
 [data-tile="full"] > .widget-body .this-week { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 [data-tile="full"] > .widget-body .this-week .wday { grid-template-columns: minmax(0, 1fr); gap: 4px; min-height: 64px; align-content: start; }
 [data-tile="full"] > .widget-body .this-week :is(.witem, .witem > button) { flex-direction: column; gap: 0; }
