@@ -97,6 +97,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-device-context", workflow_device_context),
     case("ai/workflows-device-people", workflow_device_people),
     case("ai/workflows-device-notes", workflow_device_notes),
+    case(
+        "ai/workflows-device-changed-notes",
+        workflow_device_changed_notes,
+    ),
     case("ai/workflows-key", workflow_key),
     case("ai/workflows-key-bound", workflow_key_bound),
     case("ai/workflows-key-text", workflow_key_text),
@@ -3996,16 +4000,11 @@ fn workflow_extension_steps(
         .status(409)?;
     ws.get("/workflows/due")?.same("", json!([]))?;
 
-    // The claiming device runs it with the notes it decrypted. The model
-    // gets them and only the tools of the extension's scopes; the stored
-    // run keeps neither the notes nor a transcript once it ends.
-    let note = Uuid::new_v4().to_string();
+    // The claiming device runs it, and the model gets only the tools of the
+    // extension's scopes. Which notes it gets is ai/workflows-device-changed-notes.
     let started = ws.post(
         &format!("{path}/run"),
-        json!({
-            "notes": [{ "id": note, "title": "Diary", "body": "Lunch with Anna at noon", "updated_at": "2026-12-01T09:00:00Z" }],
-            "since": "2026-11-30T09:00:00Z", "through": "2026-12-01T09:00:00Z", "more": false,
-        }),
+        json!({ "notes": [], "since": "2026-11-30T09:00:00Z", "through": null, "more": false }),
     )?;
     started.status(201)?;
     let run = started
@@ -4016,19 +4015,9 @@ fn workflow_extension_steps(
     let done = finished(&ws, &run)?;
     done.same("/status", json!("done"))?;
     done.same("/prompt", json!("Read every note."))?;
-    let stored: String = env.scalar(
-        sqlx::query_scalar("SELECT prompt || transcript::text FROM ai_runs WHERE id = $1")
-            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
-    )?;
-    if stored.contains("Lunch with Anna") {
-        return Err(format!("the run kept the device's notes: {stored}"));
-    }
     {
         let sent = requests.lock().map_err(|e| e.to_string())?;
         let asked = sent.last().ok_or("the run reached no model")?;
-        if !asked.body.contains("Lunch with Anna") {
-            return Err(format!("the model was not sent the notes: {}", asked.body));
-        }
         let body: Value = serde_json::from_str(&asked.body).map_err(|e| e.to_string())?;
         let tools: Vec<&str> = body["tools"]
             .as_array()
@@ -4113,7 +4102,7 @@ fn workflow_device_context(env: &Env) -> Outcome {
         let id = aquamarine_contract::id_of(&workflow.body)?;
         ws.get("/workflows")?.same(
             "/0/device_context",
-            json!({ "extension": "journal", "notes": true, "people": false }),
+            json!({ "extension": "journal", "notes": true, "people": false, "changed_notes": true }),
         )?;
         // The member's own scope choice, not the declaration's, limits the run.
         let scoped =
@@ -4326,7 +4315,7 @@ fn workflow_device_people(env: &Env) -> Outcome {
             .same("/saves", json!(true))?;
         ws.get("/workflows")?.same(
             "/0/device_context",
-            json!({ "extension": "journal", "notes": false, "people": true }),
+            json!({ "extension": "journal", "notes": false, "people": true, "changed_notes": false }),
         )?;
 
         let run_on_device = || -> Result<String, String> {
@@ -4463,6 +4452,94 @@ fn workflow_device_people(env: &Env) -> Outcome {
     if let Some(model) = model {
         let _ = model.join();
     }
+    result
+}
+
+/// An extension's device workflow is sent the notes the device decrypted
+/// only when its scopes read notes: with its own collection alone, the
+/// model is not sent them, whatever the device sends, and the workflow
+/// tells the device not to send them.
+fn workflow_device_changed_notes(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3955, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3955/v1", "model": "llama3" }),
+        )?;
+        let declared = |scopes: Value| {
+            json!({
+                "name": "Tally", "version": "1.0.0", "tools": [], "scopes": scopes,
+                "collections": { "counts": { "schema": { "type": "object" } } },
+                "workflows": [{
+                    "id": "count", "name": "Count", "purpose": "count things",
+                    "instructions": "Count.", "trigger": "schedule", "days": "daily",
+                    "run_at": "07:00", "runs_on": "device",
+                }],
+            })
+        };
+        ws.put("/extensions/tally", declared(json!([])))?
+            .status(200)?;
+        let made = ws.put("/workflows/extensions/tally/count", json!({}))?;
+        made.status(201)?;
+        let id = aquamarine_contract::id_of(&made.body)?;
+        let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+        // Claimed when due, then run with a note the device decrypted.
+        let run_claimed = || -> Result<String, String> {
+            env.exec(
+                sqlx::query(
+                    "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' WHERE id = $1",
+                )
+                .bind(workflow),
+            )?;
+            ws.post(&format!("/workflows/{id}/claim"), json!({}))?
+                .status(200)?;
+            let started = ws.post(
+                &format!("/workflows/{id}/run"),
+                json!({
+                    "notes": [{ "id": Uuid::new_v4().to_string(), "title": "secret", "body": "secret", "updated_at": "2026-12-01T09:00:00Z" }],
+                    "since": null, "through": "2026-12-01T09:00:00Z", "more": false,
+                }),
+            )?;
+            started.status(201)?;
+            let run = started
+                .at("/run_id")
+                .as_str()
+                .ok_or("the run answered no run_id")?
+                .to_string();
+            finished(&ws, &run)?.same("/status", json!("done"))?;
+            let sent = requests.lock().map_err(|e| e.to_string())?;
+            Ok(sent.last().ok_or("the run reached no model")?.body.clone())
+        };
+
+        ws.get("/workflows")?
+            .same("/0/device_context/changed_notes", json!(false))?;
+        let prompt = run_claimed()?;
+        if prompt.contains("secret") {
+            return Err(format!(
+                "a run without read:notes was sent the notes: {prompt}"
+            ));
+        }
+
+        ws.put("/extensions/tally", declared(json!(["read:notes"])))?
+            .status(200)?;
+        ws.get("/workflows")?
+            .same("/0/device_context/changed_notes", json!(true))?;
+        let prompt = run_claimed()?;
+        if !prompt.contains("secret") {
+            return Err(format!(
+                "a run with read:notes was not sent the notes: {prompt}"
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
     result
 }
 

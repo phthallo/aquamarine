@@ -7,14 +7,18 @@ import { encryptPages } from "./account_key_fixture";
 const due = { enabled: true, failures: 0, last_run: null, next_run_at: null, trigger: "schedule", days: "daily", run_at: "06:00", runs_on: "device", due: true };
 
 describe("device workflows", () => {
-  it("claims a due workflow and runs it with the encrypted notes this device decrypts and its extension's tagged notes, and skips one another device claimed", async () => {
+  it("claims a due workflow and runs it with the encrypted notes this device decrypts and its extension's tagged notes, sends no changed notes to an extension without read:notes, and skips one another device claimed", async () => {
     const server = fakeServer({
       workflows: [
         {
           ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z",
-          device_context: { extension: "friends", notes: true, people: false }
+          device_context: { extension: "friends", notes: true, people: false, changed_notes: true }
         },
-        { ...due, id: "d2", name: "Taken", instructions: "Other", claimed: true }
+        { ...due, id: "d2", name: "Taken", instructions: "Other", claimed: true },
+        {
+          ...due, id: "d3", name: "Tally", instructions: "Count", since: "2026-10-01T00:00:00Z",
+          device_context: { extension: "tally", notes: false, people: false, changed_notes: false }
+        }
       ]
     });
     const ai = fakeAi(server, [], { saved: true });
@@ -37,6 +41,7 @@ describe("device workflows", () => {
       context: { notes: [{ id, title: "Diary", body: "Lunch with Anna", cut: false, updated_at: "2026-11-01T10:00:00Z" }] }
     }]);
     expect(sent("POST", "/workflows/d2/run")).toEqual([]);
+    expect(sent("POST", "/workflows/d3/run")).toEqual([{ notes: [], since: "2026-10-01T00:00:00Z", through: null, more: false }]);
     store.stop();
   });
 

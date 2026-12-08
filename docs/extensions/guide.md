@@ -426,7 +426,8 @@ instructions for their AI model:
 - `saves`: `true` saves changes at once; the default asks first.
 - `runs_on`: `device` runs it from the person's open app, which sends the
   notes changed since the last run, so it works in an end-to-end
-  encrypted workspace without giving the server a key. Only `manual`,
+  encrypted workspace without giving the server a key. The notes reach the
+  run only when the extension's scopes include `read:notes`. Only `manual`,
   `schedule` and `interval` can run on a device. The default is `server`.
 
 Declaring a workflow sets nothing up. Call

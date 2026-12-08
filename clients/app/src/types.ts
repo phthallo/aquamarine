@@ -828,8 +828,9 @@ export interface Workflow extends WorkflowAttrs {
 }
 
 // Whether a device run may be sent the notes tagged with the extension's id,
-// and People's people, as far as the extension's scopes reach.
-export interface DeviceContextReach { extension: string; notes: boolean; people: boolean }
+// and People's people, as far as the extension's scopes reach; and the notes
+// changed since its last run, which only `read:notes` allows.
+export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; changed_notes: boolean }
 
 // What `aquamarine.workflows.status` answers an extension.
 export interface ExtensionWorkflowStatus {

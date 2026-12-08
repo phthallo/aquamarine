@@ -1625,7 +1625,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused."
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused. For an extension's workflow that runs on a device, `device_context` says what a device run may be sent: `notes` (the notes tagged with the extension's id), `people` and `changed_notes`, the notes changed since its last run, which needs `read:notes` in the extension's scopes; without it the server drops any changed notes a run is sent. It is null for every other workflow."
         },
         {
           "verbs": [
