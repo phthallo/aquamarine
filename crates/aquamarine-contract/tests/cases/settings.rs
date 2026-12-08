@@ -406,6 +406,7 @@ fn check_delivery(
         .unwrap_or_default();
     let mut expected_keys = [
         "account_id",
+        "delivery_id",
         "event",
         "record",
         "record_id",
@@ -415,6 +416,10 @@ fn check_delivery(
     expected_keys.sort();
     if keys != expected_keys {
         return Err(format!("payload keys: {keys:?}"));
+    }
+    // The signed body carries the header's delivery id.
+    if payload["delivery_id"].as_str() != delivery.header("x-aquamarine-delivery") {
+        return Err(format!("delivery_id {}", payload["delivery_id"]));
     }
     let event = payload["event"].as_str().unwrap_or_default().to_string();
     if delivery.header("x-aquamarine-event") != Some(event.as_str()) {

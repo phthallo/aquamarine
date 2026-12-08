@@ -231,7 +231,7 @@ async fn attempt_once(
     let secret = encryption::decrypt_or_plain(&row.try_get::<String, _>("secret")?)?;
     let record = record_json(&mut conn, account_id, record_type, record_id).await?;
     drop(conn);
-    let body = payload(event, account_id, record_type, record_id, &record);
+    let body = payload(event, account_id, record_type, record_id, &record, delivery);
     let signature = format!("sha256={}", sign(&secret, &body));
     let event = event.to_string();
     let sent = tokio::task::spawn_blocking(move || post(&url, delivery, &event, &signature, body))
@@ -271,23 +271,26 @@ async fn record_json(
     Ok(json.unwrap_or_else(|| "null".into()))
 }
 
-/// The body, keyed in the order Rails writes it.
+/// The body, keyed in the order Rails writes it, then `delivery_id`, the
+/// `X-Aquamarine-Delivery` header's id, which the signature covers.
 fn payload(
     event: &str,
     account_id: Uuid,
     record_type: &str,
     record_id: Uuid,
     record: &str,
+    delivery: Uuid,
 ) -> String {
     let text = |s: &str| Value::String(s.into()).to_string();
     let sent_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     format!(
-        r#"{{"event":{},"account_id":{},"record_type":{},"record_id":{},"record":{record},"sent_at":{}}}"#,
+        r#"{{"event":{},"account_id":{},"record_type":{},"record_id":{},"record":{record},"sent_at":{},"delivery_id":{}}}"#,
         text(event),
         text(&account_id.to_string()),
         text(record_type),
         text(&record_id.to_string()),
         text(&sent_at),
+        text(&delivery.to_string()),
     )
 }
 
