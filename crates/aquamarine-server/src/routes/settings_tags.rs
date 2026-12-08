@@ -72,15 +72,38 @@ async fn index(
     Ok(Json(rows.iter().map(tag).collect::<Result<_, _>>()?))
 }
 
-/// `PATCH` and `PUT /settings/tags/:id`: `name` and `color`.
+/// `PATCH` and `PUT /settings/tags/:id`: `name` and `color`. A note save
+/// can take the tag and the note in the other order from this, so when
+/// Postgres ends a deadlock between the two this tries once more and then
+/// answers 409.
 async fn update(
     ctx: Ctx<TagsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Json<TagUse>, ApiError> {
+    match update_once(&ctx, &state, &id, &params).await {
+        Err(error) if error.deadlock() => once_more(update_once(&ctx, &state, &id, &params).await),
+        done => done,
+    }
+}
+
+/// The second try after a deadlock: a deadlock again answers 409.
+fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
+    match done {
+        Err(error) if error.deadlock() => Err(tag_changed()),
+        done => done,
+    }
+}
+
+async fn update_once(
+    ctx: &Ctx<TagsController>,
+    state: &AppState,
+    id: &str,
+    params: &Params,
+) -> Result<Json<TagUse>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let (tag_id, before) = find(&mut tx, ctx.account.id, &id).await?;
+    let (tag_id, before) = find(&mut tx, ctx.account.id, id).await?;
     // `normalizes :name` skips nil.
     let name = match params.scalar("name") {
         Some(value) => {
@@ -134,8 +157,11 @@ async fn update(
         )
         .await?;
     }
-    // After the notes and tasks, so that the tag row, which a note saved
-    // with the new name waits for, is not held while this waits for notes.
+    // After the notes and tasks: the app's note save locks its note before
+    // it makes the note's tags (`base_updated_at`), and taking the new name
+    // first would wait for that note while holding what its save waits for.
+    // A save without `base_updated_at` makes the tag first, so a deadlock
+    // with one is still possible; `update` tries again.
     if name != before.name || color != before.color {
         let renamed = sqlx::query(
             "UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1 AND name = $5",
@@ -170,14 +196,26 @@ async fn update(
     }))
 }
 
-/// `DELETE /settings/tags/:id`: its taggings go with it.
+/// `DELETE /settings/tags/:id`: its taggings go with it. Tried once more
+/// after a deadlock with a note save, as `update` is.
 async fn destroy(
     ctx: Ctx<TagsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    match destroy_once(&ctx, &state, &id).await {
+        Err(error) if error.deadlock() => once_more(destroy_once(&ctx, &state, &id).await),
+        done => done,
+    }
+}
+
+async fn destroy_once(
+    ctx: &Ctx<TagsController>,
+    state: &AppState,
+    id: &str,
+) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let (tag_id, tag) = find(&mut tx, ctx.account.id, &id).await?;
+    let (tag_id, tag) = find(&mut tx, ctx.account.id, id).await?;
     let mut changes = Changes::new(ctx.account.id);
     retag(&mut tx, &mut changes, ctx.account.id, &tag.name, None).await?;
     sqlx::query("DELETE FROM taggings WHERE tag_id = $1")

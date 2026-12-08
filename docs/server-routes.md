@@ -403,8 +403,10 @@ delivery happens from the record callbacks described above.
 - [x] GET /api/v1/settings/tags
 - [x] PATCH and PUT /api/v1/settings/tags/:id (409 and nothing kept when
   the tag was renamed or deleted since it was read, or a note or task that
-  holds it was saved again on each of three tries)
-- [x] DELETE /api/v1/settings/tags/:id (the same 409 for a note or task)
+  holds it was saved again on each of three tries. A deadlock with a note
+  save is tried once more, then answers 409; `POST` and `PATCH /pages`
+  try once more after one too, so the note save goes through)
+- [x] DELETE /api/v1/settings/tags/:id (the same 409s and retry)
 - [x] GET /api/v1/settings/webhooks
 - [x] POST /api/v1/settings/webhooks
 - [x] PATCH and PUT /api/v1/settings/webhooks/:id
