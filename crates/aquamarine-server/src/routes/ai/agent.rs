@@ -118,6 +118,7 @@ pub(crate) async fn forget_sealed_text(
     conn: &mut PgConnection,
     run: Uuid,
 ) -> Result<(), sqlx::Error> {
+    crate::routes::workflows::forget_device_notes(conn, run).await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
         .bind(run)
         .fetch_optional(&mut *conn)
@@ -537,6 +538,9 @@ async fn drive(
     }
     if fetches {
         tools.fetching();
+    }
+    if let Some(workflow) = run.workflow_id {
+        tools.for_extension_workflow(&mut conn, workflow).await?;
     }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.

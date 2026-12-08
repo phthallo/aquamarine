@@ -9,6 +9,7 @@ import type { Store } from "../../store";
 import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
+import { confirmPause } from "./workflows";
 import { hostFor, manifestChanges, type AutoEnable, type ExtensionHost, type ExtensionState } from "../../extensions/host";
 import type { IndexEntry, Manifest } from "../../extensions/manifest";
 
@@ -87,7 +88,8 @@ function reviewUpdate(state: ExtensionState, next: Manifest): Promise<boolean> {
     ...c.scopesRemoved.map((s): [ChipTone, string, string] => ["neutral", "Removes", scopeLabel(s)]),
     ...c.toolsAdded.map((t): [ChipTone, string, string] => ["warn", "Adds", `AI tool ${t}`]),
     ...c.toolsRemoved.map((t): [ChipTone, string, string] => ["neutral", "Removes", `AI tool ${t}`]),
-    ...c.toolsChanged.map((t): [ChipTone, string, string] => ["warn", "Changes", `AI tool ${t}`])
+    ...c.toolsChanged.map((t): [ChipTone, string, string] => ["warn", "Changes", `AI tool ${t}`]),
+    ...c.workflowsChanged.map((w): [ChipTone, string, string] => ["warn", "Changes", `workflow ${w}`])
   ];
   return openDialog<boolean>((close) => (
     <Dialog open onOpenChange={(open) => { if (!open) close(false); }}>
@@ -149,6 +151,14 @@ export function Extensions(props: { store: Store; focus?: string }) {
     if (await confirm(`Install ${entry.name} from ${indexHost(host()!.indexUrl)}?`, { body, action: "Install", danger: true })) await attempt(() => host()!.install(entry));
   }
 
+  // Turning it off pauses the workflows it set up for the member, so each
+  // running one asks first.
+  async function turnOff(state: ExtensionState) {
+    const running = await props.store.api.workflows().then((list) => list.filter((w) => w.enabled && w.extension?.id === state.id), () => []);
+    for (const w of running) if (!await confirmPause(w)) return;
+    await attempt(() => host()!.disable(state.id));
+  }
+
   async function uninstall(state: ExtensionState) {
     const body = state.enabled ? "It stays on for your other devices. To turn it off everywhere, use its switch." : "Its settings on this device are removed.";
     if (await confirm(`Uninstall ${state.manifest.name} from this device?`, { body, action: "Uninstall here", danger: true })) await attempt(() => host()!.uninstall(state.id));
@@ -172,7 +182,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
               <Switch title="On for all your devices" checked={state.enabled} disabled={!state.enabled && !store().manager}
-                onChange={() => { if (state.enabled) attempt(() => host()!.disable(state.id)); else void confirmEnable(host()!, state.manifest); }}>
+                onChange={() => { if (state.enabled) void turnOff(state); else void confirmEnable(host()!, state.manifest); }}>
                 <SwitchControl size="sm" label={`${state.manifest.name} on for all your devices`}><SwitchThumb /></SwitchControl>
               </Switch>
               <Show when={state.source === "index"}>

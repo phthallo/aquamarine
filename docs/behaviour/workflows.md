@@ -269,6 +269,29 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 
 **The limit and the ending notice.** A copy lasts 7, 30 or 90 days from when the member confirms, counted on the desktop's clock; the server refuses an end more than 90 days and an hour ahead. The job that runs each minute sends the ending notice once per copy, when the copy has 3 days or less left.
 
+### Runs on a device
+
+"Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours. It is not offered for "When something changes" or "Run one tool", and the server refuses `runs_on: "device"` with either.
+
+- When such a workflow is due, the server's job does not start it. The row's hint ends "Runs the next time the app is open." (otherwise "Runs when the app is open."), and the workflow is listed by `GET /workflows/due`.
+- An open app that is signed in, has synced, has "Use AI" on and, in an encrypted workspace, holds the notes key, checks on its first sync and every 15 minutes. For each due workflow it claims it (`POST /workflows/<id>/claim`). A claim lasts 10 minutes; a second device gets 409 and skips it.
+- The app sends the notes changed since the last successful run, oldest first: at most 40 notes, each cut to 20,000 characters and 300,000 in all. The first run reads the last 30 days. When notes are left over, the next start stays due and the next run starts after the last note sent.
+- The notes go into that run's prompt only. When the run ends, they are cut from the stored prompt and the transcript is cleared.
+- After the run, the app seals what it wrote to encrypted notes, as for any agent write.
+- "Run now" on a device workflow sends this device's notes the same way, from its last successful run. It does not move where the next due run starts reading.
+- A live key copy makes the workflow run on the server as before, also while the devices are off. The form says so under "Encrypted data".
+
+### Set up by extensions
+
+An extension can declare up to 5 workflows in its manifest's `workflows` and set one up for the member with `aquamarine.workflows.ensure(id)` while one of its commands or view actions runs. The server checks a manifest workflow as it checks a member's.
+
+- A run of an extension's workflow gets only the tools the scopes in its manifest allow, the extension's own manifest tools, and other extensions' tools with `read:extensions` or `write:extensions`. It gets no remote servers, web search or web pages. `search` needs all of `read:notes`, `read:tasks`, `read:projects` and `read:routines`. The app sends the scopes when it registers the extension; an unknown scope is refused with 422.
+
+- Settings lists them under "Set up by extensions", below the member's own under "Yours". The headings show only when an extension has set one up. The row's hint starts "From <extension>." and they do not count toward the member's 20.
+- The member can change only "Ask me first" or "Save at once", and the time of a workflow that starts on days at a time. Other changes are refused with 422. There is no Delete.
+- "Pause" asks first: "Pause <name>? <Extension> uses it to <purpose>. It stops until you resume it." with "Pause" and "Keep running". Turning the extension off asks the same for each running workflow; "Keep running" leaves the extension on, and otherwise turning it off pauses them all (`PATCH /workflows/extensions/<id>`).
+- `ensure` resumes a paused one. An extension update rewrites the name, instructions and start of each workflow, keeps the member's choices, deletes the ones no longer declared, and removes key copies of workflows whose instructions changed. Uninstalling the extension deletes its workflows.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |

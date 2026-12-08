@@ -380,6 +380,58 @@ Signing out removes them. Use records for anything that should sync.
 `read:workspace`. Both return a function that stops listening. Views and
 widgets already re-render on these. Most extensions need neither.
 
+## 11. Set up a workflow
+
+An extension can declare up to 5 workflows in the manifest's `workflows`.
+Each one is a workflow the person could make in Settings, Workflows, with
+instructions for their AI model:
+
+```json
+"workflows": [
+  {
+    "id": "weekly",
+    "name": "Weekly reading summary",
+    "purpose": "write a summary of what you read this week",
+    "instructions": "Read the notes changed this week and write a summary of the books mentioned in them.",
+    "trigger": "schedule",
+    "days": "SU",
+    "run_at": "18:00",
+    "runs_on": "device"
+  }
+]
+```
+
+- `id`: lowercase letters, digits and underscores, unique in the manifest.
+- `name`, `purpose` and `instructions` are required. `purpose` finishes
+  the sentence "<Extension> uses it to …", which the person sees before
+  pausing it.
+- `trigger`: `manual`, `schedule` (with `days`, such as `daily`,
+  `weekdays` or `MO,WE`, and `run_at`, `HH:MM`), `interval` (with
+  `every_hours`, 1 to 168) or `change` (with `on_record`, `Task`,
+  `CalendarEvent` or `Page`, and `on_action`, `created`, `updated` or
+  `deleted`).
+- `saves`: `true` saves changes at once; the default asks first.
+- `runs_on`: `device` runs it from the person's open app, which sends the
+  notes changed since the last run, so it works in an end-to-end
+  encrypted workspace without giving the server a key. Only `manual`,
+  `schedule` and `interval` can run on a device. The default is `server`.
+
+Declaring a workflow sets nothing up. Call
+`aquamarine.workflows.ensure("weekly")` from a command or a view's action,
+so the person starts it. It needs Use AI on. `workflows.status("weekly")`
+says whether it is set up and how its last run went.
+
+A run can use only the tools the extension's `scopes` allow, its own
+manifest tools, and other extensions' tools with `read:extensions` or
+`write:extensions`. It gets no remote servers, web search or web pages.
+
+The person sees the workflow in Settings, Workflows, under "Set up by
+extensions". They can change Ask first and the time, and pause it, but not
+delete it. Turning the extension off pauses its workflows, and `ensure`
+resumes them. A new version rewrites each workflow's name, instructions
+and start, keeps the person's choices, and deletes the ones it no longer
+declares. Deleting the extension's registration deletes them.
+
 ## What the sandbox allows
 
 The code runs in a Web Worker inside a sandboxed frame. Its only binding to

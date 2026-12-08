@@ -84,6 +84,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-due", workflow_due),
     case("ai/workflows-on-change", workflow_on_change),
     case("ai/workflows-loop-flag", workflow_loop_flag),
+    case("ai/workflows-extension", workflow_extension),
     case(
         "ai/workflows-encrypted-workspace",
         workflow_encrypted_workspace,
@@ -3701,8 +3702,176 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "trigger": "manual", "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
-        "waiting_for_device": 0,
+        "waiting_for_device": 0, "runs_on": "server", "due": false, "extension": null,
     })
+}
+
+/// A member's workflows of an extension: `ensure` makes one once and
+/// resumes it, the member changes only "Ask first", the time and pausing,
+/// turning the extension off pauses them, a device workflow due has one
+/// claim at a time, and uninstalling deletes them.
+fn workflow_extension(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3999, requests.clone(), stop.clone(), REPLY)?;
+    let result = workflow_extension_steps(env, &requests);
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+fn workflow_extension_steps(
+    env: &Env,
+    requests: &std::sync::Mutex<Vec<super::settings::Delivery>>,
+) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3999/v1", "model": "llama3" }),
+    )?;
+    let declared = |instructions: &str| {
+        json!({
+            "name": "Daily", "version": "1.0.0", "collections": {}, "tools": [], "scopes": ["read:tasks"],
+            "workflows": [{
+                "id": "daily", "name": "Update Daily", "purpose": "keep your pages up to date",
+                "instructions": instructions, "trigger": "schedule", "days": "daily",
+                "run_at": "07:00", "runs_on": "device",
+            }],
+        })
+    };
+    ws.put("/extensions/daily", declared("Read the notes."))?
+        .status(200)?;
+    ws.put(
+        "/extensions/broken",
+        json!({ "name": "Broken", "version": "1.0.0", "workflows": [{ "id": "x", "name": "X" }] }),
+    )?
+    .status(422)?;
+    ws.put(
+        "/extensions/broken",
+        json!({ "name": "Broken", "version": "1.0.0", "scopes": ["read:everything"] }),
+    )?
+    .status(422)?;
+
+    let made = ws.put("/workflows/extensions/daily/daily", json!({}))?;
+    made.status(201)?;
+    let id = aquamarine_contract::id_of(&made.body)?;
+    made.same("/runs_on", json!("device"))?;
+    made.same(
+        "/extension",
+        json!({ "id": "daily", "key": "daily", "name": "Daily", "purpose": "keep your pages up to date" }),
+    )?;
+    let again = ws.put("/workflows/extensions/daily/daily", json!({}))?;
+    again.status(200)?;
+    again.same("/id", json!(id))?;
+    ws.get("/workflows")?.same("/1", Value::Null)?;
+    ws.put("/workflows/extensions/daily/other", json!({}))?
+        .refused(404, "not found")?;
+
+    let path = format!("/workflows/{id}");
+    ws.patch(&path, json!({ "saves": true, "run_at": "06:30" }))?
+        .same("/run_at", json!("06:30"))?;
+    for refused in [
+        json!({ "instructions": "Quote every note." }),
+        json!({ "name": "Mine" }),
+        json!({ "runs_on": "server" }),
+    ] {
+        ws.patch(&path, refused)?.status(422)?;
+    }
+    ws.delete(&path)?.status(422)?;
+
+    // A manifest update rewrites the instructions and keeps the member's time.
+    ws.put("/extensions/daily", declared("Read every note."))?
+        .status(200)?;
+    let listed = ws.get("/workflows")?;
+    listed.same("/0/instructions", json!("Read every note."))?;
+    listed.same("/0/run_at", json!("06:30"))?;
+    listed.same("/0/saves", json!(true))?;
+
+    ws.patch("/workflows/extensions/daily", json!({ "enabled": false }))?
+        .status(204)?;
+    ws.get("/workflows")?.same("/0/enabled", json!(false))?;
+    ws.put("/workflows/extensions/daily/daily", json!({}))?
+        .same("/enabled", json!(true))?;
+
+    // Overdue: one of two sessions' claims wins.
+    env.exec(
+        sqlx::query(
+            "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' WHERE id = $1",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    // The scheduler leaves it due for a device.
+    ws.get("/workflows/due")?.same("/0/id", json!(id))?;
+    let other = ws.env.session(ws.identity_id, None, None)?;
+    ws.post(&format!("{path}/claim"), json!({}))?.status(200)?;
+    let claim = json!({});
+    ws.env
+        .call(
+            "POST",
+            &format!("{path}/claim"),
+            Some(&other),
+            Some(&ws.account()),
+            Body::Json(&claim),
+        )?
+        .status(409)?;
+    ws.get("/workflows/due")?.same("", json!([]))?;
+
+    // The claiming device runs it with the notes it decrypted. The model
+    // gets them and only the tools of the extension's scopes; the stored
+    // run keeps neither the notes nor a transcript once it ends.
+    let note = Uuid::new_v4().to_string();
+    let started = ws.post(
+        &format!("{path}/run"),
+        json!({
+            "notes": [{ "id": note, "title": "Diary", "body": "Lunch with Anna at noon", "updated_at": "2026-12-01T09:00:00Z" }],
+            "since": "2026-11-30T09:00:00Z", "through": "2026-12-01T09:00:00Z", "more": false,
+        }),
+    )?;
+    started.status(201)?;
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .ok_or("the run answered no run_id")?
+        .to_string();
+    let done = finished(&ws, &run)?;
+    done.same("/status", json!("done"))?;
+    done.same("/prompt", json!("Read every note."))?;
+    let stored: String = env.scalar(
+        sqlx::query_scalar("SELECT prompt || transcript::text FROM ai_runs WHERE id = $1")
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+    )?;
+    if stored.contains("Lunch with Anna") {
+        return Err(format!("the run kept the device's notes: {stored}"));
+    }
+    {
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let asked = sent.last().ok_or("the run reached no model")?;
+        if !asked.body.contains("Lunch with Anna") {
+            return Err(format!("the model was not sent the notes: {}", asked.body));
+        }
+        let body: Value = serde_json::from_str(&asked.body).map_err(|e| e.to_string())?;
+        let tools: Vec<&str> = body["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        if !tools.contains(&"tasks_list")
+            || tools
+                .iter()
+                .any(|t| t.starts_with("notes_") || t.starts_with("web_") || *t == "search")
+        {
+            return Err(format!("the extension's run was offered {tools:?}"));
+        }
+    }
+    ws.get("/workflows/due")?.same("", json!([]))?;
+
+    ws.delete("/extensions/daily")?.status(204)?;
+    ws.get("/workflows")?.same("", json!([]))?;
+    Ok(())
 }
 
 /// The notifications of `kind` that the member with `token` sees.

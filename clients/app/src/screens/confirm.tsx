@@ -5,6 +5,8 @@ import { Button } from "~/ui/button";
 export interface ConfirmOptions {
   body?: string;
   action?: string;
+  // The label of the button that dismisses it, "Cancel" by default.
+  cancel?: string;
   danger?: boolean;
   // A checkbox under the body; `checked` holds its state when the dialog closes.
   check?: { label: string; checked: boolean };
@@ -100,7 +102,7 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
           </Show>
           <div class="form-actions">
             <Button ref={action} variant={options.danger ? "destructive" : "default"} disabled={!matches()} onClick={() => close(true)}>{options.action || "OK"}</Button>
-            <Button ref={cancel} variant="outline" onClick={() => close(false)}>Cancel</Button>
+            <Button ref={cancel} variant="outline" onClick={() => close(false)}>{options.cancel || "Cancel"}</Button>
           </div>
         </DialogContent>
       </Dialog>
