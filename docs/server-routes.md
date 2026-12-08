@@ -1358,7 +1358,9 @@ Differences from Rails:
   sends for that slot, and record each report email and Slack plan in
   `report_deliveries` (one per member, workspace, local day and kind) in
   the transaction that queues or posts it, so that a second job or a change
-  of time zone sends nothing twice. Rails decides from the clock and
+  of time zone sends nothing twice. The weekly report is kept by its local
+  Sunday, not by the week's last day, so a `week_start` changed between two
+  slots of that Sunday does not send it again. Rails decides from the clock and
   records nothing.
 - `Ai::RunJob` marks a run failed when its job fails, goes stale or is
   running at shutdown, and is never run twice (see unit 16).
@@ -1635,7 +1637,10 @@ workflow made shows `created_by` `Workflow: <name>` and `created_by_kind`
 workspace, are not an extension's, may write that record kind in this
 workspace, have not expired and were used in the last 30 days. The server
 does not record whether a token was used over `/mcp`, so a scoped REST token
-is listed too. A token with no name is listed as "MCP client".
+is listed too. Names are cleaned as a session reads them (`auth::token_name`),
+so they match what `may_loop` and the change log carry; a token with no
+name, or one named before names were checked whose name is refused now, is
+listed as "MCP client". Settings → Devices shows the same cleaned names.
 
 A run is an `ai_runs` row with `workflow_id`, made by `start` in
 `routes/workflows.rs` and driven by the agent's unattended mode

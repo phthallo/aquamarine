@@ -364,35 +364,31 @@ fn daily_date(
     workday_just_ended(zone.from_utc_datetime(&slot).naive_local(), work_end)
 }
 
-/// The day the week a `WeeklyReportJob` for `slot` (UTC) reports on ends,
-/// when the slot falls on Sunday between 18:00 and 19:00 in `zone`, unless
-/// the job runs at `now` more than [`LATE_LIMIT`] after its slot.
-fn weekly_date(
-    slot: NaiveDateTime,
-    now: NaiveDateTime,
-    zone: chrono_tz::Tz,
-    prefs: &Value,
-) -> Option<NaiveDate> {
+/// The Sunday a `WeeklyReportJob` for `slot` (UTC) sends for, when the
+/// slot falls on Sunday between 18:00 and 19:00 in `zone`, unless the job
+/// runs at `now` more than [`LATE_LIMIT`] after its slot.
+fn weekly_date(slot: NaiveDateTime, now: NaiveDateTime, zone: chrono_tz::Tz) -> Option<NaiveDate> {
     if now - slot > LATE_LIMIT {
         return None;
     }
     let local = zone.from_utc_datetime(&slot).naive_local();
-    (local.weekday() == chrono::Weekday::Sun && local.hour() == 18)
-        .then(|| ending_week_day(prefs, local.date()))
+    (local.weekday() == chrono::Weekday::Sun && local.hour() == 18).then(|| local.date())
 }
 
-/// Queues the `mail` for each member of `account` who has `kind` switched
-/// on, once per `date`: the record and the mail job are written together.
+/// Queues the `mail` about `date` for each member of `account` who has
+/// `kind` switched on, once per `key` day: the record and the mail job are
+/// written together.
 async fn mail_once(
     pool: &PgPool,
     account: Uuid,
     kind: &str,
     mail: &'static str,
+    key: NaiveDate,
     date: NaiveDate,
 ) -> Result<(), Failure> {
     for user in recipients(pool, account, kind).await? {
         let mut tx = pool.begin().await?;
-        if claim_delivery(&mut tx, account, Some(user), date, kind).await? {
+        if claim_delivery(&mut tx, account, Some(user), key, kind).await? {
             let args = json!({ "user_id": user, "account_id": account, "date": date.to_string() });
             queue::enqueue(&mut tx, Job::new(mail, args)).await?;
         }
@@ -438,7 +434,7 @@ pub(crate) async fn daily(pool: &PgPool, args: &Value) -> Result<(), Failure> {
             continue;
         };
         let (kind, mail) = ("daily_report_email", jobs::DAILY_REPORT_MAIL);
-        mail_once(pool, account.id, kind, mail, date).await?;
+        mail_once(pool, account.id, kind, mail, date, date).await?;
         let Some(tomorrow) = date.succ_opt() else {
             continue;
         };
@@ -464,11 +460,15 @@ pub(crate) async fn weekly(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let now = time::now();
     let slot = slot_of(args, now);
     for (account, ws) in onboarded(pool).await? {
-        let Some(date) = weekly_date(slot, now, ws.zone, &account.preferences) else {
+        let Some(sunday) = weekly_date(slot, now, ws.zone) else {
             continue;
         };
         let (kind, mail) = ("weekly_report_email", jobs::WEEKLY_REPORT_MAIL);
-        mail_once(pool, account.id, kind, mail, date).await?;
+        // Kept by the Sunday, not the week's last day, so that a
+        // `week_start` changed between two slots of that Sunday does not
+        // send it again.
+        let date = ending_week_day(&account.preferences, sunday);
+        mail_once(pool, account.id, kind, mail, sunday, date).await?;
     }
     Ok(())
 }
@@ -504,7 +504,6 @@ mod tests {
             day.and_time(NaiveTime::parse_from_str(hm, "%H:%M").unwrap())
         };
         let monday = sunday.succ_opt().unwrap();
-        let prefs = json!({});
         let (utc, syd) = (chrono_tz::UTC, chrono_tz::Australia::Sydney);
         for (slot, now, zone, expected) in [
             (at(sunday, "18:00"), at(sunday, "18:00"), utc, Some(sunday)),
@@ -516,7 +515,7 @@ mod tests {
             (at(sunday, "07:00"), at(sunday, "07:00"), syd, Some(sunday)),
         ] {
             assert_eq!(
-                weekly_date(slot, now, zone, &prefs),
+                weekly_date(slot, now, zone),
                 expected,
                 "slot {slot} run at {now} in {zone}"
             );

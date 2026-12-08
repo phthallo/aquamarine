@@ -86,7 +86,10 @@ fn serialize(
     Ok(Session {
         id: id.to_string(),
         kind: row.try_get("kind")?,
-        name: row.try_get("name")?,
+        // As the session reads it (`auth::session_from`).
+        name: row
+            .try_get::<Option<String>, _>("name")?
+            .and_then(|name| crate::auth::token_name(&name).ok()),
         user_agent: row.try_get("user_agent")?,
         ip_address: row.try_get("ip_address")?,
         last_used_at: at("last_used_at")?,
