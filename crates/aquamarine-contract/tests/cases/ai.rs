@@ -3844,6 +3844,48 @@ fn workflow_extension_steps(
     listed.same("/0/run_at", json!("06:30"))?;
     listed.same("/0/saves", json!(true))?;
 
+    // Saved before it listed its scope options, it takes any known scopes.
+    let scoped =
+        |scopes: Value| ws.patch("/workflows/extensions/daily", json!({ "scopes": scopes }));
+    scoped(json!(["read:tasks", "write:tasks"]))?.status(204)?;
+    // Once it lists them, a member's workflows take one option's scopes,
+    // narrower or wider than the declaration's own, and nothing else.
+    let not_offered = "Scopes must be those of one of the extension's scope options";
+    let mut options = declared("Read every note.");
+    options["scope_choices"] = json!([["read:tasks"], ["read:tasks", "read:notes"]]);
+    ws.put("/extensions/daily", options.clone())?.status(200)?;
+    scoped(json!(["read:notes", "read:tasks"]))?.status(204)?;
+    scoped(json!(["read:tasks"]))?.status(204)?;
+    for wider in [
+        json!(["read:tasks", "read:notes", "write:notes"]),
+        json!(["read:tasks", "write:tasks"]),
+        json!(["read:notes"]),
+    ] {
+        scoped(wider)?.refused(422, not_offered)?;
+    }
+    ws.put(
+        "/workflows/extensions/daily/daily",
+        json!({ "scopes": ["read:notes"] }),
+    )?
+    .refused(422, not_offered)?;
+    // A write without the options, as turning the extension off sends, keeps them.
+    ws.put(
+        "/extensions/daily",
+        json!({ "name": "Daily", "version": "1.0.0", "collections": {}, "tools": [] }),
+    )?
+    .status(200)?;
+    scoped(json!(["read:tasks", "write:tasks"]))?.refused(422, not_offered)?;
+    // With no options, only the declaration's own scopes.
+    options["scope_choices"] = json!([]);
+    ws.put("/extensions/daily", options)?.status(200)?;
+    scoped(json!(["read:tasks"]))?.status(204)?;
+    scoped(json!(["read:tasks", "read:notes"]))?.refused(422, not_offered)?;
+    ws.put(
+        "/extensions/broken",
+        json!({ "name": "Broken", "version": "1.0.0", "scope_choices": [["read:everything"]] }),
+    )?
+    .status(422)?;
+
     ws.patch("/workflows/extensions/daily", json!({ "enabled": false }))?
         .status(204)?;
     ws.get("/workflows")?.same("/0/enabled", json!(false))?;
@@ -4392,6 +4434,12 @@ fn workflow_device_notes(env: &Env) -> Outcome {
             sqlx::query("UPDATE workflows SET fetches = true WHERE id = $1")
                 .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
         )?;
+        // Nor web search, though the member has one set up.
+        ws.patch(
+            "/ai/web_search",
+            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3963", "api_key": "" }),
+        )?
+        .ok()?;
         let started = ws.post(
             &format!("/workflows/{id}/run"),
             json!({
@@ -4413,7 +4461,9 @@ fn workflow_device_notes(env: &Env) -> Outcome {
             let first = sent.first().ok_or("the run reached no model")?;
             let offered = tool_names(&serde_json::from_str(&first.body).unwrap_or(Value::Null));
             if !offered.contains(&"tasks_create".to_string())
-                || offered.contains(&"web_fetch".to_string())
+                || offered
+                    .iter()
+                    .any(|t| t == "web_fetch" || t == "web_search")
             {
                 return Err(format!("the device run was offered {offered:?}"));
             }

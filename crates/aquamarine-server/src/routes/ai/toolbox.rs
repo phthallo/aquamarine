@@ -557,7 +557,7 @@ impl Toolbox {
     ) -> Result<(), ApiError> {
         self.reads = Some(workflow);
         self.after_read = held.after_read;
-        self.no_outbound();
+        self.no_remote();
         let same_search = match &self.search {
             Some(search) => {
                 search.host().as_deref() == Some(held.search_host.as_str())
@@ -611,9 +611,17 @@ impl Toolbox {
         Ok(())
     }
 
-    /// Drops the remote servers' tools and `web_fetch`, for a run that reads
-    /// decrypted text: keyed, or sent notes by a device.
+    /// Drops the remote servers' tools, `web_fetch` and `web_search`, for a
+    /// run sent decrypted notes by a device.
     pub(super) fn no_outbound(&mut self) {
+        self.no_remote();
+        self.search = None;
+        self.tools.retain(|t| t.name != WEB_SEARCH);
+    }
+
+    /// Drops the remote servers' tools and `web_fetch`. A keyed run keeps
+    /// `web_search` only as its grant allows.
+    fn no_remote(&mut self) {
         self.remote.clear();
         self.loaded.clear();
         self.tools

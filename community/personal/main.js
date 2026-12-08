@@ -205,6 +205,7 @@ function pageBody(page, section, titles) {
     const note = NOTE_REF.exec(ref);
     if (note && titles.has(note[1])) sources.push(`- [[${titles.get(note[1])}]]`);
     else if (!note && RECORD_REF.test(ref)) records.push(`- [${ref.split("/")[0]}](aquamarine:${ref})`);
+    else if (String(ref).trim()) sources.push(`- ${String(ref).trim()}`);
   }
   return [
     frontmatter(section).trimEnd(),

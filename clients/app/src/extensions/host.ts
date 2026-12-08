@@ -642,20 +642,24 @@ export class ExtensionHost extends EventTarget {
 
   // A new token with the manifest's scopes in place of the old one.
   async grantScopes(id: string) {
-    await this.regrant(id, this.choiceOf(id), false);
+    if (!(await this.regrant(id, this.choiceOf(id), false))) throw this.stillSwitching(id);
   }
 
   // Changes the scope option the person picked: a new token with its
-  // scopes, the person's own workflows of the extension limited to them, the
-  // declaration sent again, and the approval for the other devices.
+  // scopes, the declaration sent again with the person's own workflows of
+  // the extension limited to them, and the approval for the other devices.
   async setScopeChoice(id: string, choice: string) {
     if (!this.list(this.enabledKey).includes(id)) throw new Error("Turn it on to change what it can reach");
-    await this.regrant(id, choice, false);
-    if (this.installed.get(id)?.manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(id, this.scopesOf(id, choice));
+    if (!(await this.regrant(id, choice, false))) throw this.stillSwitching(id);
   }
 
+  private stillSwitching(id: string) {
+    return new Error(`${this.installed.get(id)?.manifest.name ?? id} is still turning on or off. Try again in a moment.`);
+  }
+
+  // False when the extension is already turning on or off here, and nothing was done.
   private async regrant(id: string, choice: string | null, followed = true) {
-    if (this.busy.has(id)) return;
+    if (this.busy.has(id)) return false;
     this.busy.add(id);
     try {
       await this.turnOffHere(id);
@@ -665,6 +669,7 @@ export class ExtensionHost extends EventTarget {
     } finally {
       this.busy.delete(id);
     }
+    return true;
   }
 
   // Stops the extension on every device of the person, revokes this
@@ -789,7 +794,9 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Tells the server the collections and tools the manifest declares, so
-  // it can store the extension's records and offer its MCP tools.
+  // it can store the extension's records and offer its MCP tools, and
+  // limits the person's own workflows of it to `scopes`. The server takes
+  // only the scopes of one of `scope_choices`.
   private async registerData(manifest: Manifest, scopes = effectiveScopes(manifest, this.choiceOf(manifest.id))) {
     const key = this.key("ext_registered", manifest.id);
     if (!Object.keys(manifest.collections).length && !manifest.workflows.length) {
@@ -797,7 +804,9 @@ export class ExtensionHost extends EventTarget {
       if (this.store.read(key)) { await this.store.api.delete(`/extensions/${manifest.id}`); this.store.write(key, null); }
       return;
     }
-    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes });
+    const choices = manifest.scopeChoices?.options.map((o) => effectiveScopes(manifest, o.id)) ?? [];
+    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices });
+    if (manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(manifest.id, scopes);
     this.store.write(key, manifest.version);
   }
 

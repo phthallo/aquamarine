@@ -1721,10 +1721,17 @@ async fn handle(
     let record = args
         .get("id")
         .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok());
-    let action = propose(conn, by, tool, Value::Object(args), &summary, now).await?;
-    if let (Some(read_at), Some(record)) = (read_at, record) {
-        read_on_device(conn, action, run.account_id, record, read_at).await?;
-    }
+    let device_read = record.zip(read_at);
+    let action = propose(
+        conn,
+        by,
+        tool,
+        Value::Object(args),
+        &summary,
+        now,
+        device_read,
+    )
+    .await?;
     if waits {
         sqlx::query("UPDATE ai_actions SET waits_for_member = true WHERE id = $1")
             .bind(action)
@@ -1893,7 +1900,11 @@ pub(super) fn keep_day(
 }
 
 /// Saves a change as proposed for the run `by` (its id, user and workspace)
-/// and answers the change's id.
+/// and answers the change's id. `device_read`: for a device run's change,
+/// the note or record it was made from and when the device read it. The
+/// device sends milliseconds, so the record's own `updated_at` is kept when
+/// it is the same instant, as the comparisons of `actions` and
+/// `carry_siblings` need.
 pub(super) async fn propose(
     conn: &mut PgConnection,
     by: (Uuid, Uuid, Uuid),
@@ -1901,6 +1912,7 @@ pub(super) async fn propose(
     args: Value,
     summary: &str,
     now: NaiveDateTime,
+    device_read: Option<(Uuid, NaiveDateTime)>,
 ) -> Result<Uuid, sqlx::Error> {
     let (run, user, account) = by;
     let page = (tool.server.is_none() && actions::edits_body(&tool.action_tool(), &args))
@@ -1909,10 +1921,17 @@ pub(super) async fn propose(
         .and_then(|id| Uuid::parse_str(&id).ok());
     sqlx::query_scalar(
         "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
-         arguments, summary, status, created_at, updated_at, page_updated_at) \
+         arguments, summary, status, created_at, updated_at, page_updated_at, read_on_device) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8, \
-         (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
-          WHERE p.account_id = $3 AND p.id = $9 AND r.id = $1)) RETURNING id",
+         CASE WHEN $11::timestamp IS NULL THEN \
+          (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
+           WHERE p.account_id = $3 AND p.id = $9 AND r.id = $1) \
+         ELSE COALESCE(( \
+          SELECT x.updated_at FROM (SELECT updated_at FROM pages WHERE account_id = $3 AND id = $10 \
+          UNION ALL SELECT updated_at FROM extension_records WHERE account_id = $3 AND id = $10) x \
+          WHERE date_trunc('milliseconds', x.updated_at) = date_trunc('milliseconds', $11::timestamp) \
+          LIMIT 1), $11::timestamp) END, \
+         $11::timestamp IS NOT NULL) RETURNING id",
     )
     .bind(run)
     .bind(user)
@@ -1923,35 +1942,10 @@ pub(super) async fn propose(
     .bind(summary)
     .bind(now)
     .bind(page)
+    .bind(device_read.map(|(record, _)| record))
+    .bind(device_read.map(|(_, read_at)| read_at))
     .fetch_one(&mut *conn)
     .await
-}
-
-/// Marks a device run's change as made from its note or record as the
-/// device read it at `read_at`. The device sends milliseconds, so the
-/// record's own `updated_at` is kept when it is the same instant, as the
-/// comparisons of `actions` and `carry_siblings` need.
-async fn read_on_device(
-    conn: &mut PgConnection,
-    action: Uuid,
-    account: Uuid,
-    record: Uuid,
-    read_at: NaiveDateTime,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE ai_actions SET read_on_device = true, page_updated_at = COALESCE(( \
-         SELECT x.updated_at FROM (SELECT updated_at FROM pages WHERE account_id = $2 AND id = $3 \
-         UNION ALL SELECT updated_at FROM extension_records WHERE account_id = $2 AND id = $3) x \
-         WHERE date_trunc('milliseconds', x.updated_at) = date_trunc('milliseconds', $4::timestamp) \
-         LIMIT 1), $4) WHERE id = $1",
-    )
-    .bind(action)
-    .bind(account)
-    .bind(record)
-    .bind(read_at)
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
 }
 
 /// Whether an extension's workflow run asks to write the note titled
