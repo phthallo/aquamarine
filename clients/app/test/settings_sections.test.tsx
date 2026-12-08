@@ -778,3 +778,37 @@ describe("settings sections", () => {
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("1 skipped."));
   });
 });
+
+describe("MCP clients", () => {
+  it("shows the server address, pages the changes clients made and undoes one", async () => {
+    const server = fakeServer();
+    let changes = Array.from({ length: 10 }, (_, i) => ({
+      id: `c${i}`, summary: `Created note ${i}`, client: "Claude Desktop", created_at: new Date(Date.now() - i * 60_000).toISOString(), undoable: true, status: "applied"
+    }));
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/ai/actions")) return new Response(JSON.stringify(changes), { headers: { "content-type": "application/json" } });
+      const undo = path.match(/\/ai\/actions\/(c\d+)\/undo$/);
+      if (undo) {
+        changes = changes.map((c) => c.id === undo[1] ? { ...c, undoable: false, status: "undone" } : c);
+        return new Response(JSON.stringify(changes.find((c) => c.id === undo[1])), { headers: { "content-type": "application/json" } });
+      }
+      return server.fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "developer/mcp-clients").el;
+    document.body.append(el);
+    await vi.waitFor(() => expect(el.textContent).toContain("Created note 0"));
+    expect(el.textContent).toContain("https://s/mcp");
+    const labels = () => [...el.querySelectorAll(".row label")].map((l) => l.textContent).filter((t) => t?.startsWith("Created note"));
+    expect(labels()).toHaveLength(8);
+    expect(el.querySelector(".pager-range")!.textContent).toBe("1–8 of 10");
+    el.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click();
+    expect(labels()).toEqual(["Created note 8", "Created note 9"]);
+
+    button(rowOf(el, "Created note 9"), "Undo").click();
+    await vi.waitFor(() => expect(rowOf(el, "Created note 9").textContent).toContain("Undone"));
+    el.remove();
+  });
+});

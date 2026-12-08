@@ -10,7 +10,7 @@ The docs page `/docs/mcp` shows a sample client configuration ([public site and 
 
 ## The simple case
 
-The user makes a token with the scopes `read:notes` and `write:notes` and adds it to their MCP client with the address `https://notes.example.org/mcp`. They ask the assistant to "add a note called Reading list". The client sees the tools `notes_list`, `notes_get`, `notes_create`, `notes_update`, `notes_append` and `notes_replace_section` only, calls `notes_create`, and the note appears in the workspace. In the app, Settings, Developer, "MCP clients" shows the change, as a row with the change's summary, the client's name and when it happened, and an Undo button.
+The user makes a token with the scopes `read:notes` and `write:notes` and adds it to their MCP client with the address `https://notes.example.org/mcp`. They ask the assistant to "add a note called Reading list". The client sees the tools `notes_list`, `notes_get`, `notes_create`, `notes_update`, `notes_append` and `notes_replace_section` only, calls `notes_create`, and the note appears in the workspace. In the app, Settings, Developer, "MCP clients" shows the change under "Changes they made", as a row with the change's summary, the client's name and when it happened, and an Undo button.
 
 ## The interaction, event by event
 
@@ -68,7 +68,9 @@ There is no tool to delete or move a note, restore an archived one, or work with
 
 **Failures.** "not found" for a missing record, the validation message for an invalid one, and for publishing, the list of unreachable links. A missing scope is a 403 before the message is read, with the scopes the token has.
 
-**Undo in the app.** Every write by a client is recorded as an action. Settings, Developer lists them on the "MCP clients" subpage; an action that can still be undone has an Undo button, and one already undone reads "Undone". Undo puts the record back as it was. Writes to an end-to-end encrypted collection are not recorded and cannot be undone; they appear with the summary "<name> (end-to-end encrypted)" ([approve a device](../encryption/approve-a-device.md)).
+**The "MCP clients" subpage.** Settings, Developer, "MCP clients" always shows the same rows. A "Server address" row shows the server's `/mcp` address with a Copy button and the hint "Give an MCP client this address and a device token.". A "Device token" row, with the hint "Make one under Apps and tokens.", links to "Sign-in and devices". On the desktop app, when it holds keys to encrypted collections, the "Add MCP token with keys" form follows. Last comes the group "Changes they made".
+
+**Undo in the app.** Every write by a client is recorded as an action. The "Changes they made" group lists them, 8 a page, with the shared pager ("1–8 of 10", Previous page and Next page), or "No changes yet" when there are none. An action that can still be undone has an Undo button, and one already undone reads "Undone". Undo puts the record back as it was. Writes to an end-to-end encrypted collection are not recorded and cannot be undone; they appear with the summary "<name> (end-to-end encrypted)" ([approve a device](../encryption/approve-a-device.md)).
 
 ## Modifiers
 
@@ -107,7 +109,7 @@ There is no tool to delete or move a note, restore an archived one, or work with
 
 **Other devices and members.** A client's change reaches the app's windows through the change feed within 30 seconds ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 
-**History and undo.** Each write is recorded and undoable from Settings, Developer, "MCP clients"; an undo of a change that was since edited in the app is not confirmed.
+**History and undo.** Each write is recorded and undoable from Settings, Developer, "MCP clients", under "Changes they made"; an undo of a change that was since edited in the app is not confirmed.
 
 **Containers.** `notes_create` places a note, folder or section by parent; there is no move.
 

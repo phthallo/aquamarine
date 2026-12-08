@@ -198,8 +198,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
   );
 }
 
-// Where extensions come from: the index URL and the local folder. On the
-// Developer tab.
+// Where extensions come from: the index URL and the local folder.
 export function ExtensionSources(props: { store: Store }) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
@@ -211,7 +210,7 @@ export function ExtensionSources(props: { store: Store }) {
   return (
     <Show when={host()}>
       <div class="group">
-        <h2>Extension sources</h2>
+        <h2>Sources</h2>
         <Row label="Index" hint={indexUrl() == null ? host()!.indexUrl : "Leave it empty for the server's own."}>
           <Show when={indexUrl() != null} fallback={<Button size="sm" variant="outline" onClick={() => setIndexUrl(props.store.read("ext_index_url") || "")}>Change</Button>}>
             <form class="row" onSubmit={saveIndex}>

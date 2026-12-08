@@ -128,7 +128,7 @@ export function ModelsPanel(props: { store: Store; part: ModelsPart; workflow?: 
   );
 }
 
-// The decision model, on the Developer tab.
+// The decision model, a subpage of Models and tools.
 export function DecisionModelPanel(props: { store: Store }) {
   const { value: state, setValue: setState, error, load } = useAiSettings(props.store);
   return (
@@ -401,7 +401,11 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
     <div class="group">
       <h2>Decision model</h2>
       <Show when={set() && !editing()} fallback={
-        <AddForm label="Set up decision model" open={editing()} onOpen={edit}>
+        <Show when={editing()} fallback={
+          <Row label="No decision model" hint={hint}>
+            <Button size="sm" variant="outline" onClick={edit}>Set up decision model</Button>
+          </Row>
+        }>
           <form class="row block ai-form" onSubmit={save}>
             <div class="hint">{hint}</div>
             <div class="ai-fields">
@@ -425,7 +429,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
             <div class="hint">{info().hint}</div>
             <FormActions submit="Save" onCancel={() => setEditing(false)} />
           </form>
-        </AddForm>
+        </Show>
       }>
         <Row label={DECISION_FORMATS[s().decision_format].label} hint={summary()}>
           <MoreMenu label="Decision model actions" actions={[{ label: "Edit", run: edit }, testAction(props.enabled, test), { label: "Remove", run: remove }]} />

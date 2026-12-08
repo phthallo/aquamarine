@@ -7,7 +7,7 @@ import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
-import { AddForm, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
+import { AddForm, removeItem, Row, Secret, SettingsList, useLoad, usePaging } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
@@ -167,8 +167,9 @@ export function Devices(props: { store: Store }) {
   );
 }
 
-// MCP tokens that carry keys to end-to-end encrypted collections, and the
-// changes MCP clients made, which can be undone here.
+// How an MCP client connects, tokens that carry keys to end-to-end
+// encrypted collections, and the changes MCP clients made, which can be
+// undone here.
 export function McpAccess(props: { store: Store }) {
   const api = () => props.store.api;
   const keys = () => keysFor(props.store);
@@ -208,10 +209,19 @@ export function McpAccess(props: { store: Store }) {
     if (ok) { setKeyName(""); setChosen([]); setAdding(false); }
   }
 
+  const address = () => new URL("/mcp", props.store.server || location.origin).href;
+  const paging = usePaging(changes);
+
   return (
-    <Show when={(encrypted().length && keys().desktop) || changes().length}>
+    <>
       <div class="group">
         <h2>MCP clients</h2>
+        <Row label="Server address" hint="Give an MCP client this address and a device token." block>
+          <Secret value={address()} />
+        </Row>
+        <Row label="Device token" hint="Make one under Apps and tokens.">
+          <a href="#/settings/sign-in-and-devices">Sign-in and devices</a>
+        </Row>
         <Show when={token()}>
           <Row label="New token" hint="It is shown once." block>
             <Secret value={token()!} />
@@ -243,14 +253,18 @@ export function McpAccess(props: { store: Store }) {
             </Row>
           </AddForm>
         </Show>
-        <For each={changes()}>{(c) => (
+      </div>
+      <div class="group">
+        <h2>Changes they made</h2>
+        <For each={paging.shown()} fallback={<div class="row empty">No changes yet</div>}>{(c) => (
           <Row label={c.summary} hint={`${c.client}, ${fmtRelative(c.created_at)}`}>
             <Show when={c.undoable} fallback={<span class="hint">{c.status === "undone" ? "Undone" : ""}</span>}>
               <Button size="sm" variant="outline" onClick={() => undo(c)}>Undo</Button>
             </Show>
           </Row>
         )}</For>
+        {paging.pager("Changes")}
       </div>
-    </Show>
+    </>
   );
 }
