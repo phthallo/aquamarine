@@ -5,6 +5,8 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { DayTray } from "../src/screens/today_tray";
 import { keysFor } from "../src/collection_keys";
+import { encryptPages } from "./account_key_fixture";
+import { CaptureChat } from "../src/capture";
 
 afterEach(() => {
   cleanup();
@@ -28,7 +30,7 @@ describe("today's tray when the daily note can't be written", () => {
     await first.refresh();
     await first.captureChat.send("lunch with Sam by the river");
     expect(first.captureChat.messages[0].failed).toBeTruthy();
-    expect(first.unsaved).toBe(false);
+    await vi.waitFor(() => expect(first.unsaved).toBe(false));
     first.stop();
 
     // A new store over the same device storage, as after a reload.
@@ -66,9 +68,33 @@ describe("today's tray when the daily note can't be written", () => {
 
     await store.captureChat.send("a private thought");
     expect(store.captureChat.messages[0].failed).toBeTruthy();
+    // The keep is not awaited by send; it fails at once here.
+    await new Promise((r) => setTimeout(r, 50));
     const kept = [...Array(storage.length).keys()].map((i) => storage.getItem(storage.key(i)!)).join("\n");
     expect(kept).not.toContain("a private thought");
     expect(store.unsaved).toBe(true);
     store.stop();
+  });
+
+  it("keeps the words sealed while notes are encrypted, and opens them after a reload", async () => {
+    const server = fakeServer({});
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    await encryptPages(server, first, "");
+    first.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+
+    await first.captureChat.send("a private thought");
+    await vi.waitFor(() => expect(first.unsaved).toBe(false));
+    const kept = [...Array(storage.length).keys()].map((i) => storage.getItem(storage.key(i)!)).join("\n");
+    expect(kept).toContain("ciphertext");
+    expect(kept).not.toContain("a private thought");
+
+    // A new Store here would get a new in-memory device key (jsdom has no
+    // IndexedDB), so a new chat over the same store stands in for the reload.
+    const chat = new CaptureChat(first);
+    await chat.restore();
+    expect(chat.messages.map((m) => [m.text, !!m.failed])).toEqual([["a private thought", true]]);
+    first.stop();
   });
 });

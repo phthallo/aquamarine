@@ -131,12 +131,14 @@ export class CaptureChat {
     this.declined = false;
     this.restoring = null;
     this.unread = false;
-    this.unkept = false;
+    this.notKept = false;
   }
 
-  // True while a message not written to the note could not be kept on this
-  // device either (notes encrypted and no key here), so closing warns.
-  unkept = false;
+  // True while a message not written to the note is not yet kept on this
+  // device, or could not be (notes encrypted and no key here), so closing warns.
+  get unkept() { return this.notKept || this.keepsRunning > 0; }
+  private notKept = false;
+  private keepsRunning = 0;
   // The kept messages could not be read, so they are not written over.
   private unread = false;
   private restoring: { generation: number; done: Promise<void> } | null = null;
@@ -187,6 +189,7 @@ export class CaptureChat {
   private persist() {
     const store = this.store;
     const generation = store.generation;
+    this.keepsRunning++;
     this.keeping = this.keeping.then(async () => {
       await this.restore();
       if (store.stale(generation)) return;
@@ -204,10 +207,13 @@ export class CaptureChat {
         }
       }
       await store.writeKept(KEPT, text);
-      if (!store.stale(generation)) this.unkept = false;
+      if (!store.stale(generation)) this.notKept = false;
     }).catch(() => {
-      if (!store.stale(generation)) this.unkept = true;
-    }).finally(() => store.changed());
+      if (!store.stale(generation)) this.notKept = true;
+    }).finally(() => {
+      this.keepsRunning--;
+      store.changed();
+    });
     return this.keeping;
   }
 
@@ -480,7 +486,9 @@ export class CaptureChat {
       message.failed = errorText(e);
     }
     this.update(message);
-    if (kept || message.failed) await this.persist();
+    // Not awaited: loading the keys to seal it may wait on the network, and
+    // later messages must not wait behind that.
+    if (kept || message.failed) void this.persist();
   }
 
   // After the run, done or failed: saves the events the server left to
