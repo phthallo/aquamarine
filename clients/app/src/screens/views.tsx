@@ -9,6 +9,7 @@ import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
+import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat } from "lucide-solid";
@@ -191,6 +192,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
         cardExtra={(task) => <TaskChanges store={props.store} task={task} />}
+        cardNotice={(task) => <DraftNotice store={props.store} id={task.id} />}
         pageTitle={(id) => store().pages.get(id)?.title}
         onSource={(task) => openJournalEntry((route) => props.nav.go(route), task.page_id!, task.source_anchor)}
       />

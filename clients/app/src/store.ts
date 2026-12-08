@@ -453,6 +453,11 @@ export class Store extends EventTarget {
   private draftOf(id: string) {
     return this.outbox.find((e): e is Extract<Entry, { uid: string }> => isCreate(e) && e.refused != null && madeIds(e).includes(id));
   }
+  // The records whose create the server refused, by the id each is shown under.
+  get notSaved(): { id: string; kind: "task" | "page" }[] {
+    return this.outbox.flatMap((e) => (isCreate(e) && e.refused != null ? [{ id: e.id, kind: e.kind === "page.create" ? "page" as const : "task" as const }] : []));
+  }
+
   // Why the server refused to make this record, while it is a draft.
   draftError(id: string): string | null {
     return this.draftOf(id)?.refused ?? null;
@@ -1598,8 +1603,12 @@ export class Store extends EventTarget {
           this.changed();
           return;
         }
-        this.dispatchEvent(new CustomEvent(refusal.data?.locked ? "refused-locked" : "refused", { detail: refusal.message }));
-        if (isCreate(entry) && this.keepsDraft(entry)) {
+        // A draft says "Not saved" where it is shown and in the sync status,
+        // so only a refusal that wants the encryption settings is also told.
+        const draft = isCreate(entry) && this.keepsDraft(entry);
+        if (refusal.data?.locked) this.dispatchEvent(new CustomEvent("refused-locked", { detail: refusal.message }));
+        else if (!draft) this.dispatchEvent(new CustomEvent("refused", { detail: refusal.message }));
+        if (draft) {
           entry.refused = refusal.message;
           this.snapshot();
           this.changed();

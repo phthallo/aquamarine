@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
 import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
@@ -528,11 +528,18 @@ export function Shell(props: { store: Store }) {
   const current = (key: string) => (head() === key ? "page" : undefined);
   const syncLabel = () => {
     const st = store();
-    const waiting = st.pending ? ` · ${st.pending} waiting` : "";
+    const refused = st.notSaved.length;
+    const queued = st.pending - refused;
+    const waiting = (queued > 0 ? ` · ${queued} waiting` : "") + (refused ? ` · ${refused} not saved` : "");
     if (st.offline) return `Offline${waiting}`;
     if (st.error) return "Sync failed";
     if (st.syncing) return "Syncing";
     return st.syncedAt ? `Synced ${fmtRelative(st.syncedAt.toISOString())}${waiting}` : "";
+  };
+  // Opens the first record the server refused to make, where it can be retried.
+  const showNotSaved = () => {
+    const first = store().notSaved[0];
+    if (first) (first.kind === "page" ? nav.page(first.id) : nav.task(first.id));
   };
   // Why the last sync failed, as a sentence. Offline says so on its own.
   const syncReason = () => {
@@ -568,12 +575,19 @@ export function Shell(props: { store: Store }) {
         {ws.switcher}
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
       </header>
-      <Show when={narrow() && (store().offline || syncReason())}>
+      <Show when={narrow() && (store().offline || syncReason() || store().notSaved.length)}>
         <div class="sync-banner" classList={{ offline: store().offline }} role="status">
-          <Show when={!store().offline} fallback={<><CloudOff size={14} aria-hidden="true" /><span>{syncLabel()}</span></>}>
-            <span>Sync failed: {syncReason()}</span>
-            <Button size="sm" variant="ghost" onClick={() => s.refresh()}>Retry</Button>
-          </Show>
+          <Switch>
+            <Match when={store().offline}><CloudOff size={14} aria-hidden="true" /><span>{syncLabel()}</span></Match>
+            <Match when={syncReason()}>
+              <span>Sync failed: {syncReason()}</span>
+              <Button size="sm" variant="ghost" onClick={() => s.refresh()}>Retry</Button>
+            </Match>
+            <Match when={store().notSaved.length}>{(n) => <>
+              <span>{n() === 1 ? "1 change" : `${n()} changes`} not saved</span>
+              <Button size="sm" variant="ghost" onClick={showNotSaved}>Show</Button>
+            </>}</Match>
+          </Switch>
         </div>
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />

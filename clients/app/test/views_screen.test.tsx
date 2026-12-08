@@ -118,3 +118,54 @@ describe("views screen filters", () => {
     pane.el.remove();
   });
 });
+
+describe("a task the server refused after reconnecting", () => {
+  async function refusedOnce() {
+    const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })) });
+    let refuse = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (refuse && init.method === "POST" && new URL(String(url)).pathname.endsWith("/captures")) {
+        refuse = false;
+        return new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 });
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const told: string[] = [];
+    store.addEventListener("refused", (e) => told.push((e as CustomEvent<string>).detail));
+    server.state.down = true;
+    await store.capture("Pick up the dry cleaning").catch(() => {});
+    server.state.down = false;
+    await store.sync();
+    await store.flush();
+    const screen = viewsScreen(store, nav, "list");
+    document.body.append(screen.el);
+    const card = () => [...screen.el.querySelectorAll<HTMLElement>(".vcard")].find((c) => c.textContent?.includes("Pick up the dry cleaning"));
+    return { server, store, screen, card, told };
+  }
+  const button = (el: HTMLElement, label: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === label)!;
+
+  it("says Not saved on its card, once, and Try again sends it", async () => {
+    const { server, store, screen, card, told } = await refusedOnce();
+    expect(card()!.querySelector(".draft-error")!.textContent).toContain("Not saved: Title is too long");
+    expect(told).toEqual([]);
+    expect(store.notSaved).toHaveLength(1);
+    button(card()!, "Try again").click();
+    await wait(50);
+    await store.flush();
+    expect(card()!.querySelector(".draft-error")).toBeNull();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Pick up the dry cleaning");
+    screen.el.remove();
+  });
+
+  it("drops it from the list on Discard", async () => {
+    const { server, store, screen, card } = await refusedOnce();
+    button(card()!, "Discard").click();
+    await wait(50);
+    expect(card()).toBeUndefined();
+    expect(store.notSaved).toEqual([]);
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Pick up the dry cleaning");
+    screen.el.remove();
+  });
+});
