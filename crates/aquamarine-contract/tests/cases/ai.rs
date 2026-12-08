@@ -113,6 +113,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-daily-limit", workflow_daily_limit),
     case("ai/workflows-starts", workflow_starts),
     case("ai/workflows-due-read-after-lock", workflow_due_after_lock),
+    case(
+        "ai/workflows-cursor-moves-past-other-changes",
+        workflow_cursor_moves_on,
+    ),
     case("ai/workflows-key-change-starts", workflow_key_change_starts),
     case(
         "ai/workflows-key-extension-scopes",
@@ -7056,6 +7060,34 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
         return Err("the waiting changes started no run a day later".into());
     }
     ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// Changes a workflow does not watch move its cursor on, so the next probe
+/// starts from them; a watched change after them still starts it.
+fn workflow_cursor_moves_on(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let watching = ws.create("/workflows", watcher("Quiet", "Task", "created"))?;
+    let id = Uuid::parse_str(&watching).map_err(|e| e.to_string())?;
+    ws.create("/pages", json!({ "title": "Not watched" }))?;
+    workflows_job(env)?;
+    let cursor: i64 = env.scalar(
+        sqlx::query_scalar("SELECT last_change_id FROM workflows WHERE id = $1").bind(id),
+    )?;
+    let newest: i64 = env.scalar(
+        sqlx::query_scalar("SELECT max(id) FROM changes WHERE account_id = $1").bind(ws.account_id),
+    )?;
+    if cursor != newest {
+        return Err(format!("the cursor stayed at {cursor}, not {newest}"));
+    }
+    ws.create("/tasks", json!({ "title": "Watched" }))?;
+    workflows_job(env)?;
+    let runs = workflow_runs(&ws, &watching)?.len();
+    if runs != 1 {
+        return Err(format!(
+            "a watched change after the move started {runs} runs"
+        ));
+    }
+    ws.delete(&format!("/workflows/{watching}"))?.status(204)
 }
 
 /// The scheduler decides whether a workflow is due once it holds its row:

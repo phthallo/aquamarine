@@ -2845,13 +2845,27 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     }
     // One probe of `index_changes_on_trigger` for each change start of an
     // enabled workflow: the index has no `agent` rows, so the changes a
-    // workflow run makes are never read here, however many there are.
+    // workflow run makes are never read here, however many there are. A
+    // workflow the probe finds nothing for moves its cursor to the newest
+    // change it could see, so that the next probe starts from there and not
+    // from its last run. The newest change and the probe share the
+    // statement's snapshot, and a change's id is taken under its
+    // workspace's lock (`Changes::save`), so no change below it can commit
+    // later. Rows another transaction holds (a run starting) are skipped
+    // rather than waited for, so this takes no row locks out of order.
     let changed: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT w.id FROM workflows w WHERE w.enabled AND w.proposed_by IS NULL AND EXISTS \
+        "WITH probed AS (SELECT w.id, w.last_change_id, {NEWEST_CHANGE} AS newest, EXISTS \
          (SELECT 1 FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
          AND s.kind = 'change' AND {INSTALLED} \
          AND c.account_id = w.account_id AND c.id > w.last_change_id \
-         AND c.origin IS DISTINCT FROM 'agent') ORDER BY w.id"
+         AND c.origin IS DISTINCT FROM 'agent') AS hit FROM workflows w \
+         WHERE w.enabled AND w.proposed_by IS NULL AND w.last_change_id IS NOT NULL \
+         AND EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id AND s.kind = 'change')), \
+         quiet AS (SELECT w.id FROM workflows w JOIN probed p ON p.id = w.id \
+         WHERE NOT p.hit AND p.newest > p.last_change_id ORDER BY w.id FOR UPDATE OF w SKIP LOCKED), \
+         moved AS (UPDATE workflows w SET last_change_id = GREATEST(w.last_change_id, p.newest) \
+         FROM probed p, quiet q WHERE w.id = q.id AND p.id = q.id) \
+         SELECT id FROM probed WHERE hit ORDER BY id"
     ))
     .fetch_all(pool)
     .await?;
