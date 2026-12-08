@@ -757,7 +757,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const existing = props.options.event;
   // An event from a connected calendar keeps that calendar's details; only
   // its tags and linked records, which live here, can change.
-  const external = existing?.source != null && existing.source !== "aquamarine";
+  const external = existing != null && props.store.plainEvent(existing);
+  const generation = props.store.generation;
+  const moved = () => props.store.generation !== generation;
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
   // The start and end fields are the wall clock in the event's zone;
   // picking another zone keeps the clock times and moves the event.
@@ -897,6 +899,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     showBlocked(problem);
     if (problem) { setStatus(""); return false; }
     await parseNow();
+    if (moved()) { setStatus(""); return false; }
     const a = attrs();
     if (existing && wasRepeating) {
       // A changed rule cannot apply to one occurrence.
@@ -908,6 +911,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const later = scope === "following"
         ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing))
         : [];
+      if (moved()) { setStatus(""); return false; }
       const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope));
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
     } else if (existing) props.store.updateEvent(existing.id, external ? a : withRule(a, repeat()));
@@ -941,7 +945,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         ? [["all", `All events, including ${n} changed ${n === 1 ? "one" : "ones"}`], ["keep", `All events, but keep ${n} changed ${n === 1 ? "one" : "ones"}`]]
         : [ALL];
       const picked = await choose(`Delete “${event.title || "event"}”`, [ONE, FOLLOWING, ...all], { action: "Delete", danger: true });
-      if (!picked) return;
+      if (!picked || moved()) return;
       const scope = picked === "keep" ? "all" : picked;
       if (picked === "keep") {
         for (const one of changed) props.store.updateEvent(one.id, { series_id: null, original_date: null });
@@ -963,6 +967,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         return;
       }
     } else if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return;
+    if (moved()) return;
     if (!(await attempt(() => props.store.deleteEvent(event.id)))) return;
     props.onClose(true);
     if (!remakeable) return;

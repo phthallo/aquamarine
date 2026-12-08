@@ -1564,7 +1564,7 @@ export class Store extends EventTarget {
   // A connected calendar's event, whose text stays plain. One whose text
   // arrived sealed since this device last opened the workspace is not, so a
   // server that relabels it cannot have its next edit sent in plain.
-  private plainEvent(event: CalendarEvent) {
+  plainEvent(event: CalendarEvent) {
     return event.source != null && event.source !== "aquamarine" && !this._sealedEvents.has(event.id);
   }
 
