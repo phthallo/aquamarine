@@ -47,7 +47,7 @@ The user can keep typing, and can use the rest of Settings. The list does not re
 
 ### Finishing
 
-**Invite.** The address is trimmed and sent. The server compares it without regard to case and stores it in lower case. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join only when they accept ([email](../external/email.md)). Inviting an address that already has a pending invitation reuses that invitation and sends the email again. Inviting someone who is already a member changes nothing and sends no email. The list is replaced by the server's list and the field is emptied. If the server refuses the address, an error note shows "That email address does not look right." and the address stays in the field.
+**Invite.** The address is trimmed and sent. The server compares it without regard to case and stores it in lower case. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join only when they accept ([email](../external/email.md)). Inviting an address that already has a pending invitation reuses that invitation and sends the email again, unless it was sent in the last 10 minutes. A member creates or emails at most 20 invitations an hour; past that the server refuses with "You can send 20 invitations an hour. Try again later." and an error note shows it. Inviting someone who is already a member changes nothing and sends no email. The list is replaced by the server's list and the field is emptied. If the server refuses the address, an error note shows "That email address does not look right." and the address stays in the field.
 
 **Withdraw.** Asks `Withdraw the invite to <address>?` with the body "The link in their email stops working." and the buttons "Withdraw" and "Cancel". On accepting, the row disappears when the server accepts.
 
@@ -117,7 +117,7 @@ After any of these the user is left on the Members and folder tab, with the list
 
 **AI and MCP.** An MCP client with `write:settings` can invite and remove members.
 
-**Notifications and webhooks.** Every invitation sends an invitation email. No webhook fires.
+**Notifications and webhooks.** An invitation sends an invitation email when it is made, and again when it is sent again more than 10 minutes after its last email. No webhook fires.
 
 **Preferences.** None of the preferences change this group. A new member starts with the default value of each of their own preferences ([preferences](preferences.md)).
 
@@ -132,6 +132,6 @@ After any of these the user is left on the Members and folder tab, with the list
 ## Open questions and verification
 
 - **Not confirmed:** what a removed member sees if they have the workspace open; whether a pending invitation expires.
-- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/members-and-invitations", "settings/members-managed-by-admins-only", "settings/members-owner-stays", "settings/members-roles-set-by-the-owner", "settings/invitations-check-the-address" and "settings/invitations-mail-the-address". Client: `clients/app/test/settings.test.tsx` "locks workspace settings for a plain member and lets the owner set roles" covers the role drop-down only.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/members-and-invitations", "settings/members-managed-by-admins-only", "settings/members-owner-stays", "settings/members-roles-set-by-the-owner", "settings/members-removed-tokens-signed-out", "settings/members-leave", "settings/profile-delete", "settings/invitations-check-the-address", "settings/invitations-are-limited" and "settings/invitations-mail-the-address". Client: `clients/app/test/settings.test.tsx` "locks workspace settings for a plain member and lets the owner set roles" covers the role drop-down only.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
