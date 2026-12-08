@@ -182,7 +182,7 @@
           ],
           "path": "/accounts/:id",
           "scope": "full",
-          "description": "Deletes a workspace. Owner only, and a token bound to a workspace or made for an extension cannot. Answers 409 with its live publications unless `confirm_takedown` is true. Each connection's grant is revoked at its provider; a provider that fails or does not answer within 10 seconds does not stop the delete."
+          "description": "Deletes a workspace. Owner only, and a token bound to a workspace or made for an extension cannot. Answers 409 with its live publications unless `confirm_takedown` is true. Each connection's grant is revoked at its provider after the delete answers; providers that fail or do not answer within 10 seconds in all are left as they are."
         },
         {
           "verbs": [

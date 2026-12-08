@@ -367,17 +367,22 @@ async fn destroy(
     .await?;
     delete_account(&mut tx, account).await?;
     tx.commit().await?;
-    for (provider, access, refresh) in grants {
-        let revoked = super::integrations::oauth::revoke(&provider, access, refresh);
-        if tokio::time::timeout(REVOKE_TIMEOUT, revoked).await.is_err() {
-            tracing::info!(provider, "revoking the token timed out");
-        }
-    }
     super::attachments::delete_workspace_files(&state.files, account).await;
+    // Off the request, so that a client that goes away cannot stop it.
+    tokio::spawn(async move {
+        let revoked = async {
+            for (provider, access, refresh) in grants {
+                super::integrations::oauth::revoke(&provider, access, refresh).await;
+            }
+        };
+        if tokio::time::timeout(REVOKE_TIMEOUT, revoked).await.is_err() {
+            tracing::info!(%account, "revoking a deleted workspace's grants timed out");
+        }
+    });
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// How long a deleted workspace waits for each provider to revoke its grant.
+/// How long a deleted workspace's grants have, in all, to be revoked.
 const REVOKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// `Publication.guard!(account.publications.to_a, confirm_takedown)`.
