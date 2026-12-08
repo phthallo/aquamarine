@@ -32,7 +32,9 @@ function runWindow(w: UndoWindow) {
 }
 export const undoWindow = () => new Promise<void>((done) => {
   const w: UndoWindow = { left: UNDO_WINDOW_MS, started: 0, done };
+  // Its note is shown in the same turn; a window no note took is not paused.
   fresh = w;
+  queueMicrotask(() => { if (fresh === w) fresh = null; });
   runWindow(w);
 });
 function pauseNote(on: boolean) {

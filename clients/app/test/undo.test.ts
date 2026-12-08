@@ -126,6 +126,21 @@ describe("undo list", () => {
     }
   });
 
+  it("does not hold a delete whose window no note showed when a later Undo note is hovered", async () => {
+    vi.useFakeTimers();
+    try {
+      let sent = false;
+      void undoWindow().then(() => { sent = true; });
+      await vi.advanceTimersByTimeAsync(1000);
+      undoNote("Task done", () => {});
+      document.getElementById("note")!.dispatchEvent(new Event("pointerenter"));
+      await vi.advanceTimersByTimeAsync(9100);
+      expect(sent).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a note shown while the tab is hidden, and hides it after its time once the tab shows", () => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
