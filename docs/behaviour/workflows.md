@@ -2,7 +2,7 @@
 
 ## Summary
 
-A workflow is a job a member sets up for themselves. It starts only when the member runs it, at a time on chosen days, every few hours, or when a task, calendar event or note is added, changed or deleted. It then either follows written instructions with the AI, or runs one tool with no AI. Runs happen on the server with nobody watching, as the member who made the workflow and on that member's own AI model. Each member sees only their own workflows, in the workspace where they made them. The one thing another member sees is that a workflow holds a key copy (see "Key copies").
+A workflow is a job a member sets up for themselves. It starts when the member runs it, at a time on chosen days, every few hours, when a task, calendar event, note or extension record is added, changed or deleted, when a task is completed, or when an outside client asks. A workflow can have up to 5 starts, and any one of them starts it. Conditions can hold a start back until they pass. A run either follows written instructions with the AI, or runs one tool with no AI. Runs happen on the server with nobody watching, as the member who made the workflow and on that member's own AI model. Each member sees only their own workflows, in the workspace where they made them. The one thing another member sees is that a workflow holds a key copy (see "Key copies").
 
 The "Workflows" subpage is on the "Models and tools" tab of Settings (route `settings/models-and-tools/workflows`), opened from the tab's "Workflows" row; "Models" is a subpage of its own ([models and servers](ai/models-and-servers.md)). A notification about a workflow opens that subpage with the workflow's runs showing (route `settings/models-and-tools?workflow=<id>`), on the page of the list that holds the workflow. The list shows 8 workflows a page ([preferences](settings/preferences.md#paging-in-lists)). A row's hint shows when the workflow starts, how its last run went and when it starts next. A workflow with instructions needs "Use AI" on and a model. A workflow that runs one tool needs neither.
 
@@ -21,11 +21,15 @@ At 07:00 the server runs it. The AI searches the web and proposes adding text to
 ```mermaid
 stateDiagram-v2
     [*] --> Enabled: Create (commit)
+    [*] --> Proposed: an outside client proposes it
+    Proposed --> Enabled: Save and turn on
+    Proposed --> Paused: Save while Use AI is off
+    Proposed --> [*]: Discard (after its Undo window) or 30 days unreviewed
     Enabled --> Paused: Pause
     Paused --> Enabled: Resume
     Enabled --> Paused: 3 failed runs in a row
     Enabled --> Paused: loop flag after 5 runs
-    Enabled --> Running: time, change or Run now
+    Enabled --> Running: time, change, outside ask or Run now
     Paused --> Running: Run now
     Running --> Done: the run finishes
     Running --> Failed: the run fails
@@ -42,11 +46,16 @@ stateDiagram-v2
 
 **The group.** Opening the tab reads the member's workflows. While it loads the group shows "Loading". If the read fails it shows "Failed to load" with the error and "Try again". With none, the list reads "No workflows yet". "Add workflow" shows only once the list has loaded. With "Use AI" off the group still shows, and what needs the AI is disabled with the title "Turn on Use AI first.".
 
-**A row.** The label is the workflow's name. The hint is up to three parts joined by " · ":
+**A row.** The label is the workflow's name. The hint is parts joined by " · ":
 
-1. How it starts: "Only when you run it"; "Every day at 07:00", "Weekdays at 07:00" or "Mon, Wed at 06:30" (the time follows the time-format preference); "Every hour" or "Every 12 hours"; "When a task is added", "When a calendar event is deleted", "When a note is changed".
-2. How its last run went, if there is one: "paused" (the workflow is paused, whatever the last run did), "running", "failed today at 07:00", "stopped today at 07:00", "1 change to review" or "3 changes to review", otherwise "ran today at 07:00". Days read "today", "tomorrow" or the date.
-3. When it starts next: "next tomorrow at 07:00". This part shows only for a workflow that is not paused, has a time or interval start, has no run in progress, and whose next start is still ahead. When the next start has come but the server has not started the run yet, the part is left out. A change-triggered workflow never shows one. With "Use AI" off, a workflow that follows instructions shows "Use AI is off" in its place.
+1. How it starts: "Only when you run it"; "Every day at 07:00", "Weekdays at 07:00" or "Mon, Wed at 06:30" (the time follows the time-format preference); "Every hour" or "Every 12 hours"; "When a task is added", "When a calendar event is deleted", "When a note is changed", "When a task is completed", "When an outside client asks", "When a Recipe record is added". With several starts the phrases are joined by "or", time starts first and the others after one "When": "Every day at 12:30 or when a note is added or a task is completed".
+2. Its conditions, if it has any, each as its own part: "only between 09:00 and 17:00", "only on weekdays", and "only if tagged work and (in Thesis or high priority)". Groups show in brackets.
+3. How its last run went, if there is one: "paused" (the workflow is paused, whatever the last run did), "running", "failed today at 07:00", "stopped today at 07:00", "1 change to review" or "3 changes to review", otherwise "ran today at 07:00". Days read "today", "tomorrow" or the date.
+4. When it starts next: "next tomorrow at 07:00". This part shows only for a workflow that is not paused, has a time start, has no run in progress, and whose next start is still ahead. When the next start has come but the server has not started the run yet, the part is left out. A time start that the conditions never let through is left out of the next start. A workflow with only record or outside-client starts never shows one. With "Use AI" off, a workflow that follows instructions shows "Use AI is off" in its place.
+5. "a start's extension is no longer installed" when a start watches an extension that is gone (see "Extension records as starts").
+6. A warning when a time start never falls within the conditions: "A start never falls within the clock conditions, so it never starts this workflow" or "Some starts never fall within the clock conditions, so they never start this workflow".
+
+A workflow held for review shows only "Proposed by Claude · not running" (see "Proposals").
 
 Times and days are on the workspace's clock, the one in the workspace's time zone preference.
 
@@ -57,12 +66,14 @@ Each row has a "Runs" button, which opens the runs list under the row, and a men
 **The form.** "Add workflow" and "Edit" open the same form, headed "Edit <name>" when editing. Top to bottom:
 
 - "Name": required, at most 80 characters.
-- "When": with no start, "Only when you run it" and "Add start". Each start is a card joined to the next by "or", with a "Start" select ("A task", "A calendar event", "A note", "On days at a time", "Every few hours", "An outside client asks") and the fields of that start:
+- "When": with no start, "Only when you run it" and "Add start". Each start is a card joined to the next by "or", with a "Start" select ("A task", "A calendar event", "A note", an extension's collections under the extension's name, "On days at a time", "Every few hours", "An outside client asks"), a remove button ("Remove start") and the fields of that start:
   - "On days at a time": "Days" ("Every day", "Weekdays" or "Chosen days", which shows a checkbox for each day, "Mon" to "Sun") and "Time".
   - "Every few hours": "Hours", a whole number from 1 to 168.
-  - A task, calendar event or note: "Change" ("is added", "is changed", "is deleted", and "is completed" for a task).
-  A server that does not list a kind of start leaves it out; a workflow being edited keeps its own.
-- Hints under the starts. "Starts at most once every 5 minutes while the note is being edited." shows on a start for a note that "is changed". A line such as "Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop." names, once for each kind of record the starts watch, the member's MCP clients that have a token able to write that kind of record and used it in the last 30 days; with several it reads "Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop." It shows nothing when there are none or the lookup fails.
+  - A task, calendar event, note or extension record: "Change" ("is added", "is changed", "is deleted", and "is completed" for a task).
+  - "An outside client asks": no fields.
+  "Add start" adds the first kind offered that is not already a start. It is disabled at 5 starts, and "At most 5 starts" shows. The same start twice is refused with "The same start can't be added twice.". A server that does not list a kind of start leaves it out; a workflow being edited keeps its own.
+- "Only if": shows once there is a condition (see "Conditions"). Until then "Add condition" sits beside "Add start".
+- Hints under the starts. "Starts at most once every 5 minutes while the note is being edited." shows on a start for a note that "is changed". "A token or MCP client allowed to run workflows can ask." shows on an outside-client start, with " It can't send text, because this workflow runs one tool." or " It can't send text, because this workflow holds a key copy." when that applies. A time start that the conditions never let through shows "Never falls within the clock conditions". When a workflow has a time start and another kind of start, "Time starts don't count toward the 5-minute gap or the limit of 24 runs a day." shows. A line such as "Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop." names, once for each of tasks, calendar events and notes that the starts watch, the member's MCP clients that have a token able to write that kind of record and used it in the last 30 days. The verbs follow the starts ("add", "change", "delete" or "complete", joined by "or"). With several clients it reads "Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop." It shows nothing when there are none or the lookup fails, and it is not shown for extension collections.
 - "Instructions" or "Run one tool" (two radio buttons), then the instructions box (at most 4,000 characters) or the tool fields, described below.
 - When notes are end-to-end encrypted: "Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app." The form hides this hint while the workflow holds a key copy that has not ended and while one is being given (the choices under "Encrypted data" have a collection ticked). It still shows for a copy that has ended and for "Run one tool".
 - For a workflow with instructions: the "Tools" field and the "Encrypted data" section (see "Key copies").
@@ -83,13 +94,14 @@ Each row has a "Runs" button, which opens the runs list under the row, and a men
 
 ### Becoming extended
 
-**Saving.** "Create" or "Save" first checks in the app: "Choose at least one day." when "Chosen days" has none; "Choose a tool." or "Choose another tool." for "Run one tool"; and for a tool's arguments "<Label> is required.", "<Label> must be a number.", "<Label> must be a whole number." or "<Label> must be valid JSON." Each shows as an error note and keeps the form. Then the form is sent to the server, which checks it again and answers with its own message, shown as an error note with the form kept. The server's checks include: the name is not blank and at most 80 characters; instructions are not blank and at most 4,000 characters; instructions and a tool cannot both be set; "Days must be daily, weekdays or day codes such as MO,WE"; "Run at must be a time such as 07:00"; "Every hours must be a whole number from 1 to 168"; "On record must be Task, CalendarEvent or Page"; "Remote servers can only name your own MCP servers"; and for a tool, that it exists and that its arguments match its schema, naming the argument as the form labels it (for example "Id is required" or "Tags is not an array"). A workspace member may have at most 20 workflows in a workspace: the next gets "You can have at most 20 workflows. Delete one first.". Creating a workflow with instructions while "Use AI" is off is refused with "Turn on Use AI in Settings > Behaviour first."; a workflow that runs one tool is allowed. A remote server removed since the workflow was saved is left out of what the form sends.
+**Saving.** "Create" or "Save" first checks in the app: "Choose at least one day." when "Chosen days" has none, for a start or for "Days of the week"; "Hours must be a whole number from 1 to 168."; "The same start can't be added twice."; "Choose two different times." when "From" and "To" match; "Days must be a whole number from 0 to 365."; "Fill in every condition." when a condition has an empty value; "Choose a tool." or "Choose another tool." for "Run one tool"; and for a tool's arguments "<Label> is required.", "<Label> must be a number.", "<Label> must be a whole number." or "<Label> must be valid JSON." Each shows as an error note and keeps the form. Then the form is sent to the server, which checks it again and answers with its own message, shown as an error note with the form kept. The server's checks include: the name is not blank and at most 80 characters; instructions are not blank and at most 4,000 characters; instructions and a tool cannot both be set; "Days must be daily, weekdays or day codes such as MO,WE"; "Run at must be a time such as 07:00"; "Every hours must be a whole number from 1 to 168"; "On record must be Task, CalendarEvent, Page or ExtensionRecord"; "On action must be created, updated or deleted, or completed for a task"; "A workflow can have at most 5 starts"; "A start on ExtensionRecord needs the extension_id and collection of an installed extension"; for conditions, "A workflow can have at most 8 conditions in at most 4 groups", "There is no tag named <tag> in this workspace", "task_project must name a project in this workspace", "note_folder must name a note in this workspace", and a title condition for notes or calendar events while that kind is encrypted ("Title contains can't be used for a note: they are end-to-end encrypted in this workspace, so the server can't read their titles"); "Remote servers can only name your own MCP servers"; and for a tool, that it exists and that its arguments match its schema, naming the argument as the form labels it (for example "Id is required" or "Tags is not an array"). A workspace member may have at most 20 workflows in a workspace: the next gets "You can have at most 20 workflows. Delete one first.". Creating a workflow with instructions while "Use AI" is off is refused with "Turn on Use AI in Settings > Behaviour first."; a workflow that runs one tool is allowed. A remote server removed since the workflow was saved is left out of what the form sends.
 
-**Starting a run.** Four things start one:
+**Starting a run.** Five things start one:
 
-- **The member**, with "Run now". It works on a paused workflow too. It sends the request and shows the note "Started <name>"; the row then reads "running" and its list is read again every 3 seconds until no run is in progress. A second start while one runs answers "This workflow is already running.". More than 30 starts in a minute answer "Too many requests. Try again in a minute.". When the run cannot begin, it is saved as a failed run and the error shows.
-- **A time.** The server checks once a minute. "On days at a time" starts at the chosen time on the chosen days on the workspace's clock. A time that a clock change skips runs an hour later, and one the change repeats runs once. "Every few hours" starts N hours after the last scheduled start, counted from the start of a minute. After the server was down, a missed start runs once, not once for each missed time. If a run is still in progress at a start, no run starts for it, and the next start moves on. Saving the workflow works out the next start again only when the start changes, and resuming works it out again; renaming a workflow does not move it. Changing the workspace's time zone works out schedules again.
-- **A change.** See "Change triggers" below.
+- **The member**, with "Run now". It works on a paused workflow too. It ignores the workflow's conditions. It sends the request and shows the note "Started <name>"; the row then reads "running" and its list is read again every 3 seconds until no run is in progress. A second start while one runs answers "This workflow is already running.". More than 30 starts in a minute answer "Too many requests. Try again in a minute.". When the run cannot begin, it is saved as a failed run and the error shows.
+- **A time.** The server checks once a minute. "On days at a time" starts at the chosen time on the chosen days on the workspace's clock. A time that a clock change skips runs an hour later, and one the change repeats runs once. "Every few hours" starts N hours after the last scheduled start, counted from the start of a minute. After the server was down, a missed start runs once, not once for each missed time. If a run is still in progress at a start, no run starts for it. The start stays due and is tried again each minute for up to an hour, then moves on. Time starts do not count toward the 5-minute gap or the limit of 24 runs in 24 hours. Only the clock conditions apply to a time start (see "Conditions"). A time start that the clock conditions hold back is skipped, with no run, no failure and no notification, and moves to its next time. The next start skips the times the clock conditions hold back, looking up to eight weeks ahead. Saving the workflow works out a start's next time again when that start is new or changed or the clock conditions change, and resuming works it out again; renaming a workflow does not move it. Changing the workspace's time zone works out schedules again.
+- **A change.** See "Change starts" below.
+- **An outside client.** See "Outside asks".
 - **Nothing else.** No webhook, email or completed routine starts a workflow.
 
 A run that is an instructions workflow needs the owner to still be a member of the workspace with "Use AI" on and a model chosen. If not, the run is saved as failed with one of: "The workflow's owner is no longer a member of this workspace.", "The workflow's owner has AI turned off. Turn on Use AI in Settings > Behaviour." or "The workflow's owner has no AI model. Add one in Settings > Models and tools.".
@@ -111,16 +123,17 @@ A run that is an instructions workflow needs the owner to still be a member of t
 
 **Stop.** "Stop" in the menu of a running workflow sends a cancel for the run and shows "Stopped <name>". The run ends before its next request to the model, so a model call already under way finishes first. The run reads "Stopped" in the list and the row says "stopped today at 07:00". A stopped run counts neither as a failure nor as a success. Changes it already saved stay and keep their "Undo".
 
-**Change triggers.** What counts as a change: a task, calendar event or note being added, changed or deleted by a person, an API client, an MCP client, or a sync with a connected service such as Google Calendar. "Is deleted" for a note means erased for good. Not confirmed: whether archiving a note counts as "is changed". Another member's change counts in a shared workspace.
+**Change starts.** What counts as a change: a task, calendar event, note or extension record being added, changed or deleted, or a task being completed, by a person, an API client, an MCP client, or a sync with a connected service such as Google Calendar. "Is deleted" for a note means erased for good. Another member's change counts in a shared workspace. A template never starts a workflow, and neither does a note that is archived when the workflow reads the change, so archiving a note starts nothing.
 
-- **The workflow's own changes do not start it.** A change made by the app's AI, including every workflow run and every proposal the member accepts later, never starts any workflow. Two workflows cannot start each other.
-- **Only newer changes count.** Saving the workflow, or changing what it watches, or resuming it, starts it counting from then. Changes made earlier, or while it was paused, never start it.
+- **The workflow's own changes do not start it.** A change made by the app's AI, including every workflow run (also one an outside client asked for) and every proposal the member accepts later, never starts any workflow. Two workflows cannot start each other.
+- **Only newer changes count.** Creating the workflow, changing which records and actions its starts watch, or resuming it, starts it counting from then. Changes made earlier, or while it was paused, never start it. Other edits leave the count where it was.
 - **A sync's echo.** A change pulled from a service within 10 minutes after the same record was changed here does not start anything.
-- **Batching and the 5-minute gap.** At most one run starts in 5 minutes. Changes in between wait, then become one run listing up to 50 different records; the rest start the next run, once another 5 minutes have passed. The run is told only each record's kind, id and what happened to it, not its text. It reads the records with its tools. A note being edited logs a change at each save, so a note "is changed" workflow starts at most every 5 minutes.
-- **The daily limit.** At most 24 runs in the last 24 hours. At the limit the workflow waits and skips nothing: the changes stay unread. The owner gets at most one notification in 24 hours, "<name> reached 24 runs in 24 hours" with "It carries on when the oldest of those runs is a day old, with the changes that are waiting.". It carries on when the oldest of those runs is a day old.
-- **The loop flag.** The server cannot prove a loop with an outside client, so it watches for one. If 5 runs in a row were each started only by one MCP client's changes, each made within 10 minutes after the previous run ended, the workflow is paused, its row says it may be in a loop with that client, and the owner is notified "<name> may be in a loop with <client>" with "Its last 5 runs each started from a change <client> made minutes after the previous run. It is paused.". The fifth run still runs. A person's change in between ends the count. "Resume" clears the flag, and runs from before the resume are not counted. An MCP client that writes a record a workflow watches is told "This starts the workflow "<name>"." and, one run short of the flag, that it "may be a loop".
+- **Batching and the 5-minute gap.** At most one run that a change or an outside ask started begins in 5 minutes. Time starts and "Run now" are not counted. Changes in between wait, then become one run listing up to 50 different records; the rest start the next run, once another 5 minutes have passed. The run is told only each record's kind, id and what happened to it, not its text. It reads the records with its tools. A note being edited logs a change at each save, so a note "is changed" workflow starts at most every 5 minutes.
+- **The daily limit.** At most 24 runs in the last 24 hours, for runs that changes or outside asks started. Time starts and "Run now" are not counted. At the limit the workflow waits and skips nothing: the changes stay unread. The owner gets at most one notification in 24 hours, "<name> reached 24 runs in 24 hours" with "It carries on when the oldest of those runs is a day old, with the changes that are waiting.". It carries on when the oldest of those runs is a day old.
+- **The loop flag.** The server cannot prove a loop with an outside client, so it watches for one. If 5 runs in a row were each started only by one MCP client's changes, each made within 10 minutes after the previous run ended, the workflow is paused, its row says it may be in a loop with that client, and the owner is notified "<name> may be in a loop with <client>" with "Its last 5 runs each started from a change <client> made minutes after the previous run. It is paused.". The fifth run still runs. A person's change in between ends the count. Runs that an outside client asked for are not counted. "Resume" clears the flag, and runs from before the resume are not counted. An MCP client that writes a record a workflow watches is told "This starts the workflow "<name>"." and, one run short of the flag, that it "may be a loop".
 - **A start that keeps failing.** If starting the workflow fails on 3 checks in a row, the changes read at that point are skipped and a failed run is saved with "This workflow could not be started 3 times in a row. The changes it had not read were skipped.".
-- **Gaps.** Unlinking a task from Todoist logs no change (named in the plan; not checked in the source). Changes to extension records do not start workflows.
+- **Gaps.** Unlinking a task from Todoist logs no change (named in the plan; not checked in the source).
+- **Conditions.** See "Conditions". A change that fails them is read and starts nothing. A change made while a clock condition is false waits.
 - **An MCP client that writes the watched records.** When an MCP client of the member's can write a kind of record a start watches, the form shows a hint under the starts, such as "Claude can also change tasks here. If it reacts to this workflow by itself, the two may loop."
 - **Two workflows writing the same record.** The app shows no warning for this. Each run is its own conversation, so one run's waiting proposal is not replaced by another workflow's.
 
@@ -141,8 +154,9 @@ Where notes are encrypted, the device applies the append itself, so a note with 
 - A run left running with its job gone is failed by the server with "The run stopped before it finished.". If the server restarts during a run it fails with "The model's answer could not be read.". A run that fails because the model call failed shows the model provider's message, for example "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts". A run that reads with a key copy shows "The AI provider answered with an error." in its place, because the provider's text may quote what the run read. The errors specific to a key copy are listed under "Key copies".
 - A workflow that follows instructions whose owner turns "Use AI" off fails at its next start with the message above, so three starts pause it. The row says "Use AI is off" until then.
 
-**Notifications.** Ten kinds exist. Nine are for the workflow's owner only and open Settings, "Models and tools", "Workflows", with that workflow's runs open and scrolled into view ([notifications](shell/notifications.md)). The tenth, `workflow_key`, goes to the other members and opens Settings, "Encryption".
+**Notifications.** Eleven kinds exist. Ten are for the workflow's owner only and open Settings, "Models and tools", "Workflows", with that workflow's runs open and scrolled into view ([notifications](shell/notifications.md)). The eleventh, `workflow_key`, goes to the other members and opens Settings, "Encryption".
 
+- "<client> proposed a workflow: <name>" with the body "It runs only after you review and save it." It opens the review form of that proposal, not a runs list (see "Proposals").
 - "<name> has N changes to review", "<name> failed", "<name> was paused after 3 failures", "<name> may be in a loop with <client>" and "<name> reached 24 runs in 24 hours", as described above.
 - "<name> is waiting for one of your devices", which is sent once a change a device should apply has waited a day, and again only after the owner has read it.
 - `workflow_key`, sent to every other member of the workspace when a member gives a workflow a key copy, also when they renew one. Title: "<owner's name> gave the server a key to <collections> for the workflow <name>". Body: "Until <day>, the server can read every record in <collections>, other members' too. Settings > Encryption shows it." The collections read "Notes", "Notes and Calendar" or, with an extension's collection, such as "Notes, Calendar, and People people notes"; the day reads "6 Jan 2027" on the workspace's clock. It opens Settings, "Encryption". Nothing is sent in a workspace with one member.
@@ -156,7 +170,7 @@ The other ways a copy ends ("Key copies") send no notice of their own, including
 
 **Undo.** An applied change that can be undone has "Undo" in the runs list, as in [proposed actions](ai/proposed-actions.md). It is refused with "This was edited after the change, so undo would lose that edit." when the thing was changed since. A change in a remote server cannot be undone. For notes written in an encrypted workspace, Undo works for 24 hours after the change is applied; after that it answers "This change cannot be undone.".
 
-**Edit.** "Save" sends the whole form. The new instructions, tools and mode apply to the next run; a run under way is not changed. Changing what starts it works out the next start from now.
+**Edit.** "Save" sends the whole form. The new instructions, tools and mode apply to the next run; a run under way is not changed. Changing a time start or the clock conditions works out the next start from now.
 
 **Pause and Resume.** "Pause" sends `enabled: false` at once. The row reads "<start> · paused" and a paused workflow starts nothing by itself. "Resume" starts it again; for a time start the next start is worked out from now, and for a change start it counts changes from now.
 
@@ -171,6 +185,89 @@ The other ways a copy ends ("Key copies") send no notice of their own, including
 - Calendar events in an encrypted calendar and records of encrypted extension collections follow the same wait, but need the member to accept them, even in "Save at once".
 - Until a device applies it, the text a workflow wrote is held on the server in plain, and it also went to the member's AI model ([privacy model](../privacy-model.md)). A run's reply may repeat it. Text from a "Run one tool" workflow's arguments is stored in plain on the server for as long as the workflow keeps it, and nothing from it goes to a model.
 - In a daily note made by an append, the app finds that day's note among those it has opened and makes a new one only if there is none. Two devices can, rarely, each make a daily note for the same day.
+
+### Conditions
+
+Conditions sit under "Only if" in the form. They decide whether a start starts the workflow. There are two kinds. Clock conditions look at the time when the start comes. Record conditions look at the record a change was made to.
+
+**The form.** "Add condition" sits beside "Add start" until the workflow has a condition. After that the "Only if" section has its own "Add condition" and "Add group". Each card has a "Remove condition" button.
+
+- **Clock conditions** come first and are joined by "and". There is at most one of each. They are not counted toward the limit of 8.
+  - "Time of day" has "From" and "To". Both times are included, to the minute, on the workspace's clock. When "To" is earlier than "From", the window runs past midnight. The two times cannot match.
+  - "Days of the week" has "Days": "Weekdays", "Weekends" or "Chosen days", which shows a checkbox for each day.
+- **Record conditions** follow. A "Match" select ("All of" or "Any of") shows once there is more than one. The cards are joined by "and" or "or" to match. A group is a card headed "All of" or "Any of", the other word than the "Match" select, that holds its own conditions and has its own "Add condition" and a "Remove group" button. A group cannot hold a group. A group left with no condition is removed.
+- **Limits.** At most 8 record conditions, those in groups included, and at most 4 groups. At the limit "At most 8 conditions" shows, and "Add group" has the title "At most 4 groups" when the groups are used up.
+- Each record condition has a "Field" select and a value. The "Field" select groups its entries under "Clock", then "Task", "Calendar event" and "Note", then an extension's collection. The entries are: "Made by", "Tag", and for tasks "Project", "Priority", "Completed", "Has a due date", "Due" and "Task title"; for calendar events "Event starts", "All-day event", "Event source" and "Event title"; for notes "Folder", "Daily note", "Favourite", "Category" and "Note title". A server lists the kinds it checks, and the form offers only those.
+  - "Made by" has "Is": "A person or API client", "An outside client" (with an optional "Client" name, "Any" when blank) or "A sync". "An outside client" means an MCP client. A person or API client also covers a limited API token.
+  - "Tag" has "Is", a menu of the workspace's tags. The match ignores case.
+  - "Project" and "Folder" have "Is", a menu of projects or of notes that hold other notes. A project or folder that has gone stays chosen as "Deleted project" or "Deleted folder".
+  - "Priority" has "Is": "No priority", "Low priority", "Medium priority" or "High priority".
+  - "Completed", "Has a due date", "All-day event", "Daily note" and "Favourite" have "Is": "Yes" or "No".
+  - "Due" and "Event starts" have "Within" and a number of days from 0 to 365, counted from today.
+  - "Event source" has "Is": "Google" or "Aquamarine".
+  - "Category" has "Is" and text. The match ignores case.
+  - "Task title", "Event title" and "Note title" have "Contains" and text, up to 100 characters. The match ignores case.
+- Notes beside the cards. "Applies to the note starts only" or "Applies to the task start only" shows when the workflow watches several kinds of record and the condition is for one. "Not checked: no start is on a task" shows when no start watches the kind the condition is for. "Not checked for the 12:30 start or when an outside client asks." shows under "Only if" when record conditions sit beside a time start or an outside-client start.
+- A title condition is unavailable while that kind of record is encrypted. The card shows "Notes are encrypted, so titles can't be read" (or "Calendar events are encrypted, ..."), and the "Field" menu disables the title entries. A title condition saved before the kind was encrypted stays and never passes.
+
+**When each kind is checked.**
+
+- **Clock conditions** are checked when the start comes, on the workspace's clock, for every kind of start except "Run now".
+  - A change made while a clock condition is false waits. It is not lost. The workflow starts when the window opens, within the next minute, as one run for the changes that waited, up to 50 records. The 5-minute gap and the limit of 24 runs still apply.
+  - A time start that comes while a clock condition is false is skipped (see "Starting a run").
+  - An outside client that asks while a clock condition is false is refused.
+  - "Run now" ignores them.
+- **Record conditions** are checked only for the changes a change start reads. A time start and an outside ask changed no record, so none is checked for them. "Run now" checks none.
+  - A condition checks the record as it is when the workflow starts, not what the change did. "A note is changed", with "Tag is work", starts on every edit of a note that has the tag work, whatever the edit was.
+  - A deleted record passes no record condition, so "is deleted" with a tag or a field condition never starts. "Made by" is checked against the change itself, so it still works for a delete.
+  - A condition for another kind of record than the change's is left out. A workflow that watches notes and tasks with "Priority is High priority" still starts on every note change. A group with nothing left to check is left out too, and when nothing is left the change passes.
+  - A change that fails the conditions is read and starts nothing. It does not wait for a later run.
+  - A template and an archived note start nothing, with or without conditions.
+
+### Outside asks
+
+An outside client is a limited API token or an MCP client. A workflow with the start "An outside client asks" can be started by one that has the permission to run workflows. The member sets the permission when the client connects:
+
+- Settings, "Sign-in and devices", "Apps and tokens", "Add device token", "Limited access": under "Workflows", the checkboxes "Run" and "Propose".
+- The page an MCP client shows when it connects, before "Allow": "Start workflows that allow it" and "Propose workflows for you to review".
+
+Both are unticked at first, so a client has neither unless the member ticks it. A client's permissions cannot be changed after it connects. To change them, sign the client out under "Apps and tokens" and connect it again. A token that carries keys to encrypted collections and an extension's token cannot ask or propose, whatever permissions they hold.
+
+**What the client can do.** It names a workflow by its name or id, and may send text of up to 2,000 characters. The run reads that text as information from the client, not as instructions. The client reads the workflows it may ask with `workflows_list` (each has `can_run`) and starts one with `workflows_run`. The member sees the run in the workflow's runs list, headed "Today at 07:00 · asked by Claude". Its changes are made by the app's AI, so they start no other workflow, and the loop flag does not count the run.
+
+**What counts.** An ask runs the workflow as the owner, on the owner's AI model, with the workflow's "Ask me first" or "Save at once" setting. It counts toward the 5-minute gap and the limit of 24 runs in 24 hours, the same as a change does. A client over either limit is refused, and the ask does not wait. Record conditions are not checked. Clock conditions are.
+
+**What the client is refused.** The client is told:
+
+- "This workflow cannot be started from outside. ..." for a workflow with no outside-client start, one an extension made, or one that runs on a device.
+- "This workflow is paused.", "This workflow is already running.", "This workflow's clock conditions hold it back now."
+- "This workflow started less than 5 minutes ago. Ask again later." and "This workflow started 24 runs in the last 24 hours. Ask again later."
+- "This workflow takes no input: it holds a key copy or runs one tool." when it sends text to such a workflow.
+- "Input is too long (maximum is 2000 characters)" and "Input must be text".
+- "This workflow was proposed by an outside client. It runs only after you review and save it." for a workflow still waiting for review.
+- A workflow of another member, or one that does not exist, is not found. With "Use AI" off a workflow that follows instructions is refused.
+- "The run could not start. Its owner can see why in the app." when the run is saved as failed (for example the owner has no AI model).
+
+At most 30 asks a minute start from one member, as for "Run now".
+
+### Extension records as starts
+
+A start can watch a collection of an installed extension, such as Recipes. The "Start" select lists each collection under the extension's name, by the collection's title. The "Change" menu offers "is added", "is changed" and "is deleted". The row hint reads "When a Recipe record is added". A delete starts the workflow too.
+
+- Conditions for the watched collection: "Made by" and "Tag" work as for other records. In the "Field" menu each field the extension's collection declares has its own entry under the collection's title, or under "Extension records" when the starts watch several collections. A field is one of four types: text ("Is" or "Contains"), number ("Is", "Less than" or "More than"), yes or no ("Is") or date ("Within" a number of days from today). A record that has no such field, or a value of another type, fails the condition. A text match ignores case.
+- An encrypted collection offers tags only. Its start card shows "Encrypted, so conditions can check only its tags". While any collection the starts watch is encrypted, the "Field" menu has no field entries, for the other collections too. The server refuses a field condition on one.
+- A start needs an installed extension that declares the collection. When the extension is uninstalled or no longer declares it, the start shows "This extension is no longer installed, so this start does nothing. Remove it to change the starts or conditions." (or "This extension no longer has this collection, so this start does nothing. ..."), its "Change" menu is disabled, it reads no changes, and the row hint adds "a start's extension is no longer installed". If the collection comes back, the start works again.
+- Every way of writing an extension record starts it, except the app's own AI.
+
+### Proposals
+
+An outside client with the permission "Propose" ("Propose workflows for you to review") can propose a workflow with `workflows_propose`. A proposal cannot run until the member has reviewed and saved it.
+
+- **What the member sees.** The notification "Claude proposed a workflow: Tidy inbox" with the body "It runs only after you review and save it." It opens Settings, "Models and tools", "Workflows" on the review form. The list shows the proposal under the heading "Proposed", with the hint "Proposed by Claude · not running" and one button, "Review". It has no runs list and no menu.
+- **The review form** is the workflow form, headed "Review <name>". "Save at once" and "Fetch web pages" start unticked, whatever the client asked for. When the client asked for one, "Claude asked for this" shows under it. A proposal has no remote servers and no "Encrypted data" section.
+- **The buttons.** "Save and turn on" saves every setting and turns the workflow on. The workflow then moves under "Yours" as the member's own. With "Use AI" off and instructions, the form shows "Use AI is off, so it stays paused." and the button reads "Save", which saves the workflow paused. "Cancel" closes the form and leaves the proposal. "Discard" removes the row and shows "Discarded <name>" with "Undo", as for "Delete".
+- **It never runs before that.** No time start, change, outside ask or "Run now" starts it. The client that proposed it can replace or withdraw it until the member saves it, and the member is not notified again. After the member saves it, the client can no longer reach it.
+- **Limits.** A proposal counts toward the member's 20 workflows. At most 10 proposals wait for review at once. One client proposes at most 10 in 24 hours. A proposal that nobody reviews is deleted after 30 days, with its notification. A proposal cannot use remote servers, hold a key copy or run on a device. A proposal that follows instructions is refused while "Use AI" is off.
 
 ### Key copies
 
@@ -271,7 +368,7 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 
 ### Runs on a device
 
-"Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours. It is not offered while a start is a task, calendar event or note, or an outside client asking, or for "Run one tool", and the server refuses `runs_on: "device"` with either.
+"Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours. It is not offered while a start is a task, calendar event, note or extension record, or an outside client asking, or for "Run one tool", and the server refuses `runs_on: "device"` with either. Clock conditions apply: while one is false the workflow is not listed as due, its due start moves on, and a device that tries to claim it is refused.
 
 A run on a device reads notes the app decrypted, so it can't send them out. While "Run on this device when the app is open" is ticked, "Fetch web pages" and the remote servers are unticked and disabled, with the line "Off while this workflow runs on this device." The "Tools" hint reads "Workspace" without "and web search". The server refuses `runs_on: "device"` with `fetches` or a remote server with 422 "A workflow that runs on a device can't fetch web pages or use remote servers.", and a run sent notes by a device gets no web page fetching, no remote servers and no web search, whatever the workflow's row says and whether or not the member has a web search set up.
 
@@ -297,7 +394,7 @@ An extension can declare up to 5 workflows in its manifest's `workflows` and set
 
 - A run of an extension's workflow gets only the tools the scopes in its manifest allow, the extension's own manifest tools, and other extensions' tools with `read:extensions` or `write:extensions`. It gets no remote servers, web search or web pages. `search` needs all of `read:notes`, `read:tasks`, `read:projects` and `read:routines`. The scopes are each member's own: those of the scope option the member picked, which the app sends with `ensure` and again each time it registers the extension, as when the member picks another option (`PATCH /workflows/extensions/<id>` with `scopes`). A workflow with none stored for its member uses the scopes the app sent when it registered the extension. An unknown scope is refused with 422. When it registers the extension, the app also sends each option's full list of scopes, the manifest's own with the option's (`scope_choices`). From then on, scopes that are not exactly one of those lists, or the manifest's own scopes when it has no options, are refused with 422 "Scopes must be those of one of the extension's scope options". An extension registered before the app sent the lists takes any known scopes until it is registered again.
 
-- Settings lists them under "Set up by extensions", below the member's own under "Yours". The headings show only when an extension has set one up or an outside client has proposed one; proposals are listed between them under "Proposed". The row's hint starts "From <extension>." and they do not count toward the member's 20.
+- Settings lists them under "Set up by extensions", below the member's own under "Yours". The headings "Yours", "Proposed" and "Set up by extensions" show only when an extension has set one up or an outside client has proposed one. An extension's workflow has no conditions. The row's hint starts "From <extension>." and they do not count toward the member's 20.
 - The member can change only "Ask me first" or "Save at once", and the time of a workflow that starts on days at a time. Other changes are refused with 422. There is no Delete.
 - "Pause" asks first: "Pause <name>? <Extension> uses it to <purpose>. It stops until you resume it." with "Pause" and "Keep running". Turning the extension off asks the same for each running workflow; "Keep running" leaves the extension on, and otherwise turning it off pauses them all (`PATCH /workflows/extensions/<id>`).
 - `ensure` resumes a paused one. An extension update rewrites the name, instructions and start of each workflow, keeps the member's choices, deletes the ones no longer declared, and removes key copies of workflows whose instructions changed. Uninstalling the extension deletes its workflows.
@@ -309,7 +406,10 @@ An extension can declare up to 5 workflows in its manifest's `workflows` and set
 | No start ("Only when you run it") | Runs only on "Run now". | No effect. |
 | Start: "On days at a time" | The next start is the next chosen day at the time. | Pausing clears it. Resuming works it out again. |
 | Start: "Every few hours" | The first start is N hours after saving. | Same. |
-| Start: a task, calendar event or note | Counts changes made after saving. | A pause skips changes made while paused. |
+| Start: a task, calendar event, note or extension record | Counts changes made after saving. | A pause skips changes made while paused. |
+| Start: "An outside client asks" | Starts only when a client with the permission to run workflows asks. | A pause refuses the ask. |
+| "Only if": a clock condition | Changes wait, time starts are skipped and asks are refused while it is false. | "Run now" ignores it. |
+| "Only if": a record condition | Checked for changes only, against the record as it is when the workflow starts. | Not checked for time starts, outside asks or "Run now". |
 | "Instructions" | Needs "Use AI" on and a model. | Turning "Use AI" off makes the next start fail. |
 | "Run one tool" | Works with "Use AI" off. | No effect. |
 | "Ask me first" | Every write waits. | No effect. |
@@ -322,7 +422,7 @@ An extension can declare up to 5 workflows in its manifest's `workflows` and set
 | Narrow window, web app | Same behaviour; the form stacks its fields. | No effect. |
 | Ctrl, Cmd, Shift or Alt | No effect. | No effect. |
 | Role | Every member sees only their own workflows. In a workspace with more than one member, only an owner or admin may give a key copy, and every member sees the copies in Settings, "Encryption". | An owner or admin can remove another member's copy. A member who stops being an owner or admin loses their copies. |
-| Token scope | A scoped API token is refused. | No effect. |
+| Token scope | A limited token or MCP client cannot read or edit workflows. With "Run" (MCP: "Start workflows that allow it") it can ask a workflow to run. With "Propose" it can propose one. | The permissions cannot be changed after the client connects. |
 
 ## Cancel and interrupt
 
@@ -344,7 +444,7 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 ## Interactions with other systems
 
-**Permissions.** A workflow belongs to the member who made it. No other member edits or runs it, and a scoped API token is refused. Other members see only that it holds a key copy, with its name and its owner's name, in Settings, "Encryption"; an owner or admin can remove the copy there. Only an owner or admin may give a copy in a workspace with more than one member. A run acts with the owner's current rights and on the owner's own AI model. A member who leaves the workspace loses their workflows there.
+**Permissions.** A workflow belongs to the member who made it. No other member edits or runs it. A limited token or MCP client cannot read or edit it either, though one with the permission can ask it to run (see "Outside asks") or propose a new one (see "Proposals"). Other members see only that it holds a key copy, with its name and its owner's name, in Settings, "Encryption"; an owner or admin can remove the copy there. Only an owner or admin may give a copy in a workspace with more than one member. A run acts with the owner's current rights and on the owner's own AI model. A member who leaves the workspace loses their workflows there.
 
 **Encryption.** See "Encrypted workspaces" and "Key copies" above. Without a key copy a workflow cannot read an encrypted note; with one, its runs read the chosen collections. Starting from a change gives it only each record's id, and a run with a copy can then open the record.
 
@@ -354,7 +454,7 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 **History and undo.** "Undo" in the runs list. Delete has its own 10-second Undo. The runs list keeps the last 10 runs. Workflow runs are not in the AI's History.
 
-**Containers.** Per workspace and per member, at most 20 workflows.
+**Containers.** Per workspace and per member, at most 20 workflows, proposals included, and at most 10 proposals waiting.
 
 **Archived and locked state.** A locked note or event (key not held here) cannot be read by a run, unless the workflow holds a key copy of its collection and the copy has not ended.
 
@@ -362,9 +462,9 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 **Publishing.** A workflow's publishing and unpublishing always wait for the member, even in "Save at once".
 
-**Extensions.** A run has the tools of installed extensions. Changes to extension records do not start workflows.
+**Extensions.** A run has the tools of installed extensions. Changes to an extension's records start workflows that watch its collection (see "Extension records as starts").
 
-**AI and MCP.** Runs use the AI the member chose in "Models" ([models and servers](ai/models-and-servers.md)) and cost the owner's own tokens. MCP clients with a write scope get a read-only tool `workflows_list` and are told when a write starts a workflow.
+**AI and MCP.** Runs use the AI the member chose in "Models" ([models and servers](ai/models-and-servers.md)) and cost the owner's own tokens. MCP clients with a write scope or the permission to run workflows get a read-only tool `workflows_list`. Those with the permission to run get `workflows_run`, and those with the permission to propose get `workflows_propose`. A client that writes a record is told "This starts the workflow "<name>"." when its write passes that workflow's conditions.
 
 **Notifications and webhooks.** See "Notifications". Records a workflow saves fire webhooks like any change.
 
@@ -372,11 +472,15 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 ## Edge cases
 
-- The fifth change-triggered run in the loop test is not stopped; the flag pauses the workflow after it starts.
+- The fifth run in the loop test is not stopped; the flag pauses the workflow after it starts.
+- A change made outside a time window waits and starts the workflow when the window opens, as one run with the other changes that waited.
+- A "Tag is work" condition on "A note is changed" starts on every edit of a note with that tag, because it checks the note and not the edit.
+- "A note is deleted, only if tagged work" never starts, because a deleted note passes no record condition.
+- A condition on a note title never passes once notes become encrypted.
 - A frequent workflow nobody reviews adds waiting proposals at each run. The row counts only the last run's.
 - An "Ask me first" proposal to create a record does not exist until accepted, so the same run cannot then change it.
 - A change waiting past 30 days in an encrypted workspace is dismissed.
-- Pausing a change-triggered workflow and resuming it later skips the changes made in between.
+- Pausing a workflow with a change start and resuming it later skips the changes made in between.
 - With a daily schedule at 07:00 and a clock change that skips 07:00, the run happens an hour later.
 - A long run error shows in full in the runs list; the row does not repeat it.
 - With a run in progress, deleting the workflow ends the run.
@@ -385,13 +489,12 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 ## Open questions and verification
 
-- Not confirmed: whether archiving a note counts as "is changed".
 - Not confirmed: that unlinking a Todoist task logs no change (from the plan, not checked in the source).
 - Not confirmed: whether Ctrl+Z also undoes a delete inside the Undo window.
 - Not confirmed: how the form and runs list look in a narrow window; no render was checked.
 - Not confirmed: how the native key dialog looks on each operating system, and which of its buttons is the default.
 - Not confirmed: how the desktop's own refusals before the dialog ("add an AI model first", "set up web search first") read on screen.
 - Not confirmed: that a key copy works end to end against the running product; the section is written from the code and the tests.
-- Kept tests: `clients/app/test/settings_sections.test.tsx` "adds a workflow for each kind of start, runs it now, pauses it and deletes it with undo", "offers only running by hand on a server that names no kinds of start, and keeps the kind of the workflow being edited", "warns under the trigger fields when MCP clients can write the kind of record a workflow watches, and says nothing when none can or the request fails", "says a workflow paused as a possible loop may be in one, until it is resumed", "shows a timed workflow's next start after how its last run went, and not once it is due, running or paused", "offers Stop in place of Run now while a workflow runs, and Run now again once it has stopped", "saves a workflow that runs one tool with its arguments typed as the tool's schema says, and sends only the chosen step", "with AI off, still adds, runs and resumes a workflow that runs one tool, and offers no instructions", "says in a run whether a write to an encrypted note still waits for a device or was added". `clients/app/test/notifications.test.tsx` "a workflow_review notification" and "a workflow_loop notification". `clients/app/test/ai_sealed_notes.test.tsx` "an agent's note writes in an encrypted workspace". `clients/app/test/pages.test.tsx` "adds lines appended elsewhere to text typed meanwhile, keeps what is typed next, and makes no conflict copy" and "a workflow's write to an encrypted note that is open". `clients/app/test/workflow_keys.test.tsx` "makes a workflow, asks in the desktop's dialog and sends what the dialog stated as the grant", "saves nothing of the grant when the dialog is cancelled, and says so", "shows an active copy on the row, in the form, on the collection's row in Encryption and on each keyed run", "lists every workflow's copy on the collection's row in Encryption, with Remove where this member may", "in the browser says the desktop app is needed, shows the copy and still offers Turn off", "renews an expired copy with the same dialog and sends the grant with the edit", "says before saving that an edit of the instructions removes the copy, and the server then drops it". The statement's text is built in `clients/app/src-tauri/src/keys/workflow_key.rs`.
+- Kept tests: `clients/app/test/settings_sections.test.tsx` "adds a workflow for each kind of start, runs it now, pauses it and deletes it with undo", "offers only running by hand on a server that names no kinds of start, and keeps the start of the workflow being edited", "warns under the trigger fields when MCP clients can write the kind of record a workflow watches, and says nothing when none can or the request fails", "builds starts and conditions as cards, sends them, names them in the row, and keeps focus in the list", "holds the form at the limits, marks a title it can't read, and saves an untouched workflow as it was", "builds its menus from what the server lists, and refuses the same start twice", "starts a workflow on an extension collection and checks one of its fields", "offers only Tag for an encrypted extension collection and says why", "marks a start on an uninstalled extension and lets it be removed", "lists a proposal apart, reviews it with what the client asked for left off, and turns it on with every setting", "saves a proposal that follows instructions paused while AI is off, and discards one with undo", "says a workflow paused as a possible loop may be in one, until it is resumed", "shows a timed workflow's next start after how its last run went, and not once it is due, running or paused", "offers Stop in place of Run now while a workflow runs, and Run now again once it has stopped", "saves a workflow that runs one tool with its arguments typed as the tool's schema says, and sends only the chosen step", "with AI off, still adds, runs and resumes a workflow that runs one tool, and offers no instructions", "says in a run whether a write to an encrypted note still waits for a device or was added". `clients/app/test/notifications.test.tsx` "a workflow_review notification", "a workflow_loop notification" and "a workflow_proposed notification". Contract cases in `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/workflows-starts`, `ai/workflows-conditions`, `ai/workflows-conditions-clock`, `ai/workflows-conditions-notes`, `ai/workflows-extension-records`, `ai/workflows-call`, `ai/workflows-call-refused`, `ai/workflows-proposed` and `ai/workflows-proposed-refused`. `clients/app/test/ai_sealed_notes.test.tsx` "an agent's note writes in an encrypted workspace". `clients/app/test/pages.test.tsx` "adds lines appended elsewhere to text typed meanwhile, keeps what is typed next, and makes no conflict copy" and "a workflow's write to an encrypted note that is open". `clients/app/test/workflow_keys.test.tsx` "makes a workflow, asks in the desktop's dialog and sends what the dialog stated as the grant", "saves nothing of the grant when the dialog is cancelled, and says so", "shows an active copy on the row, in the form, on the collection's row in Encryption and on each keyed run", "lists every workflow's copy on the collection's row in Encryption, with Remove where this member may", "in the browser says the desktop app is needed, shows the copy and still offers Turn off", "renews an expired copy with the same dialog and sends the grant with the edit", "says before saving that an edit of the instructions removes the copy, and the server then drops it". The statement's text is built in `clients/app/src-tauri/src/keys/workflow_key.rs`.
 
-Drafted from the client branch `feat/workflows-client` at `22dcdf7a1c6f3a1ae0b6d0f0a0f76ee6f125b0fb` and the server branch `feat/workflows` at `a8be6c440c57d16d8570a8a0db2c10f57bf774ac`. Not yet checked against the running product. "Key copies" and the changes it made elsewhere in this document were written from the branch `feat/workflows-client` at `d0baad5d45ffa1c3f700fc5534fafdaedd336bc0` (key copy commits `499a59aa`, `0fe024ae`, `d1037e0b`), against the code, which wins over `docs/audit/2026-12-07-workflows-plan.md` Phase 10.
+Drafted from the client branch `feat/workflows-client` at `22dcdf7a1c6f3a1ae0b6d0f0a0f76ee6f125b0fb` and the server branch `feat/workflows` at `a8be6c440c57d16d8570a8a0db2c10f57bf774ac`. Not yet checked against the running product. The starts, conditions, outside asks, extension records as starts and proposals were written from the branch `feat/workflow-blocks-client` at `00ecec8e`, against the code. "Key copies" and the changes it made elsewhere in this document were written from the branch `feat/workflows-client` at `d0baad5d45ffa1c3f700fc5534fafdaedd336bc0` (key copy commits `499a59aa`, `0fe024ae`, `d1037e0b`), against the code, which wins over `docs/audit/2026-12-07-workflows-plan.md` Phase 10.
