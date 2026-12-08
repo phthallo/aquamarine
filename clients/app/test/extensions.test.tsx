@@ -847,7 +847,7 @@ describe("the aquamarine object", () => {
     server.state.signedOut = [];
     await host.reconnect("probe");
     await settle();
-    expect(mints().at(-1).body.scopes).toEqual(["write:tasks"]);
+    expect(mints().at(-1)!.body.scopes).toEqual(["write:tasks"]);
   });
 
   it("keeps per-extension settings and opens routes only from a command", async () => {
