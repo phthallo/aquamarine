@@ -514,7 +514,10 @@ export class Vault extends EventTarget {
   // A note made from the folder has a local id until the store sends it;
   // the index follows the id the server gave it.
   async adoptIds() {
-    const index = await this.index();
+    this.followIds(await this.index());
+  }
+
+  private followIds(index: Index) {
     for (const [id, entry] of Object.entries(index.pages)) {
       if (entry.parent) entry.parent = this.store.serverId(entry.parent);
       const real = this.store.serverId(id);
@@ -580,19 +583,21 @@ export class Vault extends EventTarget {
   // mirror ran again.
   private async mirrorNotes(index: Index, generation: number, pulled: boolean): Promise<boolean> {
     const store = this.store;
-    const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
     // The page list leaves bodies out; fetch the ones not seen yet. One that
     // can't be fetched (offline) keeps its file until a later run.
-    const missing = [...pages.values()].filter((p) => p.body == null && isNote(p));
+    const missing = [...store.pages.values()].filter((p) => !p.archived_at && p.body == null && isNote(p));
     const fetchNext = async () => {
       for (let page = missing.shift(); page; page = missing.shift()) {
-        const full = await this.withBody(page);
+        await this.withBody(page);
         if (store.stale(generation)) return;
-        if (full) pages.set(page.id, full);
       }
     };
     await Promise.all(Array.from({ length: BODY_FETCHES }, fetchNext));
     if (store.stale(generation)) return false;
+    // Read with no wait between them, so a create answered meanwhile can't
+    // give a page an id the index does not follow yet.
+    this.followIds(index);
+    const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
     // A page keeps its file while its title and parent are what they were
     // when the file was written, so adopted notes stay where they are and
     // no new page takes their path.
@@ -606,7 +611,7 @@ export class Vault extends EventTarget {
     const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};
-    const writes: { id: string; path: string; text: string; old: IndexEntry | null }[] = [];
+    const writes: { id: string; page: Page; text: string; old: IndexEntry | null }[] = [];
     const removals: IndexEntry[] = [];
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
       // A file matched by its id alone is not written over before pull has
@@ -629,7 +634,7 @@ export class Vault extends EventTarget {
       // only the id, not the rest of the frontmatter pageMarkdown adds.
       const plain = old?.path === path && !!old.plain && old.body === page.body;
       const text = withId(plain ? page.body : pageMarkdown(page), page.id);
-      if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, path, text, old: old?.path === path ? old : null });
+      if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, page, text, old: old?.path === path ? old : null });
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
     }
     // Until the workspace has synced, a page missing from the store may
@@ -665,8 +670,20 @@ export class Vault extends EventTarget {
       else await this.fs!.remove(this.file(old.path));
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
-    for (const { id, path, text, old } of writes) {
+    // A file at a new path that the index does not track was made in the
+    // folder since the last pull: the note goes to the next free name, and
+    // the next pull reads that file as a note of its own. A tracked one is
+    // the note's own under the local id it had before the server's came.
+    const tracked = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
+    for (const { id, page, text, old } of writes) {
       if (store.stale(generation)) return stop();
+      let path = next[id].path;
+      if (!old && !tracked.has(path.toLowerCase()) && await this.otherFileAt(path, text)) {
+        while (taken.has(path.toLowerCase()) || await this.otherFileAt(path, text)) path = pagePath(page, pages, used);
+        taken.add(path.toLowerCase());
+        next[id] = { ...next[id], path };
+        this.dirty = true;
+      }
       await this.put(path, text, old);
       index.pages[id] = next[id];
     }
@@ -697,6 +714,15 @@ export class Vault extends EventTarget {
     index.tasks = true;
     await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
+  }
+
+  // Whether a file other than `text` is at `rel`.
+  private async otherFileAt(rel: string, text: string) {
+    try {
+      return (await this.fs!.readText(this.file(rel))) !== text;
+    } catch {
+      return false;
+    }
   }
 
   // The page with its body, fetched when this device has none yet; null

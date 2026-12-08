@@ -725,6 +725,19 @@ describe("vault", () => {
     }
   });
 
+  it("never writes a note over a file the folder's index does not track", async () => {
+    const { store, fs, vault } = await setup();
+    fs.watch = () => () => {};
+    vault.watch();
+    await vault.run();
+    // Made in another editor; the watcher has not reported it yet.
+    fs.files.set("/v/Ideas.md", "Mine\n");
+    store.createPage("Ideas", "From the app\n");
+    await vault.run();
+    expect(fs.files.get("/v/Ideas.md")).toBe("Mine\n");
+    expect(fs.files.get("/v/Ideas (2).md")).toContain("From the app\n");
+  });
+
   it("removes the file of a page that is gone", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
@@ -770,8 +783,10 @@ describe("vault", () => {
   it("finds the note of a file made in the folder when the next start no longer knows the id the server gave it", async () => {
     const { server, store: first, fs, vault: firstVault } = await setup();
     await firstVault.run();
+    server.state.down = true;
     fs.files.set("/v/Lists.md", "Socks\n");
     await firstVault.run();
+    server.state.down = false;
     await first.flush();
     // The index still names the note by the id it had on this device.
     const local = Object.keys(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages).find((id) => !server.state.pages.some((p) => p.id === id));
