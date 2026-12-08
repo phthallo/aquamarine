@@ -797,7 +797,7 @@ describe("MCP clients", () => {
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = settingsScreen(store, "developer/mcp-clients").el;
+    const el = settingsScreen(store, "sign-in-and-devices/mcp-clients").el;
     document.body.append(el);
     await vi.waitFor(() => expect(el.textContent).toContain("Created note 0"));
     expect(el.textContent).toContain("https://s/mcp");
