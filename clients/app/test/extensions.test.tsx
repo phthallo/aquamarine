@@ -1776,6 +1776,37 @@ describe("extension tabs", () => {
     expect(await host.renderView("people", "people", ada)).toContain("This person was deleted");
   });
 
+  it("saves what a person is to you from the edit form, shows it on their overview and lists them under Close to you", async () => {
+    const { host, server } = await community("people");
+    const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("people", "people", name, data, path)).path;
+    const render = async (path: string) => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("people", "people", path)); return el; };
+    const ada = await act("save", { full_name: "Ada" }, "new");
+    const grace = await act("save", { full_name: "Grace" }, "new");
+    const form = submitted(await host.renderView("people", "people", `${ada}/edit`), "save");
+
+    expect(await act("save", { ...form, close_kind: "climbing partner", close_since: "spring" }, `${ada}/edit`)).toBe(`${ada}/edit`);
+    const retry = await render(`${ada}/edit`);
+    expect(retry.querySelector(".ext-error")!.textContent).toContain("year");
+    expect(retry.querySelector<HTMLInputElement>("input[name='close_since']")!.value).toBe("spring");
+
+    await act("save", { ...form, close_kind: "climbing partner", close_since: "2021", close_summary: "Belays me on **Tuesdays**." }, `${ada}/edit`);
+    const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
+    expect(adaData().close).toEqual({ kind: "climbing partner", since: "2021", summary: "Belays me on **Tuesdays**." });
+    const overview = await render(ada);
+    expect(overview.querySelector(".ext-close .muted")!.textContent).toBe("Climbing partner, since 2021");
+    expect(overview.querySelector(".ext-close p:not(.muted)")!.innerHTML).toBe("Belays me on <strong>Tuesdays</strong>.");
+    expect((await render(grace)).querySelector(".ext-close")).toBeNull();
+
+    await act("list:people:filter-show", { value: "close" }, "");
+    const close = await host.renderView("people", "people", "");
+    expect(close).toContain(`data-go="${ada}"`);
+    expect(close).not.toContain(`data-go="${grace}"`);
+
+    const edit = submitted(await host.renderView("people", "people", `${ada}/edit`), "save");
+    await act("save", { ...edit, close_kind: "", close_since: "", close_summary: "" }, `${ada}/edit`);
+    expect(adaData().close).toBeUndefined();
+  });
+
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {
     const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: {
       name: { type: "string", maxLength: 300 }, pages: { type: "integer", minimum: 1 }, read: { type: "boolean" },
