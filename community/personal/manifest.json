@@ -1,12 +1,52 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "1.0.0",
+  "version": "2.0.2",
   "minAppVersion": "0.1.0",
-  "description": "A Personal tab of pages about you: themes such as health or work, years, projects, the people you're close to and a short briefing. You or an AI can write them from your notes.",
+  "description": "A Personal tab over your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
   "author": "Aquamarine",
-  "scopes": [],
+  "scopes": ["read:notes", "write:notes"],
+  "scopeChoices": {
+    "question": "What can Personal reach in your other extensions?",
+    "default": "people",
+    "options": [
+      {
+        "id": "none",
+        "label": "No other extensions",
+        "scopes": [],
+        "allows": "Personal reads and writes only your notes.",
+        "limits": "It can't see or change People, so what people are to you is not kept up to date."
+      },
+      {
+        "id": "people",
+        "label": "People only",
+        "scopes": ["read:extensions:people", "write:extensions:people"],
+        "allows": "Personal can read and update what people are to you in People.",
+        "limits": "It can't see any other extension's records."
+      },
+      {
+        "id": "all",
+        "label": "All extensions",
+        "scopes": ["read:extensions", "write:extensions"],
+        "allows": "Personal can read and change every extension's records, such as Recipes, not only People.",
+        "limits": "Nothing is kept from it, so any extension's records can end up in your Personal pages."
+      }
+    ]
+  },
   "main": "main.js",
+  "workflows": [
+    {
+      "id": "daily",
+      "name": "Update Personal pages",
+      "purpose": "keep your Personal pages up to date",
+      "instructions": "Keep the user's Personal pages up to date from their notes. A Personal page is a note tagged \"personal\" whose frontmatter `category` is `theme` (a part of life, such as health or work), `year` (one year, titled like 2026) or `project` (one project).\n\nRead the notes changed since this workflow's last successful run. When the app sent them, they are inside <device_notes>; otherwise find them with notes_list and read them with notes_get. Take from them only what they say about the user's life.\n\nEvery Personal page starts with a summary paragraph of two to four sentences, after its frontmatter. Cite the note each claim comes from inline as a [[wikilink]] with that note's exact title, such as [[Run log]].\n\nTo change a page you can read, replace one `##` section at a time with notes_replace_section, or add a new `##` section at its end with notes_append. Use notes_update only to rewrite the summary paragraph, and send every other line of the page back unchanged. Never shorten a section to less than half its length.\n\nTo start a page, use notes_create with a title and a body that begins with this frontmatter, with the category that fits:\n---\ntags: [personal]\ncategory: theme\n---\nthen the summary paragraph and `##` sections. Don't create a note whose title matches an existing one: check with notes_list first, and add to the existing note with notes_append instead. Where notes are end-to-end encrypted, notes_list and notes_get are not offered and only notes_create and notes_append are. Then the notes inside <device_notes> are all you can see: append to a Personal page that is among them, create a page only when no note among them has that title and the title is unlikely to exist already, and otherwise leave the change for a later run.\n\nNever change the note titled \"memory\".\n\nWhen the notes say what a person is to the user, such as a climbing partner or a sister, write it to that person's People record: find them with people_find, read the record with people_get, and set `close` with people_update, with `kind`, and `since` (YYYY, YYYY-MM or YYYY-MM-DD) and `summary` when the notes say. people_update replaces the whole `close`, so keep what it already says and never shorten its summary to less than half. Skip this when those tools are not offered. Change no other field of People and no other extension's records.",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "07:00",
+      "saves": false,
+      "runs_on": "device"
+    }
+  ],
   "collections": {
     "pages": {
       "description": "One page about the person: a theme of their life, a year or a project.",
@@ -51,24 +91,5 @@
         }
       }
     }
-  },
-  "tools": [
-    { "name": "briefing", "collection": "briefing", "action": "list", "description": "The briefing about the person. Read it first, before the pages, when a question is about them. There is at most one." },
-    { "name": "write_briefing", "collection": "briefing", "action": "create", "description": "Write the briefing when `briefing` returns none. When one exists, use update_briefing instead." },
-    { "name": "update_briefing", "collection": "briefing", "action": "update", "description": "Replace the briefing's body with a new version." },
-    { "name": "pages", "collection": "pages", "action": "list", "description": "Pages about the person, without needing their bodies. Filter with { \"section\": \"theme\" }, \"year\" or \"project\"; `query` matches any text." },
-    { "name": "page", "collection": "pages", "action": "get", "description": "One page with its body." },
-    { "name": "add_page", "collection": "pages", "action": "create", "description": "Add a page about the person, written from their notes. Look in `pages` first and update a page on the same topic instead of adding a second one. List the notes it draws on in `sources` and the people and records it mentions in `refs`." },
-    { "name": "update_page", "collection": "pages", "action": "update", "description": "Change a page. A field sent replaces the old one, so send the whole body and the whole `sources` and `refs` lists." },
-    { "name": "relationships", "collection": "relationships", "action": "list", "description": "The people the person is close to. Filter with { \"ref\": \"people/<id>\" } for one person." },
-    { "name": "add_relationship", "collection": "relationships", "action": "create", "description": "Record someone the person is close to. `ref` must be an existing People record (find it with the People extension's tools first, or add the person there). One relationship per person." },
-    { "name": "update_relationship", "collection": "relationships", "action": "update", "description": "Change a relationship. A field sent replaces the old one." }
-  ],
-  "references": [
-    { "prefix": "~", "keyword": "about", "icon": "book", "collection": "pages", "title": "title", "subtitle": "summary", "view": "personal" }
-  ],
-  "links": [
-    { "collection": "pages", "fields": ["refs"], "title": "title" },
-    { "collection": "relationships", "fields": ["ref"], "title": "kind" }
-  ]
+  }
 }

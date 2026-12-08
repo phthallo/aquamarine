@@ -18,17 +18,17 @@
   {
     "id": "people",
     "name": "People",
-    "description": "A People tab with photos, ways to reach them, birthdays on your calendar, hangouts, who knows whom, gift ideas, money owed and a timeline of when you last talked.",
+    "description": "A People tab with photos, ways to reach them, birthdays on your calendar, hangouts, who knows whom, what the people close to you are to you, gift ideas, money owed and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.4.0",
+    "version": "2.5.0",
     "url": "people/"
   },
   {
     "id": "personal",
     "name": "Personal",
-    "description": "Pages about you: themes such as health or work, years, projects, the people you're close to and a short briefing, written by you or by an AI from your notes.",
+    "description": "Your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "1.0.0",
+    "version": "2.0.2",
     "url": "personal/"
   }
 ]

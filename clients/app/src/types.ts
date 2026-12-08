@@ -561,6 +561,9 @@ export interface AiSettings {
   servers: AiServer[];
   web_search: AiWebSearch | null;
   ai_instructions: string;
+  // What the member wrote about themselves for the assistant; "" when
+  // nothing. An older server leaves it out.
+  ai_about_me?: string;
   decision_format: "system_one" | "cloudflare";
   /** Null means the format's default. */
   decision_base_url: string | null;
@@ -591,6 +594,9 @@ export interface AiAction {
   auto_apply?: boolean;
   // The workflow whose run made the change; left out for any other run.
   workflow_name?: string;
+  // A device run's change made from a note or record its device sent: that
+  // one's updated_at as it was read. Accepting it after it changed is refused.
+  read_updated_at?: string;
 }
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
@@ -758,6 +764,9 @@ export interface WorkflowAttrs {
   on_record: string | null;
   // change: "created", "updated" or "deleted".
   on_action: string | null;
+  // "device": one of the member's open apps starts it, with the notes it
+  // decrypted. An older server leaves it out.
+  runs_on?: "server" | "device";
 }
 
 // One property of a tool's `input_schema`, as far as the workflow form reads it.
@@ -806,6 +815,44 @@ export interface Workflow extends WorkflowAttrs {
   // "Save at once" writes to encrypted notes that wait for one of the
   // member's devices; a server that does not count them leaves it out.
   waiting_for_device?: number;
+  // A device workflow whose time has come, waiting for an open app.
+  due?: boolean;
+  // Set for a workflow an extension's manifest declares: the extension, the
+  // workflow's id in its manifest, and what the extension uses it for.
+  extension?: { id: string; key: string; name: string | null; purpose: string | null } | null;
+  // The changes of all its runs that still wait for the member.
+  waiting?: number;
+  // What a device sends beside the changed notes when it runs this
+  // extension workflow; null for any other workflow.
+  device_context?: DeviceContextReach | null;
+}
+
+// Whether a device run may be sent the notes tagged with the extension's id,
+// and People's people, as far as the extension's scopes reach.
+export interface DeviceContextReach { extension: string; notes: boolean; people: boolean }
+
+// What `aquamarine.workflows.status` answers an extension.
+export interface ExtensionWorkflowStatus {
+  enabled: boolean;
+  // Where its runs happen now: a server key copy makes a device workflow run on the server.
+  runs_on: "server" | "device";
+  due: boolean;
+  last_run: { at: string; status: AiRun["status"]; error: string | null } | null;
+  // Its changes still waiting to be accepted or skipped.
+  waiting: number;
+}
+
+// GET /workflows/due: a device workflow an open app may claim and run.
+export interface DueWorkflow { id: string; name: string; since: string | null }
+
+// A note a device decrypted and sends with a device workflow's run.
+export interface DeviceNote { id: string; title: string; body: string; updated_at: string | null }
+
+// What else a device sends with an extension workflow's run. `cut`: the
+// body was longer than was sent.
+export interface DeviceContext {
+  notes?: { id: string; title: string; body: string; cut: boolean; updated_at: string }[];
+  people?: { id: string; name: string; close: Record<string, unknown> | null; updated_at: string }[];
 }
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the
@@ -861,6 +908,9 @@ export interface AiContext {
   // written as. Sent with every message; tasks the run makes link to it.
   journal_page_id?: string;
   journal_anchor?: string;
+  // The memory note's text, sent when it is end-to-end encrypted, since the
+  // server can't read it.
+  memory?: string;
 }
 
 export interface TagUse {

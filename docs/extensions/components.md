@@ -390,10 +390,11 @@ aquamarine.ui.recordPicker("refs", entry.data.refs)
 ```
 
 Chips with a text box that finds records of every running extension whose
-manifest lists `references`, such as people or recipes, by their title. It
-sends `refs[]`, a list of `"<extension>/<record id>"`. The app fills in the
-titles. An extension can link another's records without being able to
-read them.
+manifest lists `references`, such as people or recipes, by their title, and
+then the app's own notes, tasks, events, projects and routines. It sends
+`refs[]`, a list of `"<extension>/<record id>"`, such as
+`"aquamarine/project-<id>"` for a project. The app fills in the titles. An
+extension can link another's records without being able to read them.
 
 ## ui.recordLink
 

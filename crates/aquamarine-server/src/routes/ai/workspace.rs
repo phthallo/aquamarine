@@ -994,14 +994,14 @@ fn headings<'a>(lines: &[&'a str]) -> Vec<(usize, usize, &'a str)> {
 
 /// Why a heading name names no one section.
 #[derive(Debug, PartialEq)]
-enum NoSection {
+pub(super) enum NoSection {
     Missing,
     /// The headings that start with a name cut short by `outline`.
     Ambiguous(Vec<String>),
 }
 
 impl NoSection {
-    fn message(&self, missing: &str) -> String {
+    pub(super) fn message(&self, missing: &str) -> String {
         match self {
             Self::Missing => missing.to_string(),
             Self::Ambiguous(titles) => format!(
@@ -1055,7 +1055,7 @@ fn section_lines(lines: &[&str], name: &str) -> Result<(usize, usize), NoSection
 
 /// `body` with the text under the first heading named `name` replaced by
 /// `text`, as `section_lines` bounds it.
-fn with_section(body: &str, name: &str, text: &str) -> Result<String, NoSection> {
+pub(super) fn with_section(body: &str, name: &str, text: &str) -> Result<String, NoSection> {
     let lines: Vec<&str> = body.lines().collect();
     let (start, end) = section_lines(&lines, name)?;
     let mut out: Vec<&str> = lines[..=start].to_vec();

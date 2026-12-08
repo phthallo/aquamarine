@@ -385,10 +385,13 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
                 None => {
                     let mut conn = caller.state.pool.acquire().await?;
                     let declared = extension_tools::declared(&mut conn, caller.account.id).await?;
-                    match declared.into_iter().find(|d| d.name == name) {
-                        Some(tool) => tool.scope(),
-                        None => return Ok(None),
-                    }
+                    let Some(tool) = declared.into_iter().find(|d| d.name == name) else {
+                        return Ok(None);
+                    };
+                    let scope = tool.scope();
+                    return Ok((!session.allows(&tool.extension_scope())).then(
+                        || json!({ "error": format!("scope {scope} required"), "scopes": [scope] }),
+                    ));
                 }
             }
         }
@@ -803,7 +806,7 @@ async fn served_tools(caller: &Caller) -> Result<Vec<Served>, ApiError> {
         extension_tools::declared(&mut conn, caller.account.id)
             .await?
             .into_iter()
-            .filter(|d| caller.allowed(d.scope()))
+            .filter(|d| caller.allowed(&d.extension_scope()))
             .map(Served::Extension),
     );
     Ok(tools)

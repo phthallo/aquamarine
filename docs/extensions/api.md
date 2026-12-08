@@ -33,12 +33,22 @@ scoped REST tokens.
 | `write:settings` | Change preferences, webhooks, members, invitations and connections, and make narrower tokens |
 | `read:extensions` | Read the records every extension stores, such as recipes and people |
 | `write:extensions` | Change the records every extension stores, such as recipes and people |
+| `read:extensions:<id>` | Read the records of extension `<id>` only, such as `read:extensions:people` |
+| `write:extensions:<id>` | Change the records of extension `<id>` only |
 | `publish:notes` | Publish and unpublish pages |
+
+`<id>` follows the manifest `id` pattern. `read:extensions` covers every
+`read:extensions:<id>`, and `write:extensions` every
+`write:extensions:<id>`. A narrow scope never covers the broad one, so
+routes that read every extension's records at once still need
+`read:extensions`.
 
 A token made before scopes existed, or minted without a list, has every
 scope. Mint a scoped token with `POST /api/v1/settings/devices`
 (`{ "name", "scopes": [...], "kind": "extension", "extension_id" }`). The
-list must be a subset of the caller's own scopes. A scoped token is bound
+list must be a subset of the caller's own scopes, where a broad extension
+scope covers its narrow ones. A manifest's `scopeChoices` option adds its
+`scopes` to the manifest's for the extension's token and workflow runs. A scoped token is bound
 to the workspace it was minted in and is refused in any other.
 
 ## Client API (`aquamarine`)
@@ -117,6 +127,19 @@ server refuses the same writes to a plain collection.
 | `settings.get()` | none | object | The extension's own saved settings, kept on this device for the open workspace. |
 | `settings.set(values)` | none | object | Replaces the extension's saved settings on this device for the open workspace. Signing out removes them. |
 
+### `aquamarine.workflows`
+
+For the workflows the manifest declares in `workflows` (see the [guide](guide.md#11-set-up-a-workflow)). `WorkflowStatus` is `{ enabled, runs_on, due, last_run: { at, status, error } | null, waiting }`. `runs_on` is where runs happen now: `server` while the person has given the server a key for it, even when the manifest says `device`. `due` is true when a device run is waiting for an open app. `waiting` counts the changes of all its runs that the person has not accepted or skipped yet.
+
+A device run of an extension's workflow, where notes are end-to-end encrypted, is also sent the notes tagged with the extension's id, and, where People's people are encrypted and the extension's scopes reach People, each person's id, name and `close`. The run can then change those notes and people; each change waits for a device, which encrypts it (see [workflows](../behaviour/workflows.md#runs-on-a-device)).
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `workflows.ensure(id)` | none | WorkflowStatus | Sets up the workflow with this id from the manifest for the person, or resumes it when paused. Only works while one of the extension's commands or a view's `action` runs, so the person started it. Needs Use AI on. |
+| `workflows.status(id)` | none | WorkflowStatus or null | How the person's copy of the workflow stands, or null before `ensure` set it up. |
+| `workflows.run(id)` | none |  | Starts a run now, as "Run now" in Settings, Workflows does. A device workflow's run gets the notes this device decrypted since its last successful run. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. A paused workflow runs too. Needs Use AI on. |
+| `workflows.open(id)` | none |  | Opens Settings, Workflows at the person's copy of the workflow, with its runs and their changes. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. |
+
 ### `aquamarine.records`
 
 | Method | Scope | Returns | Description |
@@ -141,7 +164,7 @@ server refuses the same writes to a plain collection.
 | --- | --- | --- |
 | `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note, size })` returns HTML. It runs again when the workspace or the active tab changes, and when `size`, the size class of the widget's pane (`compact`, `medium` or `full`), changes. `view` is what the active tab shows when the extension has `read:workspace`, else an empty route. `note` is the open page when the extension has `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
 | `aquamarine.commands.register` | `{ id, name, run }` | Adds a command to the palette (Alt+K, or ⌘K on macOS), shown as "<extension name>: <name>". |
-| `aquamarine.views.register` | `{ id, name, icon, render, action }` | Adds a tab to the sidebar. `render({ path, size })` returns HTML for the view; `path` is what follows the view in the route `ext/<extension>/<view>/<path>`, and `size` is the size class of the pane showing it (`compact`, `medium` or `full`). Views may use forms and tables; the app cleans the HTML as it does a widget's, removing `href` (use `data-url` for an `https:` or `http:` page, or a `mailto:` or `tel:` address; the app shows the address and asks before it opens it in the browser), styles and any form field named `name` or `id` after a form property. A field named `x[]` arrives as a list. An element with `data-go="<path>"` opens that path; a form with `data-action="<name>"` calls `action(name, fields, { path })` on submit, and a button, select, input or textarea with it calls `action(name, { value }, { path })` on click or change (a textarea changes when it loses focus after an edit), where `value` is its `data-value` or its value. A checkbox's `value` is true or false, with its `data-value` as `item`. `action` may return `{ go: path, toast }`, where `toast` is text for the status line or `{ text, undo: { action, value, label } }` for one with a button that runs that action. An element with `data-key="<key>"` is clicked when that key is pressed outside a text field, and one with `data-note="<page id>"` opens that page. The view renders again after an action, when the extension's records change and when `size` changes. `icon` is one of chef-hat, users, book, heart, star, box. |
+| `aquamarine.views.register` | `{ id, name, icon, render, action }` | Adds a tab to the sidebar. `render({ path, size })` returns HTML for the view; `path` is what follows the view in the route `ext/<extension>/<view>/<path>`, and `size` is the size class of the pane showing it (`compact`, `medium` or `full`). Views may use forms and tables; the app cleans the HTML as it does a widget's, removing `href` (use `data-url` for an `https:` or `http:` page, or a `mailto:` or `tel:` address; the app shows the address and asks before it opens it in the browser), styles and any form field named `name` or `id` after a form property. A field named `x[]` arrives as a list. An element with `data-go="<path>"` opens that path; a form with `data-action="<name>"` calls `action(name, fields, { path })` on submit, and a button, select, input or textarea with it calls `action(name, { value }, { path })` on click or change (a textarea changes when it loses focus after an edit), where `value` is its `data-value` or its value. A checkbox's `value` is true or false, with its `data-value` as `item`. `action` may return `{ go: path, toast }`, where `toast` is text for the status line or `{ text, undo: { action, value, label } }` for one with a button that runs that action. An element with `data-key="<key>"` is clicked when that key is pressed outside a text field, and one with `data-note="<page id>"` opens that page. The view renders again after an action, when the extension's records change, when `size` changes, and shortly after a note body that `notes.get` had to load during a render arrives, so a view can draw titles first and fill in text on the next render. `icon` is one of chef-hat, users, book, heart, star, box. |
 | `aquamarine.ui.crud` | `{ id, name, icon, collection, singular, title, subtitle, columns, sorts, filters, pageSize, fields, defaults, detail, beforeSave, action, tags }` | Registers a whole view over one collection: a searchable list, a record page, a form for new and edited records built from the collection's schema, and Delete with a confirmation and Undo. `tags: true` adds the record's workspace tags to the form and page. See [components](components.md#uicrud). |
 | `aquamarine.ui.list` | `{ id, placeholder, text, sorts, filters, pageSize }` | A search box, sort menu and filter menus for a view's list, run by the app so the view's `action` never sees their actions. Returns `{ apply(items), search, sort, filter(id), clearAction }`; `apply` answers `{ items, total, active, toolbar, more }`. See [components](components.md#uilist). |
 | `aquamarine.ui.table` | `items, { id, columns, row, empty }` | A table whose column headers sort it when it has an `id`. Each column is `{ id, label, value(item), html(item), align, sort }`. See [components](components.md#uitable). |
@@ -161,7 +184,7 @@ server refuses the same writes to a plain collection.
 | `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required }` | A form field for choosing a page by title; it sends the page's id. The extension sees only the page it is given. |
 | `aquamarine.ui.tagPicker` | `name, tags, { placeholder }` | A form field for tags, suggesting the workspace's own; it sends `name[]`, a list. |
 | `aquamarine.ui.tag` | `name, { link }` | A workspace tag chip in the tag's colour, which opens that tag's page, as a tag on a note does. `link: false` draws the chip alone, for inside a row that is itself a button. |
-| `aquamarine.ui.recordPicker` | `name, refs, { placeholder }` | A form field for linking notes, tasks, calendar events and the records of any running extension that lets notes refer to them (its manifest's `references`). The app suggests and names them; the extension only gets `name[]`, a list of `"<extension>/<record id>"`, where a note, task or event is `"aquamarine/note-<id>"`, `"aquamarine/task-<id>"` or `"aquamarine/event-<id>"`. |
+| `aquamarine.ui.recordPicker` | `name, refs, { placeholder }` | A form field for linking notes, tasks, calendar events, projects, routines and the records of any running extension that lets notes refer to them (its manifest's `references`). The app suggests and names them; the extension only gets `name[]`, a list of `"<extension>/<record id>"`, where a note, task, event, project or routine is `"aquamarine/note-<id>"`, `"aquamarine/task-<id>"`, `"aquamarine/event-<id>"`, `"aquamarine/project-<id>"` or `"aquamarine/routine-<id>"`. |
 | `aquamarine.ui.recordLink` | `ref` | A link to the record `"<extension>/<record id>"` names, which the app labels with the record's current title and opens in its extension's tab. It reads "Unavailable" when that extension is off or the record is gone. |
 | `aquamarine.ui.choicesPicker` | `name, [{ value, label }], selected, { label }` | A form field for choosing several of the given options as chips, found by typing; it sends `name[]`, the chosen values. |
 | `aquamarine.ui.sortable` | `items, { action, label(item), value(item) }` | A list the person reorders by dragging or with Alt+Up and Alt+Down; `action` gets `{ order }`, the items' values in their new order. |
@@ -203,12 +226,14 @@ or deleting one in Settings changes every record that has it. They are
 stored in the clear, also in end-to-end encrypted collections, so a
 collection's schema must not declare its own `tags` property.
 An extension's own token can access its own records without a scope, and
-no one else's; any other token needs `read:extensions` or `write:extensions`.
+no one else's; any other token needs `read:extensions` or `write:extensions`,
+or the same scope narrowed to that extension, such as `read:extensions:people`.
 A collection holds at most 5000 records of at most 256 KB each.
 
 Each declared tool becomes the MCP tool `<id>_<name>` (dashes in the id
 become underscores), shown to tokens with `read:extensions` for `list`
-and `get` and `write:extensions` for the rest. `list` takes `query`,
+and `get` and `write:extensions` for the rest, or those scopes narrowed to
+the extension. `list` takes `query`,
 `filter`, `tag`, `limit` and `offset`; `get` and `delete` take `id`; `create` takes the
 collection's schema and `tags`; `update` takes `id`, `tags` and any of the schema's fields.
 

@@ -1,5 +1,5 @@
 import { Api, ApiError, serverAddress, type SignInResult } from "./api";
-import type { Account, AiAction, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
@@ -19,6 +19,7 @@ import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { undoWindow } from "./notify";
+import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
@@ -32,6 +33,8 @@ const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
 export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
+// The server's `MEMORY_LIMIT`, in code points.
+const MEMORY_LIMIT = 2000;
 
 // Without its own length a task takes the workspace default, which the
 // server's `scheduled_end` reflects.
@@ -181,6 +184,18 @@ const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
 };
 // Page#rendered_body on the server.
 const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
+
+// The agent's note writes this device builds and encrypts where notes are
+// end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
+export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
+
+// Accepting a device run's change after its note or record changed, as the
+// server's actions.rs refuses it.
+export const NOTE_READ_STALE = "This note changed after the update read it.";
+export const RECORD_READ_STALE = "This record changed after the update read it.";
+
+// Whether two of the server's times are the same instant: it sends milliseconds.
+export const sameInstant = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && Date.parse(a) === Date.parse(b);
 
 // `appended` in the server's routes/ai/workspace.rs: `body` with `text`
 // after it, a blank line between them.
@@ -2315,10 +2330,11 @@ export class Store extends EventTarget {
     return template?.body ? renderTemplate(template.body, date, date) : "";
   }
 
-  // An agent's notes_create or notes_append in a workspace whose notes are
+  // An agent's write in SEALED_NOTE_WRITES in a workspace whose notes are
   // end-to-end encrypted, built and encrypted here to send with the accept;
-  // null for any other change. An append is made to the note as the server
-  // has it, once this device's own waiting edits of it were sent. A note
+  // null for any other change. An append, section edit or update is made to
+  // the note as the server has it, once this device's own waiting edits of
+  // it were sent. A note
   // with an edit that could not be sent, or with unsaved text in an open
   // editor, is refused as unreachable, so the append never replaces text
   // typed here. `waiting`: nobody asked for the change just now, so an open
@@ -2367,12 +2383,29 @@ export class Store extends EventTarget {
     if (!byId && (!page || page.archived_at)) return this.sealedDailyNote(date, arg("text"));
     if (!page) throw new ApiError(404, "Not added: this note was deleted.", { final: true });
     if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
-    return { ...(await sealing.note(id, page.title, appended(page.body, arg("text")), page.tags ?? [])), base_updated_at: page.updated_at };
+    // A device run's change was made from the note as the device sent it.
+    if (byId && action.read_updated_at && !sameInstant(action.read_updated_at, page.updated_at)) throw new ApiError(409, NOTE_READ_STALE, { read_stale: true });
+    let title = page.title;
+    let body: string;
+    let tags = page.tags ?? [];
+    if (action.tool === "notes_update") {
+      if (typeof action.arguments.title === "string") title = action.arguments.title;
+      body = typeof action.arguments.body === "string" ? action.arguments.body : page.body;
+      if (Array.isArray(action.arguments.tags)) tags = action.arguments.tags.filter((t): t is string => typeof t === "string");
+    } else if (action.tool === "notes_replace_section") {
+      const edited = withSection(page.body, arg("heading"), arg("text"));
+      if (edited == null) throw new ApiError(422, "Not changed: the note no longer has that heading.", { final: true });
+      body = edited;
+    } else {
+      body = appended(page.body, arg("text"));
+    }
+    return { ...(await sealing.note(id, title, body, tags)), base_updated_at: page.updated_at };
   }
 
-  // Whether accepting the change sends a note this device encrypts.
+  // Whether accepting the change sends a note this device encrypts. Only a
+  // workflow run on a device proposes the section edits and updates.
   async sealsNoteOf(action: AiAction) {
-    return !action.remote && (action.tool === "notes_create" || action.tool === "notes_append") && (await this.encryptsPages());
+    return !action.remote && SEALED_NOTE_WRITES.has(action.tool) && (await this.encryptsPages());
   }
 
   private unsent(id: string) {
@@ -2821,6 +2854,34 @@ export class Store extends EventTarget {
 
   private async encryptsPages() {
     return (await this.api.sealing?.encrypts("pages")) === true;
+  }
+
+  // Asks the AI. Where notes are end-to-end encrypted the server can't read
+  // the note titled "memory", so its text goes with the request; the server
+  // reads it only in a one-member workspace and keeps it until the run ends.
+  async aiRun(prompt: string, context: AiContext, conversationId?: string) {
+    const memory = await this.sealedMemory().catch(() => undefined);
+    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId);
+  }
+
+  // Whether the open workspace has one member, asked once per workspace. Not
+  // knowing counts as shared, so decrypted text is never sent to be dropped.
+  private aloneIn: { account: string | null; alone: Promise<boolean> } | null = null;
+  private alone() {
+    if (this.aloneIn?.account !== this.accountId) {
+      this.aloneIn = { account: this.accountId, alone: this.api.members().then((m) => m.members.length === 1, () => false) };
+    }
+    return this.aloneIn.alone;
+  }
+
+  private async sealedMemory() {
+    if (!(await this.encryptsPages()) || !(await this.alone())) return undefined;
+    // A sealed page not opened yet has no title.
+    let page = this.pageList.find((p) => (p.title || "").trim().toLowerCase() === "memory");
+    if (page && page.body == null && !page.locked) page = await this.loadPage(page.id);
+    const body = page?.locked ? null : page?.body;
+    if (!body?.trim()) return undefined;
+    return [...body].slice(0, MEMORY_LIMIT).join("");
   }
 
   // The server's search, with the encrypted bodies it cannot read searched

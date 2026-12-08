@@ -58,6 +58,12 @@ impl Declared {
         }
     }
 
+    /// `scope` narrowed to this tool's extension, which the broad scope
+    /// covers too.
+    pub(super) fn extension_scope(&self) -> String {
+        crate::auth::extension_scope(self.scope(), &self.install.extension_id)
+    }
+
     pub(super) fn write(&self) -> bool {
         !self.scope().starts_with("read:")
     }
@@ -70,6 +76,25 @@ impl Declared {
     /// when the change is accepted.
     pub(super) fn sealed_create(&self) -> bool {
         self.encrypted() && self.action() == "create"
+    }
+
+    /// A create, or an update a device run proposed, in an end-to-end
+    /// encrypted collection: the app seals the whole record on accept.
+    pub(super) fn sealed_write(&self) -> bool {
+        self.encrypted() && matches!(self.action().as_str(), "create" | "update")
+    }
+
+    pub(super) fn updates(&self) -> bool {
+        self.action() == "update"
+    }
+
+    pub(super) fn creates(&self) -> bool {
+        self.action() == "create"
+    }
+
+    /// A `list` or `get` tool.
+    pub(super) fn reads(&self) -> bool {
+        READ_ACTIONS.contains(&self.action().as_str())
     }
 
     /// The summary of a decided change to an end-to-end encrypted record,
@@ -325,6 +350,84 @@ pub(super) async fn create_sealed(
             .json(&records)
     };
     workspace::reply(created.await)
+}
+
+/// Whether the record a sealed update names was saved after the device read
+/// it (`base_updated_at`), so that the device must merge it again. A record
+/// that is gone is not: the update then fails as not found.
+pub(super) async fn changed_since_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    declared: &Declared,
+    args: &Map<String, Value>,
+    sealed: &SealedEvent,
+) -> Result<bool, ApiError> {
+    let records = records_of(conn, account, zone, None, declared).await?;
+    let id = args.get("id").map(params::to_s);
+    let record = match extension_records::find(conn, &records, id.as_deref()).await {
+        Ok(record) => record,
+        Err(error) if error.status().as_u16() == 404 => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let base = sealed
+        .page
+        .base_updated_at
+        .as_deref()
+        .and_then(|base| crate::time::parse_time(base, zone))
+        .ok_or_else(params::bad_request)?;
+    let millis = |at: chrono::NaiveDateTime| at.and_utc().timestamp_millis();
+    Ok(millis(record.updated_at) != millis(base))
+}
+
+/// A proposed update the app sealed on accept: the record it names, with its
+/// data replaced by the ciphertext of the record merged on the device.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn update_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    changes: &mut Changes,
+    declared: &Declared,
+    args: &Map<String, Value>,
+    sealed: &SealedEvent,
+) -> Result<Reply, ApiError> {
+    let updated = async {
+        let records = records_of(conn, account, zone, None, declared).await?;
+        let id = args.get("id").map(params::to_s);
+        let record = extension_records::find(conn, &records, id.as_deref()).await?;
+        if record.id != sealed.id {
+            return Err(params::invalid(&[
+                "Sealed is not the record this change updates".to_string(),
+            ]));
+        }
+        // `changed_since_sealed` checked the base without a lock.
+        let base = sealed
+            .page
+            .base_updated_at
+            .as_deref()
+            .and_then(|base| crate::time::parse_time(base, zone));
+        let record = extension_records::save_sealed(
+            conn,
+            &records,
+            changes,
+            record,
+            &sealed.ciphertext,
+            i64::from(sealed.key_version),
+            base,
+        )
+        .await?;
+        let names = args.get("tags").map(tag_names);
+        extension_records::retag(conn, &records, changes, record, names)
+            .await?
+            .json(&records)
+    };
+    // A record saved since the device read it leaves the change waiting,
+    // where a failure would drop it.
+    match updated.await {
+        Err(error) if error.status() == axum::http::StatusCode::CONFLICT => Err(error),
+        updated => workspace::reply(updated),
+    }
 }
 
 /// `Ai::Summary.extension`: the record's name or title when it names one,

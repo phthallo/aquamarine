@@ -265,7 +265,7 @@ export class CaptureChat {
       this.conversationRuns = 0;
     }
     try {
-      let run = await store.api.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
+      let run = await store.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
       this.conversationRuns++;
       for (;;) {

@@ -55,8 +55,10 @@ const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // telling the assistant about their day; changes save as it makes them.
 // `journal_page_id` and `journal_anchor`: the daily note and `HH:MM` stamp
 // of the journal entry this message was written as, which tasks the run
-// makes link to.
+// makes link to. `memory`: the text of the workspace's memory note, which the
+// app sends when the note is end-to-end encrypted.
 const CONTEXT_SCALARS: &[&str] = &[
+    "memory",
     "selection",
     "page_id",
     "screen",
@@ -608,6 +610,14 @@ async fn create(
             .take(SELECTION_LIMIT)
             .collect();
         context.insert("selection".into(), json!(cut));
+    }
+    // A workspace with more than one member has no memory note, so its
+    // text is not kept even for the length of the run.
+    if let Some(sent) = context.remove("memory")
+        && let Some(memory) = sent.as_str().and_then(agent::cut_memory)
+        && agent::alone(&mut tx, ctx.account.id).await?
+    {
+        context.insert("memory".into(), json!(memory));
     }
     if prompt.chars().count() > PROMPT_LIMIT {
         return Err(params::invalid(&[format!(

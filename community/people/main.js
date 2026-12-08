@@ -31,6 +31,8 @@ const HOUR = 3_600_000;
 const DATE = /^(?:(\d{4})-|--)(\d{2})-(\d{2})$/;
 const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{2}:\d{2}$/;
+// When someone close became close: "2021", "2021-04" or "2021-04-12".
+const SINCE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 
 // Shown once, on the next render after "Remind me" or a save with a
 // calendar problem.
@@ -155,6 +157,38 @@ function linked(text, url) {
   return url ? `<a data-url="${escape(url)}">${escape(text)}</a>` : escape(text);
 }
 
+// "Climbing partner, since March 2021".
+function closeLine(close) {
+  const kind = String(close.kind || "");
+  const [year, month, day] = String(close.since || "").split("-").map(Number);
+  const since = !SINCE.test(close.since || "") ? ""
+    : day ? new Date(year, month - 1, day).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })
+      : month ? new Date(year, month - 1, 1).toLocaleDateString(undefined, { year: "numeric", month: "long" })
+        : String(year);
+  return escape(kind.charAt(0).toUpperCase() + kind.slice(1)) + (since ? `, since ${escape(since)}` : "");
+}
+
+// Paragraphs of Markdown with links, bold and italics. Links to records
+// ("aquamarine:people/<id>") become pills the app names.
+function prose(source) {
+  const emphasis = (escaped) => escaped
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*\w])([*_])(?!\s)([^*_]+?)\2(?!\w)/g, "$1<em>$3</em>");
+  const inline = (raw) => {
+    let out = "";
+    let last = 0;
+    for (const m of raw.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)) {
+      out += emphasis(escape(raw.slice(last, m.index)));
+      const ref = m[2].startsWith("aquamarine:") ? m[2].slice("aquamarine:".length) : "";
+      out += RECORD_REF.test(ref) ? aquamarine.ui.recordLink(ref) : /^https?:\/\//.test(m[2]) ? linked(m[1], m[2]) : escape(m[0]);
+      last = m.index + m[0].length;
+    }
+    return out + emphasis(escape(raw.slice(last)));
+  };
+  return String(source || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+    .map((p) => `<p>${p.split(/\r?\n/).map(inline).join("<br>")}</p>`).join("");
+}
+
 // Birthdays and other dates coming up for everyone, and planned hangouts,
 // soonest first.
 function upcoming(people, interactions) {
@@ -216,13 +250,13 @@ function isDue(p) {
   return !seen || (today() - new Date(`${seen}T00:00:00`)) / DAY >= p.data.stay_in_touch_days;
 }
 
-const SHOW = { favorites: (p) => p.data.favorite, due: isDue, archived: (p) => p.data.archived };
+const SHOW = { favorites: (p) => p.data.favorite, close: (p) => !!p.data.close, due: isDue, archived: (p) => p.data.archived };
 const list = aquamarine.ui.list({
   id: "people",
   placeholder: "Search people",
   text: (p) => {
     const d = p.data;
-    return [d.name, d.nickname, d.company, d.job, d.how_met, d.notes, d.food, ...(p.tags || []),
+    return [d.name, d.nickname, d.company, d.job, d.how_met, d.close?.kind, d.close?.summary, d.notes, d.food, ...(p.tags || []),
       ...(d.pets || []).map((x) => x.name), ...contactsOf(d).map((x) => x.value), ...socialsOf(d).map((x) => x.handle)];
   },
   sorts: [
@@ -236,7 +270,7 @@ const list = aquamarine.ui.list({
       id: "show",
       label: "Show",
       all: "Everyone",
-      options: [{ value: "favorites", label: "Favorites" }, { value: "due", label: "Due a catch-up" }, { value: "archived", label: "Archived" }],
+      options: [{ value: "favorites", label: "Favorites" }, { value: "close", label: "Close to you" }, { value: "due", label: "Due a catch-up" }, { value: "archived", label: "Archived" }],
       match: (p, value) => !!SHOW[value]?.(p)
     },
     {
@@ -270,8 +304,9 @@ function listPage(everyone, interactions, ideas) {
   const favoritesHtml = favorites.length
     ? `<section class="section"><h2>Favorites</h2><ul class="ext-rows">${favorites.map((p) => row(p, escape(work(p.data)), tagsOf(p))).join("")}</ul></section>`
     : "";
+  const detail = list.filter("show") === "close" ? (p) => closeLine(p.data.close) : (p) => escape(work(p.data));
   const all = shown.length
-    ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, escape(work(p.data)), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
+    ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
     : filtering
       ? `<div class="ext-empty"><p>No one matches.</p><button type="button" class="btn" data-action="${list.clearAction}">Show everyone</button></div>`
       : everyone.length
@@ -353,8 +388,11 @@ function overviewTab(record, everyone, interactions) {
     }).join("")}</ul></section>`
     : "";
   const tags = record.tags || [];
-  const empty = !about.length && !reach.length && !rels && !dates.length && !tags.length;
-  return (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
+  const close = p.close?.kind
+    ? `<div class="ext-close"><p class="muted">${closeLine(p.close)}</p>${prose(p.close.summary)}</div>`
+    : "";
+  const empty = !close && !about.length && !reach.length && !rels && !dates.length && !tags.length;
+  return close + (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
     facts(about) +
     (reach.length ? `<section class="section"><h2>Reach them</h2>${facts(reach)}</section>` : "") +
     (rels ? `<section class="section"><h2>People they know</h2><ul class="ext-rows">${rels}</ul></section>` : "") +
@@ -577,6 +615,11 @@ function editPage(record, everyone, draft) {
     `</section>` +
     `<section class="ext-form-section"><h2>About</h2>` +
       `<label class="ext-field"><span>How you met</span><textarea name="how_met" rows="2" maxlength="2000" placeholder="Climbing gym, spring 2021">${escape(p.how_met || "")}</textarea></label>` +
+      `<div class="ext-row">` +
+        field("close_kind", "What they are to you", p.close?.kind, "text", " maxlength=\"60\" placeholder=\"Climbing partner\"") +
+        field("close_since", "Since", p.close?.since, "text", " maxlength=\"10\" placeholder=\"2021\"") +
+      `</div>` +
+      `<label class="ext-field"><span>About the two of you</span><textarea name="close_summary" rows="4" maxlength="20000">${escape(p.close?.summary || "")}</textarea></label>` +
       (others.length ? `<label class="ext-field"><span>Introduced by</span><select name="introduced_by">${personOptions(p.introduced_by, "No one")}</select></label>` : "") +
       `<div class="ext-row">` +
         field("job", "Job", p.job, "text", " maxlength=\"120\"") +
@@ -642,6 +685,7 @@ function formToDraft(f) {
     birthday: dateFrom(list(f.birthday)[0], !!list(f.birthday_no_year).length) || null,
     job: text(f.job), company: text(f.company),
     how_met: text(f.how_met), notes: text(f.notes), food: text(f.food), introduced_by: text(f.introduced_by),
+    close: { kind: text(f.close_kind), since: text(f.close_since), summary: text(f.close_summary) },
     tags: list(f.tags).map((t) => String(t).trim()).filter(Boolean),
     stay_in_touch_days: every >= 1 ? Math.min(every, 365) : null,
     contacts: list(f.contact_type).map((type, i) => ({ type: CONTACT_TYPES[type] ? type : "email", label: at(f.contact_label, i), value: at(f.contact_value, i) })),
@@ -662,6 +706,7 @@ function draftToPerson(d) {
     ...person,
     // Tags live on the record, not in data; null removes tags saved in data before 2.3.
     tags: null,
+    close: d.close.kind ? withoutNulls(d.close) : null,
     contacts: d.contacts.filter((c) => c.value).map((c) => ({ type: c.type, value: c.value, ...label(c.label) })),
     socials: d.socials.filter((s) => s.handle).map((s) => ({ network: s.network, handle: s.handle, ...label(s.label) })),
     relationships: d.relationships.filter((r) => r.person_id).map((r) => ({ person_id: r.person_id, kind: r.kind || "friend" })),
@@ -814,6 +859,9 @@ aquamarine.views.register({
       if (op === "pet_remove") draft.pets.splice(at, 1);
       if (op !== "save") { drafts.set(path, draft); return; }
       if (!draft.name) { drafts.set(path, draft); problem = "Give them a name."; return; }
+      const close = draft.close;
+      if (!close.kind && (close.since || close.summary)) { drafts.set(path, draft); problem = "Say what they are to you, such as climbing partner."; return; }
+      if (close.since && !SINCE.test(close.since)) { drafts.set(path, draft); problem = "Write since as a year, such as 2021, or as 2021-04 or 2021-04-12."; return; }
       const before = id === "new" ? null : (await aquamarine.records.get(PEOPLE, id)).data;
       const person = draftToPerson(draft);
       try {

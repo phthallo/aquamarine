@@ -23,7 +23,6 @@ mod extension_tools;
 pub(crate) mod fixed_step;
 mod mcp;
 pub(crate) mod oauth;
-pub mod personal_summary;
 pub mod providers;
 mod references;
 pub mod runs;
@@ -35,6 +34,8 @@ mod toolbox;
 mod web_fetch;
 pub mod web_search;
 mod workspace;
+
+pub(crate) use toolbox::device::{Context as DeviceContext, is_memory, reach as device_reach};
 
 /// `McpWorkspace::AGENT_TOOLS`' names, AI-only tools included.
 pub(crate) fn agent_tool_names() -> Vec<&'static str> {
@@ -51,7 +52,6 @@ pub fn router() -> Router<AppState> {
         .merge(actions::router())
         .merge(ask::router())
         .merge(suggestions::router())
-        .merge(personal_summary::router())
 }
 
 /// `Api::V1::Ai::BaseController#require_ai_enabled`.

@@ -221,21 +221,22 @@ describe("settings sections", () => {
       await add("Often", () => {
         choose("Starts", "interval");
         type(field("Hours"), "12");
+        tick("Run on this device when the app is open");
       });
       await add("On change", () => {
         choose("Starts", "change");
         choose("Record", "CalendarEvent");
         choose("Change", "deleted");
       });
-      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, days: null, run_at: null, every_hours: null, on_record: null, on_action: null, runs_on: "server" };
       expect(sent("POST", "/workflows")).toEqual([
         { ...plain, name: "By hand", instructions: "Do By hand", trigger: "manual" },
         { ...plain, name: "Mornings", instructions: "Do Mornings", trigger: "schedule", days: "MO,WE", run_at: "06:30", saves: true, fetches: true, remote_server_ids: ["s1"] },
-        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12 },
+        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12, runs_on: "device" },
         { ...plain, name: "On change", instructions: "Do On change", trigger: "change", on_record: "CalendarEvent", on_action: "deleted" }
       ]);
       expect(form()).toBeNull();
-      expect(["By hand", "Mornings", "Often", "On change"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours", "When a calendar event is deleted"]);
+      expect(["By hand", "Mornings", "Often", "On change"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours. Runs when the app is open.", "When a calendar event is deleted"]);
 
       await pick("By hand", "Run now");
       expect(sent("POST", "/workflows/w1/run")).toHaveLength(1);
@@ -348,6 +349,51 @@ describe("settings sections", () => {
 
       await pick("Sort", "Resume");
       expect(hint("Sort")).toBe("When a task is added");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists an extension's workflows apart with no Delete, and asks before pausing one, sending nothing on Keep running", async () => {
+    vi.useFakeTimers();
+    try {
+      const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
+      const { server, el, wait, pick, hint } = await workflows({
+        workflows: [
+          { ...saved, id: "u1", name: "Tidy", trigger: "manual" },
+          { ...saved, id: "e1", name: "Morning brief", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device", extension }
+        ]
+      });
+      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours", "Set up by extensions"]);
+      expect(hint("Morning brief")).toBe("From Daily brief. Every day at 06:30. Runs when the app is open.");
+
+      const patches = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/e1");
+      // Its form offers only "Changes" and the time, and sends only those.
+      await pick("Morning brief", "Edit");
+      const edit = el.querySelector<HTMLFormElement>("form.ai-form")!;
+      expect(edit.querySelector("#workflow-name, textarea, [aria-label=Step]")).toBeNull();
+      type(edit.querySelector<HTMLInputElement>("input[type=time]")!, "07:15");
+      [...edit.querySelectorAll("label")].find((l) => l.textContent === "Save at once")!.querySelector("input")!.click();
+      submit(edit);
+      await wait();
+      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ name: "Morning brief", saves: true, run_at: "07:15" }]);
+      server.state.requests.length = 0;
+
+      const answer = async (label: string) => {
+        await pick("Morning brief", "Pause");
+        await wait();
+        const ask = document.querySelector<HTMLElement>(".confirm")!;
+        expect(ask.textContent).toContain("Pause Morning brief?");
+        expect(ask.textContent).toContain("Daily brief uses it to write your morning briefing. It stops until you resume it.");
+        [...ask.querySelectorAll("button")].find((b) => b.textContent === label)!.click();
+        await wait();
+      };
+      await answer("Keep running");
+      expect(patches()).toEqual([]);
+      // The menu just used stays in the document under jsdom.
+      expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Run now", "Edit", "Pause"]);
+      await answer("Pause");
+      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ enabled: false }]);
     } finally {
       vi.useRealTimers();
     }
@@ -529,7 +575,7 @@ describe("settings sections", () => {
       const { server, el, wait, form, field, pick } = await workflows({ ai: { servers: [notion] }, workflowTools });
       const { choose, box, hints } = stepForm(form, field);
       const posted = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows").map((r) => r.body);
-      const plain = { saves: false, fetches: false, remote_server_ids: [], trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+      const plain = { saves: false, fetches: false, remote_server_ids: [], trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, runs_on: "server" };
 
       button(el, "Add workflow").click();
       type(field("Name"), "Morning");
