@@ -509,6 +509,8 @@ export class CaptureChat {
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
+    // Counted as being written from now, so a leave before its turn keeps it.
+    if (!chip) this.writing.add(message.id);
     const next = () => this.handle(message, generation);
     this.queue = this.queue.then(next, next);
     return this.queue;
@@ -527,7 +529,10 @@ export class CaptureChat {
 
   private async handle(message: CaptureMessage, generation: number) {
     const store = this.store;
-    if (store.stale(generation)) return;
+    if (store.stale(generation)) {
+      this.writing.delete(message.id);
+      return;
+    }
     if (!message.chip) await this.journal(message, generation);
     if (store.stale(generation) || this.abandoned.has(message.id)) return;
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;

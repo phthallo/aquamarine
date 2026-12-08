@@ -168,6 +168,26 @@ describe("daily note on resume", () => {
     expect(server.state.pages.filter((p: { kind?: string }) => p.kind !== "folder")).toHaveLength(3);
     store.stop();
   });
+
+  it("makes no second daily note while the restored notes stay locked, with no keys on this device yet", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage(signedIn);
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    await encryptPages(server, first, "Lunch with Anna");
+    await first.dailyPage();
+    await first.flush();
+    await first.saveNow();
+    first.stop();
+
+    // A relaunch with no network: jsdom keeps no device key, so nothing opens.
+    server.state.down = true;
+    const store = Store.load(storage, { fetch: server.fetch });
+    expect([...store.pages.values()].some((p) => p.locked)).toBe(true);
+    await expect(store.dailyPage()).rejects.toThrow("Can't reach the server");
+    expect(store.outbox.filter((e) => e.kind === "page.create")).toEqual([]);
+    store.stop();
+  });
 });
 
 describe("workspace never opened online", () => {

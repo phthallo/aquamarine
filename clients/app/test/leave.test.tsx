@@ -69,6 +69,8 @@ describe("leaving a workspace", () => {
     server.state.down = true;
     await store.capture("Call mum");
     server.state.down = false;
+    // A capture message still being written to the daily note.
+    void store.captureChat.send("Note this");
 
     await leave(s);
     // Typed into the editor still open on a1's note, after the workspace changed.
@@ -80,15 +82,17 @@ describe("leaving a workspace", () => {
     await store.flush();
 
     const elsewhere = server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] !== "a1" || r.headers?.Authorization !== "Bearer tok");
-    expect(JSON.stringify(elsewhere.map((r) => r.body))).not.toMatch(/Draft text|Late text|Call mum/);
+    expect(JSON.stringify(elsewhere.map((r) => r.body))).not.toMatch(/Draft text|Late text|Call mum|Note this/);
     expect(elsewhere.filter((r) => r.method === "DELETE")).toEqual([]);
     expect(server.state.pages.map((p: { title: string }) => p.title).join()).not.toContain("conflict copy");
     // A workspace that is gone keeps nothing; any other gets them, sent or
     // kept on this device for it.
     if (s.gone.a1) return store.stop();
-    const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a1|u1")).map((k) => storage.getItem(k)).join();
+    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)!);
+    const kept = keys.filter((k) => k.startsWith("outbox:https://s|a1|u1")).map((k) => storage.getItem(k)).join();
+    const keptForA1 = keys.filter((k) => k.includes("https://s|a1|u1")).map((k) => storage.getItem(k)).join();
     const toA1 = JSON.stringify(server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] === "a1").map((r) => r.body));
-    for (const text of ["Draft text", "Call mum"]) expect(toA1 + kept, text).toContain(text);
+    for (const text of ["Draft text", "Call mum", "Note this"]) expect(toA1 + keptForA1, text).toContain(text);
     const deleted = server.state.requests.some((r) => r.method === "DELETE" && r.path === "/tasks/t1" && r.headers?.["X-Aquamarine-Account"] === "a1");
     expect(deleted || /"kind":"task.delete","id":"t1"/.test(kept), "held delete").toBe(true);
     store.stop();
