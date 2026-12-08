@@ -121,7 +121,10 @@ export function Shell(props: { store: Store }) {
   const store = useStore(s);
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
-    if (now) note("Can't reach the server. Changes are saved on this device and sync once you're back online.", "warning");
+    // One note: while writes are held only in memory, the usual promise is false.
+    if (now) note(s.withheld || s.outboxAtRisk
+      ? "Can't reach the server. Some changes aren't kept on this device yet. Keep the app open until you're back online."
+      : "Can't reach the server. Changes are saved on this device and sync once you're back online.", "warning");
     else if (before) note("Back online.");
   }));
   const [route, setRoute] = createSignal("");

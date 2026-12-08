@@ -68,7 +68,7 @@ The row does not become unread again once read; there is no "mark as unread" in 
 - One note at a time; a new note replaces the old one.
 - An action that fails without a message shows "That didn't work. Try again."
 - A write the server refuses shows its message as an error note.
-- Losing the server shows the warning "Can't reach the server. Changes are saved on this device and sync once you're back online." Getting it back shows "Back online." ([sync status](sync-status.md)).
+- Losing the server shows the warning "Can't reach the server. Changes are saved on this device and sync once you're back online." While some changes are held only in memory, it says instead "Can't reach the server. Some changes aren't kept on this device yet. Keep the app open until you're back online." Getting it back shows "Back online." ([sync status](sync-status.md)).
 
 Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
