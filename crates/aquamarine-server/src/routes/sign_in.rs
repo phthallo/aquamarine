@@ -183,10 +183,18 @@ async fn create(
             return Ok(redirect("/session/new"));
         }
         let mut tx = state.pool.begin().await?;
-        let Some(email) = sessions::send_magic_link(&mut tx, &params.text("email_address")).await?
-        else {
-            b.flash("alert", sessions::EMAIL_INVALID);
-            return Ok(redirect("/session/new"));
+        let typed = params.text("email_address");
+        let email = match sessions::send_magic_link(&mut tx, &typed).await? {
+            sessions::Sent::Mailed(email) => email,
+            sessions::Sent::Invalid => {
+                b.flash("alert", sessions::EMAIL_INVALID);
+                return Ok(redirect("/session/new"));
+            }
+            // A code sent earlier still works, so the code form stays open.
+            sessions::Sent::Limited(message) => {
+                b.flash("alert", message);
+                sessions::normalize_email(&typed)
+            }
         };
         tx.commit().await?;
         Ok(redirect(&format!(
@@ -287,7 +295,7 @@ async fn magic_link_create(
 async fn redeem(b: &mut Browser, state: &AppState, params: &Params) -> Answer {
     let mut tx = state.pool.begin().await?;
     let (code, email) = (params.text("code"), params.text("email"));
-    let refusal = match sessions::redeem_magic_link(&mut tx, &state.rate_limits, &code, &email)
+    let refusal = match sessions::redeem_magic_link(&mut tx, &code, &email)
         .await?
         .identity()
     {
@@ -298,7 +306,8 @@ async fn redeem(b: &mut Browser, state: &AppState, params: &Params) -> Answer {
         }
         Err(message) => message,
     };
-    drop(tx);
+    // Keeps the wrong guess counted.
+    tx.commit().await?;
     b.flash("alert", refusal);
     let back = match params.scalar("email").filter(|v| !v.is_null()) {
         Some(email) => format!(

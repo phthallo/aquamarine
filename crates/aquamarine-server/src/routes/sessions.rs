@@ -45,8 +45,18 @@ pub fn router() -> Router<AppState> {
 
 const MAGIC_LINK_LIFETIME: TimeDelta = TimeDelta::minutes(15);
 const PENDING_LIFETIME: TimeDelta = TimeDelta::minutes(10);
-/// Guesses at one address's code in the code's lifetime.
-const CODE_ATTEMPTS: u32 = 10;
+/// Wrong guesses a code takes before it stops working. Each wrong guess at
+/// an address counts against every live code of that address, since a
+/// guess is compared with all of them.
+const CODE_ATTEMPTS: i32 = 10;
+/// Codes sent to one address: at most one a minute and five an hour,
+/// counted from `magic_links`, so the limits hold across restarts and
+/// processes.
+const CODE_SENDS_PER_HOUR: i64 = 5;
+const CODE_SEND_GAP: TimeDelta = TimeDelta::minutes(1);
+pub(crate) const CODE_TOO_SOON: &str =
+    "A code was sent to this address less than a minute ago. Wait a minute, then request another.";
+pub(crate) const CODE_TOO_MANY: &str = "Too many codes were sent to this address in the last hour. Use the last one sent, or try again later.";
 
 /// The controller's two `rate_limit`s, each with its own counter.
 enum Limit {
@@ -124,22 +134,42 @@ async fn code(
     }
     let email = params::to_s(params.require("email_address")?);
     let mut tx = state.pool.begin().await?;
-    if send_magic_link(&mut tx, &email).await?.is_none() {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            EMAIL_INVALID,
-        ));
+    match send_magic_link(&mut tx, &email).await? {
+        Sent::Mailed(_) => {}
+        Sent::Invalid => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                EMAIL_INVALID,
+            ));
+        }
+        Sent::Limited(message) => {
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, message));
+        }
     }
     tx.commit().await?;
     Ok(StatusCode::ACCEPTED.into_response())
 }
 
-/// `Identity.find_or_create_by!(email_address:).send_magic_link`: the
-/// normalized address, or `None` when it does not validate.
+/// What [`send_magic_link`] did.
+pub(crate) enum Sent {
+    /// A code went to this normalized address.
+    Mailed(String),
+    /// The address does not validate.
+    Invalid,
+    /// The address had a code too recently or too often; the message says
+    /// which. Every valid address has an identity, so this answer says
+    /// nothing about whether the address has an account.
+    Limited(&'static str),
+}
+
+/// `Identity.find_or_create_by!(email_address:).send_magic_link`, within
+/// the per-address send limits. Earlier codes stay live until they expire,
+/// so someone asking for codes to another person's address does not end
+/// the code that person holds.
 pub(crate) async fn send_magic_link(
     conn: &mut PgConnection,
     email: &str,
-) -> Result<Option<String>, ApiError> {
+) -> Result<Sent, ApiError> {
     let email = normalize_email(email);
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM identities WHERE email_address = $1")
@@ -156,7 +186,7 @@ pub(crate) async fn send_magic_link(
             .fetch_one(&mut *conn)
             .await?;
             if taken || !valid_email(&email) {
-                return Ok(None);
+                return Ok(Sent::Invalid);
             }
             let now = time::now();
             sqlx::query_scalar(
@@ -170,16 +200,26 @@ pub(crate) async fn send_magic_link(
         }
     };
     let now = time::now();
-    // One live code per address, so asking for more codes gives a guesser
-    // no more targets.
-    sqlx::query(
-        "UPDATE magic_links SET used_at = $2, updated_at = $2 \
-         WHERE identity_id = $1 AND purpose = 'sign_in' AND used_at IS NULL",
+    // Two requests for one address wait for each other here, so both see
+    // the other's code when counting.
+    sqlx::query("SELECT 1 FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(identity)
+        .execute(&mut *conn)
+        .await?;
+    let (sent, last): (i64, Option<chrono::NaiveDateTime>) = sqlx::query_as(
+        "SELECT count(*), max(created_at) FROM magic_links \
+         WHERE identity_id = $1 AND purpose = 'sign_in' AND created_at > $2",
     )
     .bind(identity)
-    .bind(now)
-    .execute(&mut *conn)
+    .bind(now - TimeDelta::hours(1))
+    .fetch_one(&mut *conn)
     .await?;
+    if last.is_some_and(|last| last > now - CODE_SEND_GAP) {
+        return Ok(Sent::Limited(CODE_TOO_SOON));
+    }
+    if sent >= CODE_SENDS_PER_HOUR {
+        return Ok(Sent::Limited(CODE_TOO_MANY));
+    }
     let magic_link: Uuid = sqlx::query_scalar(
         "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
          VALUES ($1, $2, 'sign_in', $3, $4, $4) RETURNING id",
@@ -199,15 +239,17 @@ pub(crate) async fn send_magic_link(
     )
     .attempts(3);
     queue::enqueue(conn, job).await?;
-    Ok(Some(email))
+    Ok(Sent::Mailed(email))
 }
 
 /// `MagicLink.authenticate`: the identity of an unused, unexpired code,
 /// which is used up. A code only works with the address it was sent to, so
-/// guessing one means guessing it for a known address.
+/// guessing one means guessing it for a known address. A wrong guess is
+/// counted on each live code of the address, whichever network it came
+/// from, and the caller commits it even though sign-in fails; a right
+/// guess and a new code count nothing.
 pub(crate) async fn redeem_magic_link(
     conn: &mut PgConnection,
-    limits: &auth::RateLimits,
     code: &str,
     email: &str,
 ) -> Result<Redeemed, ApiError> {
@@ -217,8 +259,9 @@ pub(crate) async fn redeem_magic_link(
     let now = time::now();
     // The stored codes are encrypted, so they are found by address and
     // compared here.
-    let live: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "SELECT magic_links.id, magic_links.identity_id, magic_links.code FROM magic_links \
+    let found: Vec<(Uuid, Uuid, String, i32)> = sqlx::query_as(
+        "SELECT magic_links.id, magic_links.identity_id, magic_links.code, \
+         magic_links.wrong_guesses FROM magic_links \
          JOIN identities ON identities.id = magic_links.identity_id \
          WHERE identities.email_address = $1 AND magic_links.used_at IS NULL \
          AND magic_links.expires_at > $2 FOR UPDATE OF magic_links",
@@ -227,23 +270,21 @@ pub(crate) async fn redeem_magic_link(
     .bind(now)
     .fetch_all(&mut *conn)
     .await?;
-    let Some(identity) = live.first().map(|(_, identity, _)| *identity) else {
+    if found.is_empty() {
         return Ok(Redeemed::Expired);
-    };
-    // Counted per address, whichever network the guesses come from.
-    if limits.exceeded_for(
-        "sign_in_code",
-        None,
-        Some(identity),
-        CODE_ATTEMPTS,
-        Duration::from_secs(15 * 60),
-    ) {
+    }
+    let live: Vec<_> = found
+        .into_iter()
+        .filter(|(_, _, _, wrong)| *wrong < CODE_ATTEMPTS)
+        .collect();
+    if live.is_empty() {
         return Ok(Redeemed::TooManyAttempts);
     }
     let given = params::strip(code).to_uppercase();
-    for (id, _, stored) in live {
+    for (id, identity, stored, _) in &live {
+        let (id, identity) = (*id, *identity);
         // A code that does not decrypt matches nothing; the others still can.
-        let stored = match encryption::decrypt_or_plain(&stored) {
+        let stored = match encryption::decrypt_or_plain(stored) {
             Err(encryption::Error::Decryption) => {
                 tracing::error!(%id, "a magic link code did not decrypt");
                 continue;
@@ -259,6 +300,11 @@ pub(crate) async fn redeem_magic_link(
             return Ok(Redeemed::Identity(identity));
         }
     }
+    let ids: Vec<Uuid> = live.iter().map(|(id, ..)| *id).collect();
+    sqlx::query("UPDATE magic_links SET wrong_guesses = wrong_guesses + 1 WHERE id = ANY($1)")
+        .bind(&ids)
+        .execute(&mut *conn)
+        .await?;
     Ok(Redeemed::Wrong)
 }
 
@@ -269,6 +315,7 @@ pub(crate) enum Redeemed {
     Wrong,
     /// The address has no unused, unexpired code.
     Expired,
+    /// Every live code of the address took too many wrong guesses.
     TooManyAttempts,
 }
 
@@ -279,9 +326,7 @@ impl Redeemed {
             Redeemed::Identity(id) => Ok(id),
             Redeemed::Wrong => Err("That code is not right. Check it and try again."),
             Redeemed::Expired => Err(EXPIRED_CODE),
-            Redeemed::TooManyAttempts => {
-                Err("Too many attempts. Wait 15 minutes, then request a new code.")
-            }
+            Redeemed::TooManyAttempts => Err("Too many wrong codes. Request a new code."),
         }
     }
 }
@@ -306,15 +351,16 @@ async fn create(
         .ok_or_else(|| refused(EXPIRED_CODE))?;
     let requested = requested(&params)?;
     let mut tx = state.pool.begin().await?;
-    let identity = redeem_magic_link(
-        &mut tx,
-        &state.rate_limits,
-        &params::to_s(code),
-        &params.text("email_address"),
-    )
-    .await?
-    .identity()
-    .map_err(refused)?;
+    let redeemed =
+        redeem_magic_link(&mut tx, &params::to_s(code), &params.text("email_address")).await?;
+    let identity = match redeemed.identity() {
+        Ok(identity) => identity,
+        Err(message) => {
+            // Keeps the wrong guess counted.
+            tx.commit().await?;
+            return Err(refused(message));
+        }
+    };
     let response = issue_device_token(&mut tx, identity, requested, &visitor).await?;
     tx.commit().await?;
     Ok(response)

@@ -476,25 +476,45 @@ fn session_code_mail(env: &Env) -> Outcome {
             "the sign-in message's {part} is not as Rails writes it"
         ));
     }
-    // Asking for another code ends this one. The request names another
-    // client address, as a proxy would, so it has its own sign-in limit.
+    // Each request names its own client address, as a proxy would, so the
+    // per-network sign-in limit stays out of the way: the limits here are
+    // counted by email address.
+    let send = |email: &str, n: u8| {
+        let sent = json!({ "email_address": email });
+        env.call_out(
+            "POST",
+            "/api/v1/session/code",
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", &format!("203.0.113.{}", 30 + n)),
+            ],
+            Some(sent.to_string().as_bytes()),
+        )
+    };
+    // Moves this address's codes back in time, as if the wait had passed.
+    let wait = |email: &str| {
+        env.exec(
+            sqlx::query(
+                "UPDATE magic_links SET created_at = magic_links.created_at - interval '2 minutes' \
+                 FROM identities WHERE identities.id = magic_links.identity_id \
+                 AND identities.email_address = $1",
+            )
+            .bind(email.to_string()),
+        )
+    };
+    let too_soon = "A code was sent to this address less than a minute ago. Wait a minute, then request another.";
+    let too_many = "Too many codes were sent to this address in the last hour. Use the last one sent, or try again later.";
     mail::forget(&ws.email);
-    let sent = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
-    let again = env.call_out(
-        "POST",
-        "/api/v1/session/code",
-        &[
-            ("Accept", "application/json"),
-            ("Content-Type", "application/json"),
-            ("X-Forwarded-For", "203.0.113.50"),
-        ],
-        Some(&sent),
-    )?;
-    if again.status != 202 {
-        return Err(format!("a second code: expected 202, got {}", again.status));
-    }
-    // Each guess comes from its own client address: the limit on guesses
-    // is counted by email address, not by network.
+    send(&ws.email, 0)?.refused(429, too_soon)?;
+    // An address with no account gets the same answers.
+    let nobody = format!("nobody-{}@contract.test", Uuid::new_v4().simple());
+    send(&nobody, 1)?.status(202)?;
+    send(&nobody, 2)?.refused(429, too_soon)?;
+    wait(&ws.email)?;
+    send(&ws.email, 3)?.status(202)?;
+    // Each guess comes from its own client address: wrong guesses are
+    // counted by email address, not by network.
     let guess = |code: &str, n: u8| {
         let sent = json!({ "code": code, "email_address": ws.email, "device_name": "Phone" });
         env.call_out(
@@ -508,26 +528,40 @@ fn session_code_mail(env: &Env) -> Outcome {
             Some(sent.to_string().as_bytes()),
         )
     };
-    guess(&code, 0)?.refused(401, "That code is not right. Check it and try again.")?;
-
-    // Ten guesses for an address, and the right code is refused too. The
-    // old code above was the first guess.
-    let current = mail::to(&ws.email)?
-        .subject
-        .rsplit(' ')
-        .next()
-        .unwrap_or_default()
-        .to_string();
-    if current == code {
+    let latest = || -> Result<String, String> {
+        Ok(mail::to(&ws.email)?
+            .subject
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .to_string())
+    };
+    let second = latest()?;
+    if second == code {
         return Err("the second sign-in message carries the first code".into());
     }
-    for n in 1..=9 {
-        guess("ZZZZZZZZ", n)?.status(401)?;
+    // A new code leaves the one the person already holds working.
+    guess(&code, 0)?.status(201)?;
+
+    // Ten wrong guesses end the live code, and its right value is refused
+    // too.
+    for n in 1..=10 {
+        guess("ZZZZZZZZ", n)?.refused(401, "That code is not right. Check it and try again.")?;
     }
-    guess(&current, 10)?.refused(
-        401,
-        "Too many attempts. Wait 15 minutes, then request a new code.",
-    )
+    guess(&second, 11)?.refused(401, "Too many wrong codes. Request a new code.")?;
+
+    // A new code starts with no wrong guesses and leaves the ended one
+    // ended. Five codes an hour: the first two and three more.
+    for n in 4..=6 {
+        mail::forget(&ws.email);
+        wait(&ws.email)?;
+        send(&ws.email, n)?.status(202)?;
+    }
+    let fifth = latest()?;
+    wait(&ws.email)?;
+    send(&ws.email, 7)?.refused(429, too_many)?;
+    guess(&second, 12)?.status(401)?;
+    guess(&fifth, 13)?.status(201)
 }
 
 fn session_create(env: &Env) -> Outcome {

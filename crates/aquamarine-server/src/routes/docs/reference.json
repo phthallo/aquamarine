@@ -82,7 +82,7 @@
           ],
           "path": "/session/code",
           "scope": "none",
-          "description": "Emails a sign-in code to `email_address`. Answers 202. No sign-in needed."
+          "description": "Emails a sign-in code to `email_address`. Answers 202. An address gets at most one code a minute and five an hour; past either, 429 with a message saying which. Earlier codes keep working until they expire. The answers are the same whether or not the address has an account. No sign-in needed."
         },
         {
           "verbs": [
@@ -130,7 +130,7 @@
           ],
           "path": "/session",
           "scope": "none",
-          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`, cleaned as `POST /settings/devices` cleans `name` (one starting with `Workflow:` answers 422). With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. Answers the token, the user and their workspaces. No sign-in needed."
+          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`, cleaned as `POST /settings/devices` cleans `name` (one starting with `Workflow:` answers 422). With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. A wrong code counts against every live code of the address; a code with 10 wrong guesses stops working (401 \"Too many wrong codes. Request a new code.\"). Answers the token, the user and their workspaces. No sign-in needed."
         }
       ]
     },

@@ -41,7 +41,7 @@ The email is queued. Nothing on screen waits for it. On the sign-in screen the n
 
 ### While extended
 
-The recipient has the email. A code is valid for 15 minutes and works once. The sign-in screen can ask for another code; the earlier code is not confirmed to stop working.
+The recipient has the email. A code is valid for 15 minutes and works once. The sign-in screen can ask for another code; the earlier code keeps working until it expires. An address gets at most one code a minute and five an hour, whoever asks; past either, the request is refused with "A code was sent to this address less than a minute ago. Wait a minute, then request another." or "Too many codes were sent to this address in the last hour. Use the last one sent, or try again later." These answers are the same for an address with no account.
 
 ### Finishing
 
@@ -49,7 +49,7 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 - Subject: "Your Aquamarine sign-in code: <CODE>". Body: "Your sign-in code is <CODE>.", the link "Open Aquamarine", and "The code works once and expires in 15 minutes. If you did not ask for it, ignore this email."
 - The code has 8 letters and digits, shown in capitals; entering it in lower case works.
 - The link signs the browser in on a plain visit. A mail scanner that opens the link first can use the code up. Not confirmed.
-- A used or expired code gives "That code has expired. Request a new one." So does any code for an address after 10 wrong guesses within 15 minutes, until the time passes. A new code ends any earlier unused one for that address.
+- A used or expired code gives "That code has expired. Request a new one." A wrong code gives "That code is not right. Check it and try again." and counts against every live code of the address, whichever network it came from; a code with 10 wrong guesses stops working, and once every live code has, any code gives "Too many wrong codes. Request a new code." A right code and a new code count nothing.
 
 **Invitation.** Subject "You're invited to <workspace> on Aquamarine". Body "You were invited to the workspace <name>." and a link "Sign in to Aquamarine" that opens the sign-in screen with the address filled in, followed by "with this email address. If you already use Aquamarine, choose Join under Workspaces." ([workspaces](../start/workspaces.md)).
 
