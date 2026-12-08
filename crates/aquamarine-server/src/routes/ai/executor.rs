@@ -302,17 +302,27 @@ async fn apply_workspace(
         return Err(Failure::Refused(format!("Unknown tool {name}.")));
     };
     let args = tool.sent_args(&action.arguments);
-    let sealed_create = tool
+    let sealed_write = tool
         .extension
         .as_ref()
-        .filter(|declared| declared.sealed_create() && !key_ring);
-    if let Some(declared) = sealed_create {
+        .filter(|declared| declared.sealed_write() && !key_ring);
+    if let Some(declared) = sealed_write {
         let Some(sealed) = sealed else {
             return Err(Failure::Refused(format!(
                 "{} is end-to-end encrypted. Accept this change in the Aquamarine app, which encrypts it.",
                 declared.install.name
             )));
         };
+        if declared.updates()
+            && extension_tools::changed_since_sealed(
+                conn, account, ws.zone, declared, &args, &sealed,
+            )
+            .await?
+        {
+            return Err(refused(
+                "This record changed since your device read it. Read it again and retry.",
+            ));
+        }
         // Applied or failed, the change is decided, so its text goes.
         let done = apply_logged(conn, action, ws, session, &tool, &args, Some(&sealed)).await?;
         forget_sealed_record(conn, action, &declared.sealed_summary()).await?;
@@ -594,6 +604,18 @@ async fn run_workspace(
     };
     let started = time::now();
     let reply = match (sealed, &tool.extension) {
+        (Some(sealed), Some(declared)) if declared.updates() => {
+            extension_tools::update_sealed(
+                conn,
+                ws.account_id,
+                ws.zone,
+                &mut writes.changes,
+                declared,
+                args,
+                sealed,
+            )
+            .await?
+        }
         (Some(sealed), Some(declared)) => {
             extension_tools::create_sealed(
                 conn,
@@ -614,10 +636,11 @@ async fn run_workspace(
     if reply.error {
         return Ok(Some((reply, None)));
     }
-    let made = if tool.extension.is_some() {
-        "create"
-    } else {
-        name
+    // A sealed record's update or delete keeps no snapshot, so it has no undo.
+    let made = match &tool.extension {
+        Some(declared) if declared.creates() => "create",
+        Some(_) => "",
+        None => name,
     };
     let mut undo = before.or_else(|| created(made, reply.structured.as_ref()));
     if name == "tasks_complete"

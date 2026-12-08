@@ -650,7 +650,7 @@ export function fakeServer(options = {}) {
       const workflow = state.workflows.find((w) => w.id === claimMatch[1]);
       if (!workflow?.due || workflow.claimed) return json({ error: "Another device is running this workflow." }, 409);
       workflow.claimed = true;
-      return json({ id: workflow.id, since: workflow.since ?? null });
+      return json({ id: workflow.id, since: workflow.since ?? null, device_context: workflow.device_context ?? null });
     }
     // An extension's workflows, from the manifest it registered.
     const extensionWorkflow = path.match(/^\/workflows\/extensions\/([^/]+)(?:\/([^/]+))?$/);

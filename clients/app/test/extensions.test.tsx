@@ -688,7 +688,7 @@ describe("the aquamarine object", () => {
     await expect(host.runCommand("probe", "run")).rejects.toThrow(/not set up/);
 
     await host.runCommand("probe", "setup");
-    const status = { enabled: true, runs_on: "device", due: false, last_run: null };
+    const status = { enabled: true, runs_on: "device", due: false, last_run: null, waiting: 0 };
     expect(await call("settings.get")).toEqual({ ensured: status });
     expect(await call("workflows.status", "brief")).toEqual(status);
 
@@ -953,6 +953,26 @@ describe("end-to-end encrypted collections", () => {
     expect(JSON.stringify(applied[0].body)).not.toMatch(/Ortiz|Climbing|climbing/);
     // The server checks the proposal's declared fields against the schema; a field it drops is not sealed either.
     expect((await keysFor(store).open({ ...applied[0].body.sealed, extension_id: "people", collection: "people" })).data).toEqual({ name: "Ben Ortiz", how_met: "Climbing gym" });
+  });
+
+  it("encrypts a proposed update into the record as this device reads it, against the time it read", async () => {
+    const applied: { path: string; body: any }[] = [];
+    const { server, store } = await community("people", (path, body: any) => {
+      applied.push({ path, body });
+      return { id: path.split("/")[3], status: "applied" };
+    });
+    const [anna] = await encryptedNotes(server, store, [{ name: "Anna", how_met: "Uni" }], "people", "people");
+    Object.assign(server.state.records.find((r: any) => r.id === anna)!, { updated_at: "2026-11-03T10:00:00.123Z" });
+    const proposal = {
+      id: "act-2", tool: "people_update", summary: "", status: "proposed" as const, error: null, remote: false, server: null, undoable: false, client: null, created_at: "",
+      arguments: { id: anna, close: { kind: "climbing partner" }, how_met: null }
+    };
+
+    expect(await store.ai.decide(proposal, "apply")).toBe(true);
+    const { sealed } = applied[0].body;
+    expect(sealed).toMatchObject({ id: anna, base_updated_at: "2026-11-03T10:00:00.123Z" });
+    expect(JSON.stringify(applied[0].body)).not.toMatch(/climbing|Anna/);
+    expect((await keysFor(store).open({ ...sealed, extension_id: "people", collection: "people" })).data).toEqual({ name: "Anna", close: { kind: "climbing partner" } });
   });
 
   it("saves the kind of record, not its name, when a plain note links an encrypted record", async () => {
@@ -1547,6 +1567,17 @@ describe("extension tabs", () => {
     }
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect([ensures(), workflow.enabled]).toEqual([2, true]);
+
+    // Changes the run proposed and the member has not yet decided.
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+    for (const [waiting, text] of [[1, "1 change waiting"], [1200, "1,200 changes waiting"]] as const) {
+      Object.assign(workflow, { waiting });
+      expect(await status()).toEqual([`Updates once a day. Update now ${text}`, ["update_now", "review_changes"]]);
+    }
+    await host.viewAction("personal", "personal", "review_changes", {}, "");
+    expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);
+    Object.assign(workflow, { waiting: 0 });
 
     // A device workflow's run gets the notes changed since its last successful run.
     Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } });

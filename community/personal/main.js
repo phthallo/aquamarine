@@ -133,14 +133,19 @@ function row(note, compact) {
 }
 
 // The "Update Personal pages" workflow's state, from `workflows.status`.
-// `undefined` means the status could not be read, such as offline.
+// `undefined` means the status could not be read, such as offline. Changes
+// its runs proposed that wait for the person add a second text button.
 function statusLine(status) {
   if (status === undefined) return null;
-  const line = (text, action, label) => html`<p class="personal-hint personal-status">${text} <button type="button" class="ext-link" data-action="${action}">${label}</button></p>`;
+  const count = status?.waiting || 0;
+  const waiting = count
+    ? html` <button type="button" class="ext-link" data-action="review_changes">${count === 1 ? "1 change waiting" : `${count.toLocaleString()} changes waiting`}</button>`
+    : "";
+  const line = (text, action, label) => html`<p class="personal-hint personal-status">${text} <button type="button" class="ext-link" data-action="${action}">${label}</button>${waiting}</p>`;
   if (status === null) return line("Keep these pages updated from your notes.", "turn_on", "Turn on");
   if (!status.enabled) return line("Paused.", "turn_on", "Resume");
   const last = status.last_run;
-  if (last?.status === "running") return html`<p class="personal-hint personal-status">Updating now.</p>`;
+  if (last?.status === "running") return html`<p class="personal-hint personal-status">Updating now.${waiting}</p>`;
   if (status.due && status.runs_on === "device") return line("Runs the next time the app is open.", "update_now", "Update now");
   if (last?.status === "failed") return line(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`, "update_now", "Update now");
   if (last?.status === "cancelled") return line("The last update was stopped.", "update_now", "Update now");
@@ -311,6 +316,10 @@ aquamarine.views.register({
     if (name === "update_now") {
       await aquamarine.workflows.run(WORKFLOW);
       return { go: "", toast: "Updating your Personal pages" };
+    }
+    if (name === "review_changes") {
+      await aquamarine.workflows.open(WORKFLOW);
+      return;
     }
   }
 });

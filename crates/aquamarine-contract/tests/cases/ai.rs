@@ -90,6 +90,8 @@ pub const CASES: &[Case] = &[
         workflow_encrypted_workspace,
     ),
     case("ai/workflows-encrypted-cleanup", workflow_encrypted_cleanup),
+    case("ai/workflows-device-context", workflow_device_context),
+    case("ai/workflows-device-people", workflow_device_people),
     case("ai/workflows-key", workflow_key),
     case("ai/workflows-key-bound", workflow_key_bound),
     case("ai/workflows-key-text", workflow_key_text),
@@ -3752,7 +3754,8 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "trigger": "manual", "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
-        "waiting_for_device": 0, "runs_on": "server", "due": false, "extension": null,
+        "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "due": false,
+        "extension": null, "device_context": null,
     })
 }
 
@@ -3922,6 +3925,328 @@ fn workflow_extension_steps(
     ws.delete("/extensions/daily")?.status(204)?;
     ws.get("/workflows")?.same("", json!([]))?;
     Ok(())
+}
+
+/// Where notes are end-to-end encrypted, a device run of an extension's
+/// workflow is sent the extension's notes and may propose section edits to
+/// those only, as far as the extension's scopes reach; the device seals the
+/// edit on accept. People are not sent to a workflow whose scopes don't
+/// reach them. When the run ends, the server keeps none of what was sent.
+fn workflow_device_context(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::keys::encrypt_pages(env, &ws)?;
+        let page = Uuid::new_v4().to_string();
+        ws.post(
+            "/pages",
+            json!({ "id": page, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+        )?
+        .status(201)?;
+        let unsent = Uuid::new_v4().to_string();
+
+        let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                call("call_edit", "notes_replace_section", json!({ "id": page, "heading": "Health", "text": "MARK-SECTION" })),
+                call("call_unsent", "notes_replace_section", json!({ "id": unsent, "heading": "Health", "text": "MARK-UNSENT" })),
+                call("call_heading", "notes_replace_section", json!({ "id": page, "heading": "Money", "text": "MARK-HEADING" })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Updated Health." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3957,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3957/v1", "model": "llama3" }),
+        )?;
+        ws.put(
+            "/extensions/journal",
+            json!({
+                "name": "Journal", "version": "1.0.0", "collections": {}, "tools": [],
+                "scopes": ["read:notes", "write:notes"],
+                "workflows": [{
+                    "id": "daily", "name": "Update Journal", "purpose": "keep your pages up to date",
+                    "instructions": "Update the pages.", "trigger": "schedule", "days": "daily",
+                    "run_at": "07:00", "runs_on": "device",
+                }],
+            }),
+        )?
+        .status(200)?;
+        let workflow = ws.put("/workflows/extensions/journal/daily", json!({}))?;
+        let id = aquamarine_contract::id_of(&workflow.body)?;
+        ws.get("/workflows")?.same(
+            "/0/device_context",
+            json!({ "extension": "journal", "notes": true, "people": false }),
+        )?;
+
+        let started = ws.post(
+            &format!("/workflows/{id}/run"),
+            json!({
+                "notes": [], "since": null, "through": null, "more": false,
+                "context": {
+                    "notes": [{ "id": page, "title": "Health", "body": "Intro\n\n## Health\nCONTEXT-TEXT twice a week.", "cut": false }],
+                    "people": [{ "id": Uuid::new_v4().to_string(), "name": "PERSON-TEXT", "close": null }],
+                },
+            }),
+        )?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/prompt", json!("Update the pages."))?;
+        done.same("/actions/0/tool", json!("notes_replace_section"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/0/summary", json!("Edit a section of a note"))?;
+        done.same("/actions/0/auto_apply", json!(false))?;
+        done.same("/actions/1", Value::Null)?;
+        {
+            let sent = requests.lock().map_err(|e| e.to_string())?;
+            let [first, second] = sent.as_slice() else {
+                return Err(format!("the model took {} requests", sent.len()));
+            };
+            let offered = tool_names(&serde_json::from_str(&first.body).unwrap_or(Value::Null));
+            if !offered.contains(&"notes_replace_section".to_string())
+                || !offered.contains(&"notes_update".to_string())
+            {
+                return Err(format!("the note tools offered: {offered:?}"));
+            }
+            if !first.body.contains("CONTEXT-TEXT") || first.body.contains("PERSON-TEXT") {
+                return Err("the model was not sent the notes alone".into());
+            }
+            if !second
+                .body
+                .contains("You can change only the notes inside <device_context>")
+                || !second
+                    .body
+                    .contains("The note has no heading with that text.")
+            {
+                return Err("the model was not told why two edits were refused".into());
+            }
+        }
+        let stored: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT prompt || transcript::text || context::text FROM ai_runs WHERE id = $1",
+            )
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if stored.contains("CONTEXT-TEXT")
+            || stored.contains("PERSON-TEXT")
+            || stored.contains("device_context")
+        {
+            return Err(format!("the run kept what the device sent: {stored}"));
+        }
+        ws.get("/workflows")?.same("/0/waiting", json!(1))?;
+
+        let action = done
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("the change has no id")?
+            .to_string();
+        let base = ws.get(&format!("/pages/{page}"))?.at("/updated_at").clone();
+        let applied = ws.post(
+            &format!("/ai/actions/{action}/apply"),
+            json!({ "sealed": {
+                "id": page, "ciphertext": super::keys::blob()?, "key_version": 1,
+                "category": null, "date": null, "tag_names": [], "base_updated_at": base,
+            } }),
+        )?;
+        applied.status(200)?;
+        applied.same("/status", json!("applied"))?;
+        applied.same("/arguments", json!({ "id": page }))?;
+        ws.get("/workflows")?.same("/0/waiting", json!(0))?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// Where People is end-to-end encrypted, a device run of an extension's
+/// workflow whose scopes reach People reads the people its device sent and
+/// proposes updates to those only, even with "Save at once". The device
+/// seals the merged record on accept, against the record as it read it.
+fn workflow_device_people(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::extensions::install(&ws, "people")?;
+        env.exec(
+            sqlx::query(
+                "UPDATE extension_installs SET encrypted_collections = '{\"people\": 1}' \
+                 WHERE account_id = $1 AND extension_id = 'people'",
+            )
+            .bind(ws.account_id),
+        )?;
+        let people = "/extensions/people/records/people";
+        let anna = Uuid::new_v4().to_string();
+        ws.post(
+            people,
+            json!({ "id": anna, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+        )?
+        .status(201)?;
+        let unsent = Uuid::new_v4().to_string();
+
+        let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                call("call_find", "people_find", json!({ "query": "anna" })),
+                call("call_update", "people_update", json!({ "id": anna, "close": { "kind": "MARK-KIND" } })),
+                call("call_unsent", "people_update", json!({ "id": unsent, "close": { "kind": "MARK-UNSENT" } })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Updated Anna." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3956,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3956/v1", "model": "llama3" }),
+        )?;
+        ws.put(
+            "/extensions/journal",
+            json!({
+                "name": "Journal", "version": "1.0.0", "collections": {}, "tools": [],
+                "scopes": ["read:extensions", "write:extensions"],
+                "workflows": [{
+                    "id": "daily", "name": "Update Journal", "purpose": "keep your people up to date",
+                    "instructions": "Update the people.", "trigger": "schedule", "days": "daily",
+                    "run_at": "07:00", "runs_on": "device",
+                }],
+            }),
+        )?
+        .status(200)?;
+        let workflow = ws.put("/workflows/extensions/journal/daily", json!({}))?;
+        let id = aquamarine_contract::id_of(&workflow.body)?;
+        ws.patch(&format!("/workflows/{id}"), json!({ "saves": true }))?
+            .same("/saves", json!(true))?;
+        ws.get("/workflows")?.same(
+            "/0/device_context",
+            json!({ "extension": "journal", "notes": false, "people": true }),
+        )?;
+
+        let started = ws.post(
+            &format!("/workflows/{id}/run"),
+            json!({
+                "notes": [], "since": null, "through": null, "more": false,
+                "context": {
+                    "notes": [{ "id": Uuid::new_v4().to_string(), "title": "Life", "body": "NOTE-TEXT", "cut": false }],
+                    "people": [{ "id": anna, "name": "Anna PERSON-TEXT", "close": { "kind": "friend" } }],
+                },
+            }),
+        )?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/actions/0/tool", json!("people_update"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/1", Value::Null)?;
+        {
+            let sent = requests.lock().map_err(|e| e.to_string())?;
+            let [first, second] = sent.as_slice() else {
+                return Err(format!("the model took {} requests", sent.len()));
+            };
+            if !first.body.contains("PERSON-TEXT") || first.body.contains("NOTE-TEXT") {
+                return Err("the model was not sent the people alone".into());
+            }
+            let told: Vec<String> = serde_json::from_str::<Value>(&second.body)
+                .map_err(|e| e.to_string())?["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|m| m["role"] == "tool")
+                .map(|m| m["content"].to_string())
+                .collect();
+            let [found, _, unsent] = told.as_slice() else {
+                return Err(format!("the model was told {told:?}"));
+            };
+            if !found.contains("Anna PERSON-TEXT")
+                || !unsent.contains("You can change only the people inside <device_context>")
+            {
+                return Err(format!("the model was told {told:?}"));
+            }
+        }
+        let stored: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT prompt || transcript::text || context::text FROM ai_runs WHERE id = $1",
+            )
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if stored.contains("PERSON-TEXT") || stored.contains("device_context") {
+            return Err(format!("the run kept what the device sent: {stored}"));
+        }
+        ws.get("/workflows")?.same("/0/waiting", json!(1))?;
+
+        let action = done
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("the change has no id")?
+            .to_string();
+        let accept = |base: Value| -> Result<aquamarine_contract::Resp, String> {
+            ws.post(
+                &format!("/ai/actions/{action}/apply"),
+                json!({ "sealed": {
+                    "id": anna, "ciphertext": super::keys::blob()?, "key_version": 1,
+                    "base_updated_at": base,
+                } }),
+            )
+        };
+        let base = ws
+            .get(&format!("{people}/{anna}"))?
+            .at("/updated_at")
+            .clone();
+        let stale = accept(json!("2020-01-01T00:00:00Z"))?;
+        stale.status(409)?;
+        stale.same("/action/status", json!("proposed"))?;
+        let applied = accept(base)?;
+        applied.status(200)?;
+        applied.same("/status", json!("applied"))?;
+        applied.same("/arguments", json!({}))?;
+        applied.same("/undoable", json!(false))?;
+        ws.get(&format!("{people}/{anna}"))?
+            .same("/data", Value::Null)?;
+        ws.get("/workflows")?.same("/0/waiting", json!(0))?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
 }
 
 /// The notifications of `kind` that the member with `token` sees.
