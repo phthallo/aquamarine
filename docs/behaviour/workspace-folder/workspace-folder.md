@@ -67,7 +67,7 @@ The user can keep using the app and editing files. Changes during a run start an
 
 **Sections.** A section has no directory. `.aquamarine/sections.json` lists each section with its name, id and the top-level folders and notes it groups, by path ("Work" for a folder, "Ideas.md" for a note). If the user edits it, the app renames sections, makes sections with no known id, archives sections left out of the list, and moves the listed top-level items into sections. Paths inside folders are skipped. A file that is not valid JSON, or not a list, changes nothing.
 
-**The index.** `.aquamarine/index.json` records, for each note, its file path, a hash of what was written, its title and its parent, and the workspace id. It decides whether a file changed. A folder whose index belongs to another workspace, or has none, has all its notes adopted as new pages.
+**The index.** `.aquamarine/index.json` records, for each note, its file path, a hash of what was written, its title and its parent, and the workspace id. It decides whether a file changed. When the index is missing, cannot be read or belongs to another workspace, a file whose `aquamarine-id` names an active note of this workspace is matched to that note again, and the index is rebuilt; only the other files are adopted as new pages. A matched file whose text differs from the note on this device is sent as an edit of that note, checked against the note's body as this device has it; while that body is not on this device yet, the file waits.
 
 **A folder that already has notes.** Joining the workspace keeps them: they become pages and stay at their paths, and a file already holding a note's body is not rewritten with frontmatter.
 
@@ -145,7 +145,7 @@ After any of these the folder holds the last complete write, plus any file edits
 - **Numbered copies.** A file named "Plan (2).md" becomes a note titled "Plan" (the " (2)" is dropped).
 - **A new directory** with notes in it makes a folder page, with its parent folders.
 - **Frontmatter** of a file without it is not added to the file, unless the note changes; an adopted note keeps its text as is.
-- **The index deleted.** All notes in the folder are adopted again as new pages, so every note appears twice. Not confirmed.
+- **The index deleted or cut off.** The notes are matched to their files by the `aquamarine-id` line and nothing is duplicated. A file without that line, or one whose id names no note of this workspace, becomes a new note.
 - **Hidden entries and other files** are ignored.
 - **Attachments** are written once at the top level of the folder under their own name, and removed when they are deleted in the app. Files added or changed in the folder are not uploaded; the copy goes one way only. A file whose name equals a note's path is not written.
 - **A conflict copy** is written as "<title> (conflict copy).md" at the top level after the next run.

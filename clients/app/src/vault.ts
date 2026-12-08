@@ -431,8 +431,9 @@ export class Vault extends EventTarget {
 
   file(rel: string) { return rel ? `${this.root}/${rel}` : this.root!; }
 
-  // An index written for another workspace, or none, means the folder's
-  // notes are not this workspace's yet: they are all adopted as new.
+  // An index written for another workspace, or none, starts empty: pull
+  // matches the files that name a note of this workspace to it and adopts
+  // the rest as new.
   async index(): Promise<Index> {
     if (this.cached) return this.cached;
     const account = this.account!;
@@ -872,6 +873,15 @@ export class Vault extends EventTarget {
       let at = named ? missing.indexOf(store.serverId(named)) : -1;
       if (at < 0) at = missing.findIndex((m) => index.pages[m].hash === hash(text));
       if (at < 0) at = this.renamedFrom(rel, text, missing, index);
+      // A lost or unreadable index: a file that names a note of this
+      // workspace the index does not list is that note's again. Its text is
+      // compared with the note below, with no base of its own.
+      const owner = at < 0 && named ? store.pages.get(store.serverId(named)) : undefined;
+      if (owner && !owner.archived_at && isNote(owner) && !index.pages[owner.id]) {
+        index.pages[owner.id] = { path: rel, hash: "", title: owner.title, parent: owner.parent_id ?? null };
+        touched = true;
+        continue;
+      }
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
       index.pages[id].path = rel;
@@ -911,11 +921,22 @@ export class Vault extends EventTarget {
       if (!onDisk.has(e.path) || !page) continue;
       const text = await this.fs!.readText(this.file(e.path));
       if (e.hash === hash(text)) continue;
+      const body = stripId(text);
+      // With no body it was last written from, the note as this device has
+      // it is the base: once its body is here, a file that matches it holds
+      // no edit.
+      if (e.body == null) {
+        if (page.body == null) continue;
+        if (body === page.body || body === pageMarkdown(page)) {
+          Object.assign(e, { hash: hash(text), body: page.body, plain: body === page.body });
+          touched = true;
+          continue;
+        }
+      }
       e.hash = hash(text);
       touched = true;
       // A file that differs only by its id line, or by the frontmatter the
       // mirror made for it, has no edit to send.
-      const body = stripId(text);
       if (e.body != null && (body === e.body || body === pageMarkdown({ ...page, body: e.body }))) continue;
       // The edit still goes on the note; what it held is kept as a note of
       // its own.
@@ -925,7 +946,7 @@ export class Vault extends EventTarget {
         store.createPage(copy, before);
         note(`${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".`, "warning");
       }
-      await store.updatePage(id, { body }, e.body != null ? { base: e.body } : {});
+      await store.updatePage(id, { body }, { base: e.body ?? page.body });
       e.body = body;
       e.plain = true;
     }

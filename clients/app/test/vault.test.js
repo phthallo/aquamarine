@@ -519,6 +519,28 @@ describe("vault", () => {
     expect([...store.pages.values()].map((p) => p.title)).not.toContain("Trip (earlier version)");
   });
 
+  it("matches the files to their notes by id when the folder's index is lost or cut off", async () => {
+    for (const [name, damage] of [["deleted", (fs) => fs.files.delete("/v/.aquamarine/index.json")], ["cut off", (fs) => fs.files.set("/v/.aquamarine/index.json", fs.files.get("/v/.aquamarine/index.json").slice(0, 40))]]) {
+      const { server, store, fs, vault: first } = await setup();
+      await first.run();
+      damage(fs);
+      fs.files.set("/v/Trip/Packing.md", fs.files.get("/v/Trip/Packing.md") + "- hat\n");
+      // Names a note this workspace does not have.
+      fs.files.set("/v/Stray.md", "---\naquamarine-id: elsewhere\n---\nFrom another workspace\n");
+      // The next start reads the index again.
+      const vault = new Vault(store, fs);
+      await vault.run();
+      await store.flush();
+      expect(vault.error, name).toBeNull();
+      expect(server.state.pages.map((p) => p.title).sort(), name).toEqual(["A/B test?", "Packing", "Reading", "Stray", "Trip", "Work"]);
+      expect(server.state.pages.find((p) => p.id === "p2").body, name).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+      expect(server.state.pages.find((p) => p.title === "Stray").body, name).toBe("From another workspace\n");
+      const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
+      expect(index.pages.p1.path, name).toBe("Trip.md");
+      expect(fs.files.get("/v/Trip.md"), name).toBe("---\naquamarine-id: p1\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+    }
+  });
+
   it("removes the file of a page that is gone", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
