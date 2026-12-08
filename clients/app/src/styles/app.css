@@ -17,6 +17,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   background: var(--bg);
 }
 .unencrypted-note { display: block; margin: 4px 0 0; font-size: var(--text-xs); font-weight: 400; color: var(--warn); }
+/* A settings row's problem, on its own line under the name. */
+.row-warning { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--warn); }
 .gate-art { display: block; width: 100%; height: 100%; min-height: 0; pointer-events: none; }
 .gate-main { display: grid; align-items: safe center; justify-items: center; min-height: 0; padding: 24px; overflow-y: auto; }
 /* First run: a wide dusk band holding a preview of the app (ui/app_preview.tsx)
@@ -352,6 +354,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .this-week .witem .time.not-saved { color: var(--danger); }
 .this-week .witem .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .this-week .witem.wmore > button { color: var(--ink-3); }
+@media (pointer: coarse) { .this-week .witem.wmore > button { min-height: 44px; } }
 /* A compact tile has no room for the day column: the day sits above its items. */
 .this-week.compact .wday { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .this-week.compact .wday-head { height: 24px; padding: 0 2px; }
@@ -851,6 +854,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .tl-row > .draft-error { grid-column: 3 / -1; }
 :is(.tl-gap-task, .tl-left-row) > .draft-error:last-child { flex: 1 1 100%; min-width: 0; }
 .tl-left-row:has(> .draft-error) { flex-wrap: wrap; }
+/* Try again and Discard get 44px tap areas that reach 12px past their text;
+   the gap keeps those clear of the Now card's buttons below. */
+@media (pointer: coarse) { .tl-now > .draft-error { margin-bottom: 8px; } }
 .draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
 /* Scrolled to, it clears the sticky word count below it. */
 .upload-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; scroll-margin-bottom: 48px; font-size: var(--text-sm); color: var(--ink-3); }
@@ -948,6 +954,31 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Today in a tile 260px or narrower: the count done, the Now task with its
+   main action, and the next two rows on one line each. The pane's tab names
+   the day. Scoped to .tl-main: the Routine widget reuses .tl rows. */
+@container (max-width: 260px) {
+  .page > header.tl-head, .today-timeline > .today-tray, .tl-main > .tl-extras { display: none; }
+  .tl-main > .tl-progress { white-space: nowrap; }
+  .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
+  .tl-done-word { display: none; }
+  .tl-main > .tl::before { display: none; }
+  .tl-main > .tl > :is(.gap, .ai-pending, .tl-earlier, .done, .missed) { display: none; }
+  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.gap, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
+  .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
+  .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
+  .tl-main > .tl > .tl-row.now { grid-template-columns: minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row.now > time { display: none; }
+  .tl-main .tl-now { grid-column: 1 / -1; margin-left: 0; padding: 10px 12px; }
+  .tl-main .tl-now-title { font-size: var(--text-base); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
+  .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
+  @media (pointer: coarse) {
+    .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
+    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; }
+  }
+}
 .tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
 .tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
@@ -1222,6 +1253,21 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* A long project name is cut to the bar's width; the chip's title has it whole. */
 .project-bar .chip.project { max-width: 100%; min-width: 0; }
 .project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Lists in a tile 260px or narrower: projects are picked in the Filter bar, and
+   each task is its checkbox, title and day on one line. */
+@container (max-width: 260px) {
+  .project-bar { display: none; }
+  .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+  /* The day stays beside the title while the title keeps 60% of the row, and wraps under it after. */
+  .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vcard .vmeta { flex: none; margin-top: 0; }
+  .vcard .vbody > .vmeta > :not(.vday), .vcard .vbody > .vextra { display: none; }
+  .vcard .vbody > .draft-error { flex-basis: 100%; }
+  .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
+  /* One line: the header's New task is the action. */
+  .page:has(> .project-bar) > .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
+}
 
 /* Tag screen */
 .tag-edit { margin: 0 0 12px; }
@@ -1850,9 +1896,9 @@ span.ai-due { cursor: default; line-height: 22px; }
    Mod+J and Tab still reach it. */
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); transition: width 160ms var(--ease-out); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
-/* Today's write box sits at the bottom right of its pane: the pill goes
-   above its send button. */
-body:has(.today-tray:not(.docked) .composer) .ai-pill-ask { bottom: 104px; }
+/* Today's write box is under the pill at this width (set by the tray): the
+   pill goes above its send button. */
+body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); } }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
@@ -2018,7 +2064,6 @@ body:has(.today-tray:not(.docked) .composer) .ai-pill-ask { bottom: 104px; }
 .wf-adds { margin-left: -10px; }
 .wf-empty .quiet, .wf-adds .quiet { font-size: var(--text-sm); color: var(--ink-3); }
 .wf-adds .quiet { margin-left: 6px; }
-.wf-section select[aria-label="Match"] { width: auto; min-width: 0; }
 /* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
 :is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
 .workflows .row:has(> .row) > div:first-child { min-width: 0; }
@@ -2700,6 +2745,18 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
    the left; view controls (outlined) on the right, then a divider, quiet
    secondary actions, the More menu and the one filled primary action. */
 :is(.page > header, .ext-html > header) .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
+/* At 260px or narrower the pane's tab names the screen, and the actions close up to fit. */
+@container (max-width: 260px) {
+  .page > header:has(.overflow-menu) > h1 { display: none; }
+  .page > header:has(.overflow-menu) > .actions { gap: 2px; margin-left: auto; }
+  .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 2px; padding-left: 4px; }
+  /* Three 44px buttons fill a 170px tile, so the divider goes. */
+  @media (pointer: coarse) {
+    .page > header:has(.overflow-menu) > .actions { gap: 0; }
+    .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 0; padding-left: 0; border-left: 0; }
+    .page > header:has(.overflow-menu) > .actions button { min-width: 44px; }
+  }
+}
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
 .calendar-page > header .today-btn { margin-inline: 2px; }
@@ -2768,13 +2825,11 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
   :root { --above-bnav: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
   .capture-fab { display: inline-flex; align-items: center; justify-content: center; position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: var(--above-bnav); z-index: var(--z-fixed); width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); cursor: pointer; }
   .capture-fab:active { transform: scale(0.96); }
-  /* Today's timeline has its own write box; an open AI panel or card sits
-     where the button would cover its reply box and links. */
-  body:has(.today-tray, .ai-bar, .ai-card) .capture-fab { display: none; }
-  /* It would cover the last field or button of a form, and of a dialog or
-     sheet; while typing, the keyboard toolbar is there instead. */
-  body:has(.settings, [role="dialog"], [role="alertdialog"],
-    :is(input, textarea, select, [contenteditable]):not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="range"], [contenteditable="false"]):focus) .capture-fab { display: none; }
+  /* Held from JS (ui/body-class.ts) by Today's tray, which has its own write
+     box, by an AI panel or card, by Settings and by dialogs, where the
+     button would cover a reply box or a form's last field. While typing,
+     the keyboard toolbar is there instead. */
+  body:is(.capture-hidden, .typing) .capture-fab { display: none; }
   /* The command box's result line, beside the capture button. */
   .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
   /* Room to scroll the last row above the capture button. */

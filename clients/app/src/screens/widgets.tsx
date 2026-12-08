@@ -451,7 +451,7 @@ function WeekWidget(props: WidgetProps) {
           <Show when={!empty(ymd)}>
           <ul class="witems">
             <For each={shown(ymd)}>{(entry) => "more" in entry ? (
-              <li class="witem wmore"><button type="button" onClick={() => props.nav.open("calendar", { filter: { date: ymd } })}>+{entry.more} more</button></li>
+              <li class="witem wmore"><button type="button" aria-label={`${entry.more} more events on ${fmtFullDate(new Date(`${ymd}T00:00`))}`} onClick={() => props.nav.open("calendar", { filter: { date: ymd } })}>+{entry.more} more</button></li>
             ) : ((item) => (
               <Show when={item.event} fallback={(() => { const t = item.task!; return (
                 <li class="witem wtask">

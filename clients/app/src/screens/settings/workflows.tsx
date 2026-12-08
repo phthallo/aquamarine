@@ -15,7 +15,7 @@ import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, use
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
-import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type Names } from "./workflow_blocks";
+import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -146,7 +146,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     if (focused || !id || !byId(id)) return;
     focused = true;
     // A proposal has no runs: its notification opens the review.
-    if (byId(id)!.proposed_by) return edit(byId(id)!);
+    if (byId(id)!.proposed_by) return untrack(() => edit(byId(id)!));
     void showRuns(id).then(() => requestAnimationFrame(() => rows.get(id)?.scrollIntoView?.({ block: "center" })));
   });
 
@@ -171,6 +171,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // An outside client's proposal, opened for review. Saving turns it on,
   // except one that follows instructions while AI is off, which stays paused.
   const reviewing = () => !!editing()?.proposed_by;
+  const reviewedId = () => (reviewing() ? editing()!.id : null);
   const turnsOn = () => props.enabled || fixed();
 
   // Encrypted data: the workspace's end-to-end encrypted collections, those
@@ -236,10 +237,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
   let group!: HTMLDivElement;
   const focusName = () => requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
+  // What the last save refused, shown under its card until the next edit.
+  const [invalid, setInvalid] = createSignal<BlocksProblem | null>(null);
   // Closing the form puts focus back where it was opened from.
   function reset() {
     const edited = editing()?.id;
-    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); });
+    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); setInvalid(null); });
     // A proposal's row has its Review button in place of the menu.
     requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") ?? rows.get(edited)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
   }
@@ -275,8 +278,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   let asking = false;
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    const problem = blocksProblem(draft, editing());
-    if (problem) return note(problem, "error");
+    const problem = blocksProblem(draft, owned() ? null : editing());
+    setInvalid(problem);
+    if (problem) return;
     let step = null;
     if (fixed()) {
       const chosenTool = tool();
@@ -538,9 +542,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <h2>Workflows</h2>
       <Show when={grouped()}><h3>Yours</h3></Show>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
-      <Show when={proposalIds().length}>
+      {/* The proposal under review is in the form, not also in the list. */}
+      <Show when={proposalIds().filter((id) => id !== reviewedId()).length}>
         <h3>Proposed</h3>
-        <For each={proposalIds()}>{proposalRow}</For>
+        <For each={proposalIds().filter((id) => id !== reviewedId())}>{proposalRow}</For>
       </Show>
       <Show when={extensionIds().length}>
         <h3>Set up by extensions</h3>
@@ -548,7 +553,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       </Show>
       {/* A workflow added to a list that failed to load would show as the only one. */}
       <Show when={loaded()}><AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
-        <form class="row block ai-form" onSubmit={save}>
+        <form class="row block ai-form" onSubmit={save} onInput={() => setInvalid(null)} onChange={() => setInvalid(null)}>
           <Show when={editing()}>{(w) => <div class="form-title">{reviewing() ? "Review" : "Edit"} {w().name}</div>}</Show>
           <Show when={!owned()}>
             <div class="ai-fields">
@@ -557,7 +562,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               </Field>
             </div>
           </Show>
-          <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} />
+          {/* Made again for each workflow edited: the form reads `owned` and the tags once. */}
+          <Show when={editing()?.id ?? "new"} keyed>{(_edited) => (
+            <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} invalid={invalid()} />
+          )}</Show>
           <Show when={!owned()}>
           <div class="checks" role="radiogroup" aria-label="Step">
             <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>
@@ -690,7 +698,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="form-actions">
               <Button size="sm" type="submit">{turnsOn() ? "Save and turn on" : "Save"}</Button>
               <Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button>
-              <Button size="sm" variant="outline" type="button" onClick={() => remove(editing()!)}>Discard</Button>
+              <Button size="sm" variant="danger-quiet" type="button" onClick={() => remove(editing()!)}>Discard</Button>
             </div>
           </Show>
         </form>

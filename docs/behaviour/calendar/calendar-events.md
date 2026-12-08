@@ -59,7 +59,7 @@ For an event from a connected calendar, Save sends only the tags and linked reco
 
 Saving an event that already repeated asks "Save repeating event" first, see "Repeating events".
 
-If the calendar's text is encrypted and this device cannot seal it, Save stays on the sheet and shows "Not saved." with the reason and an "Open settings" link to the encryption settings.
+If the calendar's text is encrypted and this device cannot seal it, the sheet shows the reason as soon as it opens, with an "Open settings" link to the encryption settings. Save then stays on the sheet and shows the same reason after "Not saved.".
 
 **Delete** has no confirmation for an ordinary event. It removes the block at once, queues `event.delete` and shows "Deleted <title>" with Undo. Undo makes the event again with the same fields under a new id. An event this device cannot read (encrypted, no key) or an extension's event asks "Delete “<title>”?" first and has no Undo. A repeating event asks which events to delete, see "Repeating events".
 

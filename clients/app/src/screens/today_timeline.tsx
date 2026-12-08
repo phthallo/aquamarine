@@ -287,7 +287,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
       <Show when={progress().total}>
         <div class="tl-progress">
           <Progress label="Tasks done today" value={progress().done} max={progress().total} tone="ok" />
-          {progress().done} of {progress().total} done
+          <span>{progress().done} of {progress().total}<span class="tl-done-word"> done</span></span>
         </div>
       </Show>
       <ol class="tl" data-clock={tf()}>

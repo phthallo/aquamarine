@@ -42,6 +42,7 @@ import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { BottomNav, trackHeight } from "./bottom_nav";
+import { trackTyping } from "../ui/body-class";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
@@ -119,6 +120,8 @@ const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
+  // `typing` on <body> hides the capture button behind the keyboard toolbar.
+  trackTyping();
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
     // One note: while writes are held only in memory, the usual promise is false.
@@ -311,6 +314,12 @@ export function Shell(props: { store: Store }) {
       e.preventDefault();
       if (e.key.toLowerCase() === "y" || e.shiftKey) void redoLast();
       else void undoLast();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "j" && !e.altKey && !e.shiftKey && !s.aiEnabled) {
+      // With AI off the AI key opens search, as the palette key does.
+      e.preventDefault();
+      setPaletteOpen(true);
       return;
     }
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
@@ -528,6 +537,7 @@ export function Shell(props: { store: Store }) {
   // The app-wide shortcuts, from the palette's own entries so the two agree.
   const shortcuts = () => [
     { label: "Search and commands", keys: paletteKeys() },
+    ...(s.aiEnabled ? [] : [{ label: "Search and commands", keys: "Mod+J" }]),
     { label: "Undo", keys: "Mod+Z" },
     { label: "Redo", keys: "Mod+Shift+Z" },
     { label: "Insert link (editor)", keys: "Mod+Shift+K" },
@@ -583,6 +593,10 @@ export function Shell(props: { store: Store }) {
         {ws.switcher}
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
       </header>
+      {/* The narrow banner below says it there; each row's notice is not a live region. */}
+      <Show when={!narrow()}>
+        <div class="sr-only" role="status">{store().notSaved.length ? `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved` : ""}</div>
+      </Show>
       <Show when={narrow() && (store().offline || syncReason() || store().notSaved.length)}>
         <div class="sync-banner" classList={{ offline: store().offline }} role="status">
           <Switch>

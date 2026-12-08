@@ -13,6 +13,8 @@ import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
+import { BodyClass } from "../ui/body-class";
+import { NARROW } from "../ui/responsive";
 import { journalEntries, journalEntry, entryAnchor, withJournalEntry } from "../journal";
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
@@ -94,8 +96,31 @@ export function DayTray(props: {
     if (props.docked) { before = document.activeElement; input?.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
   });
+  // The AI button sits at the bottom right of the window. It moves up above
+  // this box's send button only while the box is under it at this width.
+  onMount(() => {
+    if (props.docked) return;
+    const place = () => {
+      const box = input?.isConnected ? input.closest<HTMLElement>(".composer") : null;
+      let under = false;
+      if (box) {
+        const r = box.getBoundingClientRect();
+        // The folded button: 36px square, `--pill-right` and 36px from the corner (app.css).
+        const right = innerWidth - (window.matchMedia?.(NARROW).matches ? 84 : 16);
+        const bottom = innerHeight - 36;
+        under = r.right > right - 36 && r.left < right && r.bottom > bottom - 36 && r.top < bottom;
+      }
+      document.body.classList.toggle("tray-under-ai", under);
+    };
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    watch?.observe(tray);
+    addEventListener("resize", place);
+    place();
+    onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); });
+  });
   // Messages a reload left unwritten; read once the workspace's person is known.
-  createEffect(() => { if (store().me && isToday()) void props.store.captureChat.restore(); });
+  const known = createMemo(() => !!store().me && isToday());
+  createEffect(on(known, (ready) => { if (ready) void props.store.captureChat.restore(); }));
   onCleanup(() => {
     const now = document.activeElement;
     if (!(before instanceof HTMLElement) || !before.isConnected || tray.contains(before)) return;
@@ -125,6 +150,8 @@ export function DayTray(props: {
   return (
     <aside class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
       onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
+      {/* The tray has its own write box, so the capture button goes. */}
+      <BodyClass name="capture-hidden" />
       <h2 class="tray-head">
         {heading()}
         <span class="tray-head-actions">
@@ -227,7 +254,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
         </Show>
         <Show when={m()?.failed}>{(failed) => <>
           <span class="error">Not in {earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}: {failed()}</span>
-          <Show when={m()!.unkept}><span class="error">Not kept on this device: 200 newer messages are kept already.</span></Show>
+          <Show when={m()!.unkept}><span class="error">Not kept on this device: too many newer messages.</span></Show>
           <Button variant="link" size="sm" class="h-auto p-0" disabled={m()!.retrying} onClick={() => props.store.captureChat.retry(m()!.id)}>Try again</Button>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
         </>}</Show>

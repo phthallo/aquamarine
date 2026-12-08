@@ -12,6 +12,7 @@ import { fitText } from "../lib/fit_text";
 import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, RunError, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
+import { BodyClass } from "~/ui/body-class";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 interface Common { store: Store; nav: Navigate; route: () => string; register?: (focus: () => void) => void }
@@ -464,6 +465,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
     <section class="ai-card ai-convo" data-ai-ui aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
       onFocusIn={() => props.store.ai.focus(t.id)}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
+      <BodyClass name="capture-hidden" />
       <Show when={stacked().length && !historyOpen()}>
         <div class="ai-card-stack">
           <For each={stacked()}>{(run, i) => (
@@ -543,6 +545,7 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
     <>
       <Show when={props.open}>
         <section class="ai-command ai-convo" data-ai-ui role="dialog" aria-label="Ask AI" onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
+          <BodyClass name="capture-hidden" />
           <AskField placeholder={ai().runs.length ? "Reply" : "Ask, or describe a change"} busy={ai().busy} send={send} onEscape={props.onClose} ref={(el) => { input = el; queueMicrotask(() => el.focus()); }} />
           <Show when={ai().runs.length || ai().busy || ai().error}>
             <div class="ai-command-body">
