@@ -27,7 +27,7 @@ use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
 use super::workflow_starts::{self, Start, Watch};
 use crate::auth::{Controller, Ctx, Rule};
-use crate::changes::EXTENSION_RECORD;
+use crate::changes::{Changes, EXTENSION_RECORD};
 use crate::params::{self, Params, Patch};
 use crate::queue::Failure;
 use crate::{ApiError, AppState, preferences, time};
@@ -680,6 +680,8 @@ async fn create(
 
 /// The most proposals that wait for one member's review in a workspace.
 const MAX_PROPOSALS: i64 = 10;
+/// The most proposals one client makes in 24 hours, withdrawn ones included.
+const MAX_PROPOSALS_A_DAY: i64 = 10;
 /// A proposal not reviewed in this long is deleted.
 const PROPOSAL_LIFETIME: TimeDelta = TimeDelta::days(30);
 const NOT_REVIEWED: &str = "This workflow was proposed by an outside client. It runs only after \
@@ -812,6 +814,35 @@ async fn add(
                 "{MAX_PROPOSALS} proposed workflows already wait for review. Withdraw one first."
             ),
         ));
+    }
+    if let Some(session) = workflow.proposal.as_ref().and_then(|p| p.session) {
+        // A token not bound to a workspace may propose in two at once.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+            .bind(format!("workflow_proposals:{session}"))
+            .execute(&mut *tx)
+            .await?;
+        let made: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM workflow_proposals_made WHERE session_id = $1 \
+             AND created_at > $2",
+        )
+        .bind(session)
+        .bind(now - TimeDelta::days(1))
+        .fetch_one(&mut *tx)
+        .await?;
+        if made >= MAX_PROPOSALS_A_DAY {
+            return Err(ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!(
+                    "This client proposed {MAX_PROPOSALS_A_DAY} workflows in the last 24 hours. \
+                     Try again later."
+                ),
+            ));
+        }
+        sqlx::query("INSERT INTO workflow_proposals_made (session_id, created_at) VALUES ($1, $2)")
+            .bind(session)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
     }
     let proposal = workflow.proposal.as_ref();
     sqlx::query(
@@ -1198,12 +1229,34 @@ fn deadlock(error: &sqlx::Error) -> bool {
 /// second one cascades to it, and can deadlock with that run finishing.
 /// Postgres then stops one of the two transactions. `destroy` tries once
 /// more when it was this one; when it was the run's, the run's job fails and
-/// the run goes with its workflow.
+/// the run goes with its workflow. Their `workflow_proposed` notifications
+/// go too, logged as deleted.
 async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
         .bind(workflows)
         .execute(&mut *conn)
         .await?;
+    let notified: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "DELETE FROM notifications n USING workflows w WHERE w.id = ANY($1) \
+         AND n.account_id = w.account_id AND n.kind = 'workflow_proposed' \
+         AND n.path = '/' || w.account_id || '/settings/ai?workflow=' || w.id \
+         RETURNING n.account_id, n.id",
+    )
+    .bind(workflows)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut by_account: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+    for (account, id) in notified {
+        by_account.entry(account).or_default().push(id);
+    }
+    for (account, ids) in by_account {
+        let mut changes = Changes::new(account);
+        for id in ids {
+            changes.deleted("Notification", id);
+        }
+        // As `notifications::logged`: notifications reach no webhook.
+        let _ = changes.save(&mut *conn).await?;
+    }
     sqlx::query("DELETE FROM workflows WHERE id = ANY($1)")
         .bind(workflows)
         .execute(&mut *conn)
@@ -1211,15 +1264,22 @@ async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx:
     Ok(())
 }
 
-/// Deletes the proposals not reviewed within `PROPOSAL_LIFETIME`.
+/// Deletes the proposals not reviewed within `PROPOSAL_LIFETIME`, and the
+/// counts of proposals made that no longer limit a client.
 async fn forget_old_proposals(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let now = time::now();
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM workflows WHERE proposed_by IS NOT NULL AND proposed_at < $1",
     )
-    .bind(time::now() - PROPOSAL_LIFETIME)
+    .bind(now - PROPOSAL_LIFETIME)
     .fetch_all(&mut *conn)
     .await?;
-    delete(conn, &ids).await
+    delete(conn, &ids).await?;
+    sqlx::query("DELETE FROM workflow_proposals_made WHERE created_at < $1")
+        .bind(now - TimeDelta::days(1))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// Deletes the workflows a member made in a workspace they are leaving.

@@ -1156,9 +1156,15 @@ resource_metadata=...`.
 - [x] GET /.well-known/oauth-authorization-server
 - [x] POST /oauth/register (RFC 7591; the client id is the signed
   registration, nothing is stored)
-- [x] GET /oauth/authorize (consent page, after sign-in)
+- [x] GET /oauth/authorize (consent page, after sign-in; three unticked
+  boxes: `publish` "Also let it publish and unpublish notes",
+  `run_workflows` "Start workflows that allow it" and `propose_workflows`
+  "Propose workflows for you to review")
 - [x] POST /oauth/authorize (allow or cancel; codes live in memory for 10
-  minutes)
+  minutes; the token gets `MCP_SCOPES` plus `publish:notes`,
+  `run:workflows` and `propose:workflows` only for the boxes sent as `1`.
+  A token's scopes are not changed later: sign the client out and connect
+  it again. Case `mcp/oauth-sign-in`)
 - [x] POST /oauth/token (authorization_code with S256 PKCE; answers a
   device token bound to the workspace, no refresh token)
 
@@ -1665,11 +1671,21 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   `proposed_session_id`, `proposed_at`, and the asked-for `saves` and
   `fetches` in `proposed_saves` and `proposed_fetches`; the workflow's own
   `saves` and `fetches` are false. `enabled: true` is ignored. Proposals
-  count toward the 20 workflows; an 11th waiting proposal answers 422 "10
-  proposed workflows already wait for review. Withdraw one first."
+  count toward the 20 workflows, on purpose: a client can take up to 10 of
+  them. An 11th waiting proposal answers 422 "10 proposed workflows already
+  wait for review. Withdraw one first."
+- One token makes at most 10 proposals in 24 hours, withdrawn and expired
+  ones counted (`workflow_proposals_made`, one row per proposal made, kept
+  24 hours): the 11th answers 429 "This client proposed 10 workflows in the
+  last 24 hours. Try again later." A replacement does not count.
 - One notification `workflow_proposed` to the member, "<client> proposed a
   workflow: <name>", body "It runs only after you review and save it.",
-  path the workflow's. A replacement does not notify again.
+  path the workflow's. A replacement does not notify again. Deleting the
+  workflow, by withdrawal, the 30-day clean-up or the member, deletes that
+  notification and logs a `Notification` `deleted` change.
+- Left as they are, on purpose: a validation error tells the client whether
+  a tag name, project, folder, installed extension collection or tool it
+  named exists in the workspace, as the member's own save does.
 - `PATCH` and `DELETE /workflows/:id` with the token reach only a proposal
   that session made (`find` adds `proposed_session_id`); anything else,
   including the proposal once the member saved it, answers 404. A

@@ -7838,6 +7838,67 @@ fn workflow_call_refused(env: &Env) -> Outcome {
         "An extension's token or a token that carries keys cannot start workflows.",
     )?;
 
+    // A token that carries keys, holding both workflow scopes: REST refuses
+    // it before the route, and over MCP the ask and the proposal refuse it.
+    let key_token = {
+        use base64::Engine;
+        use sha2::Digest;
+        let secret = Uuid::new_v4().as_bytes().repeat(2);
+        let digest: String = sha2::Sha256::digest(&secret)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let id = env.insert(
+            sqlx::query(
+                "INSERT INTO sessions (identity_id, token, kind, name, scopes, account_id, \
+                 secret_digest, expires_at, created_at, updated_at) VALUES ($1, $2, 'device', \
+                 'Keyed', $3, $4, $5, now() + interval '30 days', now(), now()) RETURNING id",
+            )
+            .bind(ws.identity_id)
+            .bind(Uuid::new_v4().simple().to_string())
+            .bind(vec![
+                "run:workflows".to_string(),
+                "propose:workflows".to_string(),
+            ])
+            .bind(ws.account_id)
+            .bind(digest),
+        )?;
+        let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&secret);
+        format!("aqm_{id}.{secret}")
+    };
+    let keys_refused =
+        "a token that carries keys reaches only pages, calendar events and extension records";
+    ask(&key_token, &brief, json!({}))?.refused(403, keys_refused)?;
+    env.call(
+        "POST",
+        "/workflows",
+        Some(&key_token),
+        Some(&ws.account()),
+        Body::Json(&json!({ "name": "Keyed", "instructions": "Write the brief." })),
+    )?
+    .refused(403, keys_refused)?;
+    for (name, arguments, refusal) in [
+        (
+            "workflows_run",
+            json!({ "workflow": brief }),
+            "An extension's token or a token that carries keys cannot start workflows.",
+        ),
+        (
+            "workflows_propose",
+            json!({ "name": "Keyed", "instructions": "Write the brief." }),
+            "An extension's token or a token that carries keys cannot propose workflows.",
+        ),
+    ] {
+        let answered = super::mcp::rpc(
+            &ws,
+            &key_token,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )?;
+        answered.same("/result/isError", json!(true))?;
+        answered.same("/result/content/0/text", json!(refusal))?;
+    }
+
     let keyed = keyed_workflow(env, 3968, false)?;
     keyed
         .ws
@@ -8020,8 +8081,10 @@ fn workflow_proposed(env: &Env) -> Outcome {
 
 /// Each refusal of a proposal: a token without `propose:workflows`, the
 /// member's list, remote servers, a key copy, a device, an invalid
-/// workflow, an extension declaring the scope or proposing with it, and an
-/// 11th proposal waiting. A proposal not reviewed in 30 days is deleted.
+/// workflow, an extension declaring the scope or proposing with it, an 11th
+/// proposal waiting, and an 11th from one client in 24 hours, withdrawn ones
+/// counted. A proposal withdrawn or not reviewed in 30 days is deleted with
+/// its notification.
 fn workflow_proposed_refused(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let client = ws.scoped(&["propose:workflows"])?;
@@ -8101,6 +8164,57 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
         "10 proposed workflows already wait for review. Withdraw one first.",
     )?;
 
+    // Withdrawing frees a place to wait, not a proposal of the client's 10 a
+    // day; its notification goes, logged as deleted.
+    let titles = || -> Result<Vec<Value>, String> {
+        Ok(notified(&ws, &ws.token, "workflow_proposed")?
+            .iter()
+            .map(|n| n["title"].clone())
+            .collect())
+    };
+    let withdrawn = notified(&ws, &ws.token, "workflow_proposed")?
+        .into_iter()
+        .find(|n| n["title"] == json!("Contract proposed a workflow: Brief 9"))
+        .and_then(|n| n["id"].as_str().map(str::to_string))
+        .ok_or("no notification of Brief 9")?;
+    env.call(
+        "DELETE",
+        &format!("/workflows/{}", ids[9]),
+        Some(&client),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(204)?;
+    let logged: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM changes WHERE record_type = 'Notification' \
+             AND action = 'deleted' AND record_id = $1",
+        )
+        .bind(Uuid::parse_str(&withdrawn).map_err(|e| e.to_string())?),
+    )?;
+    let left = titles()?;
+    if logged != 1
+        || left.len() != 9
+        || left.contains(&json!("Contract proposed a workflow: Brief 9"))
+    {
+        return Err(format!(
+            "after withdrawing, logged {logged} and notified {left:?}"
+        ));
+    }
+    propose(&client, brief("Brief 10"))?.refused(
+        429,
+        "This client proposed 10 workflows in the last 24 hours. Try again later.",
+    )?;
+    let other = ws.scoped(&["propose:workflows"])?;
+    propose(&other, brief("Other"))?.status(201)?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_proposals_made SET created_at = created_at - interval '25 hours' \
+             WHERE session_id = (SELECT id FROM sessions WHERE token = $1)",
+        )
+        .bind(aquamarine_contract::token_digest(&client)),
+    )?;
+
     for (id, days) in [(ids[0], 31), (ids[1], 29)] {
         env.exec(
             sqlx::query(
@@ -8117,6 +8231,12 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
     let names = listed.pluck("", "name");
     if names.contains(&json!("Brief 0")) || !names.contains(&json!("Brief 1")) || names.len() != 9 {
         return Err(format!("after the clean-up the workflows are {names:?}"));
+    }
+    let left = titles()?;
+    if left.len() != 9 || left.contains(&json!("Contract proposed a workflow: Brief 0")) {
+        return Err(format!(
+            "after the clean-up the member is notified {left:?}"
+        ));
     }
     propose(&client, brief("Brief 10"))?.status(201)
 }

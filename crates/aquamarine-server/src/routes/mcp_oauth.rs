@@ -32,7 +32,8 @@ use crate::verifier::Verifier;
 use crate::{ApiError, AppState, auth, site, time, token};
 
 /// What a token made here may do: every scope an MCP tool checks.
-/// `publish:notes` is added only when the user ticks it.
+/// `publish:notes`, `run:workflows` and `propose:workflows` are added only
+/// when the user ticks them.
 const MCP_SCOPES: &[&str] = &[
     "read:notes",
     "write:notes",
@@ -47,6 +48,9 @@ const MCP_SCOPES: &[&str] = &[
     "write:extensions",
 ];
 const PUBLISH_SCOPE: &str = "publish:notes";
+/// Like `publish:notes`, each added only when the user ticks it.
+const RUN_SCOPE: &str = "run:workflows";
+const PROPOSE_SCOPE: &str = "propose:workflows";
 const CLIENT_PURPOSE: &str = "mcp_oauth_client";
 /// A client id carries no real expiry; the verifier needs one.
 const CLIENT_LIFETIME: Duration = Duration::from_secs(50 * 365 * 24 * 3600);
@@ -102,7 +106,7 @@ pub(crate) fn challenge(headers: &HeaderMap, error: ApiError) -> Response {
 
 fn scopes_supported() -> Vec<&'static str> {
     let mut scopes = MCP_SCOPES.to_vec();
-    scopes.push(PUBLISH_SCOPE);
+    scopes.extend([PUBLISH_SCOPE, RUN_SCOPE, PROPOSE_SCOPE]);
     scopes
 }
 
@@ -558,6 +562,8 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
   {client_id}{redirect_uri}{state}{challenge}{method}{response_type}
   {workspace}
   <label><input type="checkbox" name="publish" value="1" /> Also let it publish and unpublish notes</label>
+  <label><input type="checkbox" name="run_workflows" value="1" /> Start workflows that allow it</label>
+  <label><input type="checkbox" name="propose_workflows" value="1" /> Propose workflows for you to review</label>
   <button name="decision" value="allow" type="submit" class="btn-primary">Allow</button>
   <button name="decision" value="deny" type="submit" class="btn">Cancel</button>
 </form>
@@ -622,8 +628,14 @@ async fn decide(
             ));
         };
         let mut scopes: Vec<String> = MCP_SCOPES.iter().map(|s| s.to_string()).collect();
-        if params.text("publish") == "1" {
-            scopes.push(PUBLISH_SCOPE.into());
+        for (field, scope) in [
+            ("publish", PUBLISH_SCOPE),
+            ("run_workflows", RUN_SCOPE),
+            ("propose_workflows", PROPOSE_SCOPE),
+        ] {
+            if params.text(field) == "1" {
+                scopes.push(scope.into());
+            }
         }
         let identity = b
             .signed_in
