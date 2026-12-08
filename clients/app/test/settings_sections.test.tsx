@@ -564,6 +564,89 @@ describe("settings sections", () => {
     }
   });
 
+  const recipes = {
+    record: "ExtensionRecord", label: "Recipe (Recipes)", actions: ["created", "updated", "deleted"], sealed: false, extension_id: "recipes", collection: "recipes",
+    fields: [{ field: "title", label: "Title", type: "text" }, { field: "servings", label: "Servings", type: "number" }, { field: "cooked", label: "Cooked", type: "date" }]
+  };
+  const extensionBlocks = (...collections: object[]) => ({
+    workflow_triggers: ["manual", "schedule", "interval", "change"],
+    workflow_blocks: { records: [{ record: "Task", label: "task", actions: ["created"], sealed: false }, ...collections], conditions: ["tag", "task_priority", "record_field"] }
+  });
+
+  it("starts a workflow on an extension collection and checks one of its fields", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, hint, inCard, choose, formButton } = await workflows({ ai: extensionBlocks(recipes) });
+      button(el, "Add workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      const startMenu = inCard("Start 1", "Start");
+      expect([...startMenu.querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.textContent)])).toEqual([["Recipes", ["Recipe"]]]);
+      choose(startMenu, "change:ExtensionRecord:recipes/recipes");
+      await wait();
+      formButton("Add condition")[0].click();
+      await wait();
+      expect([...inCard("Condition 1", "Field").querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.textContent)]))
+        .toEqual([["Task", ["Priority"]], ["Recipe", ["Title", "Servings", "Cooked"]]]);
+      choose(inCard("Condition 1", "Field"), "record_field:servings");
+      await wait();
+      expect([...inCard("Condition 1", "Comparison").options].map((o) => o.textContent)).toEqual(["Is", "Less than", "More than"]);
+      choose(inCard("Condition 1", "Comparison"), "gt");
+      type(inCard<HTMLInputElement>("Condition 1", "Value"), "4");
+      type(field("Name"), "Big batch");
+      type(field("Instructions"), "Plan leftovers");
+      submit(form());
+      await wait();
+      const sent = server.state.requests.find((r) => r.method === "POST" && r.path === "/workflows")!.body as any;
+      expect(sent.starts).toEqual([{ kind: "change", on_record: "ExtensionRecord", on_action: "created", extension_id: "recipes", collection: "recipes", days: null, run_at: null, every_hours: null }]);
+      expect(sent.conditions).toEqual({ clock: [], match: "all", items: [{ kind: "record_field", field: "servings", op: "gt", value: 4 }] });
+      expect(server.state.workflows[0].starts[0]).toMatchObject({ extension_id: "recipes", missing: false });
+      expect(hint("Big batch")).toBe("When a Recipe record is added · only if Servings is more than 4");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers only Tag for an encrypted extension collection and says why", async () => {
+    vi.useFakeTimers();
+    try {
+      const { el, wait, inCard, choose, formButton, hints } = await workflows({ ai: extensionBlocks({ ...recipes, sealed: true }) });
+      button(el, "Add workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      choose(inCard("Start 1", "Start"), "change:ExtensionRecord:recipes/recipes");
+      await wait();
+      expect(hints()).toContain("Encrypted, so conditions can check only its tags");
+      formButton("Add condition")[0].click();
+      await wait();
+      // Priority is a task's field, offered as for any workflow.
+      expect([...inCard("Condition 1", "Field").querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Tag", "Priority"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks a start on an uninstalled extension and lets it be removed", async () => {
+    vi.useFakeTimers();
+    try {
+      const gone = { id: "st9", ...start("change", { on_record: "ExtensionRecord", on_action: "created", extension_id: "recipes", collection: "recipes", missing: true }) };
+      const { server, wait, form, pick, hint, card, hints } = await workflows({ ai: extensionBlocks(), workflows: [{ ...saved, id: "x1", name: "Leftovers", starts: [taskAdded, gone] }] });
+      expect(hint("Leftovers")).toBe("When a task is added or a recipes record is added");
+      await pick("Leftovers", "Edit");
+      expect(hints()).toContain("This extension is no longer installed, so this start starts nothing. Remove it before you change the starts or conditions.");
+      card("Start 2").querySelector<HTMLButtonElement>("[aria-label='Remove start']")!.click();
+      await wait();
+      submit(form());
+      await wait();
+      const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/x1")!.body as any;
+      expect(patch.starts).toEqual([{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says a workflow paused as a possible loop may be in one, until it is resumed", async () => {
     vi.useFakeTimers();
     try {

@@ -5,7 +5,8 @@ const CONDITION_KINDS = /** @type {const} */ ([
   ["time_between", "clock", []], ["day_in", "clock", []], ["made_by", "maker", ["Task", "CalendarEvent", "Page"]], ["tag", "record", ["Task", "CalendarEvent", "Page"]],
   ...["task_project", "task_priority", "task_completed", "task_has_due", "task_due_within", "task_title_contains"].map((k) => [k, "record", ["Task"]]),
   ...["event_starts_within", "event_all_day", "event_source", "event_title_contains"].map((k) => [k, "record", ["CalendarEvent"]]),
-  ...["note_folder", "note_daily", "note_favorite", "note_category", "note_title_contains"].map((k) => [k, "record", ["Page"]])
+  ...["note_folder", "note_daily", "note_favorite", "note_category", "note_title_contains"].map((k) => [k, "record", ["Page"]]),
+  ["record_field", "record", ["ExtensionRecord"]]
 ]);
 export const WORKFLOW_BLOCKS = {
   records: WORKFLOW_RECORDS.map(([record, label]) => ({ record, label, actions: ["created", "updated", "deleted", ...(record === "Task" ? ["completed"] : [])], sealed: false })),
@@ -19,8 +20,12 @@ const sentence = (/** @type {string[]} */ m) => (m.length < 3 ? m.join(" and ") 
 // in as the server stores them, or the 422 message. The fields of a
 // workflow before it had starts are refused, even when null.
 // `known`: the workspace's tags, the record kinds whose titles are sealed,
-// and the conditions stored before, which are not checked again unchanged.
-function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; sealed: string[]; before?: any }} */ known = { tags: [], sealed: [] }) {
+// the installed extensions' collections (`workflow_blocks.records` entries),
+// and the starts and conditions stored before, which are not checked again
+// unchanged.
+function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; sealed: string[]; collections?: any[]; before?: any; starts?: any[] }} */ known = { tags: [], sealed: [] }) {
+  const collections = known.collections ?? [];
+  const collectionOf = (/** @type {any} */ s) => collections.find((r) => r.extension_id === s.extension_id && r.collection === s.collection);
   if (["trigger", "days", "run_at", "every_hours", "on_record", "on_action"].some((key) => key in body)) return "Send starts in place of trigger, days, run_at, every_hours, on_record and on_action";
   /** @type {any} */
   const out = {};
@@ -31,6 +36,9 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
     const sent = body.starts ?? [];
     if (!Array.isArray(sent)) return "Starts must be a list";
     if (sent.length > 5) add("A workflow can have at most 5 starts");
+    // A start on a collection no longer installed is refused only when the starts change.
+    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection"];
+    const unchanged = !!known.starts && sent.length === known.starts.length && sent.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null)));
     /** @type {any[]} */
     const starts = [];
     for (const s of sent) {
@@ -45,11 +53,14 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
         if (Number.isInteger(s.every_hours) && s.every_hours >= 1 && s.every_hours <= 168) start.every_hours = s.every_hours;
         else add("Every hours must be a whole number from 1 to 168");
       } else if (s.kind === "change") {
-        if (!WORKFLOW_RECORDS.some(([r]) => r === s.on_record)) add("On record must be Task, CalendarEvent or Page");
+        if (!WORKFLOW_RECORDS.some(([r]) => r === s.on_record) && s.on_record !== "ExtensionRecord") add("On record must be Task, CalendarEvent, Page or ExtensionRecord");
         else if (!["created", "updated", "deleted", ...(s.on_record === "Task" ? ["completed"] : [])].includes(s.on_action)) add("On action must be created, updated or deleted, or completed for a task");
+        else if (s.on_record === "ExtensionRecord" && !collectionOf(s) && !unchanged) add("A start on ExtensionRecord needs the extension_id and collection of an installed extension");
         Object.assign(start, { on_record: s.on_record, on_action: s.on_action });
+        if (s.on_record === "ExtensionRecord") Object.assign(start, { extension_id: s.extension_id ?? null, collection: s.collection ?? null });
       }
-      const same = (/** @type {any} */ a) => ["kind", "days", "run_at", "every_hours", "on_record", "on_action"].every((k) => a[k] === start[/** @type {keyof typeof start} */ (k)]);
+      Object.assign(start, { missing: s.on_record === "ExtensionRecord" && !collectionOf(s) });
+      const same = (/** @type {any} */ a) => KEYS.every((k) => a[k] === start[/** @type {keyof typeof start} */ (k)]);
       if (starts.some(same)) add("The same start can't be added twice");
       starts.push(start);
     }
@@ -69,6 +80,21 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
         if (x.kind === "tag" && !known.tags.includes(x.tag)) add(`There is no tag named ${x.tag} in this workspace`);
         const record = x.kind === "event_title_contains" ? "CalendarEvent" : x.kind === "note_title_contains" ? "Page" : null;
         if (record && known.sealed.includes(record)) add(`Title contains can't be used for a ${record === "Page" ? "note" : "calendar event"}: they are end-to-end encrypted in this workspace, so the server can't read their titles`);
+        if (x.kind === "record_field") {
+          const op = x.op;
+          const v = x.value;
+          const valid = op === "is" ? v != null : op === "contains" ? typeof v === "string" : op === "lt" || op === "gt" ? typeof v === "number" : Number.isInteger(v) && v >= 0 && v <= 365;
+          if (!valid) { add("record_field value must be text for contains, a number for lt and gt, and a whole number from 0 to 365 for within_days"); continue; }
+          const watched = (out.starts ?? known.starts ?? []).map(collectionOf).filter(Boolean);
+          const sealedOne = watched.find((/** @type {any} */ r) => r.sealed);
+          const types = watched.flatMap((/** @type {any} */ r) => r.fields ?? []).filter((/** @type {any} */ f) => f.field === x.field).map((/** @type {any} */ f) => f.type);
+          // The type the test fits, as `FieldTest::fits` reads it.
+          const fits = op === "is" ? (typeof v === "string" ? "text" : typeof v === "boolean" ? "bool" : "number") : op === "contains" ? "text" : op === "within_days" ? "date" : "number";
+          if (!watched.length) add("record_field needs a start on an extension collection");
+          else if (sealedOne) add(`record_field can't be used for ${sealedOne.collection}: it is end-to-end encrypted in this workspace, so the server can't read its fields. Use tag instead`);
+          else if (!types.length) add(`record_field names ${x.field}, which no collection this workflow starts on declares`);
+          else if (!types.includes(fits)) add(`record_field can't test ${x.field} with ${op}`);
+        }
       }
     }
     out.conditions = !c || (!c.clock?.length && !items.length) ? null : { clock: c.clock ?? [], match: c.match === "any" ? "any" : "all", items };
@@ -680,10 +706,12 @@ export function fakeServer(options = {}) {
       return missing.length === 1 ? `${missing[0]} is required` : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)} are required`;
     };
     const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
-    const known = (/** @type {any} */ before) => ({
+    const known = (/** @type {any} */ before, /** @type {any[] | undefined} */ starts = undefined) => ({
       tags: [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || []),
-      sealed: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.sealed).map((/** @type {any} */ r) => r.record) ?? [],
-      before
+      sealed: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.sealed && r.record !== "ExtensionRecord").map((/** @type {any} */ r) => r.record) ?? [],
+      collections: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.record === "ExtensionRecord") ?? [],
+      before,
+      starts
     });
     if (path === "/workflows" && method === "POST") {
       const blocks = workflowBlocks(body, known(null));
@@ -809,7 +837,7 @@ export function fakeServer(options = {}) {
       // Pausing clears the next start; resuming clears a possible loop.
       if (method === "PATCH") {
         const { key: grant, ...sent } = body;
-        const blocks = workflowBlocks(sent, known(workflow.conditions));
+        const blocks = workflowBlocks(sent, known(workflow.conditions, workflow.starts));
         if (typeof blocks === "string") return json({ error: blocks }, 422);
         const attrs = { ...sent, ...blocks };
         const next = { ...workflow, ...attrs };

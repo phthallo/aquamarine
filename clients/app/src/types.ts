@@ -578,11 +578,23 @@ export interface AiSettings {
 
 export interface WorkflowBlocks {
   // `sealed`: the kind's collection is end-to-end encrypted, so the server
-  // can't read its titles.
-  records: { record: string; label: string; actions: string[]; sealed: boolean }[];
+  // can't read its titles or fields. An `ExtensionRecord` entry is one
+  // installed extension's collection, with the fields `record_field` can test.
+  records: WorkflowRecordKind[];
   // Each names a kind of condition, as a string or as `{ kind, ... }`; see
   // `offeredConditions` in settings/workflow_blocks.
   conditions: unknown[];
+}
+
+export interface WorkflowRecordKind {
+  record: string;
+  // An extension's collection: its title, then the extension's name in brackets.
+  label: string;
+  actions: string[];
+  sealed: boolean;
+  extension_id?: string;
+  collection?: string;
+  fields?: { field: string; label: string; type: "text" | "number" | "bool" | "date" }[];
 }
 
 export interface AiAction {
@@ -766,12 +778,16 @@ export interface WorkflowStart {
   run_at: string | null;
   // interval: 1 to 168.
   every_hours: number | null;
-  // change: "Task", "CalendarEvent" or "Page".
+  // change: "Task", "CalendarEvent", "Page" or "ExtensionRecord".
   on_record: string | null;
   // change: "created", "updated", "deleted", or "completed" for a task.
   on_action: string | null;
+  // change on "ExtensionRecord": the extension and its collection.
   extension_id?: string | null;
   collection?: string | null;
+  // Read only: no installed extension declares the collection any more, so
+  // the start starts nothing.
+  missing?: boolean;
 }
 
 // A condition: its kind and that kind's fields, such as `{ kind: "tag", tag: "work" }`.

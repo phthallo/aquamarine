@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type 
 import { createStore, produce, unwrap, type SetStoreFunction } from "solid-js/store";
 import { X } from "lucide-solid";
 import type { Store } from "../../store";
-import type { TagUse, Workflow, WorkflowBlocks, WorkflowCondition, WorkflowConditions, WorkflowStart, WorkflowTrigger } from "../../types";
+import type { TagUse, Workflow, WorkflowBlocks, WorkflowCondition, WorkflowConditions, WorkflowRecordKind, WorkflowStart, WorkflowTrigger } from "../../types";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { fmtTime } from "../../format";
@@ -35,12 +35,42 @@ const PRIORITIES = ["No priority", "Low priority", "Medium priority", "High prio
 const MAKERS = [["person", "A person or API client"], ["client", "An outside client"], ["sync", "A sync"]] as const;
 const SOURCES = [["google", "Google"], ["aquamarine", "Aquamarine"]] as const;
 
-const recordLabel = (record: string | null | undefined) => RECORDS.find((r) => r.record === record)?.label ?? "record";
+const EXTENSION = "ExtensionRecord";
+const recordLabel = (record: string | null | undefined) => (record === EXTENSION ? "extension record" : RECORDS.find((r) => r.record === record)?.label ?? "record");
 const article = (noun: string) => `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+// What a change start watches, as one key: the record kind, or an
+// extension's collection.
+const kindKey = (r: WorkflowRecordKind) => (r.record === EXTENSION ? `${EXTENSION}:${r.extension_id}/${r.collection}` : r.record);
+const watchKey = (s: WorkflowStart) => (s.on_record === EXTENSION ? `${EXTENSION}:${s.extension_id}/${s.collection}` : s.on_record ?? "");
+// An extension collection's label is its title, then the extension's name in brackets.
+function titleAndExtension(r: WorkflowRecordKind): [string, string] {
+  const m = r.label.match(/\s*\(([^()]*)\)$/);
+  return m ? [r.label.slice(0, m.index), m[1]] : [r.label, r.extension_id ?? ""];
+}
+
+// The ops `record_field` takes for each type of field, with their labels.
+const FIELD_OPS: Record<string, [string, string][]> = {
+  text: [["is", "Is"], ["contains", "Contains"]],
+  number: [["is", "Is"], ["lt", "Less than"], ["gt", "More than"]],
+  bool: [["is", "Is"]],
+  date: [["within_days", "Within"]]
+};
+type FieldType = "text" | "number" | "bool" | "date";
+const fieldStart = (type: FieldType | undefined) => (type === "number" ? { op: "is", value: 0 } : type === "bool" ? { op: "is", value: true } : type === "date" ? { op: "within_days", value: 7 } : { op: "is", value: "" });
+function fieldPhrase(c: WorkflowCondition, names: Names) {
+  const field = names.records?.flatMap((r) => r.fields ?? []).find((f) => f.field === c.field)?.label ?? String(c.field ?? "a field");
+  const v = c.value;
+  if (c.op === "contains") return `${field} contains “${String(v ?? "")}”`;
+  if (c.op === "lt") return `${field} is less than ${String(v)}`;
+  if (c.op === "gt") return `${field} is more than ${String(v)}`;
+  if (c.op === "within_days") return `${field} ${inDays(v)}`;
+  return `${field} is ${v === true ? "yes" : v === false ? "no" : String(v ?? "")}`;
+}
+
 // What a value field holds: how it is entered, and the comparison its label names.
-type Value = "maker" | "tag" | "project" | "priority" | "bool" | "days" | "text" | "source" | "note";
+type Value = "maker" | "tag" | "project" | "priority" | "bool" | "days" | "text" | "source" | "note" | "field";
 
 // One kind of condition: the label in the Field menu, the record kind it is
 // checked for (null: every kind), the field its value is sent in, and its
@@ -57,8 +87,10 @@ interface Kind {
   phrase: (c: WorkflowCondition, names: Names) => string;
 }
 
-// How the row hint and the menus name the projects and folders a condition picks.
-export interface Names { project: (id: string) => string | undefined; note: (id: string) => string | undefined }
+// How the row hint and the menus name the projects and folders a condition
+// picks, and the extension collections a start watches (the server's
+// `workflow_blocks.records`).
+export interface Names { project: (id: string) => string | undefined; note: (id: string) => string | undefined; records?: WorkflowRecordKind[] }
 
 const yes = (c: WorkflowCondition) => c.is !== false;
 const quoted = (c: WorkflowCondition) => `title contains “${String(c.text ?? "")}”`;
@@ -86,7 +118,9 @@ const KINDS: Kind[] = [
   { kind: "note_daily", label: "Daily note", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a daily note" : "not a daily note") },
   { kind: "note_favorite", label: "Favourite", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a favourite" : "not a favourite") },
   { kind: "note_category", label: "Category", record: "Page", key: "category", value: "text", compare: "Is", initial: { category: "" }, phrase: (c) => `in category ${String(c.category)}` },
-  { kind: "note_title_contains", label: "Note title", record: "Page", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted }
+  { kind: "note_title_contains", label: "Note title", record: "Page", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted },
+  // The Field menu lists each field of the collections the starts watch in its place.
+  { kind: "record_field", label: "Record field", record: EXTENSION, key: "value", value: "field", compare: "Is", initial: { field: "", op: "is", value: "" }, phrase: fieldPhrase }
 ];
 const kindOf = (kind: string) => KINDS.find((k) => k.kind === kind);
 const isTitle = (k: Kind | undefined) => !!k?.kind.endsWith("_title_contains");
@@ -105,20 +139,26 @@ function daysText(days: string | null) {
   return (days || "").split(",").map((code) => DAYS.find(([c]) => c === code)?.[1] ?? code).join(", ");
 }
 
-// A start as the row hint names it: "Every day at 07:00", "a task is added".
+// A start as the row hint names it: "Every day at 07:00", "a task is added",
+// "a Recipe record is added".
 function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
   if (s.kind === "schedule") return `${daysText(s.days)} at ${fmtTime(`2000-01-01T${s.run_at}`, timeFormat)}`;
   if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
   if (s.kind === "call") return "an outside client asks";
+  const action = ACTIONS[s.on_action ?? ""]?.[0] ?? "changes";
+  if (s.on_record === EXTENSION) {
+    const entry = records.find((r) => kindKey(r) === watchKey(s));
+    return `${article(`${entry ? titleAndExtension(entry)[0] : s.collection ?? "extension"} record`)} ${action}`;
+  }
   const label = records.find((r) => r.record === s.on_record)?.label ?? recordLabel(s.on_record);
-  return `${article(label)} ${ACTIONS[s.on_action ?? ""]?.[0] ?? "changes"}`;
+  return `${article(label)} ${action}`;
 }
 
 // The starts joined by "or", times first: "Every day at 07:00 or when a task is added".
-function startsPhrase(starts: WorkflowStart[], timeFormat?: string) {
+function startsPhrase(starts: WorkflowStart[], timeFormat?: string, records = RECORDS) {
   if (!starts.length) return "Only when you run it";
   const timed = starts.filter((s) => s.kind === "schedule" || s.kind === "interval").map((s) => startPhrase(s, timeFormat));
-  const events = starts.filter((s) => s.kind !== "schedule" && s.kind !== "interval").map((s) => startPhrase(s, timeFormat));
+  const events = starts.filter((s) => s.kind !== "schedule" && s.kind !== "interval").map((s) => startPhrase(s, timeFormat, records));
   const parts = [...timed, ...(events.length ? [`When ${events.join(" or ")}`] : [])];
   // Day names stay capitalised.
   return parts.map((p, i) => (i && /^(Every|Weekdays|When)\b/.test(p) ? p.charAt(0).toLowerCase() + p.slice(1) : p)).join(" or ");
@@ -155,7 +195,7 @@ function conditionsPhrases(conditions: WorkflowConditions | null | undefined, na
 
 // The first parts of a workflow's row hint: its starts, then its conditions.
 export function blocksHint(w: Pick<Workflow, "starts" | "conditions">, names: Names, timeFormat?: string) {
-  return [startsPhrase(w.starts ?? [], timeFormat), ...conditionsPhrases(w.conditions, names, timeFormat)];
+  return [startsPhrase(w.starts ?? [], timeFormat, names.records ?? RECORDS), ...conditionsPhrases(w.conditions, names, timeFormat)];
 }
 
 // "Claude", "Claude and Cursor", "Claude, Cursor and Zed".
@@ -236,7 +276,8 @@ export function blocksProblem(draft: BlocksDraft): string | null {
     const k = kindOf(c.kind);
     if (!k?.key) continue;
     const value = c[k.key];
-    if (k.value === "days" && !(Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_DAYS)) return `Days must be a whole number from 0 to ${MAX_DAYS}.`;
+    if ((k.value === "days" || c.op === "within_days") && !(Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_DAYS)) return `Days must be a whole number from 0 to ${MAX_DAYS}.`;
+    if (typeof value === "number" && !Number.isFinite(value)) return "Fill in every condition.";
     if (typeof value === "string" && !value.trim()) return "Fill in every condition.";
   }
   return null;
@@ -296,22 +337,31 @@ export function WorkflowBlocksForm(props: Props) {
   // ---- Starts ----
   const timed = (s: WorkflowStart) => s.kind === "schedule" || s.kind === "interval";
   const changeRecords = createMemo(() => [...new Set(draft().starts.filter((s) => s.start.kind === "change").map((s) => s.start.on_record!))]);
-  const startValue = (s: WorkflowStart) => (s.kind === "change" ? `change:${s.on_record}` : s.kind);
+  const entryOf = (s: WorkflowStart) => records().find((r) => kindKey(r) === watchKey(s));
+  const startValue = (s: WorkflowStart) => (s.kind === "change" ? `change:${watchKey(s)}` : s.kind);
   const fresh = (value: string): WorkflowStart => {
     const blank = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
     if (value === "schedule") return { ...blank, kind: "schedule", days: "daily", run_at: "07:00" };
     if (value === "interval") return { ...blank, kind: "interval", every_hours: 6 };
     if (value === "call") return { ...blank, kind: "call" };
-    const record = value.slice("change:".length);
-    return { ...blank, kind: "change", on_record: record, on_action: records().find((r) => r.record === record)?.actions[0] ?? "created" };
+    const entry = records().find((r) => `change:${kindKey(r)}` === value);
+    const own = entry?.record === EXTENSION ? { extension_id: entry.extension_id, collection: entry.collection } : {};
+    return { ...blank, kind: "change", on_record: entry?.record ?? value.slice("change:".length), on_action: entry?.actions[0] ?? "created", ...own };
   };
-  // The kinds of start the server takes; the start being shown keeps its own.
+  // The kinds of start the server takes, each with the extension it belongs
+  // to, if any; the start being shown keeps its own.
   const startOptions = (current?: WorkflowStart) => {
-    const list: [string, string][] = [];
-    if (props.triggers.includes("change")) for (const r of records()) list.push([`change:${r.record}`, capital(article(r.label))]);
+    const list: [string, string, string?][] = [];
+    if (props.triggers.includes("change")) {
+      for (const r of records()) {
+        if (r.record !== EXTENSION) list.push([`change:${kindKey(r)}`, capital(article(r.label))]);
+        else list.push([`change:${kindKey(r)}`, ...titleAndExtension(r)]);
+      }
+    }
     for (const kind of ["schedule", "interval", "call"] as const) if (props.triggers.includes(kind)) list.push([kind, START_LABELS[kind]]);
     if (current && !list.some(([v]) => v === startValue(current))) {
-      const label = current.kind === "change" ? capital(article(records().find((r) => r.record === current.on_record)?.label ?? recordLabel(current.on_record))) : START_LABELS[current.kind];
+      const label = current.on_record === EXTENSION ? capital(current.collection ?? "Extension record")
+        : current.kind === "change" ? capital(article(entryOf(current)?.label ?? recordLabel(current.on_record))) : START_LABELS[current.kind];
       list.push([startValue(current), label ?? current.kind]);
     }
     return list;
@@ -320,7 +370,7 @@ export function WorkflowBlocksForm(props: Props) {
   function addStart() {
     // The first kind offered that is not already a start.
     const candidates = startOptions().flatMap(([value]) => (value.startsWith("change:")
-      ? (records().find((r) => `change:${r.record}` === value)?.actions ?? []).map((action) => ({ ...fresh(value), on_action: action }))
+      ? (records().find((r) => `change:${kindKey(r)}` === value)?.actions ?? []).map((action) => ({ ...fresh(value), on_action: action }))
       : [fresh(value)]));
     const start = candidates.find((c) => !draft().starts.some((s) => sameStart(s.start, c))) ?? candidates[0];
     if (!start) return;
@@ -334,7 +384,7 @@ export function WorkflowBlocksForm(props: Props) {
     const before = draft().starts[at].start;
     const next = fresh(value);
     // A start on another kind of record keeps its action where it can.
-    if (before.kind === "change" && next.kind === "change" && records().find((r) => r.record === next.on_record)?.actions.includes(before.on_action!)) next.on_action = before.on_action;
+    if (before.kind === "change" && next.kind === "change" && entryOf(next)?.actions.includes(before.on_action!)) next.on_action = before.on_action;
     // Replaced, not merged, so no field of the old kind (or its id) stays.
     set(produce((d) => { d.starts[at].start = next; }));
   }
@@ -352,7 +402,7 @@ export function WorkflowBlocksForm(props: Props) {
     setWriters({});
     let current = true;
     onCleanup(() => (current = false));
-    for (const record of changeRecords()) {
+    for (const record of changeRecords().filter((r) => r !== EXTENSION)) {
       void props.store.api.workflowWriters(record).then((answer) => {
         if (current && answer?.mcp_writers?.length) setWriters({ ...writers(), [record]: answer.mcp_writers });
       }, () => {});
@@ -365,9 +415,22 @@ export function WorkflowBlocksForm(props: Props) {
   const full = () => count() >= MAX_CONDITIONS;
   const hasConditions = () => draft().clock.length + draft().items.length > 0;
   const clockFree = () => KINDS.filter((k) => k.clock && offered().has(k.kind) && !draft().clock.some((c) => c.c.kind === k.kind));
-  const recordKinds = () => KINDS.filter((k) => !k.clock && offered().has(k.kind) && !(isTitle(k) && sealed(k.record)));
+  // The extension collections the starts watch, and the fields of theirs a
+  // condition can test: none while one of them is end-to-end encrypted, as
+  // the server can't read its fields.
+  const watchedCollections = createMemo(() => draft().starts.map((s) => s.start).filter((s) => s.on_record === EXTENSION).map(entryOf).filter((r): r is WorkflowRecordKind => !!r));
+  const fields = createMemo(() => {
+    const watched = watchedCollections();
+    if (watched.some((r) => r.sealed)) return [];
+    const all = watched.flatMap((r) => r.fields ?? []);
+    return all.filter((f, i) => all.findIndex((g) => g.field === f.field) === i);
+  });
+  const fieldOf = (name: unknown) => fields().find((f) => f.field === name);
+  const recordKinds = () => KINDS.filter((k) => !k.clock && offered().has(k.kind) && !(isTitle(k) && sealed(k.record)) && (k.kind !== "record_field" || fields().length > 0));
   const conditionable = () => recordKinds().length > 0 || clockFree().length > 0;
-  const initial = (k: Kind): WorkflowCondition => ({ kind: k.kind, ...structuredClone(k.initial) });
+  const initial = (k: Kind): WorkflowCondition => (k.kind === "record_field" && fields()[0]
+    ? { kind: k.kind, field: fields()[0].field, ...fieldStart(fields()[0].type) }
+    : { kind: k.kind, ...structuredClone(k.initial) });
   // A new condition is a tag where the server checks one; at the limit, a clock condition.
   const newCondition = () => {
     const kinds = recordKinds();
@@ -442,6 +505,12 @@ export function WorkflowBlocksForm(props: Props) {
   // Choosing a clock kind moves the card to the clock conditions, which are
   // joined by "and" outside the record conditions.
   function chooseKind(key: number, kind: string) {
+    // "record_field:<field>": a field of a watched collection.
+    if (kind.startsWith("record_field:")) {
+      const field = kind.slice("record_field:".length);
+      edit((d) => (locate(d, key)!.card.c = { kind: "record_field", field, ...fieldStart(fieldOf(field)?.type) }));
+      return;
+    }
     const k = kindOf(kind);
     const found = locate(draft(), key);
     if (!k || !found) return;
@@ -468,7 +537,7 @@ export function WorkflowBlocksForm(props: Props) {
     const record = own[0];
     const watched = changeRecords();
     if (!watched.length) return null;
-    if (!watched.includes(record)) return `Not checked: no start is on a ${recordLabel(record)}`;
+    if (!watched.includes(record)) return `Not checked: no start is on ${article(recordLabel(record))}`;
     return watched.length > 1 ? `Applies to ${startWord(record)} only` : null;
   }
   // Time starts and outside asks change no record, so record conditions pass for them.
@@ -489,13 +558,19 @@ export function WorkflowBlocksForm(props: Props) {
       <div class="wf-fields">
         <Field label="Start">
           <select value={startValue(s.start)} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
-            <For each={startOptions(s.start)}>{([value, label]) => <option value={value} selected={value === startValue(s.start)}>{label}</option>}</For>
+            <For each={startOptions(s.start).filter(([, , ext]) => !ext)}>{([value, label]) => <option value={value} selected={value === startValue(s.start)}>{label}</option>}</For>
+            {/* An extension's collections under the extension's name. */}
+            <For each={[...new Set(startOptions(s.start).map(([, , ext]) => ext).filter((ext): ext is string => !!ext))]}>{(ext) => (
+              <optgroup label={ext}>
+                <For each={startOptions(s.start).filter(([, , e]) => e === ext)}>{([value, label]) => <option value={value} selected={value === startValue(s.start)}>{label}</option>}</For>
+              </optgroup>
+            )}</For>
           </select>
         </Field>
         <Show when={s.start.kind === "change"}>
           <Field label="Change">
             <select value={s.start.on_action ?? ""} onChange={(e) => set("starts", startAt(s.key), "start", "on_action", e.currentTarget.value)}>
-              <For each={records().find((r) => r.record === s.start.on_record)?.actions ?? [s.start.on_action ?? ""]}>{(a) => <option value={a} selected={a === s.start.on_action}>{ACTIONS[a]?.[0] ?? a}</option>}</For>
+              <For each={entryOf(s.start)?.actions ?? [s.start.on_action ?? ""]}>{(a) => <option value={a} selected={a === s.start.on_action}>{ACTIONS[a]?.[0] ?? a}</option>}</For>
             </select>
           </Field>
         </Show>
@@ -522,6 +597,12 @@ export function WorkflowBlocksForm(props: Props) {
       </Show>
       <Show when={s.start.kind === "change" && s.start.on_record === "Page" && s.start.on_action === "updated"}>
         <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
+      </Show>
+      <Show when={s.start.missing}>
+        <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "This extension no longer has this collection" : "This extension is no longer installed"}, so this start starts nothing. Remove it before you change the starts or conditions.</div>
+      </Show>
+      <Show when={s.start.on_record === EXTENSION && entryOf(s.start)?.sealed}>
+        <div class="hint">Encrypted, so conditions can check only its tags</div>
       </Show>
       <Show when={s.start.kind === "call"}>
         <div class="hint">
@@ -570,7 +651,8 @@ export function WorkflowBlocksForm(props: Props) {
 
   const names = (): Names => ({
     project: (id) => props.store.projects.get(id)?.name,
-    note: (id) => { const p = props.store.pages.get(id); return p ? p.title || "Untitled" : undefined; }
+    note: (id) => { const p = props.store.pages.get(id); return p ? p.title || "Untitled" : undefined; },
+    records: records()
   });
 
   // The value of a maker or record condition, entered as its kind needs.
@@ -622,6 +704,49 @@ export function WorkflowBlocksForm(props: Props) {
         </Field>
       );
       case "source": return <Field label={k.compare!}>{pick(() => SOURCES.map(([a, b]) => [a, b]))}</Field>;
+      case "field": {
+        // A field no collection declares any more is tested as text.
+        const type = () => fieldOf(x.c.field)?.type ?? "text";
+        const ops = () => FIELD_OPS[type()];
+        const compare = () => ops().find(([op]) => op === x.c.op)?.[1] ?? String(x.c.op);
+        const valueInput = () => {
+          if (type() === "bool") return (
+            <Field label={compare()}>
+              <select value={v() === false ? "no" : "yes"} onChange={(e) => patch(x.key, { value: e.currentTarget.value === "yes" })}>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </Field>
+          );
+          if (x.c.op === "within_days") return (
+            <Field label={compare()}>
+              <span class="wf-unit"><input type="number" required min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />days</span>
+            </Field>
+          );
+          if (type() === "number") return (
+            <Field label="Value">
+              <input type="number" required step="any" value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />
+            </Field>
+          );
+          return (
+            <Field label={ops().length > 1 ? "Value" : compare()}>
+              <input type="text" required maxLength={MAX_TEXT} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.value })} />
+            </Field>
+          );
+        };
+        return (
+          <>
+            <Show when={ops().length > 1}>
+              <Field label="Comparison">
+                <select value={String(x.c.op)} onChange={(e) => patch(x.key, { op: e.currentTarget.value })}>
+                  <For each={ops()}>{([op, label]) => <option value={op} selected={op === x.c.op}>{label}</option>}</For>
+                </select>
+              </Field>
+            </Show>
+            {valueInput()}
+          </>
+        );
+      }
       case "days": return (
         <Field label={k.compare!}>
           <span class="wf-unit"><input type="number" required min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: e.currentTarget.valueAsNumber })} />days</span>
@@ -640,25 +765,39 @@ export function WorkflowBlocksForm(props: Props) {
     const k = () => kindOf(x.c.kind);
     // A title the server can't read: kept as saved, but it never passes.
     const off = () => isTitle(k()) && sealed(k()!.record);
-    const fieldKinds = () => KINDS.filter((kind) => kind.kind === x.c.kind || (offered().has(kind.kind) && (!kind.clock || (!inGroup && clockFree().includes(kind)))));
+    const fieldKinds = () => KINDS.filter((kind) => kind.kind !== "record_field" && (kind.kind === x.c.kind || (offered().has(kind.kind) && (!kind.clock || (!inGroup && clockFree().includes(kind))))));
     const group = (record: string | null) => fieldKinds().filter((kind) => !kind.clock && kind.record === record);
     const option = (kind: Kind) => <option value={kind.kind} selected={kind.kind === x.c.kind} disabled={kind.kind !== x.c.kind && isTitle(kind) && sealed(kind.record)}>{kind.label}</option>;
+    // Each field of the watched collections is its own entry; a saved field
+    // no longer offered stays chosen.
+    const selected = () => (x.c.kind === "record_field" ? `record_field:${String(x.c.field)}` : x.c.kind);
+    const fieldOptions = () => {
+      const list: [string, string][] = (recordKinds().some((kind) => kind.kind === "record_field") ? fields() : []).map((f) => [`record_field:${f.field}`, f.label]);
+      if (x.c.kind === "record_field" && !list.some(([v]) => v === selected())) list.push([selected(), String(x.c.field)]);
+      return list;
+    };
+    const fieldGroup = () => (watchedCollections().length === 1 ? titleAndExtension(watchedCollections()[0])[0] : "Extension records");
     const note = () => (off() ? `${capital(recordLabel(k()!.record))}s are encrypted, so titles can't be read` : !inGroup && k() ? applies([x.c.kind]) : null);
     return (
       <div class="wf-card" data-card={x.key} role="group" aria-label={`Condition ${i() + 1}`}>
         <Show when={k()} fallback={<div class="hint">{conditionPhrase(x.c, names())}</div>}>
           <div class="wf-fields wf-pair">
             <Field label="Field">
-              <select value={x.c.kind} disabled={off()} onChange={(e) => chooseKind(x.key, e.currentTarget.value)}>
+              <select value={selected()} disabled={off()} onChange={(e) => chooseKind(x.key, e.currentTarget.value)}>
                 <Show when={!inGroup && fieldKinds().some((kind) => kind.clock)}>
                   <optgroup label="Clock"><For each={fieldKinds().filter((kind) => kind.clock)}>{option}</For></optgroup>
                 </Show>
                 <For each={group(null)}>{option}</For>
-                <For each={records()}>{(r) => (
+                <For each={records().filter((r) => r.record !== EXTENSION)}>{(r) => (
                   <Show when={group(r.record).length}>
                     <optgroup label={capital(r.label)}><For each={group(r.record)}>{option}</For></optgroup>
                   </Show>
                 )}</For>
+                <Show when={fieldOptions().length}>
+                  <optgroup label={fieldGroup()}>
+                    <For each={fieldOptions()}>{([value, label]) => <option value={value} selected={value === selected()}>{label}</option>}</For>
+                  </optgroup>
+                </Show>
               </select>
             </Field>
             {valueField(x, k()!, off())}

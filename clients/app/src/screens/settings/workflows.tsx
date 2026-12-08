@@ -411,7 +411,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const deviceOffered = () => !owned() && !fixed() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
   const names: Names = {
     project: (id) => props.store.projects.get(id)?.name,
-    note: (id) => { const p = props.store.pages.get(id); return p && (p.title || "Untitled"); }
+    note: (id) => { const p = props.store.pages.get(id); return p && (p.title || "Untitled"); },
+    get records() { return props.blocks?.records; }
   };
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
   const keyLive = () => (!!copy() && !copy()!.expired) || granting();
