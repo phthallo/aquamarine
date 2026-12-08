@@ -5,6 +5,7 @@ import { fakeServer, memoryStorage, WORKFLOW_BLOCKS } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
 import { Shell } from "../src/screens/shell";
 import { render } from "solid-js/web";
+import { CORE, keysFor } from "../src/collection_keys";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
@@ -146,10 +147,11 @@ describe("settings sections", () => {
     check("Notes", "Read");
     check("Calendar", "Change");
     check("Workflows", "Run");
+    check("Workflows", "Propose");
     submit(form());
     await tick();
-    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar", "run:workflows"]);
-    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change), workflows (run)");
+    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar", "run:workflows", "propose:workflows"]);
+    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change), workflows (run and propose)");
   });
 
   // The Workflows group of Models and tools, under fake timers.
@@ -633,15 +635,75 @@ describe("settings sections", () => {
     try {
       const gone = { id: "st9", ...start("change", { on_record: "ExtensionRecord", on_action: "created", extension_id: "recipes", collection: "recipes", missing: true }) };
       const { server, wait, form, pick, hint, card, hints } = await workflows({ ai: extensionBlocks(), workflows: [{ ...saved, id: "x1", name: "Leftovers", starts: [taskAdded, gone] }] });
-      expect(hint("Leftovers")).toBe("When a task is added or a recipes record is added");
+      expect(hint("Leftovers")).toBe("When a task is added or a recipes record is added · a start's extension is no longer installed");
       await pick("Leftovers", "Edit");
-      expect(hints()).toContain("This extension is no longer installed, so this start starts nothing. Remove it before you change the starts or conditions.");
+      expect(hints()).toContain("This extension is no longer installed, so this start does nothing. Remove it to change the starts or conditions.");
       card("Start 2").querySelector<HTMLButtonElement>("[aria-label='Remove start']")!.click();
       await wait();
       submit(form());
       await wait();
       const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/x1")!.body as any;
       expect(patch.starts).toEqual([{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A function: the fake server changes the workflows it is given.
+  const proposal = (more: object = {}) => ({ ...saved, id: "p1", name: "Tidy inbox", starts: [taskAdded], enabled: false, saves: false, fetches: false, proposed_by: "Claude", proposed_saves: true, proposed_fetches: true, ...more });
+
+  it("lists a proposal apart, reviews it with what the client asked for left off, and turns it on with every setting", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, hint, formButton } = await workflows({ workflows: [{ ...saved, id: "w1", name: "Mine" }, proposal()] });
+      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours", "Proposed"]);
+      expect(hint("Tidy inbox")).toBe("Proposed by Claude · not running");
+      const row = rowOf(el, "Tidy inbox")!;
+      expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Review"]);
+
+      button(row, "Review").click();
+      await wait();
+      expect(form().querySelector(".form-title")?.textContent).toBe("Review Tidy inbox");
+      const check = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!;
+      expect(check("Save at once").checked).toBe(false);
+      expect(check("Fetch web pages").checked).toBe(false);
+      expect([...form().querySelectorAll(".hint.sub")].map((h) => h.textContent)).toEqual(["Claude asked for this", "Claude asked for this"]);
+      expect(field<HTMLTextAreaElement>("Instructions").value).toBe("Do it");
+
+      formButton("Save and turn on")[0].click();
+      await wait();
+      expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/p1").map((r) => r.body)).toEqual([{
+        name: "Tidy inbox", saves: false, instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
+        starts: [{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }], conditions: null, runs_on: "server", enabled: true
+      }]);
+      expect(el.querySelector(".workflows h3")).toBeNull();
+      expect(hint("Tidy inbox")).toBe("When a task is added");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("saves a proposal that follows instructions paused while AI is off, and discards one with undo", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, formButton } = await workflows({ ai: { ai_enabled: false }, workflows: [proposal(), proposal({ id: "p2", name: "Sort mail" })] });
+      button(rowOf(el, "Tidy inbox")!, "Review").click();
+      await wait();
+      expect(formButton("Save and turn on")).toEqual([]);
+      formButton("Save")[0].click();
+      await wait();
+      const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/p1")!.body as Record<string, unknown>;
+      expect("enabled" in patch).toBe(false);
+      expect(server.state.workflows.find((w: { id: string }) => w.id === "p1")).toMatchObject({ proposed_by: null, enabled: false });
+
+      button(rowOf(el, "Sort mail")!, "Review").click();
+      await wait();
+      formButton("Discard")[0].click();
+      await wait();
+      expect(rowOf(el, "Sort mail")).toBeUndefined();
+      expect(document.getElementById("note")?.textContent).toContain("Discarded Sort mail");
+      await wait(10_000);
+      expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/workflows/p2"]);
     } finally {
       vi.useRealTimers();
     }
@@ -1164,6 +1226,41 @@ describe("MCP clients", () => {
 
     button(rowOf(el, "Created note 9"), "Undo").click();
     await vi.waitFor(() => expect(rowOf(el, "Created note 9").textContent).toContain("Undone"));
+    el.remove();
+  });
+
+  it("gives a token with keys the workflow scopes only when they are ticked", async () => {
+    const server = fakeServer();
+    server.state.encrypted[CORE] = { pages: 1 };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    // A desktop that holds the Notes key; the token itself is made by the desktop's keys.
+    const keys = keysFor(store);
+    vi.spyOn(keys, "desktop", "get").mockReturnValue(true);
+    vi.spyOn(keys, "holds").mockReturnValue(true);
+    const made = vi.spyOn(keys, "createKeyToken").mockResolvedValue({ device: {} as never, token: "aqm_d1.secret" });
+    const el = settingsScreen(store, "sign-in-and-devices/mcp-clients").el;
+    document.body.append(el);
+    const box = (label: string) => [...el.querySelectorAll("form label")].find((l) => l.textContent!.trim() === label)!.querySelector("input")!;
+    const tick = (label: string) => { box(label).checked = true; box(label).dispatchEvent(new Event("change", { bubbles: true })); };
+    const make = async () => {
+      await vi.waitFor(() => expect(button(el, "Add MCP token with keys")).toBeDefined());
+      button(el, "Add MCP token with keys").click();
+      tick("Notes");
+      expect([box("Start workflows that allow it").checked, box("Propose workflows for you to review").checked]).toEqual([false, false]);
+      return el.querySelector("form")!;
+    };
+
+    submit(await make());
+    await vi.waitFor(() => expect(made).toHaveBeenCalledTimes(1));
+    expect(made.mock.calls[0][2]).toEqual(["read:notes"]);
+
+    const form = await make();
+    tick("Start workflows that allow it");
+    tick("Propose workflows for you to review");
+    submit(form);
+    await vi.waitFor(() => expect(made).toHaveBeenCalledTimes(2));
+    expect(made.mock.calls[1][2]).toEqual(["read:notes", "run:workflows", "propose:workflows"]);
     el.remove();
   });
 });

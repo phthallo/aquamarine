@@ -102,6 +102,33 @@ describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, pau
   });
 });
 
+describe("a workflow_proposed notification", () => {
+  it("opens from the popover onto the proposal's review", async () => {
+    const proposal = { instructions: "Sort new tasks", saves: false, fetches: false, remote_server_ids: [], enabled: false, failures: 0, starts: [], conditions: null, last_run: null, proposed_by: "Claude", proposed_saves: true, proposed_fetches: false };
+    const server = fakeServer({
+      ai: {},
+      notifications: [{ id: "n5", kind: "workflow_proposed", title: "Claude proposed a workflow: Sort", body: "It runs only after you review and save it.", path: "/a1/settings/ai?workflow=w2", read_at: null, created_at: "2026-11-03T07:05:00Z" }],
+      workflows: [{ ...proposal, id: "w1", name: "Other" }, { ...proposal, id: "w2", name: "Sort" }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() };
+    const popover = document.createElement("div");
+    document.body.append(popover);
+    const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, popover);
+    popover.querySelector<HTMLButtonElement>("button.notif")!.click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    const route: string = nav.go.mock.calls[0][0];
+    dispose();
+
+    const el = settingsScreen(store, route.slice("settings/".length)).el;
+    document.body.append(el);
+    await vi.waitFor(() => expect(el.querySelector(".form-title")?.textContent).toBe("Review Sort"));
+    expect(server.state.requests.some((r) => r.path.endsWith("/runs"))).toBe(false);
+    store.stop();
+  });
+});
+
 describe("notifications popover", () => {
   it("lists unread first, marks one read on click and follows its path", async () => {
     const server = fakeServer({ notifications });

@@ -68,7 +68,8 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
   // A start that is due stays in `next_run_at` until the server's job takes it.
   const upcoming = w.enabled && w.starts.length > 0 && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
   const next = needsAi && w.enabled ? "Use AI is off" : upcoming && `next ${when(w.next_run_at!)}`;
-  return [...blocksHint(w, names, timeFormat), status, next, key, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
+  const gone = w.starts.some((s) => s.missing) && "a start's extension is no longer installed";
+  return [...blocksHint(w, names, timeFormat), status, next, key, gone, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
 }
 
 // Where a device workflow runs, as a sentence after the hint.
@@ -93,8 +94,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
   const list = () => (loaded() ?? []).filter((w) => !hidden().has(w.id));
   // Rows are kept by id, so a list read again leaves an open menu open.
-  const ids = () => loaded() && list().filter((w) => !w.extension).map((w) => w.id);
+  const ids = () => loaded() && list().filter((w) => !w.extension && !w.proposed_by).map((w) => w.id);
   const extensionIds = () => list().filter((w) => w.extension).map((w) => w.id);
+  const proposalIds = () => list().filter((w) => w.proposed_by && !w.extension).map((w) => w.id);
+  const grouped = () => extensionIds().length > 0 || proposalIds().length > 0;
   const byId = (id: string) => list().find((w) => w.id === id);
   const replace = (w: Workflow) => setList((loaded() ?? []).map((x) => (x.id === w.id ? w : x)));
 
@@ -132,6 +135,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const id = props.focus;
     if (focused || !id || !byId(id)) return;
     focused = true;
+    // A proposal has no runs: its notification opens the review.
+    if (byId(id)!.proposed_by) return edit(byId(id)!);
     void showRuns(id).then(() => requestAnimationFrame(() => rows.get(id)?.scrollIntoView?.({ block: "center" })));
   });
 
@@ -153,6 +158,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [device, setDevice] = createSignal(false);
   // An extension's workflow takes only "Ask first" and the time of day from the form.
   const owned = () => !!editing()?.extension;
+  // An outside client's proposal, opened for review. Saving turns it on,
+  // except one that follows instructions while AI is off, which stays paused.
+  const reviewing = () => !!editing()?.proposed_by;
+  const turnsOn = () => props.enabled || fixed();
 
   // Encrypted data: the workspace's end-to-end encrypted collections, those
   // this device holds, and whether it can give the server a copy of them.
@@ -205,8 +214,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     batch(() => {
       setFixed(!!w?.tool);
       setName(w?.name ?? ""); setDraft(draftOf(w));
-      setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
-      setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
+      // A proposal comes with "Save at once" and "Fetch web pages" off and no
+      // remote servers, whatever the client asked for.
+      setInstructions(w?.instructions ?? ""); setFetches(!w?.proposed_by && (w?.fetches ?? false));
+      setServers(w?.proposed_by ? [] : w?.remote_server_ids ?? []); setSaves(!w?.proposed_by && (w?.saves ?? false));
       setDevice(w?.runs_on === "device");
       setChosenKeys(new Set<string>()); setKeyDays(30); setKeySearch(false); setRenewing(false);
       setSearchAfter(false); setSaveAfter(false);
@@ -219,7 +230,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   function reset() {
     const edited = editing()?.id;
     batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); });
-    requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
+    // A proposal's row has its Review button in place of the menu.
+    requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") ?? rows.get(edited)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
   }
   function add() {
     // With AI off a workflow can only run one tool.
@@ -265,9 +277,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     }
     const current = editing();
     const full = attrs(step);
-    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean } = current?.extension
+    // A proposal's save sends every setting, which the server needs to turn it on.
+    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean; enabled?: boolean } = current?.extension
       ? { name: current.name, saves: saves(), starts: startsOf(draft) }
-      : full;
+      : reviewing() && turnsOn() ? { ...full, enabled: true } : full;
     // Read now: closing the form clears them.
     const search = !!props.webSearch && keySearch();
     const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
@@ -395,7 +408,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const discarded = !waitingWrites ? ""
       : waitingWrites === 1 ? " Its change waiting for one of your devices is discarded."
       : ` Its ${waitingWrites.toLocaleString()} changes waiting for one of your devices are discarded.`;
-    deleteNote(`Deleted ${w.name}. Its run history goes with it.${discarded}`, {
+    deleteNote(w.proposed_by ? `Discarded ${w.name}` : `Deleted ${w.name}. Its run history goes with it.${discarded}`, {
       undo: () => {
         if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
         held.delete(w.id);
@@ -475,6 +488,15 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const toolHint = () => (tools() && toolName() && !tool() ? "This tool is no longer available." : tool()?.description);
   const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 
+  // A proposal can't run until it is reviewed, so its row offers only that.
+  const proposalRow = (id: string) => (
+    <Show when={byId(id)}>{(w) => (
+      <Row label={w().name} clamp hint={`Proposed by ${w().proposed_by} · not running`} ref={(el) => rows.set(id, el)}>
+        <Button size="sm" variant="outline" onClick={() => edit(w())}>Review</Button>
+      </Row>
+    )}</Show>
+  );
+
   // An extension's workflow has no Delete: it goes when the extension is uninstalled.
   const workflowRow = (id: string) => (
     <Show when={byId(id)}>{(w) => (
@@ -507,8 +529,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   return (
     <div class="group workflows" ref={group}>
       <h2>Workflows</h2>
-      <Show when={extensionIds().length}><h3>Yours</h3></Show>
+      <Show when={grouped()}><h3>Yours</h3></Show>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
+      <Show when={proposalIds().length}>
+        <h3>Proposed</h3>
+        <For each={proposalIds()}>{proposalRow}</For>
+      </Show>
       <Show when={extensionIds().length}>
         <h3>Set up by extensions</h3>
         <For each={extensionIds()}>{workflowRow}</For>
@@ -516,7 +542,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       {/* A workflow added to a list that failed to load would show as the only one. */}
       <Show when={loaded()}><AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
         <form class="row block ai-form" onSubmit={save}>
-          <Show when={editing()}>{(w) => <div class="form-title">Edit {w().name}</div>}</Show>
+          <Show when={editing()}>{(w) => <div class="form-title">{reviewing() ? "Review" : "Edit"} {w().name}</div>}</Show>
           <Show when={!owned()}>
             <div class="ai-fields">
               <Field label="Name">
@@ -570,6 +596,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="hint">{props.webSearch && !(runsOnDevice() && !keyLive()) ? "Workspace and web search" : "Workspace"}</div>
               <div class="check-list">
                 <label class="check"><input type="checkbox" checked={!outboundLocked() && fetches()} disabled={outboundLocked()} onChange={(e) => setFetches(e.currentTarget.checked)} />Fetch web pages</label>
+                <Show when={reviewing() && editing()!.proposed_fetches}><div class="hint sub">{editing()!.proposed_by} asked for this</div></Show>
                 <For each={props.servers}>{(s) => (
                   <label class="check">
                     <input type="checkbox" checked={!outboundLocked() && servers().includes(s.id)} disabled={outboundLocked()} onChange={(e) => setServers([...toggled(new Set(servers()), s.id, e.currentTarget.checked)])} />{s.name}
@@ -579,7 +606,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <Show when={outboundLocked()}><div class="hint">{runsOnDevice() && !copy() && !granting() ? "Off while this workflow runs on this device." : "Off while this workflow reads encrypted data."}</div></Show>
             </div>
             </Show>
-            <Show when={encrypted().length}>
+            {/* The server refuses a key copy for a proposal. */}
+            <Show when={encrypted().length && !reviewing()}>
               <div class="field" role="group" aria-labelledby="workflow-encrypted">
                 <span class="label" id="workflow-encrypted">Encrypted data</span>
                 <Show when={runsOnDevice()}>
@@ -635,6 +663,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="check-list">
               <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => batch(() => { setSaves(false); setSaveAfter(false); })} />Ask me first</label>
               <label class="check"><input type="radio" name="workflow-saves" checked={saves()} onChange={() => setSaves(true)} />Save at once</label>
+              <Show when={reviewing() && editing()!.proposed_saves}><div class="hint sub">{editing()!.proposed_by} asked for this</div></Show>
               <Show when={granting() && saves()}>
                 <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
               </Show>
@@ -649,7 +678,14 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               Saving removes the server's copy of the key, because {fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!fixed() && grants() && heldKeys().length ? " Renew to keep it." : ""}
             </div>
           </Show>
-          <FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />
+          <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />}>
+            <Show when={!turnsOn()}><div class="hint">Use AI is off, so it stays paused.</div></Show>
+            <div class="form-actions">
+              <Button size="sm" type="submit">{turnsOn() ? "Save and turn on" : "Save"}</Button>
+              <Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button>
+              <Button size="sm" variant="outline" type="button" onClick={() => remove(editing()!)}>Discard</Button>
+            </div>
+          </Show>
         </form>
       </AddForm></Show>
     </div>

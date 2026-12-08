@@ -569,7 +569,7 @@ export function WorkflowBlocksForm(props: Props) {
         </Field>
         <Show when={s.start.kind === "change"}>
           <Field label="Change">
-            <select value={s.start.on_action ?? ""} onChange={(e) => set("starts", startAt(s.key), "start", "on_action", e.currentTarget.value)}>
+            <select value={s.start.on_action ?? ""} disabled={s.start.missing} onChange={(e) => set("starts", startAt(s.key), "start", "on_action", e.currentTarget.value)}>
               <For each={entryOf(s.start)?.actions ?? [s.start.on_action ?? ""]}>{(a) => <option value={a} selected={a === s.start.on_action}>{ACTIONS[a]?.[0] ?? a}</option>}</For>
             </select>
           </Field>
@@ -599,7 +599,7 @@ export function WorkflowBlocksForm(props: Props) {
         <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
       </Show>
       <Show when={s.start.missing}>
-        <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "This extension no longer has this collection" : "This extension is no longer installed"}, so this start starts nothing. Remove it before you change the starts or conditions.</div>
+        <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "This extension no longer has this collection" : "This extension is no longer installed"}, so this start does nothing. Remove it to change the starts or conditions.</div>
       </Show>
       <Show when={s.start.on_record === EXTENSION && entryOf(s.start)?.sealed}>
         <div class="hint">Encrypted, so conditions can check only its tags</div>

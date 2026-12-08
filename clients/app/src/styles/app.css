@@ -1959,7 +1959,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
 .workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
 .workflows .row .row.key-status { justify-content: space-between; }
-.workflows label.check.sub { padding-left: 22px; }
+.workflows :is(label.check, .hint).sub { padding-left: 22px; }
 /* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */
 .wf-blocks, .wf-section { display: flex; flex-direction: column; gap: 6px; }
 .wf-blocks { gap: 14px; align-self: stretch; }

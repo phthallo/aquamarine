@@ -862,6 +862,12 @@ export interface Workflow extends WorkflowAttrs {
   // Set while the server has paused the workflow because its last runs each
   // followed a change this MCP client made. Resuming clears it.
   may_loop?: { client: string } | null;
+  // The outside client that proposed it, until the member saves it with
+  // every setting. A proposal is paused and can't run. `proposed_saves` and
+  // `proposed_fetches`: what the client asked for, which the review leaves off.
+  proposed_by?: string | null;
+  proposed_saves?: boolean;
+  proposed_fetches?: boolean;
   // `waiting`: the run's changes still to review.
   last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
   // The copies of collection keys the server holds for this workflow; an

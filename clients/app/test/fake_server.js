@@ -36,9 +36,10 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
     const sent = body.starts ?? [];
     if (!Array.isArray(sent)) return "Starts must be a list";
     if (sent.length > 5) add("A workflow can have at most 5 starts");
-    // A start on a collection no longer installed is refused only when the starts change.
+    // A start on a collection no longer installed is refused only when the
+    // starts or conditions change.
     const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection"];
-    const unchanged = !!known.starts && sent.length === known.starts.length && sent.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null)));
+    const unchanged = !!known.starts && JSON.stringify(body.conditions ?? null) === JSON.stringify(known.before ?? null) && sent.length === known.starts.length && sent.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null)));
     /** @type {any[]} */
     const starts = [];
     for (const s of sent) {
@@ -713,6 +714,16 @@ export function fakeServer(options = {}) {
       before,
       starts
     });
+    // Proposals, from an outside client with propose:workflows: a body with
+    // `proposed_by` stands for one here.
+    const REVIEW_EVERY_SETTING = "A proposed workflow is turned on only by a save that sends every setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions or tool with tool_arguments.";
+    const reviewed = (/** @type {any} */ b) => ["name", "starts", "conditions", "saves", "fetches", "remote_server_ids"].every((k) => k in b) && (b.tool != null ? "tool_arguments" in b : "instructions" in b);
+    if (path === "/workflows" && method === "POST" && body?.proposed_by) {
+      if (state.workflows.filter((w) => w.proposed_by).length >= 10) return json({ error: "10 proposed workflows already wait for review. Withdraw one first." }, 422);
+      const workflow = { id: `w${state.workflows.length + 1}`, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, ...body, enabled: false, saves: false, fetches: false, proposed_saves: !!body.saves, proposed_fetches: !!body.fetches };
+      state.workflows.push(workflow);
+      return json(workflow, 201);
+    }
     if (path === "/workflows" && method === "POST") {
       const blocks = workflowBlocks(body, known(null));
       if (typeof blocks === "string") return json({ error: blocks }, 422);
@@ -807,6 +818,7 @@ export function fakeServer(options = {}) {
         workflow.key = null;
         return json(null, 204);
       }
+      if (workflow.proposed_by) return json({ error: "A proposed workflow can't hold a key copy. Review and save it first." }, 422);
       const key = grantFor(workflow, body);
       if (Array.isArray(key)) return json({ error: key[1] }, key[0]);
       workflow.key = key;
@@ -819,6 +831,7 @@ export function fakeServer(options = {}) {
       const runs = (state.workflowRuns[workflow.id] ||= []);
       if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
       if (workflowMatch[2] === "run") {
+        if (workflow.proposed_by) return json({ error: "This workflow was proposed by an outside client. It runs only after you review and save it." }, 409);
         if (workflow.last_run?.status === "running") return json({ error: "This workflow is already running." }, 422);
         // A claimed workflow's run is its due start.
         if (workflow.claimed) Object.assign(workflow, { claimed: false, due: false });
@@ -837,6 +850,8 @@ export function fakeServer(options = {}) {
       // Pausing clears the next start; resuming clears a possible loop.
       if (method === "PATCH") {
         const { key: grant, ...sent } = body;
+        if (workflow.proposed_by && grant) return json({ error: "A proposed workflow can't hold a key copy. Review and save it first." }, 422);
+        if (workflow.proposed_by && !reviewed(sent) && sent.enabled) return json({ error: REVIEW_EVERY_SETTING }, 422);
         const blocks = workflowBlocks(sent, known(workflow.conditions, workflow.starts));
         if (typeof blocks === "string") return json({ error: blocks }, 422);
         const attrs = { ...sent, ...blocks };
@@ -853,7 +868,9 @@ export function fakeServer(options = {}) {
         } else if (key && (next.fetches || next.remote_server_ids?.length)) {
           return json({ error: "A workflow that reads encrypted data can't fetch web pages or use remote servers." }, 422);
         }
-        return json(Object.assign(workflow, attrs, { key }, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {}));
+        // A save with every setting is the review: it clears the mark.
+        const review = workflow.proposed_by && reviewed(sent) ? { proposed_by: null, proposed_saves: false, proposed_fetches: false } : {};
+        return json(Object.assign(workflow, attrs, { key }, review, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {}));
       }
       if (method === "DELETE") {
         state.workflows = state.workflows.filter((w) => w !== workflow);
