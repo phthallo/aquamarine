@@ -1924,6 +1924,10 @@ async fn begin(
         context["device_notes"] = json!(true);
         if let Some(sent) = notes.context.as_ref() {
             context["device_context"] = sent.stored();
+            // Kept after `forget_device_notes`, so that the run's changes,
+            // which may hold the decrypted records, are cleaned up as a
+            // keyed run's are (`actions::forget_keyed`).
+            context["device_read"] = json!(true);
         }
         // Only a claimed due run moves where the next one reads from, so a
         // "Run now" in between skips no notes.
