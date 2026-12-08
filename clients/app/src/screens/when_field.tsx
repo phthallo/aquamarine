@@ -2,9 +2,10 @@
 // The end date shows only when it differs from the start date or the event
 // lasts all day. Values are datetime-local strings ("2026-12-10T09:45") on
 // the event's wall clock.
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, Show, type JSX } from "solid-js";
 import { addDays } from "../calendar";
 import { fmtFullDate } from "../format";
+import { X } from "lucide-solid";
 
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -37,21 +38,24 @@ const shifted = (value: string, minutes: number) => new Date((minutesOf(value) +
 
 // A date as text, with the browser's date picker behind it: a click or a
 // key on it opens the picker.
-function DateButton(props: { id: string; label: string; value: string; onPick: (day: string) => void }) {
+// With `onClear` the date is optional: it reads `empty` while blank and has
+// a button that clears it, after `children` (a time that goes with the date).
+export function DateButton(props: { id: string; label: string; value: string; onPick: (day: string) => void; empty?: string; onClear?: () => void; children?: JSX.Element }) {
   const text = () => {
     const [y, m, d] = props.value.split("-").map(Number);
-    return props.value ? fmtFullDate(new Date(y, m - 1, d)) : "Date";
+    return props.value ? fmtFullDate(new Date(y, m - 1, d)) : props.empty || "Date";
   };
   const [typing, setTyping] = createSignal(false);
   return (
-    <span class="when-date" classList={{ typing: typing() }}>
+    <>
+    <span class="when-date" classList={{ typing: typing(), blank: !props.value }}>
       <span aria-hidden="true">{text()}</span>
       <input
         id={props.id}
         type="date"
         aria-label={props.label}
         value={props.value}
-        onInput={(e) => { if (e.currentTarget.value) props.onPick(e.currentTarget.value); }}
+        onInput={(e) => { if (e.currentTarget.value) props.onPick(e.currentTarget.value); else props.onClear?.(); }}
         onClick={(e) => {
           // Where the picker cannot open, the input shows so the date can be typed.
           try { e.currentTarget.showPicker(); } catch { setTyping(true); }
@@ -59,13 +63,18 @@ function DateButton(props: { id: string; label: string; value: string; onPick: (
         onBlur={() => setTyping(false)}
       />
     </span>
+    {props.children}
+    <Show when={props.onClear && props.value}>
+      <button type="button" class="when-clear" aria-label={`Clear ${props.label.toLowerCase()}`} title="Clear" onClick={() => props.onClear!()}><X aria-hidden="true" /></button>
+    </Show>
+    </>
   );
 }
 
 // A time typed as text. What is typed applies as soon as it reads as a time;
 // the field is rewritten in the workspace's format once it loses focus.
 // `bare` says the text named no am or pm.
-function TimeInput(props: { id: string; label: string; value: string; timeFormat?: string; onPick: (hhmm: string, bare: boolean) => void; onFocus?: () => void }) {
+export function TimeInput(props: { id: string; label: string; value: string; timeFormat?: string; onPick: (hhmm: string, bare: boolean) => void; onFocus?: () => void }) {
   let el!: HTMLInputElement;
   const shown = () => fmtClockTime(props.value, props.timeFormat);
   createEffect(() => { const text = shown(); if (document.activeElement !== el) el.value = text; });
