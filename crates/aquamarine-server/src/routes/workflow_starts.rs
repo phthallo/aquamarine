@@ -402,6 +402,16 @@ pub(crate) fn watched(starts: &[Start]) -> BTreeSet<Watch> {
         .collect()
 }
 
+/// Whether two sets of starts watch the same changes. `missing` is left out:
+/// it follows what is installed, not what the member saved, so a start read
+/// back as missing and the same start sent again are the same watch.
+pub(crate) fn same_watches(a: &[Start], b: &[Start]) -> bool {
+    let all = |starts: &[Start]| -> BTreeSet<Watch> {
+        starts.iter().filter_map(Start::watched).collect()
+    };
+    all(a) == all(b)
+}
+
 /// When a workflow next starts: the earliest of its time starts, and never
 /// while it is paused.
 pub(crate) fn next_run_at(starts: &[Start], enabled: bool) -> Option<NaiveDateTime> {
@@ -720,6 +730,30 @@ pub(crate) fn held_back<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_read_back_as_missing_watches_what_it_watched_when_sent() {
+        let watch = |collection: &str, missing: bool| Start {
+            on_record: Some("ExtensionRecord".into()),
+            on_action: Some("created".into()),
+            extension_id: Some("crm".into()),
+            collection: Some(collection.into()),
+            missing,
+            ..Start::of_kind("change".into())
+        };
+        let task = Start {
+            on_record: Some("Task".into()),
+            on_action: Some("created".into()),
+            ..Start::of_kind("change".into())
+        };
+        let read = [task.clone(), watch("contacts", true)];
+        assert!(same_watches(
+            &read,
+            &[task.clone(), watch("contacts", false)]
+        ));
+        assert!(!same_watches(&read, &[task.clone(), watch("deals", false)]));
+        assert!(!same_watches(&read, &[task]));
+    }
 
     fn utc(text: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()

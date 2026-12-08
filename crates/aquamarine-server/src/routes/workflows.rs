@@ -1155,7 +1155,7 @@ async fn update_once<C>(
     )
     .await?;
     let watched = workflow_starts::watched(starts);
-    let rewatched = watched != workflow_starts::watched(&before.starts);
+    let rewatched = !workflow_starts::same_watches(starts, &before.starts);
     let definition = Definition {
         instructions: workflow.instructions.as_deref(),
         saves: workflow.saves,
@@ -2195,7 +2195,7 @@ pub(crate) async fn redeclare(
             workflow_keys::delete_of_workflow(conn, after.id).await?;
         }
         let watched = workflow_starts::watched(starts);
-        if !watched.is_empty() && watched != workflow_starts::watched(&before.starts) {
+        if !watched.is_empty() && !workflow_starts::same_watches(starts, &before.starts) {
             read_from_now(conn, after.id).await?;
         }
     }
