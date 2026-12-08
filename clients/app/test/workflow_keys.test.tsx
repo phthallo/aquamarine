@@ -51,6 +51,10 @@ async function open(options: Record<string, unknown> & { desktop?: boolean; dial
   const el = settingsScreen(store, section).el;
   document.body.append(el);
   await wait();
+  // The form offers encrypted collections once the keys are read; on a slow
+  // machine that takes longer than one timer step.
+  await keys.ready(true).catch(() => {});
+  await wait();
   const form = () => el.querySelector<HTMLFormElement>("form:has(#workflow-name)")!;
   const box = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)?.querySelector("input") ?? null;
   const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
