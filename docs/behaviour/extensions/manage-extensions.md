@@ -36,7 +36,7 @@ stateDiagram-v2
 
 The index is `<server>/extensions/index.json` unless the person set another in the "Sources" group of the "Extensions" tab (Index, Change). The form takes an `https://` address, or an `http://` one on this computer or the local network. An empty address goes back to the server's index. Anything else is refused with "The index address must start with https:// (http:// only on this computer or the local network)". The server serves the community index from its `community/` folder.
 
-Install reads the entry's `manifest.json` and script, checks the manifest and saves both on this device. It is refused when the manifest's `id` differs from the entry's, when the manifest breaks a rule (an id of 2 to 64 lowercase letters, digits and dashes, "aquamarine" reserved, a `major.minor.patch` version, `minAppVersion` not newer than the app, only scopes the API lists, collection names of lowercase letters, digits and underscores, at most 10 `links`), when the extension is already loaded from the workspace folder, or when the code is over 512 KB.
+Install reads the entry's `manifest.json` and script, checks the manifest and saves both on this device. It is refused when the manifest's `id` differs from the entry's, when the manifest breaks a rule (an id of 2 to 64 lowercase letters, digits and dashes, "aquamarine" reserved, a `major.minor.patch` version, `minAppVersion` not newer than the app, only scopes the API lists, at most one `scopeChoices` question with 2 to 5 options whose default is one of them, collection names of lowercase letters, digits and underscores, at most 10 `links`), when the extension is already loaded from the workspace folder, or when the code is over 512 KB.
 
 ### Ending at once
 
@@ -45,6 +45,8 @@ Cancel, Escape or a click outside a confirm changes nothing. The switch returns 
 ### Becoming extended
 
 Turning the switch on confirms first. The app then tells the server the extension's collections and tools (when this version is not registered yet), mints the token, saves it on this device and starts the extension.
+
+A manifest with `scopeChoices` asks its question in the confirm instead, such as Personal's "What can Personal reach in your other extensions?". Each option is a radio with its label, and under it, in muted text, one sentence on what the option allows and one on what it can't do. The manifest's default is checked, or the option picked before. The line under the options lists the permissions the checked option gives ("It asks to: …") and changes as another option is checked. Enable mints the token with the manifest's scopes plus the option's, sends them to the server as the scopes the extension's workflows are limited to, and saves the option with the approval that turns the extension on for the person's other devices.
 
 ### While extended
 
@@ -57,6 +59,7 @@ An extension whose code throws while it loads, or whose registration is invalid,
 - **Uninstall:** the confirm "Uninstall <name>?" says "Its token is revoked and its settings on this device are removed." The registration and its MCP tools are removed from the server. Its records stay, so installing it again finds them.
 - **Update:** an "Update to X" button shows when the index the copy came from has a newer version. It opens "Update <name> to <version>?", which lists "Source" and "Access", and for each change "Adds" or "Removes" a scope, or "Adds", "Removes" or "Changes" an "AI tool <name>". An update with no change reads "No change to access or AI tools". Update installs the new version and, for an enabled extension, grants the scopes it adds with a new token. If the server refuses the new version's data, the old version stays installed and the error reads "The server refused <name> <version>: <reason>". If the manifest changed since the person looked, it reads "<name> changed since you reviewed it. Try again."
 - **Another index's copy:** when an extension was installed from a different index than the current one, the row offers "Install from <host>" in place of an update. The confirm "Install <name> from <host>?" says it replaces the copy, stays off until enabled, and can read the records the old copy saved. The new copy starts with no token or settings in any workspace.
+- **Change what it can reach:** a turned-on extension with `scopeChoices` shows an outline button named after the option picked, such as "People only". It opens the same question titled "Change what <name> can reach?", with Save. Saving another option revokes the token, mints one with the new scopes, sends the declaration again so the server limits the extension's workflows to them, and updates the approval. The person's other devices see the new option when their preferences sync and mint their own new token. Members see the button disabled.
 - **Held version:** a version that gains scopes without going through Update (a rescanned workspace folder) does not start. The row shows "Allow access". The confirm "Allow <name> more access?" says "It now also asks to: <scopes>. It stays off until you allow this." Allow mints a new token.
 - **Start:** enabled extensions start again when a workspace opens. One with no saved token shows "Enable it again to give it a token." A workspace folder extension whose folder is gone is turned off and its token revoked.
 
@@ -93,7 +96,7 @@ The person is left with the extension in its last settled state: installed or no
 
 ## Interactions with other systems
 
-**Permissions.** The token holds exactly the scopes the manifest asks for. Registering and removing an extension need an owner or admin on the server ("Only workspace admins can do that."). The client disables the buttons for members. Update is not disabled for members. Not confirmed what a member sees when an update needs the server to register new data.
+**Permissions.** The token holds exactly the scopes the manifest asks for, plus those of the `scopeChoices` option picked. The server's copy of the extension's scopes is per workspace, so when two managers pick different options, the last one saved limits its workflows. Registering and removing an extension need an owner or admin on the server ("Only workspace admins can do that."). The client disables the buttons for members. Update is not disabled for members. Not confirmed what a member sees when an update needs the server to register new data.
 
 **Encryption.** An extension collection can be encrypted ([encrypt a collection](../encryption/encrypt-a-collection.md)). An extension with `read:notes` cannot use `tasks.*`, `routines.start` or calendar writes while notes are end-to-end encrypted. Management itself does not touch keys.
 

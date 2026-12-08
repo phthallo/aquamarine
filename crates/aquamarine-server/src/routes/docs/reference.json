@@ -223,7 +223,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\" } }` sets that extension's approval and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. Answers the same shape as `GET /me`."
+          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\", \"choice\": \"...\" } }` sets that extension's approval, with `choice` the option picked for its manifest's `scopeChoices`, and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. Answers the same shape as `GET /me`."
         }
       ]
     },
@@ -1224,7 +1224,7 @@
           "scope": [
             "read:extensions"
           ],
-          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted record instead. With `ids` (comma-separated, up to 100), those records. Needs `read:extensions`, unless the token is the extension's own."
+          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted record instead. With `ids` (comma-separated, up to 100), those records. Needs `read:extensions` or `read:extensions:<extension_id>`, unless the token is the extension's own."
         },
         {
           "verbs": [
@@ -1234,7 +1234,7 @@
           "scope": [
             "write:extensions"
           ],
-          "description": "Creates a record from the `data` object and answers 201. Needs `write:extensions`, unless the token is the extension's own."
+          "description": "Creates a record from the `data` object and answers 201. Needs `write:extensions` or `write:extensions:<extension_id>`, unless the token is the extension's own."
         },
         {
           "verbs": [
@@ -1351,7 +1351,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of start this server accepts for a workflow, with `manual` for a workflow with no start. `workflow_blocks` describes what a workflow's starts may name: `records`, each `{record, label, actions, sealed}` with `sealed` true when that kind's collection is end-to-end encrypted in this workspace, and `conditions`, the kinds of condition the server checks."
+          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers, their instructions (`ai_instructions`), what they wrote about themselves (`ai_about_me`, \"\" when nothing) and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of start this server accepts for a workflow, with `manual` for a workflow with no start. `workflow_blocks` describes what a workflow's starts may name: `records`, each `{record, label, actions, sealed}` with `sealed` true when that kind's collection is end-to-end encrypted in this workspace, and `conditions`, the kinds of condition the server checks."
         },
         {
           "verbs": [
@@ -1360,7 +1360,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "Turns AI on or off with `ai_enabled`, saves `ai_instructions`, and saves the decision model with `decision_format` (`system_one` or `cloudflare`), `decision_base_url`, `decision_model` and `decision_api_key`. A blank key keeps the saved one, a blank format, base URL or model resets that field to the default, and `clear_decision_key: true` removes the key. The base URL follows the provider rules: https, and no private or local address unless the server allows private hosts. The `cloudflare` format needs a base URL. Answers 422 for an unknown format, an invalid model or a refused base URL. Answers the same shape as `GET /ai/settings`."
+          "description": "Turns AI on or off with `ai_enabled`, saves `ai_instructions` (at most 10,000 characters) and `ai_about_me` (at most 2,000), and saves the decision model with `decision_format` (`system_one` or `cloudflare`), `decision_base_url`, `decision_model` and `decision_api_key`. A blank key keeps the saved one, a blank format, base URL or model resets that field to the default, and `clear_decision_key: true` removes the key. The base URL follows the provider rules: https, and no private or local address unless the server allows private hosts. The `cloudflare` format needs a base URL. Answers 422 for an unknown format, an invalid model or a refused base URL. Answers the same shape as `GET /ai/settings`."
         }
       ]
     },
@@ -1527,7 +1527,7 @@
           ],
           "path": "/ai/runs",
           "scope": "full",
-          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation with the `context` sent now, keeping the kind of run of its first message, and answers any `question`. Answers 409 while its last run is still running, and 429 past 30 runs a minute for the user. Runs in the background and answers 202 with the run."
+          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`, and `memory`, the text of an end-to-end encrypted note titled \"memory\", which is used only in a one-member workspace, cut to 2,000 characters and not kept once the run ends). With `conversation_id` it replies in that conversation with the `context` sent now, keeping the kind of run of its first message, and answers any `question`. Answers 409 while its last run is still running, and 429 past 30 runs a minute for the user. Runs in the background and answers 202 with the run."
         },
         {
           "verbs": [
@@ -1794,7 +1794,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
+          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. `read:extensions:<id>` and `write:extensions:<id>` limit it to one extension's records. A scoped token cannot grant scopes it lacks; `read:extensions` covers `read:extensions:<id>`, and the same for writes. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
         },
         {
           "verbs": [

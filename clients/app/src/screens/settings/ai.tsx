@@ -22,6 +22,8 @@ const LAYOUT_HINT: Record<AiLayout, string> = {
   command: `${keyLabel("Mod+J")} opens a box over the screen. Set per device.`,
   docked: "The conversation docks under the screen. Set per device."
 };
+// The server refuses a longer About me.
+const ABOUT_ME_LIMIT = 2000;
 
 const SERVER_STATUS: Record<AiServer["status"], { label: string; tone: string }> = {
   ready: { label: "Ready", tone: "ok" },
@@ -63,6 +65,9 @@ export function AiSettingsPanel(props: { store: Store }) {
   async function saveInstructions(text: string) {
     if (await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })))) note("Instructions saved");
   }
+  async function saveAboutMe(text: string) {
+    if (await attempt(async () => setState(await api().updateAiSettings({ ai_about_me: text })))) note("About me saved");
+  }
 
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
@@ -76,8 +81,11 @@ export function AiSettingsPanel(props: { store: Store }) {
               <For each={AI_LAYOUTS}>{([value, label]) => <option value={value}>{label}</option>}</For>
             </select>
           </Row>
-          <Row label="Instructions" hint="Sent with every request, followed by the note titled “memory”." block>
+          <Row label="Instructions" hint="Sent with every request." block>
             <textarea rows={4} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
+          </Row>
+          <Row label="About me" hint="Sent with every request, followed by the note titled “memory”." block>
+            <textarea rows={3} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
           </Row>
         </div>
         <div class="group">

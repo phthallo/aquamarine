@@ -223,7 +223,7 @@ pub(crate) fn require_extension_data_scope<C>(
     } else {
         "write:extensions"
     };
-    if session.allows(scope) {
+    if session.allows(&crate::auth::extension_scope(scope, extension_id)) {
         return Ok(());
     }
     Err(ApiError::with(
@@ -813,6 +813,53 @@ pub(crate) async fn create_sealed(
     Ok(record)
 }
 
+/// Replaces `record`'s data with a ciphertext a device sealed under the
+/// collection's current key. With `base`, the `updated_at` the device merged
+/// on, a record saved since then is refused with 409.
+pub(crate) async fn save_sealed(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    record: Record,
+    ciphertext: &str,
+    key_version: i64,
+    base: Option<chrono::NaiveDateTime>,
+) -> Result<Record, ApiError> {
+    if let Some(error) = ciphertext_problems(records, ciphertext, key_version) {
+        return Err(params::invalid(&[error]));
+    }
+    let same = record.data.is_none()
+        && record.ciphertext.as_deref() == Some(ciphertext)
+        && record.key_version.map(i64::from) == Some(key_version);
+    let record = if same {
+        record
+    } else {
+        match_current_key(conn, records, Some(key_version)).await?;
+        let row = sqlx::query(&format!(
+            "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
+             updated_at = $4 WHERE id = $1 AND ($5::timestamp IS NULL \
+             OR date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $5::timestamp)) \
+             RETURNING {COLUMNS}"
+        ))
+        .bind(record.id)
+        .bind(ciphertext)
+        .bind(key_version_column(key_version)?)
+        .bind(time::now())
+        .bind(base)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "This record changed since your device read it. Read it again and retry.",
+            )
+        })?;
+        Record::from(&row)?
+    };
+    changes.updated(RECORD, record.id);
+    Ok(record)
+}
+
 /// `record.update!(payload:)`: replaces the data of `record`, whose data
 /// was `before`.
 pub(crate) async fn save(
@@ -975,30 +1022,16 @@ async fn update(
         record
     } else if params.has("ciphertext") {
         let (ciphertext, key_version) = sealed(&params);
-        if let Some(error) = ciphertext_problems(records, &ciphertext, key_version) {
-            return Err(params::invalid(&[error]));
-        }
-        let same = record.data.is_none()
-            && record.ciphertext.as_deref() == Some(ciphertext.as_str())
-            && record.key_version.map(i64::from) == Some(key_version);
-        let record = if same {
-            record
-        } else {
-            match_current_key(&mut tx, records, Some(key_version)).await?;
-            let row = sqlx::query(&format!(
-                "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
-                 updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
-            ))
-            .bind(record.id)
-            .bind(&ciphertext)
-            .bind(key_version_column(key_version)?)
-            .bind(time::now())
-            .fetch_one(&mut *tx)
-            .await?;
-            Record::from(&row)?
-        };
-        changes.updated(RECORD, record.id);
-        record
+        save_sealed(
+            &mut tx,
+            records,
+            &mut changes,
+            record,
+            &ciphertext,
+            key_version,
+            None,
+        )
+        .await?
     } else {
         let before = record.payload(records)?;
         let mut payload = match &before {

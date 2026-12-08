@@ -3,11 +3,10 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContext, DeviceContextReach, DeviceNote, DueWorkflow } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
-import type { SectionEdit } from "./extensions/sections";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
 // Plain http only to this machine or the local network: across the internet
@@ -536,7 +535,7 @@ export class Api {
 
   // AI, per user
   aiSettings() { return this.get<AiSettings>("/ai/settings"); }
-  updateAiSettings(attrs: { ai_enabled?: boolean; ai_instructions?: string; decision_format?: string; decision_base_url?: string; decision_model?: string; decision_api_key?: string; clear_decision_key?: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
+  updateAiSettings(attrs: { ai_enabled?: boolean; ai_instructions?: string; ai_about_me?: string; decision_format?: string; decision_base_url?: string; decision_model?: string; decision_api_key?: string; clear_decision_key?: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
   createAiProvider(attrs: Partial<AiProvider> & { api_key?: string }) { return this.post<AiProvider>("/ai/providers", attrs); }
   // A blank `api_key` keeps the saved one; `clear_key` removes it.
   updateAiProvider(id: string, attrs: Partial<AiProvider> & { api_key?: string; clear_key?: boolean }) { return this.patch<AiProvider>(`/ai/providers/${id}`, attrs); }
@@ -586,7 +585,19 @@ export class Api {
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run
   // could not start; that failed run is saved.
-  runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
+  // A device workflow's run takes the notes this device decrypted; with the
+  // workflow claimed, it is its due start.
+  runWorkflow(id: string, notes?: { notes: DeviceNote[]; since: string | null; through: string | null; more: boolean; context?: DeviceContext }) { return this.post<{ run_id: string }>(`/workflows/${id}/run`, notes); }
+  // Sets up the workflow an extension's manifest declares, or resumes it.
+  // `scopes`: those of the scope option this member picked, which the member's runs of the extension's workflows get.
+  ensureWorkflow(extensionId: string, key: string, scopes: string[]) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, { scopes }); }
+  setExtensionWorkflowScopes(extensionId: string, scopes: string[]) { return this.patch<void>(`/workflows/extensions/${encodeURIComponent(extensionId)}`, { scopes }); }
+  // Pauses the member's workflows of an extension they turned off.
+  pauseExtensionWorkflows(extensionId: string) { return this.patch<void>(`/workflows/extensions/${encodeURIComponent(extensionId)}`, { enabled: false }); }
+  // Device workflows whose time has come and that no device has claimed.
+  dueWorkflows() { return this.get<DueWorkflow[]>("/workflows/due"); }
+  // 409 when another device claimed it first or it is no longer due.
+  claimWorkflow(id: string) { return this.post<{ id: string; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }
   // The last 10 runs, newest first.
   workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
   // The member's MCP clients that can write records of this kind and were
@@ -632,12 +643,11 @@ export class Api {
   aiSuggestions(request: AiSuggestionRequest) {
     return this.post<AiSuggestionAnswer>("/ai/suggestions", request);
   }
-  personalSummary<T extends PersonalSummaryPlan | PersonalSummaryAnswer>(request: PersonalSummaryRequest) {
-    return this.post<T>("/ai/personal_summary", request);
-  }
 }
 
-export interface SealedRecord { id: string; ciphertext: string; key_version: number }
+// `base_updated_at`, on a sealed update: the record's updated_at as this
+// device read it, and the server answers 409 when it changed since.
+export interface SealedRecord { id: string; ciphertext: string; key_version: number; base_updated_at?: string }
 
 // An agent's note write, encrypted on this device and sent with the accept.
 // `created`: the note does not exist yet and the server makes it with the
@@ -651,23 +661,4 @@ export interface SealedNote extends SealedRecord {
   base_updated_at?: string;
   created?: true;
   parent_id?: string;
-}
-
-// `plan` sends pages and relationships without body or summary and answers
-// the ids to open; `write` sends those with them and answers the changes.
-export interface PersonalSummaryRequest {
-  step: "plan" | "write";
-  notes: { id: string; title: string; body: string; updated_at: string | null }[];
-  pages: { id: string; title: string; section: string; summary: string; headings: string[]; body?: string }[];
-  relationships: { id: string; ref: string; kind: string; since: string | null; summary?: string }[];
-  people: { ref: string; name: string }[];
-  briefing?: { id: string; body: string } | null;
-}
-
-export interface PersonalSummaryPlan { pages: string[]; relationships: string[] }
-
-export interface PersonalSummaryAnswer {
-  pages: { id: string | null; title: string; section: string; summary: string | null; edits: SectionEdit[]; refs: string[]; sources: string[] }[];
-  relationships: { id: string | null; ref: string; kind: string; since: string | null; summary: string; sources: string[] }[];
-  briefing: string | null;
 }

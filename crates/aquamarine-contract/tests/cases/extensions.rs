@@ -301,8 +301,9 @@ fn records_refused(env: &Env) -> Outcome {
         .status(400)
 }
 
-/// Scoped tokens need read:extensions or write:extensions; an extension's
-/// own token reaches only its own records.
+/// Scoped tokens need read:extensions or write:extensions, or the scope
+/// narrowed to that one extension; an extension's own token reaches only its
+/// own records.
 fn records_tokens(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     install(&ws, "people")?;
@@ -324,6 +325,41 @@ fn records_tokens(env: &Env) -> Outcome {
     let reader = ws.scoped(&["read:extensions"])?;
     call(&reader, "GET", PEOPLE)?.status(200)?;
     call(&reader, "POST", PEOPLE)?.refused(403, "scope write:extensions required")?;
+
+    // A scope narrowed to People, minted through the route that checks it.
+    let minted = ws.post(
+        "/settings/devices",
+        json!({ "name": "People reader", "scopes": ["read:extensions:people"] }),
+    )?;
+    minted.same("/scopes", json!(["read:extensions:people"]))?;
+    let people = minted.at("/token").as_str().ok_or("no token")?.to_string();
+    call(&people, "GET", PEOPLE)?.status(200)?;
+    call(&people, "POST", PEOPLE)?.refused(403, "scope write:extensions required")?;
+    call(&people, "GET", "/extensions/recipes/records/recipes")?
+        .refused(403, "scope read:extensions required")?;
+    ws.post(
+        "/settings/devices",
+        json!({ "name": "Bad", "scopes": ["read:extensions:People"] }),
+    )?
+    .status(422)?;
+    // The scopes an extension's workflows are limited to may be narrow too.
+    let declare = |scopes: Value| {
+        ws.put(
+            "/extensions/daily",
+            json!({ "name": "Daily", "version": "1.0.0", "collections": {}, "tools": [], "scopes": scopes }),
+        )
+    };
+    declare(json!(["read:notes", "read:extensions:people"]))?.status(200)?;
+    let stored: Value = env.scalar(
+        sqlx::query_scalar(
+            "SELECT declaration->'scopes' FROM extension_installs WHERE account_id = $1 AND extension_id = 'daily'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if stored != json!(["read:notes", "read:extensions:people"]) {
+        return Err(format!("declared scopes stored as {stored}"));
+    }
+    declare(json!(["read:extensions:"]))?.status(422)?;
 
     let token = format!("{}", uuid::Uuid::new_v4().simple());
     env.exec(

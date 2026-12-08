@@ -634,7 +634,6 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/actions/:id/undo
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
 - [x] POST /api/v1/ai/suggestions (Rust only, no Rails counterpart)
-- [x] POST /api/v1/ai/personal_summary (Rust only, no Rails counterpart)
 
 The request may carry `note: {title, tags, kind}`, which the extract prompt
 reads as one "About this note" line. Each suggestion may carry `owner`, how
@@ -645,19 +644,6 @@ model's label for the note or null.
 listener on 127.0.0.1:3993 and checks both stages, the cache and the blanks;
 `ai/suggestion-refusals` covers AI off, no provider, the limits, scoped
 tokens and an encrypted workspace.
-
-`POST /ai/personal_summary` (`routes/ai/personal_summary.rs`) takes notes
-the desktop app decrypted plus the Personal extension's records, in two
-steps. `step: "plan"` sends pages (title, section, summary, headings) and
-relationships without their text and answers up to 8 ids of each the
-notes change. `step: "write"` sends the same with the text of those
-pages and relationships (200,000 characters in all) and the briefing, and
-answers changed relationships, the briefing, and pages as `##` section
-edits (`append` or `replace`) that the app merges. It stores, caches and
-logs nothing; the app encrypts and saves the answer. Full app sessions
-only, 12 requests per hour per user. `checked` drops any answer item whose
-id was not opened, or whose person or note source was not in the request.
-A 502 or 413 makes the app try once more with the first half of the notes.
 
 The run job is `routes/ai/agent.rs`, started with `tokio::spawn` after the
 run commits. `toolbox.rs` lists the tools and writes each change's summary,
@@ -673,8 +659,6 @@ Not covered by a case, since each needs a real model or service:
 - Applying a remote MCP server's change.
 - `POST /ask` answering: it reads `ANTHROPIC_BASE_URL` like the Anthropic
   SDK, so it can be pointed at a listener, but the suite does not set it.
-- `POST /ai/personal_summary`: its answer checks are a unit test in the
-  module.
 
 The publication tools run at once in a run, as on `/mcp`, through
 `workspace::publication`; `notes_publish` is left out while pages are
@@ -1400,7 +1384,12 @@ for every time start when the workflow is resumed, and again for every
 schedule of a workspace whose `timezone` preference changes. Pausing leaves
 them; the job skips a paused workflow. The workflow's `next_run_at` is the
 earliest of them, and null while it is paused. A time that a clock change
-skips runs an hour later, and one that it repeats runs once. `GET
+skips runs an hour later, and one that it repeats runs once. A workflow
+that runs on a device, and only time starts may start one, is due while
+one of its time starts is due; the job leaves it to the device that claims
+it, and that device's run moves the due starts on. An extension's manifest
+declares a workflow's one start with `trigger` and that kind's fields, and
+its member may change only a schedule start's `run_at`. `GET
 /ai/settings` also answers `workflow_blocks`: `records`, each `{record,
 label, actions, sealed}`, and `conditions`, empty until conditions are
 built.

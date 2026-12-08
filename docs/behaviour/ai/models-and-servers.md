@@ -22,7 +22,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Layout" ("Beside changes", "In place", "Command box", "Docked panel"; saved on this device only) and "Instructions".
+- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Layout" ("Beside changes", "In place", "Command box", "Docked panel"; saved on this device only), "Instructions" and "About me" (at most 2,000 characters; see [AI bar](ai-bar.md) for what each request carries).
 - **"Add model"** (Models and tools, "Models" subpage): choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL, optional" and "API key". An empty list reads "No models yet. Add one to use AI."
 - **Web search** (its own subpage): "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key".
 - **MCP servers** (its own subpage): "Add MCP server" with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".
@@ -102,7 +102,7 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** "Use AI" and "Instructions" are saved on the server for the user; "Layout" is saved on this device.
+**Preferences.** "Use AI", "Instructions" and "About me" are saved on the server for the user; "Layout" is saved on this device.
 
 ## Edge cases
 
@@ -112,6 +112,6 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 ## Open questions and verification
 
 - Not confirmed: Escape in forms, live refresh, whether the setup follows the user across workspaces.
-- Kept tests: `clients/app/test/ai.test.tsx` "turns AI on in settings and sends a new OAuth server to the browser to sign in"; "shows the saved AI instructions and saves an edit"; "edits a saved model in place and keeps its key when the key field is left blank"; "lets the user allow one server tool to run without asking, keeping the others asking". Contract cases in `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/settings`, `ai/providers`, `ai/provider-and-search-tests`, `ai/provider-refusals-and-selection`, `ai/web-search`, `ai/web-search-keys`, `ai/servers`, `ai/server-refresh`, `ai/server-refusals`, `ai/server-oauth-sign-in`, `ai/server-oauth-refresh` and `ai/needs-ai-on`.
+- Kept tests: `clients/app/test/ai.test.tsx` "turns AI on in settings and sends a new OAuth server to the browser to sign in"; "shows the saved AI instructions and About me, and saves an edit of each"; "edits a saved model in place and keeps its key when the key field is left blank"; "lets the user allow one server tool to run without asking, keeping the others asking". Contract cases in `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/settings`, `ai/providers`, `ai/provider-and-search-tests`, `ai/provider-refusals-and-selection`, `ai/web-search`, `ai/web-search-keys`, `ai/servers`, `ai/server-refresh`, `ai/server-refusals`, `ai/server-oauth-sign-in`, `ai/server-oauth-refresh` and `ai/needs-ai-on`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -254,10 +254,9 @@ update.
   the palette. Disabling an extension removes its MCP tools, and an update
   the server refuses leaves the installed version in place. Settings are
   stored per workspace. The community index lists `word-count`, `people`,
-  `recipes` and `personal`. The Personal extension keeps pages about the
-  person (themes, years, projects). The desktop app can send it notes
-  it decrypted to `POST /ai/personal_summary`, which asks the person's AI
-  provider for page changes and stores nothing. Guide and API reference are in
+  `recipes` and `personal`. The Personal extension lists the notes tagged
+  `personal` by theme, year and project, and sets up the "Update Personal
+  pages" workflow, which runs on a device. Guide and API reference are in
   `docs/extensions`.
 - Content security policy: the web app sends `script-src 'self' blob:`
   plus the frame script's hash and a per-request nonce, and

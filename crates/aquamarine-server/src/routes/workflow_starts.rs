@@ -92,7 +92,7 @@ pub(crate) struct Start {
 
 impl Start {
     /// The same start, whatever its id and next start.
-    fn same_as(&self, other: &Start) -> bool {
+    pub(crate) fn same_as(&self, other: &Start) -> bool {
         self.kind == other.kind
             && self.days == other.days
             && self.run_at == other.run_at

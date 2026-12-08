@@ -719,6 +719,25 @@ fn extension_tools(env: &Env) -> Outcome {
             listed.pluck("", "id")
         ));
     }
+
+    // A scope narrowed to People shows People's reads and nothing of Recipes.
+    super::extensions::install(&ws, "recipes")?;
+    let narrow = ws.scoped(&["read:extensions:people"])?;
+    let names = rpc(&ws, &narrow, "tools/list", json!({}))?.pluck("/result/tools", "name");
+    let reads = [
+        "people_find",
+        "people_get",
+        "people_interactions",
+        "people_gifts",
+        "people_debts",
+    ];
+    if names != reads.map(|n| json!(n)) {
+        return Err(format!("a read:extensions:people token lists {names:?}"));
+    }
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "recipes_list", "arguments": {} } });
+    post(env, Some(&narrow), Some(&ws.account()), &call.to_string())?
+        .refused(403, "scope read:extensions required")?;
     Ok(())
 }
 
