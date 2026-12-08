@@ -1492,7 +1492,7 @@ describe("end-to-end encrypted note bodies", () => {
     await store.updatePage(id, { body: "Dinner with Bob" });
     await store.flush();
     await store.snapshot();
-    expect(store.read("snapshot")).not.toMatch(/Lunch|Dinner|Diary/);
+    expect(store.read("snapshot:https://s|a1")).not.toMatch(/Lunch|Dinner|Diary/);
 
     // Read back as a relaunch does. jsdom has no IndexedDB, so the device
     // key lives only as long as this store's keys.
@@ -1516,8 +1516,8 @@ describe("end-to-end encrypted note bodies", () => {
     const failing = vi.spyOn(keys, "sealer").mockImplementation(() => ({ ...sealer(), seal: () => Promise.reject(new Error("cannot seal")) }));
     await store.snapshot();
     failing.mockRestore();
-    expect(store.read("snapshot")).toContain(id);
-    expect(store.read("snapshot")).not.toMatch(/Lunch|Diary/);
+    expect(store.read("snapshot:https://s|a1")).toContain(id);
+    expect(store.read("snapshot:https://s|a1")).not.toMatch(/Lunch|Diary/);
 
     store.pages.clear();
     store.restore();
@@ -1529,11 +1529,11 @@ describe("end-to-end encrypted note bodies", () => {
 
   it("seals a copy this device saved before it sealed note text", async () => {
     const { store, id } = await encryptedPage("Lunch with Anna");
-    store.write("snapshot", JSON.stringify({ pages: [{ id, title: "Diary", body: "Lunch with Anna", tags: [], links: [] }], outbox: [] }));
+    store.write("snapshot:https://s|a1", JSON.stringify({ pages: [{ id, title: "Diary", body: "Lunch with Anna", tags: [], links: [] }], outbox: [] }));
     store.restore();
     await store.openSaved();
-    expect(store.read("snapshot")).toContain(id);
-    expect(store.read("snapshot")).not.toMatch(/Lunch|Diary/);
+    expect(store.read("snapshot:https://s|a1")).toContain(id);
+    expect(store.read("snapshot:https://s|a1")).not.toMatch(/Lunch|Diary/);
   });
 });
 
