@@ -2713,8 +2713,9 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
   :root { --above-bnav: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
   .capture-fab { display: inline-flex; align-items: center; justify-content: center; position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: var(--above-bnav); z-index: var(--z-fixed); width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); cursor: pointer; }
   .capture-fab:active { transform: scale(0.96); }
-  /* Today's timeline has its own write box. */
-  body:has(.today-tray) .capture-fab { display: none; }
+  /* Today's timeline has its own write box; an open AI panel or card sits
+     where the button would cover its reply box and links. */
+  body:has(.today-tray, .ai-bar, .ai-card) .capture-fab { display: none; }
   /* The command box's result line, beside the capture button. */
   .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
   /* Room to scroll the last row above the capture button. */
