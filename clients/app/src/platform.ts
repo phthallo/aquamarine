@@ -58,13 +58,18 @@ export async function saveFile(filename: string, bytes: Uint8Array, type: string
 export interface DirEntry {
   name: string;
   isDirectory: boolean;
+  // The entry itself is a symbolic link.
+  isSymlink?: boolean;
 }
 
 // Access to a folder on disk for the workspace folder. Every method takes
 // absolute paths.
 export interface LocalFs {
   readText(path: string): Promise<string>;
-  writeText(path: string, text: string): Promise<void>;
+  // `mode`: the permission bits a file made by this write gets (unix).
+  writeText(path: string, text: string, mode?: number): Promise<void>;
+  // A file's permission bits; null where the platform has none.
+  mode?(path: string): Promise<number | null>;
   writeBytes?(path: string, bytes: Uint8Array): Promise<void>;
   mkdir(path: string): Promise<void>;
   readDir(path: string): Promise<DirEntry[]>;
@@ -94,7 +99,13 @@ export function localFs(): LocalFs | null {
   const fs = () => import("@tauri-apps/plugin-fs");
   return {
     readText: async (path) => (await fs()).readTextFile(path),
-    writeText: async (path, text) => (await fs()).writeTextFile(path, text),
+    writeText: async (path, text, mode) => (await fs()).writeTextFile(path, text, mode == null ? undefined : { mode }),
+    // Needs the fs plugin's stat permission; refused without it, and the
+    // mode is then not kept.
+    mode: async (path) => {
+      const mode = (await (await fs()).stat(path)).mode;
+      return mode == null ? null : mode & 0o7777;
+    },
     writeBytes: async (path, bytes) => (await fs()).writeFile(path, bytes),
     mkdir: async (path) => { const m = await fs(); if (!(await m.exists(path))) await m.mkdir(path, { recursive: true }); },
     readDir: async (path) => (await fs()).readDir(path),

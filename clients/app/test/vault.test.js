@@ -226,6 +226,36 @@ describe("vault", () => {
     expect(store.tasks.size).toBe(count);
   });
 
+  it("adds a new task line once while this device cannot write notes", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    first.stop();
+    // Never opened online on this device: note writes are refused.
+    server.state.down = true;
+    const store = Store.load(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    expect(await store.writeBlocked("pages")).not.toBeNull();
+    fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md") + "- [ ] Call vet\n");
+    const vault = new Vault(store, fs);
+    for (let i = 0; i < 3; i++) await vault.run();
+    expect([...store.tasks.values()].filter((t) => t.title === "Call vet")).toHaveLength(1);
+    expect(vault.error).toBe(await store.writeBlocked("pages"));
+    store.stop();
+  });
+
+  it("adds no task twice for task lists the app wrote when the folder's index is lost", async () => {
+    const { store, fs, vault: first } = await setup();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    // Written before Buy milk's priority changed elsewhere, then given a new line.
+    fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md").replace("⏫", "🔼") + "- [ ] Call vet\n");
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await vault.run();
+    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Call vet"]);
+    expect(store.tasks.get("t1").priority).toBe(3);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
+  });
+
   it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
@@ -467,6 +497,28 @@ describe("vault", () => {
     expect(store.pages.get("p3").archived_at).toBeFalsy();
   });
 
+  it("archives nothing, and asks, when more than five notes have no file", async () => {
+    const { server, store, fs, vault } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    // A sync tool has brought the index but not these notes yet.
+    for (let i = 1; i <= 6; i++) fs.files.delete(`/v/Day ${i}.md`);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    const archived = () => server.state.pages.filter((p) => /^Day \d$/.test(p.title) && p.archived_at).length;
+    expect(archived()).toBe(0);
+    expect(fs.files.has("/v/Day 1.md")).toBe(false);
+    const notice = document.getElementById("note");
+    expect(notice.textContent).toBe("6 notes have no file in the folder. Nothing was changed.Archive those notes");
+
+    notice.querySelector("button").click();
+    await vi.waitFor(() => expect([...store.pages.values()].filter((p) => /^Day \d$/.test(p.title) && p.archived_at)).toHaveLength(6));
+    await store.flush();
+    expect(archived()).toBe(6);
+  });
+
   it("leaves a note file and the index whole when a write fails part way", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
@@ -484,6 +536,65 @@ describe("vault", () => {
     expect(vault.error).toBeNull();
     expect(fs.files.get("/v/Trip.md")).toContain("Day one: the coast");
     expect(store.pages.get("p1").body).toBe("# Plan\nDay one: the coast\n");
+  });
+
+  // Files with a mode, links that readDir does not follow, and a rename
+  // that can be refused, as on a real disk.
+  function diskFs({ refuseRename = false } = {}) {
+    const fs = memoryFs();
+    const { files } = fs;
+    const modes = new Map();
+    const links = new Map();
+    const at = (p) => links.get(p) ?? p;
+    const readDir = fs.readDir;
+    Object.assign(fs, {
+      modes,
+      links,
+      readText: async (p) => { if (!files.has(at(p))) throw new Error(`No such file: ${p}`); return files.get(at(p)); },
+      writeText: async (p, t, mode) => {
+        if (!files.has(at(p))) modes.set(at(p), mode ?? 0o644);
+        files.set(at(p), t);
+      },
+      mode: async (p) => modes.get(at(p)) ?? null,
+      rename: async (from, to) => {
+        if (refuseRename) throw new Error("The process cannot access the file because it is being used by another process.");
+        files.set(to, files.get(from));
+        modes.set(to, modes.get(from));
+        files.delete(from);
+        links.delete(to);
+      },
+      readDir: async (p) => [
+        ...(await readDir(p)).filter((e) => !links.has(`${p}/${e.name}`)),
+        ...[...links.keys()].filter((l) => l.startsWith(`${p}/`) && !l.slice(p.length + 1).includes("/")).map((l) => ({ name: l.slice(p.length + 1), isDirectory: false, isSymlink: true }))
+      ]
+    });
+    return fs;
+  }
+
+  it.each([
+    ["keeps the mode of a note file", {}, (fs) => fs.modes.set("/v/Trip.md", 0o600), (fs) => expect(fs.modes.get("/v/Trip.md")).toBe(0o600)],
+    ["writes through a link instead of replacing it", {}, (fs) => {
+      fs.files.set("/elsewhere/Trip.md", fs.files.get("/v/Trip.md"));
+      fs.files.delete("/v/Trip.md");
+      fs.links.set("/v/Trip.md", "/elsewhere/Trip.md");
+    }, (fs) => {
+      expect(fs.links.get("/v/Trip.md")).toBe("/elsewhere/Trip.md");
+      expect(fs.files.get("/elsewhere/Trip.md")).toContain("Day one");
+    }],
+    ["writes in place when the rename is refused", { refuseRename: true }, () => {}, (fs, vault) => {
+      expect(vault.error).toBeNull();
+      expect([...fs.files.keys()].filter((p) => p.endsWith(".aquamarine-tmp"))).toEqual([]);
+    }]
+  ])("%s", async (_, options, prepare, check) => {
+    const { store, vault } = await setup();
+    const fs = diskFs(options);
+    vault.fs = fs;
+    await vault.run();
+    prepare(fs);
+    await store.updatePage("p1", { body: "# Plan\nDay one: the coast\n" });
+    await vault.run();
+    expect(await fs.readText("/v/Trip.md")).toContain("Day one");
+    check(fs, vault);
   });
 
   it("keeps a note's earlier text as a note of its own when its file comes back emptied or cut short", async () => {
@@ -687,6 +798,19 @@ describe("vault", () => {
     }
   });
 
+  it("never writes a note over a file the folder's index does not track", async () => {
+    const { store, fs, vault } = await setup();
+    fs.watch = () => () => {};
+    vault.watch();
+    await vault.run();
+    // Made in another editor; the watcher has not reported it yet.
+    fs.files.set("/v/Ideas.md", "Mine\n");
+    store.createPage("Ideas", "From the app\n");
+    await vault.run();
+    expect(fs.files.get("/v/Ideas.md")).toBe("Mine\n");
+    expect(fs.files.get("/v/Ideas (2).md")).toContain("From the app\n");
+  });
+
   it("removes the file of a page that is gone", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
@@ -729,6 +853,31 @@ describe("vault", () => {
     expect(server.state.pages.find((p) => p.title === "Lists")?.body).toBe("Socks\n");
   });
 
+  it("finds the note of a file made in the folder when the next start no longer knows the id the server gave it", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    server.state.down = true;
+    fs.files.set("/v/Lists.md", "Socks\n");
+    await firstVault.run();
+    server.state.down = false;
+    await first.flush();
+    // The index still names the note by the id it had on this device.
+    const local = Object.keys(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages).find((id) => !server.state.pages.some((p) => p.id === id));
+    expect(local).toBeDefined();
+    first.stop();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    await store.refresh();
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await store.flush();
+    await vault.run();
+    await store.flush();
+    const lists = server.state.pages.filter((p) => p.title === "Lists");
+    expect(lists).toHaveLength(1);
+    expect(fs.files.get("/v/Lists.md")).toBe(`---\naquamarine-id: ${lists[0].id}\n---\nSocks\n`);
+    store.stop();
+  });
+
   it("removes the file of a note made on this device and discarded, and reads it back once as a new note only when it was edited", async () => {
     for (const edited of [false, true]) {
       const { server, store: first, fs, vault: firstVault } = await setup();
@@ -762,6 +911,15 @@ describe("vault", () => {
       if (edited) expect(plans[0].body).toContain("Dinner with Bob\nAnd Ann\n");
       expect(fs.files.has("/v/Plans.md"), label).toBe(edited);
     }
+  });
+
+  it("sends nothing for a note file saved again with other line endings", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace(/\n/g, "\r\n") + "\r\n");
+    await vault.run();
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/pages/p1")).toEqual([]);
   });
 
   it("reads the file of a deleted note back only when its text changed, not its line endings", async () => {
@@ -841,10 +999,24 @@ describe("vault", () => {
     expect(vault.needsFolder).toBe(true);
     for (const same of ["/v/", "/v\\"]) await expect(vault.open(same), same).rejects.toThrow("belongs to Personal");
     for (const nested of ["/v/Work", "/"]) await expect(vault.open(nested), nested).rejects.toThrow("inside the folder of Personal, or holds it");
+    // As the desktop app's scope does, a folder's .aquamarine opens only
+    // once the folder is kept.
+    const kept = new Set();
+    const readText = fs.readText;
+    Object.assign(fs, {
+      keepFolder: async (p) => { kept.add(p); },
+      forgetFolder: async (p) => { kept.delete(p); },
+      readText: async (p) => {
+        const meta = p.indexOf("/.aquamarine/");
+        if (meta >= 0 && !kept.has(p.slice(0, meta))) throw new Error("forbidden path");
+        return readText(p);
+      }
+    });
     // Synced from another device, where Personal wrote it.
     fs.files.set("/synced/.aquamarine/index.json", JSON.stringify({ pages: {}, account: "a1" }));
     await expect(vault.open("/synced")).rejects.toThrow("belongs to Personal");
     expect(vault.path).toBeNull();
+    expect(kept.has("/synced")).toBe(false);
     await vault.open("/v2");
     expect(vault.path).toBe("/v2");
     // Written by a workspace this person no longer has.
