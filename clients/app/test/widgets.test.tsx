@@ -96,7 +96,9 @@ describe("week widgets", () => {
     await wait(50);
     const day = container.querySelector(".wday")!;
     expect([...day.querySelectorAll(".witem")].map((li) => li.querySelector(".title")?.textContent ?? li.textContent)).toEqual(lines);
-    day.querySelector<HTMLButtonElement>(".wmore button")?.click();
+    const more = day.querySelector<HTMLButtonElement>(".wmore button");
+    if (size === "compact") expect(more!.getAttribute("aria-label")).toBe("2 more events on Tue 3 Nov 2026");
+    more?.click();
     if (size === "compact") expect(nav.open).toHaveBeenCalledWith("calendar", { filter: { date: "2026-11-03" } });
     done();
   });

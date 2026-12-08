@@ -447,6 +447,9 @@ describe("settings sections", () => {
       expect(document.activeElement).toBe(to);
       await click("Add condition");
       expect(inCard("Condition 1", "Field").value).toBe("tag");
+      // It starts on a prompt that can't be chosen back.
+      const prompt = inCard("Condition 1", "Is").options[0];
+      expect([prompt.textContent, prompt.disabled, prompt.selected]).toEqual(["Choose a tag", true, true]);
       choose(inCard("Condition 1", "Is"), "work");
       // The value is named by its field.
       expect(inCard("Condition 1", "Is").getAttribute("aria-label")).toBe("Tag is");

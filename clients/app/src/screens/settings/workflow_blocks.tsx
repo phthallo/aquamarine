@@ -41,6 +41,8 @@ const EXTENSION = "ExtensionRecord";
 const recordLabel = (record: string | null | undefined) => (record === EXTENSION ? "extension record" : RECORDS.find((r) => r.record === record)?.label ?? "record");
 const article = (noun: string) => `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+// A number box's value; null when it is empty.
+const numberIn = (input: HTMLInputElement) => (Number.isNaN(input.valueAsNumber) ? null : input.valueAsNumber);
 
 // What a change start watches, as one key: the record kind, or an
 // extension's collection.
@@ -301,7 +303,8 @@ export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "start
     if (!k?.key) continue;
     const value = x.c[k.key];
     if ((k.value === "days" || x.c.op === "within_days") && !(Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_DAYS)) return { text: `Days must be a whole number from 0 to ${MAX_DAYS}.`, card: x.key };
-    if ((typeof value === "number" && !Number.isFinite(value)) || (typeof value === "string" && !value.trim())) return { text: "Fill in every condition.", card: x.key };
+    // A cleared number box leaves null.
+    if ((typeof value === "number" && !Number.isFinite(value)) || (typeof value === "string" && !value.trim()) || (value === null && x.c.kind === "record_field")) return { text: "Fill in every condition.", card: x.key };
   }
   return null;
 }
@@ -651,7 +654,7 @@ export function WorkflowBlocksForm(props: Props) {
         </Show>
         <Show when={s.start.kind === "interval"}>
           <Field label="Hours">
-            <input type="number" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => setStart(s.key, "every_hours", e.currentTarget.valueAsNumber)} />
+            <input type="number" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => setStart(s.key, "every_hours", numberIn(e.currentTarget))} />
           </Field>
         </Show>
       </div>
@@ -732,13 +735,13 @@ export function WorkflowBlocksForm(props: Props) {
     const v = () => x.c[key];
     // The visible label is only the comparison ("Is"); the name adds the field ("Tag is").
     const named = `${k.label} ${(k.compare ?? "").toLowerCase()}`;
-    // `required`: it starts blank, to be chosen. A saved choice missing from
-    // the options (a tag still loading, a deleted project) stays chosen under
-    // `missing`. Accessors, so a choice made or a list that arrives keeps the
-    // select in place.
-    const pick = (options: () => [string, string][], required = false, missing?: () => string) => (
-      <select required={required} aria-label={named} value={String(v() ?? "")} onChange={(e) => patch(x.key, { [key]: e.currentTarget.value })}>
-        <Show when={required}><option value="" /></Show>
+    // `blank`: it starts on this prompt, to be chosen. A saved choice missing
+    // from the options (a tag still loading, a deleted project) stays chosen
+    // under `missing`. Accessors, so a choice made or a list that arrives
+    // keeps the select in place.
+    const pick = (options: () => [string, string][], blank?: string, missing?: () => string) => (
+      <select required={!!blank} aria-label={named} value={String(v() ?? "")} onChange={(e) => patch(x.key, { [key]: e.currentTarget.value })}>
+        <Show when={blank}><option value="" disabled>{blank}</option></Show>
         <For each={options()}>{([value, label]) => <option value={value} selected={value === String(v() ?? "")}>{label}</option>}</For>
         <Show when={v() && !options().some(([value]) => value === v())}><option value={String(v())} selected>{missing?.() ?? String(v())}</option></Show>
       </select>
@@ -758,9 +761,9 @@ export function WorkflowBlocksForm(props: Props) {
           </Show>
         </>
       );
-      case "tag": return <Field label={k.compare!}>{pick(() => tags().map((t) => [t.name, t.name]), true)}</Field>;
-      case "project": return <Field label={k.compare!}>{pick(() => projects().map((p) => [p.id, p.name]), true, () => names().project(String(v())) ?? "Deleted project")}</Field>;
-      case "note": return <Field label={k.compare!}>{pick(() => folders().map((p) => [p.id, p.title || "Untitled"]), true, () => names().note(String(v())) ?? "Deleted folder")}</Field>;
+      case "tag": return <Field label={k.compare!}>{pick(() => tags().map((t) => [t.name, t.name]), "Choose a tag")}</Field>;
+      case "project": return <Field label={k.compare!}>{pick(() => projects().map((p) => [p.id, p.name]), "Choose a project",() => names().project(String(v())) ?? "Deleted project")}</Field>;
+      case "note": return <Field label={k.compare!}>{pick(() => folders().map((p) => [p.id, p.title || "Untitled"]), "Choose a folder",() => names().note(String(v())) ?? "Deleted folder")}</Field>;
       case "priority": return (
         <Field label={k.compare!}>
           <select aria-label={named} value={String(v())} onChange={(e) => patch(x.key, { priority: Number(e.currentTarget.value) })}>
@@ -795,12 +798,12 @@ export function WorkflowBlocksForm(props: Props) {
           );
           if (x.c.op === "within_days") return (
             <Field label={compare()}>
-              <span class="wf-unit"><input type="number" required aria-label={`${valueName()} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />days</span>
+              <span class="wf-unit"><input type="number" required aria-label={`${valueName()} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: numberIn(e.currentTarget) })} />days</span>
             </Field>
           );
           if (type() === "number") return (
             <Field label="Value">
-              <input type="number" required aria-label={valueName()} step="any" value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: e.currentTarget.valueAsNumber })} />
+              <input type="number" required aria-label={valueName()} step="any" value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: numberIn(e.currentTarget) })} />
             </Field>
           );
           return (
@@ -824,7 +827,7 @@ export function WorkflowBlocksForm(props: Props) {
       }
       case "days": return (
         <Field label={k.compare!}>
-          <span class="wf-unit"><input type="number" required aria-label={`${named} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: e.currentTarget.valueAsNumber })} />days</span>
+          <span class="wf-unit"><input type="number" required aria-label={`${named} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: numberIn(e.currentTarget) })} />days</span>
         </Field>
       );
       default: return (

@@ -119,7 +119,8 @@ export function DayTray(props: {
     onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); });
   });
   // Messages a reload left unwritten; read once the workspace's person is known.
-  createEffect(() => { if (store().me && isToday()) void props.store.captureChat.restore(); });
+  const known = createMemo(() => !!store().me && isToday());
+  createEffect(on(known, (ready) => { if (ready) void props.store.captureChat.restore(); }));
   onCleanup(() => {
     const now = document.activeElement;
     if (!(before instanceof HTMLElement) || !before.isConnected || tray.contains(before)) return;

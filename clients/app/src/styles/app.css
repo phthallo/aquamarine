@@ -354,6 +354,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .this-week .witem .time.not-saved { color: var(--danger); }
 .this-week .witem .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .this-week .witem.wmore > button { color: var(--ink-3); }
+@media (pointer: coarse) { .this-week .witem.wmore > button { min-height: 44px; } }
 /* A compact tile has no room for the day column: the day sits above its items. */
 .this-week.compact .wday { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .this-week.compact .wday-head { height: 24px; padding: 0 2px; }
@@ -2023,7 +2024,6 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .wf-adds { margin-left: -10px; }
 .wf-empty .quiet, .wf-adds .quiet { font-size: var(--text-sm); color: var(--ink-3); }
 .wf-adds .quiet { margin-left: 6px; }
-.wf-section select[aria-label="Match"] { width: auto; min-width: 0; }
 /* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
 :is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
 .workflows .row:has(> .row) > div:first-child { min-width: 0; }
