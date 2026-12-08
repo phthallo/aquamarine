@@ -173,6 +173,10 @@ function PageEditor(props: PageViewProps) {
   let base: { body: string | undefined } | null = null;
   // Whether this editor made the page, so leaving it blank throws it away.
   let created = false;
+  // The workspace this editor opened in. Its draft was queued there as the
+  // workspace was left; written after, it would land in the next one.
+  const generation = props.store.generation;
+  const moved = () => props.store.generation !== generation;
   const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
   const titleText = (t: string | null | undefined) => t?.trim() || "Untitled";
   const typedTitle = () => titleText(title());
@@ -229,6 +233,7 @@ function PageEditor(props: PageViewProps) {
   // first await.
   function save(leaving = false) {
     clearTimeout(timer);
+    if (moved()) return;
     if (saving) { dirty = true; return; }
     if (!serverId() && blank()) { setState(""); return; }
     const attrs = { title: typedTitle(), body: body() };
@@ -250,6 +255,7 @@ function PageEditor(props: PageViewProps) {
       setBlocked(problem ?? "");
       if (problem && !waitingFor(problem)) { base ??= { body: started }; return false; }
       setHeld(!!problem);
+      if (moved()) return false;
       return attempt(async () => {
         const id = serverId();
         // Text typed since the save began was typed on the body handed over here.
@@ -279,7 +285,7 @@ function PageEditor(props: PageViewProps) {
 
   function discardIfBlank() {
     const id = serverId();
-    if (created && id && blank()) attempt(() => props.store.discardPage(id));
+    if (created && id && blank() && !moved()) attempt(() => props.store.discardPage(id));
   }
 
   function changed() {

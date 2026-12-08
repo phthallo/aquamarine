@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi } from "vitest";
+import { EditorView } from "@codemirror/view";
+import { Store } from "../src/store";
+import { pageScreen } from "../src/screens/pages";
+import type { Nav } from "../src/screens/shell";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
+
+type Server = ReturnType<typeof fakeServer>;
+interface Setup { server: Server; storage: ReturnType<typeof memoryStorage>; store: Store; gone: { a1: boolean } }
+
+// Every way off workspace a1, as the person or the server takes it.
+const paths: [string, (s: Setup) => Promise<unknown>][] = [
+  ["switch", ({ store }) => store.switchWorkspace("a2")],
+  ["create workspace", ({ store }) => store.createWorkspace("Work")],
+  ["accept invitation", ({ store }) => store.acceptInvitation("i1")],
+  ["sign-out", ({ store }) => store.signOut()],
+  ["401", async ({ server, store }) => {
+    server.state.unauthorized = true;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.signedIn).toBe(false));
+  }],
+  ["removed from the workspace", async ({ server, store, gone }) => {
+    gone.a1 = true;
+    server.me.accounts = [{ id: "a2", name: "Work" }];
+    await store.refresh();
+    await vi.waitFor(() => expect(store.accountId).toBe("a2"));
+  }],
+  ["another tab signs in as someone else", async ({ server, storage, store }) => {
+    storage.setItem("token", "tok2");
+    server.me.user = { id: "u2", name: "Bo", ai_enabled: false };
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: "token", storageArea: storage }));
+    await vi.waitFor(() => expect(store.signedIn).toBe(false));
+  }]
+];
+
+async function setup(): Promise<Setup> {
+  const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Old", updated_at: "2026-11-01T10:00:00Z" }] });
+  server.me.accounts.push({ id: "a2", name: "Work" });
+  const gone = { a1: false };
+  const fetch = async (url: string, init: RequestInit = {}) => {
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    if (gone.a1 && headers["X-Aquamarine-Account"] === "a1") return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    if (new URL(url).pathname.endsWith("/invitations/i1/accept")) return new Response(JSON.stringify({ id: "a2", name: "Work" }), { status: 201 });
+    return server.fetch(url, init);
+  };
+  const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+  const store = await Store.open(storage as never, { fetch: fetch as typeof globalThis.fetch, session: memoryStorage() as never });
+  await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+  return { server, storage, store, gone };
+}
+
+describe("leaving a workspace", () => {
+  it.each(paths)("on %s, keeps the open draft, the held delete and the queued write for the workspace left, and puts none of them in the next", async (_, leave) => {
+    const s = await setup();
+    const { server, storage, store } = s;
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen.el.querySelector(".mode button[aria-label=Source]")).not.toBeNull());
+    screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Source]")!.click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
+    const view = EditorView.findFromDOM(screen.el.querySelector(".source-host .cm-editor")!)!;
+    // Typed, and still waiting on the editor's save timer.
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Draft text" } });
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    server.state.down = true;
+    await store.capture("Call mum");
+    server.state.down = false;
+
+    await leave(s);
+    screen.dispose!();
+    screen.el.remove();
+    await wait(50);
+    await store.flush();
+
+    const elsewhere = server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] !== "a1" || r.headers?.Authorization !== "Bearer tok");
+    expect(JSON.stringify(elsewhere.map((r) => r.body))).not.toMatch(/Draft text|Call mum/);
+    expect(elsewhere.filter((r) => r.method === "DELETE")).toEqual([]);
+    expect(server.state.pages.map((p: { title: string }) => p.title).join()).not.toContain("conflict copy");
+    // A workspace that is gone keeps nothing; any other gets them, sent or
+    // kept on this device for it.
+    if (s.gone.a1) return store.stop();
+    const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a1|u1")).map((k) => storage.getItem(k)).join();
+    const toA1 = JSON.stringify(server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] === "a1").map((r) => r.body));
+    for (const text of ["Draft text", "Call mum"]) expect(toA1 + kept, text).toContain(text);
+    store.stop();
+  });
+});
