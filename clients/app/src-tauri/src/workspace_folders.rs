@@ -30,8 +30,12 @@ fn list_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 // allowed by name. Other dot paths such as `.git` stay closed, and a folder
 // picked only to import from gets no `.aquamarine` grant.
 fn allow_workspace_folder(scope: &Scope, folder: &Path) -> Result<(), String> {
-    scope.allow_directory(folder, true).map_err(|e| e.to_string())?;
-    scope.allow_directory(folder.join(META), true).map_err(|e| e.to_string())
+    scope
+        .allow_directory(folder, true)
+        .map_err(|e| e.to_string())?;
+    scope
+        .allow_directory(folder.join(META), true)
+        .map_err(|e| e.to_string())
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
@@ -166,10 +170,8 @@ mod tests {
 
     impl TempDir {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "aquamarine-scope-{}-{name}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("aquamarine-scope-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -218,7 +220,11 @@ mod tests {
         for hidden in [folder.join(".git"), folder.join(META).join(".hidden")] {
             fs::create_dir_all(&hidden).unwrap();
             fs::write(hidden.join("config"), "x").unwrap();
-            assert!(!scope.is_allowed(hidden.join("config")), "{}", hidden.display());
+            assert!(
+                !scope.is_allowed(hidden.join("config")),
+                "{}",
+                hidden.display()
+            );
         }
     }
 
