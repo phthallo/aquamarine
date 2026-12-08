@@ -41,6 +41,13 @@ The app names the extension's token after `name`. A `name` that starts with
 "Workflow:", also written with look-alike letters, cannot get a token,
 because tasks made by a workflow are marked that way.
 
+If the server stops taking the token, for example because the person was
+removed from the workspace or signed the token out, the extension stops and
+its row in Settings says "Its access ended." with a "Reconnect" button. The
+app never makes a new token without that press. Reconnect makes one with
+the scopes the person approved before, never more. When a newer version
+asks for more scopes, the row offers "Allow access" instead.
+
 `description` also reaches the AI assistant. When the extension declares
 collections or workflows, the app sends it to the server with them, and the
 assistant's system prompt and an MCP client's server instructions list the

@@ -790,24 +790,45 @@ describe("the aquamarine object", () => {
     expect(store.tasks.get(task.id)?.title).toBe("From probe");
   });
 
-  it("mints a new token when the server signs its own out, as removing the person from the workspace does", async () => {
-    const { call, server, store } = await running("", ["write:tasks"]);
+  it("stops once when the server signs its own token out, and Reconnect mints one with the approved scopes", async () => {
+    const { call, host, server } = await running("", ["write:tasks"]);
     const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
     server.state.signedOut = ["tok-d2"];
-    await expect(call("tasks.create", { title: "Refused" })).rejects.toThrow();
+    await Promise.allSettled([call("tasks.create", { title: "Refused" }), call("tasks.create", { title: "Refused too" })].map((p) => p.catch(() => {})));
     await settle();
+    expect(mints()).toHaveLength(1);
+    expect(host.states()[0]).toMatchObject({ enabled: true, running: false, error: "Its access ended." });
+    expect(host.canReconnect("probe")).toBe(true);
+
+    server.state.signedOut = [];
+    await host.reconnect("probe");
     await settle();
     expect(mints().map((r: any) => r.body.scopes)).toEqual([["write:tasks"], ["write:tasks"]]);
-    expect(store.read("ext_token:a1:probe")).not.toBeNull();
-    // The fake server numbers the new device as the old one, so its token
-    // reads the same.
-    server.state.signedOut = [];
+    expect(host.states()[0]).toMatchObject({ running: true, error: null });
     await call("tasks.create", { title: "Again" });
-    // A token refused again within the minute is not renewed again.
-    server.state.signedOut = [store.read("ext_token:a1:probe")];
-    await expect(call("tasks.create", { title: "Refused again" })).rejects.toThrow();
+  });
+
+  it("offers Allow access, not Reconnect, when an update adds scopes after its access ended, and Reconnect never mints them", async () => {
+    const { call, host, server } = await running("", ["write:tasks"]);
+    const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
+    server.state.signedOut = ["tok-d2"];
+    await call("tasks.create", { title: "Refused" }).catch(() => {});
     await settle();
-    expect(mints()).toHaveLength(2);
+    const updated = { ...MANIFEST, version: "1.1.0", scopes: ["write:tasks", "read:notes"] };
+    host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(updated) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/" }]) : ""))) as typeof fetch;
+    await host.install((await host.index())[0]);
+    await settle();
+    expect(host.missingScopes("probe")).toEqual(["read:notes"]);
+    expect(host.canReconnect("probe")).toBe(false);
+    await expect(host.reconnect("probe")).rejects.toThrow();
+    expect(mints()).toHaveLength(1);
+
+    // Allow access is the member's approval of the added scope.
+    server.state.signedOut = [];
+    await host.grantScopes("probe");
+    await settle();
+    expect(mints().map((r: any) => r.body.scopes)).toEqual([["write:tasks"], ["write:tasks", "read:notes"]]);
+    expect(host.states()[0]).toMatchObject({ running: true, error: null });
   });
 
   it("keeps per-extension settings and opens routes only from a command", async () => {
