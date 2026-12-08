@@ -876,13 +876,20 @@ export class Store extends EventTarget {
     // that needs the server, and there is nothing to keep yet.
     if (keep && (this.me || this.outbox.length)) await within(this.loadOutbox(), HOLD_WAIT);
     let sent: Promise<unknown> = Promise.resolve();
-    if (keep) {
-      this.dispatchEvent(new Event("save-drafts"));
-      sent = this.commitHolds();
-    }
-    const unsent = this.outbox.length;
+    let saved: Promise<void> | null = null;
     const key = this._outboxKey;
-    const saved = keep && unsent ? this.snapshot() : null;
+    let unsent = this.outbox.length;
+    // A failure here must still end the workspace, or sync stays halted.
+    try {
+      if (keep) {
+        this.dispatchEvent(new Event("save-drafts"));
+        sent = this.commitHolds();
+      }
+      unsent = this.outbox.length;
+      saved = keep && unsent ? this.snapshot() : null;
+    } catch (e) {
+      console.error("Leaving the workspace", e);
+    }
     this._leftAt = this._saveSeq;
     this.nextGeneration();
     // A workspace that is gone: the holds end without sending anything.

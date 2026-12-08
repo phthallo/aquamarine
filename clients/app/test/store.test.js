@@ -182,6 +182,29 @@ describe("sign-in", () => {
     store.stop();
   });
 
+  it("still switches, and sends the next workspace's writes, when keeping the last one's fails", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    await store.capture("Pack bags");
+    await store.flush();
+    server.state.down = false;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = vi.spyOn(store, "snapshot").mockImplementation(() => { throw new Error("storage gone"); });
+    try {
+      await store.switchWorkspace("a2");
+    } finally {
+      failing.mockRestore();
+      error.mockRestore();
+    }
+    expect(store.accountId).toBe("a2");
+    await store.capture("Call mum");
+    await store.flush();
+    const posted = server.state.requests.filter((r) => r.method === "POST" && r.path === "/captures" && r.headers["X-Aquamarine-Account"] === "a2");
+    expect(posted.map((r) => r.body.text)).toEqual(["Call mum"]);
+    store.stop();
+  });
+
   it("sends a workflow delete still in its Undo window to the workspace left, before the switch", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
