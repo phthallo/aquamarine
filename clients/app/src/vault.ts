@@ -1097,13 +1097,13 @@ export class Vault extends EventTarget {
       const page = store.pages.get(id);
       if (!onDisk.has(e.path) || !page || e.hash === "") continue;
       const text = await this.fs!.readText(this.file(e.path));
-      if (e.hash === hash(text)) continue;
+      if (unchanged(text, e)) continue;
       const body = stripId(text);
       e.hash = hash(text);
       touched = true;
       // A file that differs only by its id line, or by the frontmatter the
       // mirror made for it, has no edit to send.
-      if (e.body != null && (body === e.body || body === pageMarkdown({ ...page, body: e.body }))) continue;
+      if (e.body != null && [e.body, pageMarkdown({ ...page, body: e.body })].some((was) => normal(was) === normal(body))) continue;
       // The edit still goes on the note; what it held is kept as a note of
       // its own.
       const before = page.body ?? e.body;

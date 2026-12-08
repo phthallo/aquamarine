@@ -780,6 +780,15 @@ describe("vault", () => {
     }
   });
 
+  it("sends nothing for a note file saved again with other line endings", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace(/\n/g, "\r\n") + "\r\n");
+    await vault.run();
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/pages/p1")).toEqual([]);
+  });
+
   it("reads the file of a deleted note back only when its text changed, not its line endings", async () => {
     const { server, store, fs, vault } = await setup();
     await vault.run();
