@@ -723,6 +723,8 @@ export interface AiRun {
   created_at: string;
   // A workflow run that read with the server's copy of a collection key.
   keyed?: boolean;
+  // The outside client whose ask started a workflow run.
+  asked_by?: string | null;
 }
 
 export interface AiRecordItem {

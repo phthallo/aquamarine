@@ -255,6 +255,9 @@ type Props = {
   owned: boolean;
   // The saved workflow's starts that its clock conditions never let through.
   warning?: Workflow["warning"];
+  // Why an outside client's ask can't send text: the workflow runs one tool,
+  // or holds a key copy.
+  noInput?: "tool" | "key" | null;
 };
 
 // "When", the starts, and "Only if", the conditions, as stacked cards.
@@ -519,6 +522,12 @@ export function WorkflowBlocksForm(props: Props) {
       </Show>
       <Show when={s.start.kind === "change" && s.start.on_record === "Page" && s.start.on_action === "updated"}>
         <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
+      </Show>
+      <Show when={s.start.kind === "call"}>
+        <div class="hint">
+          A token or MCP client allowed to run workflows can ask.
+          {props.noInput === "tool" ? " It can't send text, because this workflow runs one tool." : props.noInput === "key" ? " It can't send text, because this workflow holds a key copy." : ""}
+        </div>
       </Show>
       <Show when={s.start.id && props.warning?.starts.includes(s.start.id)}>
         <div class="hint">Never falls within the clock conditions</div>

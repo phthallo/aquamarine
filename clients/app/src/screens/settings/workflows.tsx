@@ -455,7 +455,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const state = r.status === "running" ? "running" : r.status === "done" && !r.reply && !r.actions.length ? "no changes" : null;
-    return [text.charAt(0).toUpperCase() + text.slice(1), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
+    return [text.charAt(0).toUpperCase() + text.slice(1), r.asked_by && `asked by ${r.asked_by}`, r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
   };
   // A run that failed on one change's error shows it on that change only.
   // A fixed step's reply that only restates its one change is left out: the
@@ -523,7 +523,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               </Field>
             </div>
           </Show>
-          <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} />
+          <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} />
           <Show when={!owned()}>
           <div class="checks" role="radiogroup" aria-label="Step">
             <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>

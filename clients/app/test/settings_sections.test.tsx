@@ -145,10 +145,11 @@ describe("settings sections", () => {
     expect(posted()).toHaveLength(1);
     check("Notes", "Read");
     check("Calendar", "Change");
+    check("Workflows", "Run");
     submit(form());
     await tick();
-    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar"]);
-    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change)");
+    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar", "run:workflows"]);
+    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change), workflows (run)");
   });
 
   // The Workflows group of Models and tools, under fake timers.
@@ -511,6 +512,13 @@ describe("settings sections", () => {
       expect(note("Condition 4")).toEqual(["Notes are encrypted, so titles can't be read"]);
       expect(card("Condition 4").querySelector<HTMLInputElement>("input")!.disabled).toBe(true);
       expect(note("Group 1, any of")).toEqual(["Applies to the task start only"]);
+      expect(note("Start 5")).toEqual(["A token or MCP client allowed to run workflows can ask."]);
+      const step = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent!.trim() === label)!.querySelector("input")!;
+      step("Run one tool").click();
+      await wait();
+      expect(note("Start 5")).toEqual(["A token or MCP client allowed to run workflows can ask. It can't send text, because this workflow runs one tool."]);
+      step("Instructions").click();
+      await wait();
       // Notes are sealed, so no title condition can be chosen for one.
       expect([...card("Condition 1").querySelectorAll("option")].find((o) => o.value === "note_title_contains")!.disabled).toBe(true);
 
@@ -697,12 +705,13 @@ describe("settings sections", () => {
       const write = (id: string, status: string) => ({ id, tool: "notes_append", summary: "Add to a note", arguments: { id: "n1" }, status, auto_apply: true, error: null, remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" });
       const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied")], created_at: "2026-12-07T07:00:00Z" };
       const bare = { ...run, reply: null, actions: [] };
-      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3" }] } });
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3", asked_by: "Claude" }] } });
       button(rowOf(el, "News"), "Runs").click();
       await wait();
       expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app"]);
-      // A run with no reply and no changes says how it stands after its start time.
-      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual(["", " · running", " · no changes"]);
+      // A run with no reply and no changes says how it stands after its start
+      // time, and a run an outside client asked for names it.
+      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual(["", " · running", " · asked by Claude · no changes"]);
     } finally {
       vi.useRealTimers();
     }
