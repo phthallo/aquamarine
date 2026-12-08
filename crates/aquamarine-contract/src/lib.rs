@@ -151,6 +151,49 @@ impl Env {
             .map_err(|e| format!("seed SQL failed: {e}"))
     }
 
+    /// A transaction on its own connection, for holding a lock while a
+    /// request runs, so that a case can change a row between a route's
+    /// read and its write.
+    pub fn begin(&self) -> Result<sqlx::Transaction<'static, Postgres>, String> {
+        self.rt
+            .block_on(self.pool.begin())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn exec_in(
+        &self,
+        tx: &mut sqlx::Transaction<'static, Postgres>,
+        query: Query<'_, Postgres, PgArguments>,
+    ) -> Result<u64, String> {
+        self.rt
+            .block_on(query.execute(&mut **tx))
+            .map(|r| r.rows_affected())
+            .map_err(|e| format!("seed SQL failed: {e}"))
+    }
+
+    pub fn commit(&self, tx: sqlx::Transaction<'static, Postgres>) -> Outcome {
+        self.rt.block_on(tx.commit()).map_err(|e| e.to_string())
+    }
+
+    /// Waits up to 10 seconds for a statement starting with `prefix` to be
+    /// waiting on a lock.
+    pub fn wait_for_lock(&self, prefix: &str) -> Outcome {
+        for _ in 0..200 {
+            let waiting: i64 = self.scalar(
+                sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' \
+                     AND datname = current_database() AND starts_with(query, $1)",
+                )
+                .bind(prefix.to_string()),
+            )?;
+            if waiting > 0 {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err(format!("no `{prefix}` waited on a lock"))
+    }
+
     /// Runs `query`, which must return one row with a uuid `id`.
     pub fn insert(&self, query: Query<'_, Postgres, PgArguments>) -> Result<Uuid, String> {
         let row = self

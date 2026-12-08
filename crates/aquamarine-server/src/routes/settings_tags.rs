@@ -164,13 +164,15 @@ async fn update_once(
     // with one is still possible; `update` tries again.
     if name != before.name || color != before.color {
         let renamed = sqlx::query(
-            "UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1 AND name = $5",
+            "UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1 AND name = $5 \
+             AND color = $6",
         )
         .bind(tag_id)
         .bind(&name)
         .bind(&color)
         .bind(time::now())
         .bind(&before.name)
+        .bind(&before.color)
         .execute(&mut *tx)
         .await;
         let taken = "Name has already been taken".to_string();
@@ -222,10 +224,15 @@ async fn destroy_once(
         .bind(tag_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM tags WHERE id = $1")
+    // Renamed since it was read: the text was retagged under the old name.
+    let deleted = sqlx::query("DELETE FROM tags WHERE id = $1 AND name = $2")
         .bind(tag_id)
+        .bind(&tag.name)
         .execute(&mut *tx)
         .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(tag_changed());
+    }
     changes.deleted("Tag", tag_id);
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;

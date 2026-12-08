@@ -49,6 +49,7 @@ pub const CASES: &[Case] = &[
     case("settings/ask-key-kept-and-cleared", ask_key),
     case("settings/tags", tags),
     case("settings/tags-rename-and-refusals", tag_rename),
+    case("settings/tags-changed-meanwhile", tags_changed_meanwhile),
     case("settings/import", import),
     case("settings/import-vault-zip", import_vault),
     case(
@@ -1459,6 +1460,78 @@ fn tag_rename(env: &Env) -> Outcome {
         json!({ "color": "blue" }),
     )?
     .refused(404, "not found")
+}
+
+/// A tag renamed while a delete runs stays, under its new name, and the
+/// delete answers 409. A name another save takes while a rename runs
+/// answers 422.
+fn tags_changed_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Sow", "tags": ["garden", "beans"] }),
+    )?;
+    let index = ws.get("/settings/tags")?;
+    let id = |name: &str| {
+        index
+            .at("")
+            .as_array()
+            .and_then(|tags| tags.iter().find(|t| t["name"] == name))
+            .and_then(|t| t["id"].as_str())
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .ok_or(format!("no {name} tag"))
+    };
+    let (garden, beans) = (id("garden")?, id("beans")?);
+
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE").bind(garden),
+    )?;
+    let deleted = std::thread::scope(|scope| {
+        let request = scope.spawn(|| ws.delete(&format!("/settings/tags/{garden}")));
+        env.wait_for_lock("DELETE FROM tags")?;
+        env.exec_in(
+            &mut tx,
+            sqlx::query("UPDATE tags SET name = 'orchard' WHERE id = $1").bind(garden),
+        )?;
+        env.commit(tx)?;
+        request
+            .join()
+            .map_err(|_| "the request panicked".to_string())?
+    })?;
+    deleted.refused(
+        409,
+        "The tag or a record that uses it changed meanwhile. Try again.",
+    )?;
+    let names = ws.get("/settings/tags")?.pluck("", "name");
+    if !names.contains(&json!("orchard")) {
+        return Err(format!("tags after the refused delete: {names:?}"));
+    }
+
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query(
+            "INSERT INTO tags (account_id, name, color, created_at, updated_at) \
+             VALUES ($1, 'peas', 'blue', now(), now())",
+        )
+        .bind(ws.account_id),
+    )?;
+    let renamed = std::thread::scope(|scope| {
+        let request = scope.spawn(|| {
+            ws.patch(
+                &format!("/settings/tags/{beans}"),
+                json!({ "name": "peas" }),
+            )
+        });
+        env.wait_for_lock("UPDATE tags")?;
+        env.commit(tx)?;
+        request
+            .join()
+            .map_err(|_| "the request panicked".to_string())?
+    })?;
+    renamed.refused(422, "Name has already been taken")
 }
 
 fn import(env: &Env) -> Outcome {

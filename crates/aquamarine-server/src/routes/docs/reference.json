@@ -2034,7 +2034,7 @@
           "scope": [
             "write:tags"
           ],
-          "description": "Renames or recolours a tag."
+          "description": "Renames or recolours a tag, from `name` and `color`, and rewrites `#old` to `#new` in plain note bodies and task titles. Answers 422 when the name is taken, also by a save that took it while the rename ran, and 409 \"The tag or a record that uses it changed meanwhile. Try again.\" when the tag, or a note or task holding it, changed while the request ran; a 409 changes nothing."
         },
         {
           "verbs": [
@@ -2044,7 +2044,7 @@
           "scope": [
             "write:tags"
           ],
-          "description": "Deletes a tag."
+          "description": "Deletes a tag and its taggings, and drops the `#` from `#name` in plain note bodies and task titles. Answers 409 \"The tag or a record that uses it changed meanwhile. Try again.\" when the tag was renamed, or a note or task holding it changed, while the request ran; a 409 changes nothing."
         }
       ]
     },
