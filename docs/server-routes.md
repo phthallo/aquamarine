@@ -1375,13 +1375,20 @@ Differences from Rails:
   provider. Rails skips the push for pulled creates and updates but pushes
   pulled deletes back.
 - `DailyReportJob` logs a failed Slack daily plan and carries on with the
-  other workspaces. Rails fails the job.
+  other workspaces. Rails fails the job. The plan is claimed first: a
+  `report_deliveries` row in state `sending` is committed, then the plan
+  is posted and the row marked `sent` or `failed`. Each later
+  `DailyReportJob` (every 15 minutes) posts again the plans that failed or
+  that a stopped job left `sending` for 10 minutes, while they are within
+  3 hours of their first claim and have had fewer than 3 tries, claiming
+  each again first; after that the plan is not posted. A job stopped
+  between the post and the mark can post a plan twice.
 - `DailyReportJob` and `WeeklyReportJob` decide from the slot they were
   queued for (`args.slot`), so a job that runs up to 3 hours late still
-  sends for that slot, and record each report email and Slack plan in
+  sends for that slot, and record each report email in
   `report_deliveries` (one per member, workspace, local day and kind) in
-  the transaction that queues or posts it, so that a second job or a change
-  of time zone sends nothing twice. The weekly report is kept by its local
+  the transaction that queues it, so that a second job or a change of time
+  zone sends nothing twice. The weekly report is kept by its local
   Sunday, not by the week's last day, so a `week_start` changed between two
   slots of that Sunday does not send it again. Rails decides from the clock and
   records nothing.
