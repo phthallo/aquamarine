@@ -111,7 +111,7 @@ After any of these the folder holds the last complete write, plus any file edits
 
 ## Interactions with other systems
 
-**Permissions.** The folder is on the user's own disk; the app needs permission to read and write it. A failure shows in the "Folder" row as the error text. An edit sent from a file needs permission to edit pages, as any edit.
+**Permissions.** The folder is on the user's own disk; the app needs permission to read and write it. On Linux and macOS the desktop app may use everything in the folder except files and folders whose names start with "."; only `.aquamarine` is allowed by name, so `.git` and `.obsidian` stay closed to it. A failure shows in the "Folder" row as the error text. An edit sent from a file needs permission to edit pages, as any edit.
 
 **Encryption.** The folder holds the plain text of notes the device can open, including notes of an encrypted workspace. See the [privacy model](../../privacy-model.md); whoever can read the disk can read them.
 

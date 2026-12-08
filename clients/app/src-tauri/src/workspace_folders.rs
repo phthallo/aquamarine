@@ -8,10 +8,14 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::Mutex,
 };
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{
+    scope::fs::{Event, Scope},
+    AppHandle, Manager, Runtime,
+};
 use tauri_plugin_fs::FsExt;
 
 const FILE: &str = "workspace_folders.json";
+const META: &str = ".aquamarine";
 
 struct Folders(Mutex<Vec<PathBuf>>);
 
@@ -23,6 +27,25 @@ fn list_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         .join(FILE))
 }
 
+// On unix the scope requires a literal leading dot, so a folder's `**` grant
+// leaves out its `.aquamarine` directory, where the workspace keeps its
+// index. Whenever a folder is allowed with everything in it (at start, when
+// one is made, or when one is picked in the dialog, before the webview can
+// read it), its `.aquamarine` is allowed by name as well. Other dot paths
+// such as `.git` stay closed.
+fn allow_meta_with_folders(scope: &Scope) {
+    let inner = scope.clone();
+    scope.listen(move |event| {
+        let Event::PathAllowed(path) = event else {
+            return;
+        };
+        if path.file_name() == Some(META.as_ref()) || !inner.is_allowed(path.join("a").join("b")) {
+            return;
+        }
+        let _ = inner.allow_directory(path.join(META), true);
+    });
+}
+
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
     let folders: Vec<PathBuf> = list_file(app)
         .ok()
@@ -30,6 +53,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let scope = app.fs_scope();
+    allow_meta_with_folders(&scope);
     for folder in &folders {
         let _ = scope.allow_directory(folder, true);
     }
@@ -127,7 +151,55 @@ pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::single_name;
+    use super::{allow_meta_with_folders, single_name};
+    use tauri::{scope::fs::Scope, utils::config::FsScope};
+
+    // Built as the fs plugin builds its scope, with no config. The paths do
+    // not exist, so the scope matches them as written.
+    fn plugin_scope() -> Scope {
+        let app = tauri::test::mock_app();
+        Scope::new(
+            &app,
+            &FsScope::Scope {
+                allow: Vec::new(),
+                deny: Vec::new(),
+                require_literal_leading_dot: None,
+            },
+        )
+        .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_grant_opens_its_index_directory_and_no_other_dot_path() {
+        let folder = "/nonexistent/aquamarine-test/Notes";
+        let index = format!("{folder}/.aquamarine/index.json");
+
+        let bare = plugin_scope();
+        bare.allow_directory(folder, true).unwrap();
+        assert!(!bare.is_allowed(&index));
+
+        let scope = plugin_scope();
+        allow_meta_with_folders(&scope);
+        scope.allow_directory(folder, true).unwrap();
+        assert!(scope.is_allowed(&index));
+        assert!(scope.is_allowed(format!("{index}.aquamarine-tmp")));
+        assert!(scope.is_allowed(format!("{folder}/Trip plan.md")));
+        assert!(!scope.is_allowed(format!("{folder}/.git/config")));
+        assert!(!scope.is_allowed(format!("{folder}/.aquamarine/.hidden")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_grant_of_only_the_folder_itself_opens_no_index_directory() {
+        let parent = "/nonexistent/aquamarine-test";
+        let scope = plugin_scope();
+        allow_meta_with_folders(&scope);
+        scope.allow_directory(parent, false).unwrap();
+        scope.allow_file(format!("{parent}/export.md")).unwrap();
+        assert!(!scope.is_allowed(format!("{parent}/.aquamarine/index.json")));
+        assert!(!scope.is_allowed(format!("{parent}/export.md/.aquamarine/x")));
+    }
 
     #[test]
     fn a_folder_name_is_one_ordinary_component() {
