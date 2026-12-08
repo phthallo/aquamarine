@@ -40,6 +40,7 @@ vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => nul
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 // The buttons the open suggestion panel shows, by label.
 const shownButtons = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].map((b) => b.textContent || b.getAttribute("aria-label"));
 const choose = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === label)!.click();
@@ -702,8 +703,8 @@ describe("the aquamarine object", () => {
 
 // Installs one of the community extensions from the index, enabled with
 // what its manifest asks for.
-async function community(id: string, ai?: (path: string, body: unknown) => unknown) {
-  const ctx = await workspace(ai);
+async function community(id: string, ai?: (path: string, body: unknown) => unknown, options: Record<string, unknown> = {}) {
+  const ctx = await workspace(ai, options);
   await ctx.host.install((await ctx.host.index()).find((e) => e.id === id)!);
   await ctx.host.enable(id);
   await settle();
@@ -907,36 +908,26 @@ describe("end-to-end encrypted collections", () => {
     expect((await call("records.list", "notes", { tag: "orchard" })) as unknown[]).toEqual([]);
   });
 
-  it("encrypts a Personal page the assistant proposed when it is accepted, and refuses one already there", async () => {
+  it("encrypts a record the assistant proposed for an encrypted collection when it is accepted", async () => {
     const applied: { path: string; body: any }[] = [];
-    const { server, store } = await community("personal", (path, body: any) => {
+    const { server, store } = await community("people", (path, body: any) => {
       applied.push({ path, body });
-      if (path === "/ai/actions/batch") return { results: body.ids.map((id: string) => ({ id, status: 200 })) };
       return { id: path.split("/")[3], status: "applied" };
     });
-    await encryptedNotes(server, store, [{ title: "Health and routines", section: "theme" }], "personal", "pages");
-    const proposal = (id: string, title: string) => ({
-      id, tool: "personal_add_page", summary: "", status: "proposed" as const, error: null, remote: false, server: null, undoable: false, client: null, created_at: "",
-      arguments: { title, section: "theme", body: "Long walks after therapy", tags: ["walks"], mood: "low" }
-    });
+    await encryptedNotes(server, store, [{ name: "Anna" }], "people", "people");
+    const proposal = {
+      id: "act-1", tool: "people_add", summary: "", status: "proposed" as const, error: null, remote: false, server: null, undoable: false, client: null, created_at: "",
+      arguments: { name: "Ben Ortiz", how_met: "Climbing gym", tags: ["climbing"], mood: "low" }
+    };
 
-    expect(await store.ai.decide(proposal("act-1", "Running"), "apply")).toBe(true);
+    expect(await store.ai.decide(proposal, "apply")).toBe(true);
     expect(applied).toHaveLength(1);
     expect(applied[0].path).toBe("/ai/actions/act-1/apply");
     expect(Object.keys(applied[0].body)).toEqual(["sealed"]);
     expect(applied[0].body.sealed).toMatchObject({ id: expect.any(String), ciphertext: expect.stringMatching(/^v1\./), key_version: 1 });
-    expect(JSON.stringify(applied[0].body)).not.toMatch(/Running|therapy|walks/);
+    expect(JSON.stringify(applied[0].body)).not.toMatch(/Ortiz|Climbing|climbing/);
     // The server checks the proposal's declared fields against the schema; a field it drops is not sealed either.
-    expect((await keysFor(store).open({ ...applied[0].body.sealed, extension_id: "personal", collection: "pages" })).data).toEqual({ title: "Running", section: "theme", body: "Long walks after therapy" });
-
-    expect(await store.ai.decide(proposal("act-2", " health AND routines "), "apply")).toBe(false);
-    expect(applied).toHaveLength(1);
-
-    // Two proposals for the same new page in one bulk accept: the second is refused before either is stored.
-    await store.ai.bulk("all", [proposal("act-3", "Sleep"), proposal("act-4", "sleep ")], "apply");
-    expect(applied).toHaveLength(2);
-    expect(applied[1].body.ids).toEqual(["act-3"]);
-    expect(store.ai.bulks.get("all")!.failed.map((f) => f.action.id)).toEqual(["act-4"]);
+    expect((await keysFor(store).open({ ...applied[0].body.sealed, extension_id: "people", collection: "people" })).data).toEqual({ name: "Ben Ortiz", how_met: "Climbing gym" });
   });
 
   it("saves the kind of record, not its name, when a plain note links an encrypted record", async () => {
@@ -1360,49 +1351,144 @@ describe("extension tabs", () => {
     expect(store.read("ext_registered:a1:recipes")).toBeNull();
   });
 
-  it("saves a Personal page and relationship from their forms and draws the page's Markdown and record links", async () => {
-    const { host, server } = await community("personal");
-    const render = async (path: string) => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", path)); return el; };
-    const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("personal", "personal", name, data, path)).path;
+  it("lists the notes tagged personal by category under the memory note's first paragraph, filling paragraphs in after the titles", async () => {
+    const note = (id: string, title: string, category: string | null, body: string, tags = ["personal"]) =>
+      ({ id, title, body, category, tags, links: [], kind: "page", updated_at: "2026-11-04T10:00:00Z" });
+    const [memory, work] = [uuid(1), uuid(4)];
+    const pages = [
+      note(memory, " Memory", null, "---\naliases: [me]\n---\n# About me\n\nI climb with **[[Anna]]** and write [code](https://x.y)\nat night.\n\nSecond paragraph.", []),
+      note(uuid(2), "Sleep", "theme", "---\ntags: [personal]\ncategory: theme\n---\n## Now\n\n```\nnot this\n```\n\n- Bed by *eleven*, see [[Run log|runs]] #sleep\n"),
+      note(uuid(3), "health", "Theme", "Doctor in March."),
+      note(work, "Work", "theme", "Shipping."),
+      note(uuid(5), "2024", "year", "Moved."),
+      note(uuid(6), "2025", "year", "Stayed."),
+      note(uuid(7), "Aquamarine", "project", "Notes app."),
+      note(uuid(8), "No category", null, "Left out."),
+      note(uuid(9), "Groceries", "theme", "Not tagged.", [])
+    ];
+    const { host, server, store } = await community("personal", undefined, { pages });
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    const serve = server.fetch;
+    server.fetch = (async (url: string, init?: RequestInit) => {
+      if (new URL(url).pathname.endsWith(`/pages/${work}`)) await held;
+      return serve(url, init);
+    }) as typeof server.fetch;
+    const render = async (size?: "compact") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "", size)); return el; };
     const texts = (el: Element, selector: string) => [...el.querySelectorAll(selector)].map((n) => n.textContent!.trim());
+    const rows = (el: Element) => [...el.querySelectorAll("section")].map((s) => [s.querySelector("h2")!.textContent, [...s.querySelectorAll("[data-note]")].map((b) => [b.querySelector("strong")!.textContent, b.querySelector(".personal-para")?.textContent ?? null])]);
 
-    const page = await act("save_page", {
-      ...submitted(await host.renderView("personal", "personal", "new/theme"), "save"),
-      page_title: "Health and routines", summary: "Sleep keeps *slipping*.",
-      body: "## Sleep\nLate nights in **exam season**.\n\n- Therapy\n- Runs with [Anna](aquamarine:people/anna-1)\n\n> Eight hours is a myth",
-      refs: ["people/anna-1"]
-    }, "new/theme");
-    expect(server.state.records.find((r: any) => r.id === page)!.data).toEqual({
-      title: "Health and routines", section: "theme", summary: "Sleep keeps *slipping*.",
-      body: "## Sleep\nLate nights in **exam season**.\n\n- Therapy\n- Runs with [Anna](aquamarine:people/anna-1)\n\n> Eight hours is a myth",
-      refs: ["people/anna-1"]
-    });
+    const first = await render();
+    expect(first.querySelector(".personal-memory")!.getAttribute("data-note")).toBe(memory);
+    expect(first.querySelector(".personal-memory")!.textContent).toBe("I climb with Anna and write code at night.");
+    expect(rows(first)).toEqual([
+      ["Themes", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", null]]],
+      ["Years", [["2025", "Stayed."], ["2024", "Moved."]]],
+      ["Projects", [["Aquamarine", "Notes app."]]]
+    ]);
+    expect(first.querySelectorAll("section [data-note] time")).toHaveLength(6);
+    expect(texts(first, ".personal-people [data-action]")).toEqual(["People close to you"]);
 
-    expect(await act("save_relationship", { person: ["people/anna-1"], kind: "best friend", since: "last spring" }, "relationship/new")).toBe("relationship/new");
-    expect(texts(await render("relationship/new"), ".ext-error")).toEqual([expect.stringContaining("year")]);
-    const rel = await act("save_relationship", { person: ["people/anna-1"], kind: "best friend", since: "2019" }, "relationship/new");
-    expect(server.state.records.find((r: any) => r.id === rel)!.data).toEqual({ ref: "people/anna-1", kind: "best friend", since: "2019" });
+    const version = store.extensionRecordsVersion;
+    release();
+    await vi.waitFor(() => expect(store.extensionRecordsVersion).toBeGreaterThan(version));
+    expect(rows(await render())[0]).toEqual(["Themes", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
+    const compact = await render("compact");
+    expect(compact.querySelectorAll(".personal-para, time")).toHaveLength(0);
+    expect(texts(compact, "section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
 
-    const index = await render("");
-    expect(texts(index, "h2")).toEqual(["Relationships 1", "Themes 1", "Daily updates"]);
-    expect(index.querySelector(".ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
-    expect(index.querySelector(".ext-clamp")!.textContent).toBe("Sleep keeps slipping.");
+    // People's list filters live inside People, so the row opens its list as it is.
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+    await host.viewAction("personal", "personal", "close_people", {}, "");
+    expect(opened).toEqual(["ext/people/people"]);
+  });
 
-    const shown = await render(page);
-    const prose = shown.querySelector(".personal-prose")!;
-    expect(texts(prose, "h2")).toEqual(["Sleep"]);
-    expect(texts(prose, "strong")).toEqual(["exam season"]);
-    expect(texts(prose, "li")).toEqual(["Therapy", "Runs with"]);
-    expect(prose.querySelector("li .ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
-    expect(texts(prose, "blockquote")).toEqual(["Eight hours is a myth"]);
+  it("shows an empty Personal index as one line and New page, even when its old records cannot load", async () => {
+    const { host, server } = await community("personal");
+    const serve = server.fetch;
+    server.fetch = (async (url: string, init?: RequestInit) => {
+      if (new URL(url).pathname.includes("/extensions/personal/records/")) return new Response("{}", { status: 503 });
+      return serve(url, init);
+    }) as typeof server.fetch;
+    const el = document.createElement("div");
+    el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
 
-    // Undo brings the page back under its id, so links to it still work.
-    const gone = await host.viewAction("personal", "personal", "delete", {}, `${page}/edit`);
-    expect(gone.toast?.undo?.action).toBe("undo_delete");
-    expect(server.state.records.some((r: any) => r.id === page)).toBe(false);
-    expect((await host.viewAction("personal", "personal", "undo_delete", {}, "")).path).toBe(page);
-    expect(server.state.records.find((r: any) => r.id === page)!.data.title).toBe("Health and routines");
-    expect(shown.querySelector(".personal-summary em")!.textContent).toBe("slipping");
+    expect(el.querySelectorAll("section, .personal-hint")).toHaveLength(0);
+    expect([...el.querySelectorAll(".personal-lead [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["write_memory"]);
+    expect(el.querySelector('[data-key="n"]')!.getAttribute("data-action")).toBe("new_page");
+    expect(el.querySelector(".personal-people [data-action]")!.textContent).toBe("People close to you");
+  });
+
+  it("makes a new Personal page as an encrypted note with its frontmatter when notes are encrypted", async () => {
+    const { host, server, store } = await community("personal");
+    const { pagesKey } = await encryptPages(server, store, "Diary text");
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+    const from = server.state.requests.length;
+
+    await host.viewAction("personal", "personal", "new_page", {}, "");
+    const post = server.state.requests.slice(from).find((r) => r.method === "POST" && r.path === "/pages")!.body;
+    expect(post).not.toHaveProperty("title");
+    expect(post).not.toHaveProperty("body");
+    expect(post).toMatchObject({ category: "theme", tag_names: "personal" });
+    const sealed = JSON.parse(await cc.decrypt(pagesKey, post.ciphertext, cc.recordAad("a1", CORE, "pages", post.id, 1)));
+    expect(sealed).toEqual({ title: "Untitled", body: "---\ntags: [personal]\ncategory: theme\n---\n\n" });
+    expect(opened).toEqual([`page/${post.id}`]);
+  });
+
+  it("moves Personal's old pages and briefing into notes, keeps a record whose delete failed without copying it twice, and lists relationships to copy by hand", async () => {
+    const [sleep, year, brief, anna, run] = [uuid(21), uuid(22), uuid(23), uuid(24), uuid(25)];
+    const records = [
+      { id: sleep, extension_id: "personal", collection: "pages", data: { title: "Sleep", section: "theme", summary: "Sleep keeps slipping.", body: "## Now\nLate nights.", refs: ["people/anna-1"], sources: [`aquamarine/note-${run}`, `aquamarine/note-${uuid(99)}`] } },
+      { id: year, extension_id: "personal", collection: "pages", data: { title: "2024", section: "year" } },
+      { id: brief, extension_id: "personal", collection: "briefing", data: { body: "You climb." } },
+      { id: anna, extension_id: "personal", collection: "relationships", data: { ref: "people/anna-1", kind: "best friend", since: "2019", summary: "Met at uni.\nStill close." } }
+    ];
+    const pages = [
+      { id: run, title: "Run log", body: "5k", tags: [], links: [], kind: "page", updated_at: "2026-11-01T10:00:00Z" },
+      { id: uuid(26), title: "memory", body: "I write code.", tags: [], links: [], kind: "page", updated_at: "2026-11-01T10:00:00Z" },
+      { id: uuid(27), title: "Sleep", body: "My own sleep note.", tags: ["personal"], category: "theme", links: [], kind: "page", updated_at: "2026-11-01T10:00:00Z" }
+    ];
+    const { host, server } = await community("personal", undefined, { pages, records });
+    const render = async (path = "") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", path)); return el; };
+    const texts = (el: Element, selector: string) => [...el.querySelectorAll(selector)].map((n) => n.textContent!.trim());
+    const notesTitled = (title: string) => server.state.pages.filter((p: any) => p.title === title);
+    let refuse = true;
+    const serve = server.fetch;
+    server.fetch = (async (url: string, init?: RequestInit) => {
+      if (refuse && init?.method === "DELETE" && new URL(url).pathname.endsWith(`/${year}`)) return new Response("{}", { status: 500 });
+      // The server gives a new note a UUID, which notes.get needs; the fake server numbers them.
+      if (init?.method === "POST" && new URL(url).pathname.endsWith("/pages")) init = { ...init, body: JSON.stringify({ id: crypto.randomUUID(), ...JSON.parse(String(init.body)) }) };
+      return serve(url, init);
+    }) as typeof server.fetch;
+
+    expect(texts(await render(), ".personal-hint")).toEqual(["Move 3 old pages into notes. Move", "1 old relationship to copy into People. Show"]);
+    await host.viewAction("personal", "personal", "move", {}, "");
+    expect(notesTitled("Sleep").map((p: any) => p.body)).toEqual([
+      "My own sleep note.",
+      "---\ntags: [personal]\ncategory: theme\n---\n\nSleep keeps slipping.\n\n## Now\nLate nights.\n\n## About\n\n- [people](aquamarine:people/anna-1)\n\n## Sources\n\n- [[Run log]]\n"
+    ]);
+    expect(notesTitled("memory").map((p: any) => p.body)).toEqual(["I write code.\n\nYou climb.\n"]);
+    expect(server.state.records.map((r: any) => r.id)).toEqual([year, anna]);
+    expect(texts(await render(), ".personal-hint")[0]).toBe("Move 1 old page into notes. 1 page could not be moved last time. Move");
+
+    refuse = false;
+    await host.viewAction("personal", "personal", "move", {}, "");
+    expect(notesTitled("2024")).toHaveLength(1);
+    expect(server.state.records.map((r: any) => r.id)).toEqual([anna]);
+
+    const copy = await render("relationships");
+    expect(copy.querySelector(".ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
+    expect(texts(copy, ".personal-copy .personal-hint")).toEqual(["best friend, since 2019"]);
+    expect(texts(copy, ".personal-copy .personal-para")).toEqual(["Met at uni.\nStill close."]);
+    const removed = await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
+    expect(removed.toast?.undo?.action).toBe("undo_remove");
+    expect(server.state.records).toEqual([]);
+    await host.viewAction("personal", "personal", "undo_remove", {}, "relationships");
+    expect(server.state.records.map((r: any) => [r.id, r.data.kind])).toEqual([[anna, "best friend"]]);
+    await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
+    expect(texts(await render(), ".personal-hint")).toEqual([]);
   });
 
   it("updates Personal from notes changed since its last run, once a day, and only for the official extension", async () => {
