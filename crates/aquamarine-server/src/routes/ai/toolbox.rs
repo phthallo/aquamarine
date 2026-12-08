@@ -385,14 +385,14 @@ const SEARCHED: &[&str] = &["read:notes", "read:tasks", "read:projects", "read:r
 /// Whether an extension workflow's run, limited to `scopes`, may use `tool`.
 /// `scope` is the workspace tool's scope, or `None` for any other tool.
 /// Extension tools: its own, and others' by `read:extensions` or
-/// `write:extensions`.
+/// `write:extensions`, or those scopes narrowed to that extension.
 fn extension_allows(tool: &Tool, scope: Option<&str>, extension: &str, scopes: &[String]) -> bool {
     if tool.server.is_some() || tool.name == WEB_FETCH || tool.name == WEB_SEARCH {
         return false;
     }
-    let has = |s: &str| scopes.iter().any(|granted| granted == s);
+    let has = |s: &str| scopes.iter().any(|granted| crate::auth::covers(granted, s));
     if let Some(declared) = &tool.extension {
-        return declared.install.extension_id == extension || has(declared.scope());
+        return declared.install.extension_id == extension || has(&declared.extension_scope());
     }
     match scope {
         Some(workspace::ANY_READ) => SEARCHED.iter().all(|s| has(s)),

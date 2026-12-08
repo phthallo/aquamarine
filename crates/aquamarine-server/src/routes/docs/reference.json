@@ -223,7 +223,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\" } }` sets that extension's approval and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. Answers the same shape as `GET /me`."
+          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\", \"choice\": \"...\" } }` sets that extension's approval, with `choice` the option picked for its manifest's `scopeChoices`, and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. Answers the same shape as `GET /me`."
         }
       ]
     },
@@ -1224,7 +1224,7 @@
           "scope": [
             "read:extensions"
           ],
-          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted record instead. With `ids` (comma-separated, up to 100), those records. Needs `read:extensions`, unless the token is the extension's own."
+          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted record instead. With `ids` (comma-separated, up to 100), those records. Needs `read:extensions` or `read:extensions:<extension_id>`, unless the token is the extension's own."
         },
         {
           "verbs": [
@@ -1234,7 +1234,7 @@
           "scope": [
             "write:extensions"
           ],
-          "description": "Creates a record from the `data` object and answers 201. Needs `write:extensions`, unless the token is the extension's own."
+          "description": "Creates a record from the `data` object and answers 201. Needs `write:extensions` or `write:extensions:<extension_id>`, unless the token is the extension's own."
         },
         {
           "verbs": [
@@ -1794,7 +1794,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
+          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. `read:extensions:<id>` and `write:extensions:<id>` limit it to one extension's records. A scoped token cannot grant scopes it lacks; `read:extensions` covers `read:extensions:<id>`, and the same for writes. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
         },
         {
           "verbs": [

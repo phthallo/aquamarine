@@ -58,6 +58,12 @@ impl Declared {
         }
     }
 
+    /// `scope` narrowed to this tool's extension, which the broad scope
+    /// covers too.
+    pub(super) fn extension_scope(&self) -> String {
+        crate::auth::extension_scope(self.scope(), &self.install.extension_id)
+    }
+
     pub(super) fn write(&self) -> bool {
         !self.scope().starts_with("read:")
     }

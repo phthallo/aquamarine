@@ -11,7 +11,7 @@ import { zipSync } from "fflate";
 import { Store } from "../src/store";
 import { BATCH_PAGES, ImportStopped } from "../src/vault_import";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { ExtensionHost, ScopeError } from "../src/extensions/host";
+import { ExtensionHost, ScopeError, manifestChanges } from "../src/extensions/host";
 import { keysFor, CORE } from "../src/collection_keys";
 import { Sealing } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
@@ -122,6 +122,26 @@ describe("manifest", () => {
     expect(validateManifest({ ...base, links: [link] }).links).toEqual([{ ...link, record: null }]);
     expect(() => validateManifest({ ...base, links: [{ ...link, collection: "pets" }] })).toThrow(/declared collection/);
     expect(() => validateManifest({ ...base, links: [{ ...link, fields: [] }] })).toThrow(/fields/);
+  });
+
+  it("takes one scope question whose options each say what they allow and limit", () => {
+    const option = (id: string, scopes: string[]) => ({ id, label: id, scopes, allows: "It reads People.", limits: "Nothing else." });
+    const choices = { question: "What can it reach?", default: "people", options: [option("none", []), option("people", ["read:extensions:people"])] };
+    const manifest = validateManifest({ ...MANIFEST, scopeChoices: choices });
+    expect(manifest.scopeChoices).toEqual(choices);
+    expect(validateManifest({ ...MANIFEST, scopes: ["write:extensions:people"] }).scopes).toEqual(["write:extensions:people"]);
+    expect(validateManifest(MANIFEST).scopeChoices).toBeNull();
+    for (const [bad, message] of [
+      [[choices], /must be an object/],
+      [{ ...choices, default: "all" }, /"default" must name one of its options/],
+      [{ ...choices, options: [option("none", [])] }, /a list of 2 to 5/],
+      [{ ...choices, options: [option("none", []), option("none", [])] }, /option id twice/],
+      [{ ...choices, options: [option("none", []), option("people", ["read:extensions:People"])] }, /unknown scope "read:extensions:People"/],
+      [{ ...choices, options: [option("none", []), { ...option("people", []), limits: "" }] }, /"limits" for people/],
+      [{ ...choices, question: "" }, /"question"/]
+    ] as const) {
+      expect(() => validateManifest({ ...MANIFEST, scopeChoices: bad })).toThrow(message);
+    }
   });
 
   // test/models/extension_docs_test.rb checks the list against the server's.
@@ -518,6 +538,120 @@ describe("install, enable, disable, uninstall", () => {
     expect(host.states()[0]).toMatchObject({ enabled: true, running: true });
     expect((await store.api.me()).account.preferences?.extensions).toHaveProperty("people");
     expect((server.state.extensions.people as { tools: unknown[] }).tools).not.toEqual([]);
+  });
+
+  const NOTES = ["read:notes", "write:notes"];
+  const PEOPLE_ONLY = [...NOTES, "read:extensions:people", "write:extensions:people"];
+  const EVERY = [...NOTES, "read:extensions", "write:extensions"];
+  const personalMints = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "personal").map((r: any) => r.body.scopes);
+  const declaredScopes = (server: ReturnType<typeof fakeServer>) => (server.state.extensions.personal as { scopes: string[] }).scopes;
+
+  it("asks what Personal may reach when it is enabled, gives its token and workflow those scopes, and changes them from Settings", async () => {
+    const { server, store, host } = await workspace();
+    await host.install((await host.index()).find((e) => e.id === "personal")!);
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    const found = <T,>(value: T | null | undefined) => { if (!value) throw new Error("not shown yet"); return value; };
+    const dialog = () => found(document.querySelector<HTMLElement>(".confirm"));
+    const radio = (id: string) => dialog().querySelector<HTMLInputElement>(`input[value="${id}"]`)!;
+    const press = (label: string) => [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!.click();
+    try {
+      el.querySelector<HTMLInputElement>('[aria-label="Personal on for all your devices"]')!.click();
+      await vi.waitFor(() => expect(dialog().textContent).toContain("What can Personal reach in your other extensions?"));
+      expect(["none", "people", "all"].map((id) => radio(id).checked)).toEqual([false, true, false]);
+      expect(dialog().textContent).toContain("It can't see any other extension's records.");
+      expect(dialog().textContent).toContain("It asks to: read notes, change notes, read people's records, change people's records.");
+      radio("none").click();
+      expect(dialog().textContent).toContain("It asks to: read notes, change notes. It can do only these things.");
+      press("Enable");
+      await vi.waitFor(() => expect(host.states()[0]).toMatchObject({ enabled: true, running: true }));
+      expect(personalMints(server)).toEqual([NOTES]);
+      expect(declaredScopes(server)).toEqual(NOTES);
+      await store.flush();
+      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: NOTES, source: "official", choice: "none" } });
+
+      const change = await vi.waitFor(() => found([...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "No other extensions")));
+      change.click();
+      await vi.waitFor(() => expect(radio("none").checked).toBe(true));
+      radio("all").click();
+      press("Save");
+      await vi.waitFor(() => expect(personalMints(server)).toEqual([NOTES, EVERY]));
+      expect(declaredScopes(server)).toEqual(EVERY);
+      expect(server.state.requests.some((r: any) => r.method === "DELETE" && r.path === "/settings/devices/d2")).toBe(true);
+      await vi.waitFor(() => found([...el.querySelectorAll("button")].find((b) => b.textContent === "All extensions")));
+      await store.flush();
+      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: EVERY, source: "official", choice: "all" } });
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
+  it("gives Personal's token on another device the scopes of an answer changed elsewhere", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "personal")!;
+    await host.install(entry);
+    await host.enable("personal", false, "people");
+    await store.flush();
+    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    expect(b.host.states()[0]).toMatchObject({ id: "personal", enabled: true, running: true });
+    expect(personalMints(server)).toEqual([PEOPLE_ONLY, PEOPLE_ONLY]);
+
+    await host.setScopeChoice("personal", "none");
+    await store.flush();
+    await b.store.refresh();
+    await vi.waitFor(() => expect(b.store.read("ext_choice:a1:personal")).toBe("none"));
+    expect(personalMints(server)).toEqual([PEOPLE_ONLY, PEOPLE_ONLY, NOTES, NOTES]);
+    expect(b.host.states()[0]).toMatchObject({ enabled: true, running: true });
+  });
+
+  it("keeps the token of a Personal copy that has no such option when the answer changes elsewhere", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "personal")!;
+    await host.install(entry);
+    await host.enable("personal", false, "people");
+    await store.flush();
+    const saved = JSON.parse(store.read("ext:personal")!);
+    const { scopeChoices: _, ...before } = saved.manifest;
+    const old = await secondDevice(server, async (_h, s) => {
+      s.write("ext_installed", JSON.stringify(["personal"]));
+      s.write("ext:personal", JSON.stringify({ ...saved, manifest: { ...before, version: "2.0.1", scopes: EVERY } }));
+      s.write("ext_registered:a1:personal", "2.0.1");
+      s.write("ext_token:a1:personal", "tok-old");
+      s.write("ext_scopes:a1:personal", JSON.stringify(EVERY));
+      s.write("ext_enabled:a1", JSON.stringify(["personal"]));
+    });
+    await host.setScopeChoice("personal", "all");
+    await store.flush();
+    for (let i = 0; i < 3; i++) {
+      await old.store.refresh();
+      for (let j = 0; j < 4; j++) await settle();
+    }
+    expect(personalMints(server)).toEqual([PEOPLE_ONLY, EVERY]);
+    expect(old.store.read("ext_token:a1:personal")).toBe("tok-old");
+  });
+
+  it("limits Personal to People when it updates from the version that reached every extension", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "personal")!;
+    await host.install(entry);
+    const saved = JSON.parse(store.read("ext:personal")!);
+    const { scopeChoices: _, ...before } = saved.manifest;
+    store.write("ext:personal", JSON.stringify({ ...saved, manifest: { ...before, version: "2.0.1", scopes: EVERY } }));
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    await again.enable("personal");
+    const next = await again.preview(entry);
+    expect(manifestChanges(again.installed.get("personal")!.manifest, next, again.choiceOf("personal"))).toMatchObject({
+      scopesAdded: ["read:extensions:people", "write:extensions:people"], scopesRemoved: ["read:extensions", "write:extensions"]
+    });
+    await again.install(entry);
+    expect(again.missingScopes("personal")).toEqual(["read:extensions:people", "write:extensions:people"]);
+    await again.grantScopes("personal");
+    expect(personalMints(server)).toEqual([EVERY, PEOPLE_ONLY]);
+    expect(declaredScopes(server)).toEqual(PEOPLE_ONLY);
+    expect(again.states()[0]).toMatchObject({ enabled: true, running: true });
   });
 
   it("refuses an index entry whose manifest claims another id", async () => {

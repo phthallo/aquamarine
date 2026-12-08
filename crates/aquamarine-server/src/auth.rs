@@ -67,6 +67,45 @@ pub const ALL_SCOPES: &[&str] = &[
     "publish:notes",
 ];
 
+/// The broad extension scopes, each of which may be narrowed to one
+/// extension as `<scope>:<extension id>`.
+const EXTENSION_SCOPES: &[&str] = &["read:extensions", "write:extensions"];
+
+/// A scope in `ALL_SCOPES`, or `read:extensions:<id>` or
+/// `write:extensions:<id>` for one extension's records.
+pub fn known_scope(scope: &str) -> bool {
+    ALL_SCOPES.contains(&scope) || narrowed(scope).is_some()
+}
+
+/// The broad scope of a narrow extension scope.
+fn narrowed(scope: &str) -> Option<&'static str> {
+    EXTENSION_SCOPES.iter().copied().find(|broad| {
+        scope
+            .strip_prefix(broad)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .is_some_and(crate::routes::extensions::routable)
+    })
+}
+
+/// The scope that covers one extension's records only.
+pub fn extension_scope(broad: &str, extension_id: &str) -> String {
+    format!("{broad}:{extension_id}")
+}
+
+/// Whether `granted` covers `wanted`: the same scope, or a broad extension
+/// scope covering a narrow one. A narrow scope never covers the broad one.
+pub fn covers(granted: &str, wanted: &str) -> bool {
+    granted == wanted || narrowed(wanted) == Some(granted)
+}
+
+/// "Scopes must be from …", naming the narrow extension scopes too.
+pub fn scopes_message() -> String {
+    format!(
+        "Scopes must be from {}, read:extensions:<id> or write:extensions:<id>",
+        ALL_SCOPES.join(", ")
+    )
+}
+
 pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
 /// `Session::WEB_APP_NAME`: the device session `/:account_id/app` hands the
 /// web app.
@@ -301,7 +340,7 @@ impl Session {
     pub fn allows(&self, scope: &str) -> bool {
         self.scopes
             .as_ref()
-            .is_none_or(|scopes| scopes.iter().any(|s| s == scope))
+            .is_none_or(|scopes| scopes.iter().any(|s| covers(s, scope)))
     }
 
     /// For routes that act on whole workspaces (making or deleting one): a
@@ -969,5 +1008,38 @@ mod tests {
             assert_eq!(error.status(), StatusCode::FORBIDDEN);
         }
         assert!(session(None, None, None).require_unrestricted().is_ok());
+    }
+
+    #[test]
+    fn a_narrow_extension_scope_reaches_only_its_extension() {
+        let narrow = session(
+            Some(&["read:extensions:people", "write:extensions:people"]),
+            None,
+            None,
+        );
+        assert!(narrow.allows("read:extensions:people"));
+        assert!(narrow.allows("write:extensions:people"));
+        assert!(!narrow.allows("read:extensions"));
+        assert!(!narrow.allows("read:extensions:recipes"));
+        let broad = session(Some(&["read:extensions"]), None, None);
+        assert!(broad.allows("read:extensions:people"));
+        assert!(!broad.allows("write:extensions:people"));
+        // The broad scope covers only a well-formed extension id.
+        assert!(!broad.allows("read:extensions:"));
+        assert!(!broad.allows("read:extensions:People"));
+        assert!(!session(Some(&["read:notes"]), None, None).allows("read:notes:people"));
+
+        for (scope, known) in [
+            ("read:extensions:people", true),
+            ("write:extensions:my-ext", true),
+            ("read:extensions", true),
+            ("read:extensions:", false),
+            ("read:extensions:a", false),
+            ("read:extensions:people:x", false),
+            ("read:notes:people", false),
+            ("publish:notes:people", false),
+        ] {
+            assert_eq!(known_scope(scope), known, "{scope}");
+        }
     }
 }

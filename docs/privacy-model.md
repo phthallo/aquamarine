@@ -272,7 +272,7 @@ granted. This is inherent to bearer tokens and is already recorded in
 | Limit | Evidence |
 | --- | --- |
 | Kind `device`, with a digest, public key and encrypted private key; expiry required, at most 365 days | `src/routes/settings_devices.rs`, `create_key_token` |
-| Scopes only from `read:extensions write:extensions read:notes write:notes read:calendar write:calendar`, with at least one `read:` | `KEY_TOKEN_SCOPES` in `src/routes/settings_devices.rs` |
+| Scopes only from `read:extensions write:extensions read:notes write:notes read:calendar write:calendar` and the narrow `read:extensions:<id>` and `write:extensions:<id>`, with at least one `read:` | `KEY_TOKEN_SCOPES` in `src/routes/settings_devices.rs` |
 | REST controllers only `pages`, `calendar_events`, `extension_records`, `extension_files`, `suggestion_decisions` and `ai_comments`; every other controller answers 403. `/mcp` is also reachable | `KEY_TOKENS` constants (`src/routes/pages.rs`, `calendar.rs`, `extension_records.rs`, `extension_files.rs`, `suggestion_decisions.rs`, `page_ai_comments.rs`); `src/auth.rs`, `require_scope` |
 | The token reaches only collections it holds a key for, plain ones included | `src/routes/extension_records.rs`; `src/routes/ai/extension_tools.rs` |
 | Cannot publish: `publish:notes` is not an allowed key token scope | `KEY_TOKEN_SCOPES` in `src/routes/settings_devices.rs` |
@@ -289,7 +289,7 @@ granted. This is inherent to bearer tokens and is already recorded in
 | Browser session | Sign in (passkey, magic link, GitHub); cookie | none (full) | no | `src/browser.rs`, `start_session`; `src/auth.rs`, `BROWSER_LIFETIME` |
 | Device token | Sign-in flow, or `POST /settings/devices` | `scopes: nil` means full; a list means only those scopes | no | `src/auth.rs`, `Session::full`, `allows`; `src/routes/settings_devices.rs`, `create` |
 | MCP OAuth token | The consent page of `/oauth/authorize` | the MCP scopes in 4.3, plus `publish:notes` only when the person ticks it | no | `src/routes/mcp_oauth.rs`, `MCP_SCOPES`, `decide`, `create_token` |
-| Extension token | `POST /settings/devices` with `kind: extension`, minted by the app with the manifest's scopes | the manifest's scopes; reaches its own extension's records and files without a scope, and never another extension's | no | `src/routes/settings_devices.rs`, `inherit`; `src/routes/extension_records.rs`, `require_extension_data_scope`; `clients/app/src/extensions/host.ts` (token minted where `kind: "extension"` is sent) |
+| Extension token | `POST /settings/devices` with `kind: extension`, minted by the app with the manifest's scopes | the manifest's scopes, plus those of the `scopeChoices` option the member picked; reaches its own extension's records and files without a scope, and never another extension's | no | `src/routes/settings_devices.rs`, `inherit`; `src/routes/extension_records.rs`, `require_extension_data_scope`; `clients/app/src/extensions/host.ts` (token minted where `kind: "extension"` is sent) |
 | Key token | Desktop only, see 3.3 | limited set | yes | `src/routes/settings_devices.rs`, `create_key_token` |
 
 A token made by a scoped token can only hold scopes the maker holds, needs
@@ -329,6 +329,7 @@ accepts any read scope; `Rule::Own` skips the scope check for extension data
 | `read:settings` | Members (including email addresses), webhooks, connections, the Ask settings, extensions list | Plaintext (`src/routes/members.rs`, `src/routes/settings_webhooks.rs`, `src/routes/connections.rs`, `src/routes/settings_ask.rs`, `src/routes/extensions.rs`). Devices and passkeys are not listable by a scoped token. |
 | `write:settings` | Everything above, plus making tokens, inviting members, setting webhooks, connections, the Ask key, onboarding and `PATCH /me` | A holder of `write:settings` can mint tokens within its own scopes (`src/routes/settings_devices.rs`, `create`). |
 | `read:extensions`, `write:extensions` | Every extension's records and files | Plain collections as plaintext; sealed ones as ciphertext, unless the request is a key token (`src/routes/extension_records.rs`, `require_extension_data_scope`). |
+| `read:extensions:<id>`, `write:extensions:<id>` | One extension's records and files, and its MCP tools | As the broad scope, for that extension only. The broad scope covers the narrow one, never the reverse (`src/auth.rs`, `covers`, `known_scope`). |
 | any `read:` scope | Search, change feed (trimmed to the token's families) | `SearchesController`, `ChangesController` in `src/routes/views.rs`. |
 | all `read:` scopes | Workspace export | Export returns ciphertext for sealed rows it cannot open (`src/routes/export.rs`, `add_sealed`). |
 
@@ -365,7 +366,8 @@ MCP clients never see them. The resources `aquamarine://notes`,
 `aquamarine://tasks` and `aquamarine://routines` need `read:notes`,
 `read:tasks` and `read:routines` (`RESOURCES` in
 `src/routes/ai/endpoint.rs`). Extension tools use `read:extensions` or
-`write:extensions` (`src/routes/ai/extension_tools.rs`). Writes go through the
+`write:extensions`, or the same scope narrowed to the tool's extension
+(`src/routes/ai/extension_tools.rs`, `extension_scope`). Writes go through the
 change list so the person can see and undo them in the app, except in a sealed
 collection, where only the tool and the record's id are kept
 (`src/routes/ai/endpoint.rs`, `call`, `run_unlogged`), and a change that would

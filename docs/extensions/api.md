@@ -33,12 +33,22 @@ scoped REST tokens.
 | `write:settings` | Change preferences, webhooks, members, invitations and connections, and make narrower tokens |
 | `read:extensions` | Read the records every extension stores, such as recipes and people |
 | `write:extensions` | Change the records every extension stores, such as recipes and people |
+| `read:extensions:<id>` | Read the records of extension `<id>` only, such as `read:extensions:people` |
+| `write:extensions:<id>` | Change the records of extension `<id>` only |
 | `publish:notes` | Publish and unpublish pages |
+
+`<id>` follows the manifest `id` pattern. `read:extensions` covers every
+`read:extensions:<id>`, and `write:extensions` every
+`write:extensions:<id>`. A narrow scope never covers the broad one, so
+routes that read every extension's records at once still need
+`read:extensions`.
 
 A token made before scopes existed, or minted without a list, has every
 scope. Mint a scoped token with `POST /api/v1/settings/devices`
 (`{ "name", "scopes": [...], "kind": "extension", "extension_id" }`). The
-list must be a subset of the caller's own scopes. A scoped token is bound
+list must be a subset of the caller's own scopes, where a broad extension
+scope covers its narrow ones. A manifest's `scopeChoices` option adds its
+`scopes` to the manifest's for the extension's token and workflow runs. A scoped token is bound
 to the workspace it was minted in and is refused in any other.
 
 ## Client API (`aquamarine`)
@@ -213,12 +223,14 @@ or deleting one in Settings changes every record that has it. They are
 stored in the clear, also in end-to-end encrypted collections, so a
 collection's schema must not declare its own `tags` property.
 An extension's own token can access its own records without a scope, and
-no one else's; any other token needs `read:extensions` or `write:extensions`.
+no one else's; any other token needs `read:extensions` or `write:extensions`,
+or the same scope narrowed to that extension, such as `read:extensions:people`.
 A collection holds at most 5000 records of at most 256 KB each.
 
 Each declared tool becomes the MCP tool `<id>_<name>` (dashes in the id
 become underscores), shown to tokens with `read:extensions` for `list`
-and `get` and `write:extensions` for the rest. `list` takes `query`,
+and `get` and `write:extensions` for the rest, or those scopes narrowed to
+the extension. `list` takes `query`,
 `filter`, `tag`, `limit` and `offset`; `get` and `delete` take `id`; `create` takes the
 collection's schema and `tags`; `update` takes `id`, `tags` and any of the schema's fields.
 
