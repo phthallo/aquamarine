@@ -131,9 +131,11 @@ None of these are sealed. The server reads them.
 A published page is public by design. Unpublishing empties the snapshot's
 `title`, `body` and link columns (`take_down` and `clear_snapshot` in
 `src/routes/pages/publications.rs`), and the daily clean-up empties them for
-an expired page that is not archived (`clear_expired`). Archiving the note
-keeps the snapshot, so restoring the note puts the page back. Copies in
-backups and the write-ahead log are not covered (see 5).
+an expired page that is not archived (`clear_expired`). Deleting the note
+empties them too and leaves the page unpublished (`forget_page`, called from
+`destroy` in `src/routes/pages.rs`). Archiving the note keeps the snapshot,
+so restoring the note puts the page back. Copies in backups and the
+write-ahead log are not covered (see 5).
 
 ## 2. Keys
 

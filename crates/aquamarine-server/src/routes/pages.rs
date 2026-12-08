@@ -1474,8 +1474,9 @@ async fn archive(
     Ok(json_response(StatusCode::OK, out))
 }
 
-/// `DELETE /pages/:id`: erases an archived page for good. Tasks that
-/// pointed at it keep their text and lose the link.
+/// `DELETE /pages/:id`: erases an archived page for good, with its
+/// publication's snapshot. Tasks that pointed at it keep their text and
+/// lose the link.
 async fn destroy(
     ctx: PageCtx,
     State(state): State<AppState>,
@@ -1510,6 +1511,7 @@ async fn destroy(
         .await?;
     tags::remove_all(&mut tx, "Page", page.id).await?;
     crate::routes::ai::actions::forget_page_undo(&mut tx, account, page.id).await?;
+    publications::forget_page(&mut tx, page.id).await?;
     sqlx::query("DELETE FROM pages WHERE id = $1")
         .bind(page.id)
         .execute(&mut *tx)
