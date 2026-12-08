@@ -397,7 +397,7 @@ export function fakeServer(options = {}) {
     if (comment && method === "PATCH") {
       const row = (state.comments ?? []).find((c) => c.id === comment[2]);
       if (!row) return json({ error: "not found" }, 404);
-      row.data = body.data;
+      Object.assign(row, body.ciphertext ? { data: null, ciphertext: body.ciphertext, key_version: body.key_version } : { data: body.data });
       return json(row);
     }
     if (comment && method === "DELETE") {
@@ -1076,6 +1076,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     if (path === "/ai/runs" && method === "POST") return json(run("running"), 202);
     const polled = path.match(/^\/ai\/runs\/(r\d+)$/);
     if (polled) { listed = true; return json(run("done", polled[1])); }
+    if (/^\/ai\/runs\/r\d+\/forget_reply$/.test(path) && method === "POST") return new Response(null, { status: 204 });
     if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
       return json([...stored.values()].filter((a) => a.status === "proposed" && listed).reverse());
     }

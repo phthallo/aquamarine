@@ -364,9 +364,12 @@ export class Api {
   deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
   aiComments(pageId: string) { return this.get<NoteComment[]>(`/pages/${pageId}/ai_comments`); }
   // The device picks the id, which a sealed answer's ciphertext is bound to.
+  // `sealed`: the data went with the pages key.
   async saveAiComment(pageId: string, id: string, data: NoteCommentData, exists: boolean) {
-    const body = this.sealing && (await this.sealing.encrypts("pages")) ? await this.sealing.wrapped(id, data) : { data };
-    return exists ? this.patch<NoteComment>(`/pages/${pageId}/ai_comments/${id}`, body) : this.post<NoteComment>(`/pages/${pageId}/ai_comments`, { ...body, id });
+    const sealed = !!this.sealing && (await this.sealing.encrypts("pages"));
+    const body = sealed ? await this.sealing!.wrapped(id, data) : { data };
+    const comment = await (exists ? this.patch<NoteComment>(`/pages/${pageId}/ai_comments/${id}`, body) : this.post<NoteComment>(`/pages/${pageId}/ai_comments`, { ...body, id }));
+    return { comment, sealed };
   }
   deleteAiComment(pageId: string, id: string) { return this.delete(`/pages/${pageId}/ai_comments/${id}`); }
   suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number }>>("/suggestion_decisions/counts"); }
@@ -561,6 +564,8 @@ export class Api {
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.
   cancelAiRun(id: string) { return this.post<AiRun>(`/ai/runs/${id}/cancel`); }
+  // Clears a finished run's plain reply once its answer is kept sealed.
+  forgetAiReply(id: string) { return this.post<null>(`/ai/runs/${id}/forget_reply`); }
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }

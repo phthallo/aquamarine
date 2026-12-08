@@ -213,12 +213,16 @@ describe("a workflow's key to encrypted data", () => {
       ["The server holds a copy of this key for the workflow \"Morning news\" until 6 Jan 2027.", true],
       ["The server's copy of this key for Bob's workflow \"Team digest\" ended on 1 Dec 2026.", false]
     ]);
+    const hint = (label: string) => rowOf(el, label).querySelector(".hint")!.textContent;
+    expect([hint("Notes"), hint("Calendar event text")]).toEqual(["End-to-end encrypted, key 1. The server can read it for workflows. This device has no key", "Not end-to-end encrypted"]);
     button(lines()[0], "Remove").click();
     await wait();
     await answer("Remove");
     await wait();
     expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/workflows/w1/key"]);
     expect(lines()).toHaveLength(1);
+    // The expired copy left does not count.
+    expect(hint("Notes")).toBe("End-to-end encrypted, key 1. This device has no key");
   });
 
   it("in the browser says the desktop app is needed, shows the copy and still offers Turn off", async () => {

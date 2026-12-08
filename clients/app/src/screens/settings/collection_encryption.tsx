@@ -7,7 +7,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { Row } from "./row";
-import { ServerKeyCopies } from "./workflow_keys";
+import { collectionHint, ServerKeyCopies } from "./workflow_keys";
 import type { WorkflowKeyEntry } from "../../types";
 
 // Per collection: turn on end-to-end encryption. The records are
@@ -53,9 +53,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
     if (loaded.loading) return "Loading";
     const state = loaded();
     if (state !== true) return state || UNREACHABLE;
-    const version = keys().version(id, collection);
-    if (version == null) return "Encrypted on the server";
-    return keys().holds(id, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}. This device has no key`;
+    return collectionHint(keys(), props.copies, id, collection, "Encrypted on the server");
   };
 
   return (

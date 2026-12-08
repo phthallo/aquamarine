@@ -7,15 +7,15 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { LoadState, Row } from "./row";
-import { ServerKeyCopies } from "./workflow_keys";
+import { collectionHint, ServerKeyCopies } from "./workflow_keys";
 import type { WorkflowKeyEntry } from "../../types";
 
 type CoreCollection = "pages" | "calendar_events";
 const CORE_COLLECTIONS: { collection: CoreCollection; label: string; body: string }[] = [
   { collection: "pages", label: "Notes",
-    body: "Titles and bodies are encrypted on this device. The server still sees each note's tags, category, date, icon, folder and when it changed. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." },
+    body: "Titles and bodies are encrypted on this device. The server still sees each note's tags, category, date, icon, folder and when it changed. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device. Files already attached and tasks made from note text stay readable to the server." },
   { collection: "calendar_events", label: "Calendar event text",
-    body: "Titles, locations and meeting links of events made in Aquamarine are encrypted on this device; times stay readable. Events from connected calendars stay as they are." }
+    body: "Titles, locations, meeting links, descriptions and linked records of events made in Aquamarine are encrypted on this device. Times, time zones and repeat rules stay readable. Events from connected calendars stay as they are." }
 ];
 
 // The account key the end-to-end encrypted collections are wrapped to:
@@ -75,11 +75,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
     if (n) setNumbers({ ...numbers(), [m.identity_id]: n });
   }
 
-  const coreHint = (collection: CoreCollection) => {
-    const version = keys().version(CORE, collection);
-    if (version == null) return "Encrypted on the server";
-    return keys().holds(CORE, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}. This device has no key`;
-  };
+  const coreHint = (collection: CoreCollection) => collectionHint(keys(), props.copies, CORE, collection, "Not end-to-end encrypted");
 
   async function encryptCore(collection: CoreCollection, name: string, body: string) {
     const ok = await confirm(`Encrypt ${name.toLowerCase()} end to end?`, {

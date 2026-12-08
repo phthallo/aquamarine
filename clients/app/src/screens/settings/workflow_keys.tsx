@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { Store } from "../../store";
+import type { CollectionKeys } from "../../collection_keys";
 import type { WorkflowKey, WorkflowKeyEntry } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
@@ -37,10 +38,22 @@ export async function removeWorkflowKey(store: Store, workflowId: string, name: 
   return ok && attempt(() => store.api.removeWorkflowKey(workflowId));
 }
 
+const covers = (e: WorkflowKeyEntry, extensionId: string, collection: string) =>
+  e.collections.some((c) => c.extension_id === extensionId && c.collection === collection);
+
+// A collection's row in Settings > Encryption. `plain`: the hint while it
+// is not end-to-end encrypted.
+export function collectionHint(keys: CollectionKeys, copies: WorkflowKeyEntry[], extensionId: string, collection: string, plain: string) {
+  const version = keys.version(extensionId, collection);
+  if (version == null) return plain;
+  const read = copies.some((e) => !e.expired && covers(e, extensionId, collection)) ? ". The server can read it for workflows" : "";
+  return `End-to-end encrypted, key ${version}${read}${keys.holds(extensionId, collection) ? "" : ". This device has no key"}`;
+}
+
 // Under a collection's row in Settings > Encryption: each workflow whose
 // runs can read it with a copy the server holds.
 export function ServerKeyCopies(props: { store: Store; extensionId: string; collection: string; copies: WorkflowKeyEntry[]; onChange: () => void }) {
-  const mine = () => props.copies.filter((e) => e.collections.some((c) => c.extension_id === props.extensionId && c.collection === props.collection));
+  const mine = () => props.copies.filter((e) => covers(e, props.extensionId, props.collection));
   const workflow = (e: WorkflowKeyEntry) => (e.owner_name && e.owner_name !== props.store.userName ? `${e.owner_name}'s workflow "${e.workflow_name}"` : `the workflow "${e.workflow_name}"`);
   const line = (e: WorkflowKeyEntry) => {
     const day = endDay(e.expires_at, props.store.timezone);

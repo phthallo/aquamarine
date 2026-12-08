@@ -5,6 +5,7 @@ import { CORE } from "../src/collection_keys";
 import type { AiAction } from "../src/types";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
+import { askAbout } from "../src/note_comments";
 
 const signedIn = { server: "https://s", token: "tok", account: "a1" };
 const TEXT = "News: rain all week";
@@ -417,5 +418,16 @@ describe("a rename of an encrypted note", () => {
     await vi.waitFor(() => expect(store.pending).toBe(0));
     expect(JSON.parse(await cc.decrypt(pagesKey, saved().ciphertext, aad))).toEqual({ title: "Journal", body: `Lunch with Anna\n\n${TEXT}\n` });
     expect(store.pages.get(id)).toMatchObject({ title: "Journal", body: `Lunch with Anna\n\n${TEXT}\n` });
+  });
+});
+
+describe("Ask about this in an encrypted workspace", () => {
+  it("saves the answer sealed, then asks the server to forget the run's plain reply", async () => {
+    const { server, store, ai, id, opened } = await workspace();
+    expect(await askAbout(store, id, "Anna", "Who is Anna?")).toBe(true);
+    await vi.waitFor(() => expect(ai.requests.filter((r: { path: string }) => r.path.endsWith("/forget_reply")).map((r: { method: string; path: string }) => `${r.method} ${r.path}`)).toEqual(["POST /ai/runs/r1/forget_reply"]));
+    const [comment] = server.state.comments;
+    expect(comment.data).toBeNull();
+    expect(await opened(comment)).toEqual({ data: { quote: "Anna", question: "Who is Anna?", answer: "No answer came back.", run_id: "r1", failed: false } });
   });
 });
