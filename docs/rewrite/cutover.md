@@ -64,7 +64,7 @@ Optional, with the default when unset:
 | `AQUAMARINE_WEB_DIST` | Where the client build (`/:account/app` and `/client/*`) is read from. Default `clients/app/dist`, relative to the working directory. The image sets `/app/clients/app/dist`. |
 | `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. The image sets `/app/community`. |
 | `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets AI provider, web search, remote MCP server and integration URLs use http and reach private or local addresses. Unset means off. A workflow's "Fetch web pages" ignores it. |
-| `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` | Lets webhooks be saved for and delivered to private or local addresses. Unset means off. |
+| `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` | Lets webhooks be saved for and delivered to private or local addresses. Unset means off. Leave it unset in production. Webhooks used to follow `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`: a deploy that turns that on for a local model no longer lets webhooks reach private addresses, and needs this one as well only if private webhook targets are wanted. The server logs a warning at start while it is on (`outbound.rs`, `webhook_private_hosts_allowed`). |
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
 | `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
 | `ANTHROPIC_BASE_URL` | Overrides the Anthropic API base URL (`routes/ai/ask.rs`). |
