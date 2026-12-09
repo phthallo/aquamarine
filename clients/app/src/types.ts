@@ -454,6 +454,8 @@ export interface Invitation {
 export interface Members {
   members: Member[];
   invitations: Invitation[];
+  // The bytes the workspace's files take and its limit; an older server leaves it out.
+  files?: { used: number; limit: number };
 }
 
 export interface Passkey {

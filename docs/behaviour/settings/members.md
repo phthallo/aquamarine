@@ -8,6 +8,8 @@ Unlike preferences, this group is not queued. Each action goes straight to the s
 
 Each member row shows the name (with " (you)" after the user's own), the email address as a hint, and a chip with the role: "Member", "Admin" or "Owner". Each invitation row shows the email address and a chip "Invited". The roles are owner, admin and member: the owner and admins manage the workspace's people and settings, and members do not ([preferences](preferences.md)).
 
+Above the group, under the workspace and its folder, a "Files" row shows how much of the workspace's file storage its attachments take, from the member list's `files`: "1.2 GB of 5 GB used", counted in units of 1024 as the server counts its limit. Above 80% of the limit a thin bar shows under the text. Every member sees it. It is read when the tab opens, and is left out offline or when the read fails.
+
 ## The simple case
 
 An admin opens Settings, then "Members and folder". Under "Invite" they type `sam@company.com` and press "Invite". A row for the address appears with the chip "Invited", and an invitation email is sent. The field is cleared. The invited person joins when they accept: if they already have an Aquamarine profile, the invitation shows in their workspace menu with "Join" and "Decline" buttons; otherwise they follow the link in the email.

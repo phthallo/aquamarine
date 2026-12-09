@@ -126,6 +126,17 @@ describe("settings", () => {
     expect(el.querySelector('select[aria-label="Role of Ada"]')).toBeNull();
   });
 
+  it.each([
+    [1.2 * 1024 ** 3, "1.2 GB of 5 GB used", false],
+    [4.5 * 1024 ** 3, "4.5 GB of 5 GB used", true]
+  ])("shows how much of the workspace's file storage is used (%d bytes), with a bar only above 80%%", async (used, text, bar) => {
+    const { el, rowOf } = await open({}, "members-and-folder", { storage: { used, limit: 5 * 1024 ** 3 } });
+    await tick();
+    expect(rowOf("Files")?.textContent).toBe(`Files${text}`);
+    expect(!!rowOf("Files").querySelector("[role=progressbar]")).toBe(bar);
+    el.remove();
+  });
+
   it("adds a passkey with the server's challenge and sends the credential base64url-encoded", async () => {
     const bytes = (...b: number[]) => new Uint8Array(b).buffer;
     const create = vi.fn(async () => ({

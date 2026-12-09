@@ -20,7 +20,7 @@ function server() {
   const rows: StoredAttachment[] = [];
   const bytes = new Map<string, Uint8Array>();
   const posts: { query: URLSearchParams; type: string; body: Uint8Array }[] = [];
-  let refuse: string | null = null;
+  let refuse: { status: number; body: Record<string, unknown> } | null = null;
   let loseAnswer = false;
   let onRead: (() => void) | null = null;
   const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -31,7 +31,7 @@ function server() {
       const body = init.body instanceof Uint8Array ? init.body : new Uint8Array(await (init.body as Blob).arrayBuffer());
       const type = (init.headers as Record<string, string>)["Content-Type"];
       posts.push({ query: url.searchParams, type, body });
-      if (refuse) return json(422, { error: refuse });
+      if (refuse) return json(refuse.status, refuse.body);
       const q = url.searchParams;
       const existing = rows.find((r) => r.id === q.get("id"));
       if (existing) return json(200, existing);
@@ -60,7 +60,10 @@ function server() {
     return new Response(new Uint8Array(bytes.get(id)!), { status: 200 });
   };
   return {
-    rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; }, loseAnswers: (on: boolean) => { loseAnswer = on; },
+    rows, bytes, posts, fetch,
+    // `extra`: the rest of the error body, as the 413 of a full workspace has.
+    refuse: (reason: string | null, status = 422, extra: Record<string, unknown> = {}) => { refuse = reason == null ? null : { status, body: { error: reason, ...extra } }; },
+    loseAnswers: (on: boolean) => { loseAnswer = on; },
     reading: (fn: (() => void) | null) => { onRead = fn; }
   };
 }
@@ -182,6 +185,17 @@ describe("attachments", () => {
     expect(attachments.uploads).toEqual([]);
   });
 
+  it.each([
+    ["the workspace's files would pass its limit", "This workspace's files would pass its 5 GB limit. Delete some files to make room.", { used: 5 * 1024 ** 3 - 10, limit: 5 * 1024 ** 3 }, "the workspace has used its 5 GB.", false],
+    ["the file is larger than one file may be", "Files can be at most 25 MB", {}, "Files can be at most 25 MB", true]
+  ])("says when %s, and offers to try again only when that can help", async (_, said, extra, error, refused) => {
+    const { srv, attachments } = setUp();
+    srv.refuse(said, 413, extra);
+    attachments.add(png(), note().edit);
+    await idle(attachments);
+    expect(attachments.uploads.map((u) => [u.error, u.refused])).toEqual([[error, refused]]);
+  });
+
   it("seals the file and its name in an encrypted workspace and opens them on another device", async () => {
     const keys = sealedKeys();
     const { srv, attachments } = setUp(keys);
@@ -228,6 +242,8 @@ describe("attachments", () => {
     const progress: number[][] = [];
     await attachments.sealPlain((done, total) => progress.push([done, total]));
     expect(progress).toEqual([[1, 2], [2, 2]]);
+    // Each sealed copy names the plain one it replaces, which the quota leaves out.
+    expect(srv.posts.filter((p) => p.query.has("ciphertext")).map((p) => p.query.get("replaces"))).toEqual(plainIds);
     expect(srv.rows.every((r) => r.sealed && r.name == null && !plainIds.includes(r.id))).toBe(true);
     expect(JSON.stringify(srv.rows)).not.toContain("photo.png");
     expect(attachments.plainLeft).toBe(0);

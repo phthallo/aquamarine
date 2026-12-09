@@ -160,6 +160,8 @@ export function fakeServer(options = {}) {
     connections: options.connections || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
+    // The bytes the workspace's files take and its limit, as the member routes answer them.
+    storage: options.storage || { used: 0, limit: 5 * 1024 ** 3 },
     passkeys: options.passkeys || [],
     decisions: /** @type {any[]} */ ([]),
     // Registered extension declarations by id, and their records.
@@ -376,17 +378,18 @@ export function fakeServer(options = {}) {
         return json(null, 204);
       }
     }
-    if (path === "/settings/members") return json({ members: state.members, invitations: state.invitations });
+    const membersPayload = () => ({ members: state.members, invitations: state.invitations, files: state.storage });
+    if (path === "/settings/members") return json(membersPayload());
     const membership = path.match(/^\/settings\/members\/([^/]+)$/);
     if (membership && method === "PATCH") {
       const record = state.members.find((m) => m.id === membership[1]);
       if (!record) return json({ error: "not found" }, 404);
       record.role = body.role;
-      return json({ members: state.members, invitations: state.invitations });
+      return json(membersPayload());
     }
     if (path === "/settings/invitations" && method === "POST") {
       state.invitations.push({ id: `i${state.invitations.length + 1}`, email_address: body.email_address, created_at: new Date().toISOString() });
-      return json({ members: state.members, invitations: state.invitations }, 201);
+      return json(membersPayload(), 201);
     }
     if (path === "/settings/passkeys/options" && method === "POST") {
       return json({ challenge: "AQID", challenge_token: "signed", rp: { name: "Aquamarine", id: "s" }, user: { id: "ab12", name: "ada@example.com", displayName: "Ada" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], excludeCredentials: [{ type: "public-key", id: "BAUG" }] });

@@ -348,7 +348,9 @@ export class Attachments {
     switched();
     const sealed = await keys.seal(id, { name: row.name, content_type: row.content_type, key: encode(raw), sha256 });
     switched();
-    const made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
+    // `replaces`: the server leaves the plain copy's bytes out of the quota
+    // check, so a full workspace can still be encrypted.
+    const made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version), replaces: row.id }, body, "application/octet-stream");
     switched();
     const [copy] = await this.opened([made], keys);
     switched();
@@ -497,7 +499,8 @@ export class Attachments {
       if (made.name !== upload.name) this.relink(upload, embedMarkdown(upload.name), embedMarkdown(made.name));
     } catch (e) {
       upload.error = uploadError(e);
-      upload.refused = e instanceof ApiError && e.status === 413;
+      // A full workspace takes it again once files are deleted.
+      upload.refused = e instanceof ApiError && e.status === 413 && !workspaceFull(e);
       this.uploads = [...this.uploads];
     }
     this.changed();
@@ -598,8 +601,24 @@ export function renameLinks(body: string, notePath: string, placed: Placed) {
   return out + body.slice(at);
 }
 
-// Without the server's address, which the person cannot act on.
+// The workspace's file storage as the server counts its limit, in units of
+// 1024: "1.2 GB", "340 MB".
+export function storageSize(bytes: number) {
+  const MB = 1024 * 1024;
+  const GB = 1024 * MB;
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1).replace(/\.0$/, "")} GB`;
+  if (bytes >= MB) return `${Math.round(bytes / MB)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
+}
+
+// The 413 for a workspace whose files would pass its limit, unlike the
+// per-file one, names `used` and `limit`.
+const workspaceFull = (e: unknown) => e instanceof ApiError && e.status === 413 && typeof e.data?.limit === "number";
+
+// Without the server's address, which the person cannot act on. Shown after
+// "Not uploaded: ".
 function uploadError(e: unknown): string {
   if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) return "Can't reach the server. Try again when you're online.";
+  if (workspaceFull(e)) return `the workspace has used its ${storageSize((e as ApiError).data.limit)}.`;
   return e instanceof Error ? e.message : String(e);
 }

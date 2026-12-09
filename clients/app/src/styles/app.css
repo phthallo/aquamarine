@@ -93,6 +93,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .invite-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
 .folder-path { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .settings .row .row:has(> .folder-path) { min-width: 0; }
+.storage-use { display: grid; gap: 6px; justify-items: end; font-size: var(--text-sm); color: var(--ink-2); }
+.storage-use .meter { width: 160px; max-width: 100%; }
 .folder-notices { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-sm); }
 .folder-notices li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .folder-notices span { flex: 1 1 24ch; }

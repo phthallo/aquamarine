@@ -34,6 +34,8 @@ import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 import { holdBodyClass } from "~/ui/body-class";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
+import { storageSize } from "../attachments";
+import { Progress } from "~/ui/progress";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
@@ -261,6 +263,14 @@ function Workspace(props: { store: Store }) {
             </ul>
           </Show>
         </Show>
+        <Show when={members()?.files}>{(files) => (
+          <Row label="Files">
+            <div class="storage-use">
+              <span>{storageSize(files().used)} of {storageSize(files().limit)} used</span>
+              <Show when={files().used > files().limit * 0.8}><Progress value={files().used} max={files().limit} label="Files used" /></Show>
+            </div>
+          </Row>
+        )}</Show>
       </div>
       <Members store={props.store} />
       <Domains store={props.store} />
