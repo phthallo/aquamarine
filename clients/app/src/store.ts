@@ -3892,7 +3892,8 @@ export class Store extends EventTarget {
   // from there.
   private adoptOldCopy() {
     const account = this.read("account");
-    if (this.read("snapshot") != null && account && this.server && this.read(this.copyKey("snapshot", account)) == null && this.sessionCurrent) {
+    if (!this.sessionCurrent) return;
+    if (this.read("snapshot") != null && account && this.server && this.read(this.copyKey("snapshot", account)) == null) {
       try {
         for (const part of ["snapshot", "cursor", "refreshed_at"] as const) this.write(this.copyKey(part, account), this.read(part));
       } catch (e) {
