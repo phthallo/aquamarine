@@ -405,8 +405,13 @@ pub(super) struct Toolbox {
     journal: bool,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
-    /// Set once a read of this run opened a key copy; never cleared.
+    /// Set once a read of this run opened a key copy, or from the run's row
+    /// when it had read encrypted data before (`read_encrypted`); never
+    /// cleared.
     read: AtomicBool,
+    /// The kinds of encrypted record the run reads, such as "notes", for
+    /// the reason a held change gives.
+    read_kinds: Vec<String>,
     /// What a keyed run may still do once `read` is set.
     after_read: AfterRead,
     /// What the device of a device run sent, for the tools `on_device` adds.
@@ -420,6 +425,16 @@ pub(super) struct Toolbox {
 
 /// What `search` reads, so all of them are needed for it.
 const SEARCHED: &[&str] = &["read:notes", "read:tasks", "read:projects", "read:routines"];
+
+/// What the member calls the records of a collection, as a held change's
+/// reason names them.
+pub(crate) fn kind_label(extension: &str, collection: &str) -> String {
+    match (extension, collection) {
+        ("aquamarine", "pages") => "notes".into(),
+        ("aquamarine", "calendar_events") => "calendar events".into(),
+        (_, collection) => collection.replace('_', " "),
+    }
+}
 
 /// Whether a run limited to `scopes` may use `tool`: never one that sends
 /// data out. `scope` is the workspace tool's scope, or `None` for any other
@@ -557,6 +572,7 @@ impl Toolbox {
             journal: false,
             reads: None,
             read: AtomicBool::new(false),
+            read_kinds: Vec::new(),
             after_read: AfterRead::default(),
             device: None,
             limited: None,
@@ -622,6 +638,11 @@ impl Toolbox {
     ) -> Result<(), ApiError> {
         self.reads = Some(workflow);
         self.after_read = held.after_read;
+        self.read_kinds = held
+            .collections
+            .iter()
+            .map(|(extension, collection)| kind_label(extension, collection))
+            .collect();
         self.no_remote();
         let same_search = match &self.search {
             Some(search) => {
@@ -727,9 +748,42 @@ impl Toolbox {
         out
     }
 
-    /// Whether this keyed run has read with a key copy.
+    /// Whether the run has read encrypted data: a keyed run with a key copy,
+    /// or a device run its device sent decrypted records.
     pub(super) fn has_read(&self) -> bool {
-        self.reads.is_some() && self.read.load(Ordering::SeqCst)
+        self.read.load(Ordering::SeqCst)
+    }
+
+    /// For a run whose row says it read encrypted data (`read_encrypted`):
+    /// the run holds to that in every turn, also after a rebuild.
+    pub(super) fn already_read(&mut self, kinds: Vec<String>) {
+        self.read.store(true, Ordering::SeqCst);
+        if !kinds.is_empty() {
+            self.read_kinds = kinds;
+        }
+    }
+
+    /// The kinds the run reads encrypted, for its row's `read_encrypted`.
+    pub(super) fn read_kinds(&self) -> &[String] {
+        &self.read_kinds
+    }
+
+    /// Why `tool`'s change waits although the workflow saves at once.
+    pub(super) fn wait_reason(&self, tool: &Tool) -> String {
+        let read = match self.read_kinds.as_slice() {
+            [] => "data".to_string(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        let changed = match tool.action_tool().split('_').next().unwrap_or_default() {
+            "tasks" => "tasks are",
+            "events" => "calendar events are",
+            "notes" => "notes are",
+            "projects" => "projects are",
+            "routines" => "routines are",
+            _ => "this change is",
+        };
+        format!("Waits for you because this run read encrypted {read} and {changed} not encrypted.")
     }
 
     /// Whether `web_search` is refused now: the run has read and the grant
@@ -764,7 +818,12 @@ impl Toolbox {
     /// it has read encrypted data.
     pub(super) fn after_read_prompt(&self, saves: bool) -> String {
         if self.reads.is_none() {
-            return String::new();
+            // A device run read what its device decrypted before it began.
+            return if saves && self.has_read() {
+                "\n\nThis run has read encrypted data, so its changes outside encrypted records wait for the person instead of being saved.".into()
+            } else {
+                String::new()
+            };
         }
         let searches = self.search.is_some() && !self.after_read.search;
         let holds = saves && !self.after_read.save;

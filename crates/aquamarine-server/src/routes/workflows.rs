@@ -2709,6 +2709,33 @@ async fn begin(
         if let Some(sent) = notes.context.as_ref() {
             context["device_context"] = sent.stored();
         }
+        // What the device decrypted for the run: from the start the run has
+        // read encrypted data, so with "Save at once" its changes to what the
+        // server keeps readable wait for the member (`Toolbox::already_read`).
+        let mut read = Vec::new();
+        let sends_notes = !notes.notes.is_empty()
+            || notes
+                .context
+                .as_ref()
+                .is_some_and(DeviceContext::sends_notes);
+        if sends_notes
+            && super::sealed::current_version(conn, account, "pages")
+                .await?
+                .is_some()
+        {
+            read.push("notes");
+        }
+        if notes
+            .context
+            .as_ref()
+            .is_some_and(DeviceContext::sends_people)
+            && super::ai::people_sealed(conn, account).await?
+        {
+            read.push("people");
+        }
+        if !read.is_empty() {
+            context["read_encrypted"] = json!(read);
+        }
         // Where notes are sealed the server can't read their titles, so the
         // ids of the memory notes sent let `agent` refuse writes to them.
         let memory: Vec<String> = notes

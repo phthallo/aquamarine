@@ -42,6 +42,22 @@ const DEVICE_PERSON: &str = "Only for the people inside <device_context>, which 
     this run can read of them. Their records are end-to-end encrypted: a change waits for one \
     of the person's devices, which encrypts it.";
 
+/// Whether the workspace keeps People's records end-to-end encrypted.
+pub(crate) async fn people_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM extension_installs WHERE account_id = $1 \
+         AND extension_id = $2 AND COALESCE(encrypted_collections -> $3, 'null'::jsonb) <> 'null'::jsonb)",
+    )
+    .bind(account)
+    .bind(PEOPLE.0)
+    .bind(PEOPLE.1)
+    .fetch_one(conn)
+    .await
+}
+
 fn is_people(declared: &Declared) -> bool {
     declared.install.extension_id == PEOPLE.0 && declared.collection() == PEOPLE.1
 }
@@ -83,6 +99,18 @@ pub(crate) fn is_memory(title: &str) -> bool {
 }
 
 impl Context {
+    /// Whether the device sent notes or people in it, which it sends only
+    /// where they are end-to-end encrypted.
+    pub(crate) fn sends_notes(&self) -> bool {
+        !self.notes.is_empty()
+    }
+
+    pub(crate) fn sends_people(&self) -> bool {
+        self.people
+            .as_ref()
+            .is_some_and(|people| !people.is_empty())
+    }
+
     /// `None` when the request sends no `context`.
     pub(crate) fn parse(sent: Option<&Value>, zone: Tz) -> Result<Option<Self>, ApiError> {
         let Some(sent) = sent.filter(|v| !v.is_null()) else {
@@ -314,6 +342,7 @@ pub(crate) async fn reach(
         journal: false,
         reads: None,
         read: AtomicBool::new(false),
+        read_kinds: Vec::new(),
         after_read: AfterRead::default(),
         device: None,
         limited: None,
@@ -697,6 +726,7 @@ mod tests {
             journal: false,
             reads: None,
             read: AtomicBool::new(false),
+            read_kinds: Vec::new(),
             after_read: AfterRead::default(),
             device: Some(sent),
             limited: None,

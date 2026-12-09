@@ -2096,7 +2096,17 @@ before reading encrypted records." and is no longer offered, and a change
 outside encrypted collections that "Save at once" would save waits for the
 member instead, and the reply ends "Waits for you: this run read encrypted
 data."; `notes_create` and `notes_append` that a device seals are still
-saved by the app. A turn's reads run before its other calls, so a search or
+saved by the app. The held change's `wait_reason` (action JSON, column added
+by migration `20261209083000`) names what was read and what the change is
+to: "Waits for you because this run read encrypted notes and tasks are not
+encrypted."; a held change to an encrypted calendar's event or an encrypted
+collection's record has none. After the call that first opened a copy the
+agent writes the kinds the copy covers into `context.read_encrypted`, and a
+toolbox built from the row starts as having read (`Toolbox::already_read`).
+`begin` sets the same key for a device run whose device sent notes where
+notes are sealed (`notes`) or people where People is sealed (`people`), so
+such a run holds its plain changes from its first step, with no grant to
+lift it (case `ai/workflows-device-read-encrypted`). A turn's reads run before its other calls, so a search or
 change asked for beside a read counts as after it. `search_after_read` and
 `save_after_read` on the grant lift each rule; the system prompt tells the
 model the rule that applies. It is not given

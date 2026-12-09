@@ -98,6 +98,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-device-people", workflow_device_people),
     case("ai/workflows-device-notes", workflow_device_notes),
     case(
+        "ai/workflows-device-read-encrypted",
+        workflow_device_read_encrypted,
+    ),
+    case(
         "ai/workflows-device-changed-notes",
         workflow_device_changed_notes,
     ),
@@ -4781,6 +4785,124 @@ fn workflow_device_notes(env: &Env) -> Outcome {
         skipped.same("/status", json!("rejected"))?;
         skipped.same("/arguments", json!({}))?;
         skipped.same("/summary", json!("Tasks create"))?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A device run with "Save at once" that its device sent encrypted notes
+/// has read encrypted data from its start: a task waits with the reason, in
+/// a later turn too, while its change to a sent note waits for a device to
+/// encrypt and save it without asking. Sent no notes, it saves the task.
+fn workflow_device_read_encrypted(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::keys::encrypt_pages(env, &ws)?;
+        let note = Uuid::new_v4().to_string();
+        ws.post(
+            "/pages",
+            json!({ "id": note, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+        )?
+        .status(201)?;
+        let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        let calls = |calls: Value| json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } }] });
+        let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } }] });
+        let answers: Vec<&'static str> = [
+            calls(json!([
+                call("t1", "tasks_create", json!({ "title": "MARK-HELD" })),
+                call(
+                    "a1",
+                    "notes_append",
+                    json!({ "id": note, "text": "MARK-SEALED" })
+                ),
+            ])),
+            calls(json!([call(
+                "t2",
+                "tasks_create",
+                json!({ "title": "MARK-AGAIN" })
+            )])),
+            done.clone(),
+            calls(json!([call(
+                "t3",
+                "tasks_create",
+                json!({ "title": "MARK-PLAIN" })
+            )])),
+            done,
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3954,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3954/v1", "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Diary", "instructions": "File the notes.", "runs_on": "device", "saves": true }),
+        )?;
+        let run_with = |notes: Value| -> Result<aquamarine_contract::Resp, String> {
+            let started = ws.post(
+                &format!("/workflows/{id}/run"),
+                json!({ "notes": notes, "since": null, "through": null, "more": false }),
+            )?;
+            started.status(201)?;
+            let run = started
+                .at("/run_id")
+                .as_str()
+                .ok_or("no run_id")?
+                .to_string();
+            let done = finished(&ws, &run)?;
+            done.same("/status", json!("done"))?;
+            Ok(done)
+        };
+
+        let read = run_with(json!([{ "id": note, "title": "Diary", "body": "Buy seeds",
+            "updated_at": "2026-12-01T09:00:00Z" }]))?;
+        read.same(
+            "/reply",
+            json!("Done.\n\nWaits for you: this run read encrypted data."),
+        )?;
+        let reason =
+            "Waits for you because this run read encrypted notes and tasks are not encrypted.";
+        for (at, tool, status, auto_apply, why) in [
+            (0, "tasks_create", "proposed", false, json!(reason)),
+            (1, "notes_append", "proposed", true, Value::Null),
+            (2, "tasks_create", "proposed", false, json!(reason)),
+        ] {
+            let action = read.at(&format!("/actions/{at}"));
+            if action["tool"] != json!(tool)
+                || action["status"] != json!(status)
+                || action["auto_apply"] != json!(auto_apply)
+                || action["wait_reason"] != why
+            {
+                return Err(format!(
+                    "change {at} of the run that read stands as {action}"
+                ));
+            }
+        }
+        if ws.get("/tasks")?.body != json!([]) {
+            return Err("a task was saved after the run read encrypted notes".into());
+        }
+
+        let plain = run_with(json!([]))?;
+        plain.same("/actions/0/status", json!("applied"))?;
+        plain.same("/actions/0/wait_reason", Value::Null)?;
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
@@ -10548,6 +10670,26 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             || !told.contains("its changes outside encrypted records are not saved at once")
         {
             return Err("the model was not told why the search and save were held".into());
+        }
+        // The held task says why it waits; the earlier task and the sealed
+        // note's change, which a device saves, give no reason. The run's row
+        // keeps that it read, for a run built again from it.
+        first.same(
+            "/actions/1/wait_reason",
+            json!(
+                "Waits for you because this run read encrypted notes and tasks are not encrypted."
+            ),
+        )?;
+        first.same("/actions/0/wait_reason", Value::Null)?;
+        first.same("/actions/2/wait_reason", Value::Null)?;
+        let first_id = Uuid::parse_str(first.at("/id").as_str().ok_or("no run id")?)
+            .map_err(|e| e.to_string())?;
+        let stored: Value = env.scalar(
+            sqlx::query_scalar("SELECT context -> 'read_encrypted' FROM ai_runs WHERE id = $1")
+                .bind(first_id),
+        )?;
+        if stored != json!(["notes"]) {
+            return Err(format!("the run's row keeps read_encrypted {stored}"));
         }
 
         // The read is asked for after the search and the save in one turn,
