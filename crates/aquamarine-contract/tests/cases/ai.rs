@@ -6137,11 +6137,13 @@ fn workflow_due(env: &Env) -> Outcome {
         };
         let now = chrono::Utc::now();
         let hour = chrono::TimeDelta::hours(1);
-        // An hour after the start of the minute the job ran in.
+        // An hour after the last slot the job passed: each start stepped
+        // from its own slot, which fell at most two minutes before the case
+        // set it overdue, and the case has run for under two more.
         let moved_on = |name: &str, workflow: &Value| {
             let next = next_start(workflow)?;
             if next > now + hour
-                || next < now + hour - chrono::TimeDelta::minutes(2)
+                || next < now + hour - chrono::TimeDelta::minutes(4)
                 || next.timestamp_subsec_nanos() != 0
                 || next.timestamp() % 60 != 0
             {
