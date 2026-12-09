@@ -5,7 +5,11 @@
 // trusts before use (trust.rs). Approving a device, verifying a member,
 // replacing the account key and making a token that carries keys each ask
 // in a native dialog, which the webview cannot draw or answer.
+#[cfg(target_os = "android")]
+mod android_keystore;
 mod crypto;
+#[cfg(any(target_os = "android", test))]
+mod key_file;
 mod messages;
 pub(crate) mod store;
 mod trust;

@@ -45,6 +45,21 @@ impl From<&str> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+// A secret that can never be read again on this device, such as an Android
+// key file whose Keystore key is gone. It is not "locked": trying again
+// cannot help.
+#[derive(Debug)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct Unreadable(pub String);
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
 // Whether the last keychain call fell back to the file, for the status the
 // webview shows. Each call tries the keychain again.
 static NO_KEYCHAIN: AtomicBool = AtomicBool::new(false);
@@ -162,10 +177,11 @@ impl Keychain for System<'_> {
 }
 
 // The keyring crate has no Android store and falls back to one in memory,
-// which would lose every secret when the app restarts. The secrets go to a
-// folder of the app's private storage instead, which other apps cannot
-// read. It is not the "keys" folder: a successful set erases that folder's
-// copy of the same name.
+// which would lose every secret when the app restarts. Each secret goes to
+// a file in the app's private storage instead, encrypted with an AES key
+// that never leaves the Android Keystore (key_file.rs, android_keystore.rs).
+// It is not the "keys" folder: a successful set erases that folder's copy
+// of the same name.
 #[cfg(target_os = "android")]
 fn private_dir(app: &AppHandle) -> std::result::Result<PathBuf, keyring::Error> {
     let dir = app.path().app_data_dir().map_err(|e| keyring::Error::PlatformFailure(Box::new(e)))?.join("keystore");
@@ -174,22 +190,40 @@ fn private_dir(app: &AppHandle) -> std::result::Result<PathBuf, keyring::Error> 
 }
 
 #[cfg(target_os = "android")]
+const LOST_KEY: &str = "This phone's keys can't be read: the Android Keystore key that encrypted them is gone or no longer opens them. To approve this phone again, clear Aquamarine's storage in Android's app settings, which also drops changes not yet sent, then sign in and approve it from another device.";
+
+#[cfg(target_os = "android")]
+fn keystore_failure(failure: super::android_keystore::Failure) -> keyring::Error {
+    use super::android_keystore::Failure;
+    match failure {
+        Failure::Lost(detail) => keyring::Error::PlatformFailure(Box::new(Unreadable(format!("{LOST_KEY} ({detail})")))),
+        Failure::Other(detail) => keyring::Error::PlatformFailure(format!("Android Keystore: {detail}").into()),
+    }
+}
+
+#[cfg(target_os = "android")]
 impl Keychain for System<'_> {
     fn get(&self, name: &str) -> std::result::Result<Vec<u8>, keyring::Error> {
-        match fs::read(private_dir(self.0)?.join(account(name))) {
-            Ok(bytes) => Ok(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(keyring::Error::NoEntry),
-            Err(e) => Err(keyring::Error::PlatformFailure(Box::new(e))),
-        }
+        let file = match fs::read(private_dir(self.0)?.join(account(name))) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(keyring::Error::NoEntry),
+            Err(e) => return Err(keyring::Error::PlatformFailure(Box::new(e))),
+        };
+        let file = Zeroizing::new(file);
+        let damaged = |e: String| keyring::Error::PlatformFailure(Box::new(Unreadable(format!("{LOST_KEY} ({e})"))));
+        let Some((iv, sealed)) = super::key_file::decode(&file).map_err(damaged)? else { return Err(keyring::Error::NoEntry) };
+        super::android_keystore::open(iv, sealed).map_err(keystore_failure)
     }
     fn set(&self, name: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
+        let (iv, sealed) = super::android_keystore::seal(bytes).map_err(keystore_failure)?;
+        let file = super::key_file::encode(&iv, &sealed).map_err(|e| keyring::Error::PlatformFailure(e.into()))?;
         let path = private_dir(self.0)?.join(account(name));
         let tmp = path.with_extension("tmp");
         let failed = |e: std::io::Error| keyring::Error::PlatformFailure(Box::new(e));
         let mut out = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(failed)?;
-        out.write_all(bytes).map_err(failed)?;
+        out.write_all(&file).map_err(failed)?;
         out.sync_all().map_err(failed)?;
         fs::rename(&tmp, &path).map_err(failed)
     }
@@ -262,6 +296,7 @@ pub(crate) fn read_from(keychain: &impl Keychain, dir: &Path, name: &str) -> Res
             }
             Ok(Some(bytes))
         }
+        Err(keyring::Error::PlatformFailure(e)) if e.is::<Unreadable>() => Err(Error::other(e)),
         Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() || keychain.installed() => Err(not_responding()),
         Err(keyring::Error::PlatformFailure(_)) => {
             NO_KEYCHAIN.store(true, Ordering::Relaxed);
@@ -308,6 +343,7 @@ pub(crate) fn write_to(keychain: &impl Keychain, dir: &Path, name: &str, bytes: 
         }
         // Secrets go to the file only on a system without a keychain, never
         // because one failed.
+        Err(keyring::Error::PlatformFailure(e)) if e.is::<Unreadable>() => return Err(Error::other(e)),
         Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() || keychain.installed() => return Err(not_responding()),
         Err(keyring::Error::PlatformFailure(_)) => NO_KEYCHAIN.store(true, Ordering::Relaxed),
         Err(e) => return Err(keychain_error(e)),

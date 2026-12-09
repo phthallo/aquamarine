@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Only Rust calls these, over JNI (src/keys/android_keystore.rs).
+-keep class app.aquamarine.mobile.KeyFiles {
+    public static *;
+}
