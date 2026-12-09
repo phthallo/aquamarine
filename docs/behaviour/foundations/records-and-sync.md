@@ -75,7 +75,7 @@ On start, if this device's copy is less than 24 hours old the client continues f
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Web app | Same path. The copy is kept in this browser's local storage for this site, one per workspace, and the outbox in its IndexedDB, one per tab. | No effect. |
-| Desktop app with a workspace folder | Same path. After every sync the workspace folder is written from this device's copy; edits made in the folder become writes. | No effect. |
+| Desktop app with a workspace folder | Same path. After every change the workspace folder is written from this device's copy; edits made in the folder become writes. | No effect. |
 | Encrypted workspace, key on this device | Page titles and bodies (and encrypted collections) are sealed before sending; the server sees ciphertext. Changing only a title sends the body too, sealed with it. | No effect. |
 | Encrypted workspace, no key on this device | Writes that need sealing are refused (see Finishing). | No effect. |
 | Member without permission, or a token without the scope | Writes are refused. | No effect. |
@@ -115,7 +115,7 @@ After an interrupt the user is left with this device's copy as the outcome above
 
 **Archived and locked state.** Archived records stay records and sync like any other. Locked records sync as ciphertext and show as locked.
 
-**Workspace folder.** The folder is written from this device's copy after every sync. A file edited in the folder becomes a write. A push from the folder that fails leaves the file as it is, and the next pass tries again.
+**Workspace folder.** The folder is written from this device's copy after every change, once the records are loaded from this device or by a sync; files are removed and notes archived from it only after a sync ([workspace folder](../workspace-folder/workspace-folder.md)). A file edited in the folder becomes a write. A push from the folder that fails leaves the file as it is, and the next pass tries again.
 
 **Publishing.** Publishing and unpublishing go straight to the server. A note published with edits still queued is published with those edits.
 

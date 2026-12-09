@@ -15,12 +15,13 @@ const FILE: &str = "workspace_folders.json";
 const META: &str = ".aquamarine";
 
 // A folder as kept: the path it was picked by, and that path with links
-// resolved when it was kept. Earlier versions kept the resolved path alone.
+// resolved when it was kept. Earlier versions kept the picked path alone,
+// which is allowed as it is until `keep_workspace_folder` adds the other.
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 #[serde(untagged)]
 enum Kept {
     Both { path: PathBuf, canonical: PathBuf },
-    Canonical(PathBuf),
+    Picked(PathBuf),
 }
 
 struct Folders(Mutex<Vec<Kept>>);
@@ -32,7 +33,7 @@ fn allow_kept(scope: &Scope, kept: &Kept) -> Result<(), String> {
         Kept::Both { path, canonical } if fs::canonicalize(path).ok().as_ref() == Some(canonical) => {
             allow_by_both_paths(scope, path)
         }
-        Kept::Both { canonical, .. } | Kept::Canonical(canonical) => allow_workspace_folder(scope, canonical),
+        Kept::Both { canonical: folder, .. } | Kept::Picked(folder) => allow_workspace_folder(scope, folder),
     }
 }
 
@@ -89,7 +90,7 @@ fn remember<R: Runtime>(app: &AppHandle<R>, folder: &Path, canonical: PathBuf) -
     let mut folders = state.0.lock().map_err(|e| e.to_string())?;
     let kept = Kept::Both { path: folder.to_path_buf(), canonical };
     if !folders.contains(&kept) {
-        folders.retain(|f| !matches!(f, Kept::Both { path, .. } | Kept::Canonical(path) if path == folder));
+        folders.retain(|f| !matches!(f, Kept::Both { path, .. } | Kept::Picked(path) if path == folder));
         folders.push(kept);
         save(app, &folders)?;
     }
@@ -192,7 +193,7 @@ pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> 
     let state = app.state::<Folders>();
     let mut folders = state.0.lock().map_err(|e| e.to_string())?;
     let before = folders.len();
-    folders.retain(|f| !matches!(f, Kept::Both { path: p, .. } | Kept::Canonical(p) if p == &path || p == &kept));
+    folders.retain(|f| !matches!(f, Kept::Both { path: p, .. } | Kept::Picked(p) if p == &path || p == &kept));
     if folders.len() != before {
         save(&app, &folders)?;
     }
@@ -375,7 +376,7 @@ mod tests {
     }
 
     // Allowed by the path with links resolved (as a workspace folder kept
-    // before is, or an earlier version kept it), kept by the linked path as
+    // before is), kept by the linked path as
     // `keep_workspace_folder` keeps it, then allowed again from what was
     // kept as `init` does.
     #[cfg(unix)]

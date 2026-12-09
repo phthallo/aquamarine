@@ -850,6 +850,7 @@ export class Vault extends EventTarget {
         next[id] = { ...next[id], path };
         this.dirty = true;
       }
+      if (store.stale(generation)) return stop();
       await this.put(path, text, old);
       if (this.unreadable.has(path)) {
         if (old) next[id] = old;

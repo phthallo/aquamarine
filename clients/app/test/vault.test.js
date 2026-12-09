@@ -723,21 +723,37 @@ describe("vault", () => {
     expect(vault.notices).toEqual([]);
   });
 
-  it("removes and rewrites nothing when it runs while the store leaves the workspace", async () => {
+  // `inside` runs once the store has cleared its records, and the next
+  // workspace opens only after it ends, as when the leave's save is slow.
+  async function leaveWith(inside) {
     const { server, store, fs, vault } = await setup();
     server.me.accounts.push({ id: "a2", name: "Work" });
     await store.refresh();
     await vault.run();
     const before = new Map(fs.files);
-    // The run starts once the store has cleared its records, and the next
-    // workspace opens only after it ends, as when the leave's save is slow.
     let during;
     const clear = store.clearRecords.bind(store);
-    store.clearRecords = () => { clear(); store.clearRecords = clear; during = vault.run(); };
+    store.clearRecords = () => { clear(); store.clearRecords = clear; during = inside({ store, fs, vault }); };
     const choose = store.chooseWorkspace.bind(store);
     store.chooseWorkspace = (id) => during.then(() => choose(id));
     await store.switchWorkspace("a2");
     await during;
+    return { fs, before };
+  }
+
+  it("reads and writes nothing in a run started while the store leaves the workspace", async () => {
+    let reads = 0;
+    const { fs, before } = await leaveWith(({ fs, vault }) => {
+      const readText = fs.readText;
+      fs.readText = async (p) => { reads++; return readText(p); };
+      return vault.run().finally(() => { fs.readText = readText; });
+    });
+    expect(reads).toBe(0);
+    expect(new Map(fs.files)).toEqual(before);
+  });
+
+  it("removes and rewrites no file from records cleared for a workspace switch", async () => {
+    const { fs, before } = await leaveWith(({ vault }) => vault.mirror());
     for (const [path, text] of before) if (!path.startsWith("/v/.aquamarine/")) expect(fs.files.get(path), path).toBe(text);
   });
 
