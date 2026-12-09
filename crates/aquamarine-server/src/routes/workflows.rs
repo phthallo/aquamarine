@@ -3352,6 +3352,25 @@ async fn begin(
         context["fetches"] = json!(false);
         context["remote_servers"] = json!([]);
     }
+    // A limited run, fixed steps included, asks before it saves whatever the
+    // workflow says, so that nothing it writes reaches a record the client
+    // can read before the member has seen it. `propose` gives each of its
+    // changes the reason.
+    let held_for = match (&reach, call) {
+        (_, Some(call)) if call.input.is_some() || !call.trusted => Some(call.client.clone()),
+        (Reach::Limited { client, .. }, _) if !client.is_nil() => {
+            Some(client_name(conn, *client).await?)
+        }
+        (Reach::Limited { .. }, _) => Some("A client".to_string()),
+        (Reach::Synced { provider }, _) => Some(provider_name(provider).to_string()),
+        (Reach::Full, _) => None,
+    };
+    if let (Some(who), true) = (held_for, context["saves"] == json!(true)) {
+        context["saves"] = json!(false);
+        context["wait_reason"] = json!(format!(
+            "Waits for you because {who} started this run with limited access."
+        ));
+    }
     // A device calls the provider itself and cannot be held to the toolbox
     // limits of a limited run, so no limited run reaches one. Only a time
     // start or "Run now" of a device workflow is ever handed to a device,

@@ -148,6 +148,10 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/workflows-key-call-unlisted", workflow_key_call_unlisted),
     case(
+        "ai/workflows-limited-asks-first",
+        workflow_limited_asks_first,
+    ),
+    case(
         "ai/workflows-key-extension-scopes",
         workflow_key_extension_scopes,
     ),
@@ -9668,8 +9672,9 @@ fn workflow_change_synced(env: &Env) -> Outcome {
 /// Changes from a limited client and from the member, made before the job
 /// reads them, start two runs: one limited to the client's reach for the
 /// client's changes, then a full one for the member's. No change is lost.
-/// The note the limited run saves starts no run of a workflow that watches
-/// new notes, so the limit cannot be shed by chaining workflows.
+/// The note the limited run proposes, once the member accepts it, starts no
+/// run of a workflow that watches new notes, nor does the one the full run
+/// saves, so the limit cannot be shed by chaining workflows.
 fn workflow_change_mixed(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -9728,10 +9733,13 @@ fn workflow_change_mixed(env: &Env) -> Outcome {
             || !prompt.contains(&second)
             || prompt.contains(&own)
             || listed["actions"][0]["tool"] != json!("notes_create")
-            || listed["actions"][0]["status"] != json!("applied")
+            || listed["actions"][0]["status"] != json!("proposed")
         {
             return Err(format!("the client's run is listed as {listed}"));
         }
+        let action = listed["actions"][0]["id"].as_str().ok_or("no action id")?;
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .status(200)?;
 
         age_runs(env, &id)?;
         workflows_job(env)?;
@@ -10847,6 +10855,106 @@ fn workflow_key_call_unlisted(env: &Env) -> Outcome {
     if let Some(model) = model {
         let _ = model.join();
     }
+    result
+}
+
+/// A limited client's change starts a run of a "Save at once" workflow that
+/// asks first: the task the run makes waits for the member with the reason,
+/// and the client can neither read the run or its change nor accept it.
+/// Once the member allows the client for the workflow, its next change's
+/// run saves at once.
+fn workflow_limited_asks_first(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let make = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+        { "id": "call_make", "type": "function", "function": { "name": "tasks_create", "arguments": json!({ "title": "Read the instructions back" }).to_string() } },
+    ] } }] });
+    let make: &'static str = Box::leak(make.to_string().into_boxed_str());
+    let listener = listen_with(4014, requests.clone(), stop.clone(), move |request, _| {
+        if request.body.contains("\"role\":\"tool\"") {
+            (200, REPLY[0])
+        } else {
+            (200, make)
+        }
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:4014/v1", "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Triage", "instructions": "Triage the task.", "saves": true,
+                    "starts": [change_start("Task", "created")] }),
+        )?;
+        let client = ws.scoped(&["read:tasks", "write:tasks"])?;
+        let client_id = session_of(env, &client)?;
+        let as_client = |method: &str, path: &str| {
+            env.call(
+                method,
+                path,
+                Some(&client),
+                Some(&ws.account()),
+                Body::Json(&json!({})),
+            )
+        };
+        let write = |title: &str| -> Outcome {
+            env.call(
+                "POST",
+                "/tasks",
+                Some(&client),
+                Some(&ws.account()),
+                Body::Json(&json!({ "title": title })),
+            )?
+            .status(201)?;
+            workflows_job(env)
+        };
+
+        write("Plan the week")?;
+        let run = newest_run(&ws, &id, 1)?;
+        run.same("/actions/0/tool", json!("tasks_create"))?;
+        run.same("/actions/0/status", json!("proposed"))?;
+        run.same(
+            "/actions/0/wait_reason",
+            json!("Waits for you because Contract started this run with limited access."),
+        )?;
+        let run_id = run.at("/id").as_str().ok_or("no run id")?.to_string();
+        let action = run
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("no action id")?
+            .to_string();
+        for (method, path) in [
+            ("GET", format!("/ai/runs/{run_id}")),
+            ("GET", "/ai/actions".to_string()),
+            ("POST", format!("/ai/actions/{action}/apply")),
+        ] {
+            let seen = as_client(method, &path)?;
+            if seen.status != 403 {
+                return Err(format!(
+                    "the limited client got {} from {method} {path}",
+                    seen.status
+                ));
+            }
+        }
+
+        ws.put(
+            &format!("/workflows/{id}/clients/{client_id}"),
+            json!({ "access": "full" }),
+        )?
+        .status(200)?;
+        age_runs(env, &id)?;
+        write("Plan the month")?;
+        let run = newest_run(&ws, &id, 2)?;
+        run.same("/actions/0/status", json!("applied"))?;
+        run.same("/actions/0/wait_reason", Value::Null)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
     result
 }
 

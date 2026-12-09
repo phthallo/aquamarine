@@ -1890,6 +1890,16 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   `notify_limited` sends the once-per-pair `workflow_limited` notice as
   "<client>'s change did not run <workflow>" (case
   `ai/workflows-fixed-step-outward-limited`).
+  Every limited run (limited or synced reach, fixed steps included, or an
+  outside ask sent `input` or not `Call::trusted`) of a workflow with
+  `saves` gets `context.saves` false and `context.wait_reason` "Waits for
+  you because <client> started this run with limited access.", where
+  <client> is the asking client's name, the limited writer's shown name
+  ("A client" for an MCP change with no writer) or the provider's name.
+  `agent::propose` copies it into each change's `ai_actions.wait_reason`,
+  so the agent loop, a fixed step, a resumed run and `auto_apply_sql`,
+  which all read `context.saves`, ask first (case
+  `ai/workflows-limited-asks-first`).
   `context.started_by_client` `{id, name}` names the client when one
   client made every change (or the limited writer), and `GET
   /workflows/:id/runs` answers it as `started_by`, null otherwise.
