@@ -592,6 +592,10 @@ export function fakeServer(options = {}) {
       Object.assign(page, attrs, { updated_at: stamp() });
       return json(page.ciphertext ? { ...page, body: null } : page);
     }
+    if (pageMatch && method === "DELETE") {
+      state.pages = state.pages.filter((p) => p.id !== pageMatch[1]);
+      return json(null, 204);
+    }
     if (path === "/routines" && method === "GET") return json(state.routines);
     if (path === "/routines" && method === "POST") {
       const known = repeat(state.routines, body);

@@ -398,6 +398,8 @@ export class Store extends EventTarget {
   // The tasks of this workspace are loaded, from this device's copy or a
   // sync, since the last workspace or session change.
   tasksLoaded = false;
+  // Notes deleted on this device since the app started.
+  readonly deletedPages = new Set<string>();
   // Counts extension record changes from the feed, so an open extension tab
   // knows to render again.
   extensionRecordsVersion = 0;
@@ -2755,6 +2757,7 @@ export class Store extends EventTarget {
   async deletePage(id: string) {
     await this.api.delete(`/pages/${id}`);
     this.pages.delete(id);
+    this.deletedPages.add(id);
     this.snapshot();
     this.changed();
   }

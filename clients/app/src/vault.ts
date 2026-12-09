@@ -802,12 +802,12 @@ export class Vault extends EventTarget {
       if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) gone.push([id, old]);
       else next[id] = old;
     }
-    // The files of notes archived here go as usual. Past MISSING_UNASKED
-    // notes the store has no record of at all (a store loaded only in part),
-    // those files stay until the person asks.
+    // The files of notes archived, or deleted on this device, go as usual.
+    // Past MISSING_UNASKED notes the store has no record of at all (a store
+    // loaded only in part), those files stay until the person asks.
     const asked = this.removeGone ?? new Set<string>();
     this.removeGone = null;
-    const unasked = gone.filter(([id]) => !store.pages.has(id) && !asked.has(id));
+    const unasked = gone.filter(([id]) => !store.pages.has(id) && !store.deletedPages.has(id) && !asked.has(id));
     if (unasked.length > MISSING_UNASKED) {
       for (const [id, old] of unasked) next[id] = old;
       removals.push(...gone.filter(([id]) => !next[id]).map(([, old]) => old));
