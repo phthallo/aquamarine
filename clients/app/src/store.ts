@@ -534,7 +534,8 @@ export class Store extends EventTarget {
   // for the same workspace and person, merged in the order the writes were
   // made. Without the Web Locks API no tab can tell another is closed, so
   // only an earlier version's outbox and those this tab left are taken.
-  private async readOutbox(key: string): Promise<string | null> {
+  // `taken` is the writes taken over, in the order they were made.
+  private async readOutbox(key: string): Promise<{ text: string | null; taken: unknown[] }> {
     const base = baseOf(key);
     const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
     const run = async () => {
@@ -559,14 +560,29 @@ export class Store extends EventTarget {
         taken.push(k);
         lists.push(list);
       }
-      if (!taken.length) return own;
+      if (!taken.length) return { text: own, taken: [] };
       const text = JSON.stringify({ outbox: byAge([...lists, keptEntries(own) ?? []]) });
       await this._outboxDb.write(key, text, taken);
       if (this.held?.key === unknown && taken.some((k) => k.startsWith(`${unknown}|`))) this.write("held_writes", null);
-      return text;
+      return { text, taken: byAge(lists) };
     };
     const locks = webLocks();
-    return locks ? ((await locks.request(`aquamarine:outbox:${base}`, {}, run)) as string | null) : run();
+    return locks ? ((await locks.request(`aquamarine:outbox:${base}`, {}, run)) as Awaited<ReturnType<typeof run>>) : run();
+  }
+
+  // Takes over the outboxes of tabs closed since this one loaded its own, so
+  // their writes are sent now, merged with this tab's in the order they were
+  // made, rather than at the next page load.
+  private async takeClosedTabs() {
+    const key = this._outboxKey;
+    if (key == null || !webLocks() || this._secondCopy || this._outboxUnread) return;
+    const generation = this._generation;
+    const { text, taken } = await this.readOutbox(key);
+    if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
+    this._outboxText = text;
+    this.outbox = byAge([taken, this.outbox]) as Entry[];
+    this.changed();
+    void this.snapshot();
   }
 
   // Whether the outboxes kept for workspace and person `base` before the
@@ -1533,6 +1549,8 @@ export class Store extends EventTarget {
     this.syncing = true;
     try {
       await this.loadOutbox();
+      await this._flushing?.catch(() => {});
+      await this.takeClosedTabs().catch((e) => console.warn("The unsent changes of closed tabs could not be read", e));
       if (this.stale(generation)) return;
       // A sync that sent and received nothing leaves the snapshot as it was.
       let received = this.outbox.length > 0;
@@ -3858,7 +3876,7 @@ export class Store extends EventTarget {
       if (this.stale(generation)) return;
       let text: string | null;
       try {
-        text = await this.readOutbox(key);
+        text = (await this.readOutbox(key)).text;
       } catch (e) {
         // What IndexedDB holds stays there for a later session; this one
         // keeps its writes in localStorage, which that session reads too.
