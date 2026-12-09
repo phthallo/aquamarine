@@ -175,3 +175,68 @@ describe("notifications popover", () => {
     dispose();
   });
 });
+
+describe("a workflow_limited notification", () => {
+  const claude = { id: "d2", kind: "device", name: "Claude", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: false, scopes: ["read:tasks", "write:tasks"] };
+  const limitedNote = (unreached: string[]) => ({
+    id: "n1", kind: "workflow_limited", title: "Claude started Tidy tasks with limited reach", body: "It could not reach notes.", path: "/a1/settings/ai?workflow=w1",
+    read_at: null, created_at: "2026-12-09T09:00:00Z", data: { workflow_id: "w1", client: { id: "d2", name: "Claude" }, unreached }
+  });
+  async function popover(unreached: string[]) {
+    const server = fakeServer({
+      notifications: [limitedNote(unreached)],
+      devices: [claude],
+      workflows: [{ id: "w1", name: "Tidy tasks", instructions: "Tidy", saves: false, fetches: true, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null, writers: [{ id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false }], full_access_clients: [] }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() } as unknown as Nav;
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={nav} />, el);
+    await vi.waitFor(() => expect(el.querySelector(".notif .text")!.textContent).toContain("can only"));
+    const answer = (text: string) => [...el.querySelectorAll<HTMLButtonElement>(".notif button")].find((b) => b.textContent === text);
+    const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
+    const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body]);
+    return { server, store, el, nav, dispose, answer, confirmButton, puts };
+  }
+
+  it("names the workflow, the client's reach and what the run missed, and opens the workflow from its title", async () => {
+    const { el, nav, dispose } = await popover(["notes", "web pages"]);
+    const row = el.querySelector<HTMLElement>(".notif")!;
+    expect(row.tagName).toBe("DIV");
+    expect(row.querySelector(".title")!.textContent).toBe("Tidy tasks ran with limited access");
+    expect(row.querySelector(".text")!.textContent).toBe(" Claude started it and can only write tasks, so the run couldn't read notes or fetch web pages.");
+    row.querySelector<HTMLButtonElement>(".title")!.click();
+    expect(nav.go).toHaveBeenCalledWith("settings/models-and-tools?workflow=w1");
+    dispose();
+  });
+
+  it("gives the client full access after the confirm, and a cancelled confirm sends nothing", async () => {
+    const { server, store, answer, confirmButton, puts, dispose } = await popover(["notes"]);
+    answer("Allow for this workflow")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Give Claude full access to this workflow?"));
+    expect(document.querySelector(".confirm")!.textContent).toContain("Claude will be able to start this workflow with everything the workflow can reach. Text it writes could steer the run.");
+    confirmButton("Cancel").click();
+    await wait(10);
+    expect(puts()).toEqual([]);
+    answer("Allow for this workflow")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
+    confirmButton("Allow").click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    expect(puts()).toEqual([["/workflows/w1/clients/d2", { access: "full" }]]);
+    expect(server.state.workflows[0].full_access_clients).toEqual(["d2"]);
+    expect(answer("Keep limited")).toBeUndefined();
+    dispose();
+  });
+
+  it("keeps the client limited without asking, and says what a run with nothing missing went without", async () => {
+    const { store, el, answer, puts, dispose } = await popover([]);
+    expect(el.querySelector(".notif .text")!.textContent).toBe(" Claude started it and can only write tasks, so it ran without web pages, remote servers or your own instructions.");
+    answer("Keep limited")!.click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    expect(puts()).toEqual([["/workflows/w1/clients/d2", { access: "limited" }]]);
+    expect(document.querySelector(".confirm")).toBeNull();
+    dispose();
+  });
+});

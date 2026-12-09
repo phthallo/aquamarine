@@ -1222,6 +1222,100 @@ describe("settings sections", () => {
     }
   });
 
+  describe("the clients that start a workflow with full access", () => {
+    const device = (id: string, name: string, scopes: string[] | null) => ({ id, kind: "device", name, user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: false, scopes });
+    const devices = [device("d2", "Claude", ["read:tasks", "write:tasks"]), device("d3", "Cursor", null)];
+    const writers = [{ id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false }, { id: "d3", name: "Cursor", scopes: "Every scope", full_access: true }];
+    const onTask = { id: "st-1", ...start("change", { on_record: "Task", on_action: "created" }), extension_id: null, collection: null };
+    const tidy = { ...saved, id: "w1", name: "Tidy tasks", fetches: true, starts: [onTask], writers, full_access_clients: ["d3"] };
+
+    it("lists each writer with its reach, asks before ticking one, and sends the list only when a tick changed", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, el, wait, form, pick } = await workflows({ devices, workflows: [tidy] });
+        const patches = () => server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/w1").map((r) => r.body.full_access_clients);
+        const group = () => form().querySelector<HTMLElement>("#workflow-full-access-group")!;
+        const box = (name: string) => [...group().querySelectorAll("label")].find((l) => l.textContent!.startsWith(name))!.querySelector("input")!;
+        const submit = async () => { form().dispatchEvent(new Event("submit", { cancelable: true })); await wait(); };
+        const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
+
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        expect(group().querySelector(".label")!.textContent).toBe("Full access when started by");
+        expect([...group().querySelectorAll("label")].map((l) => [l.textContent, l.querySelector("input")!.checked, l.querySelector("input")!.disabled])).toEqual([
+          ["You, in the app", true, true], ["Claude can write tasks", false, false], ["Cursor can do everything", true, false]
+        ]);
+        expect(group().textContent).toContain("Other clients start it with their own access only.");
+
+        box("Claude").click();
+        await wait();
+        expect(document.querySelector(".confirm")!.textContent).toContain("Give Claude full access to this workflow?");
+        confirmButton("Cancel").click();
+        await wait();
+        expect(box("Claude").checked).toBe(false);
+        await submit();
+        expect(patches()).toEqual([undefined]);
+
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        box("Claude").click();
+        await wait();
+        confirmButton("Allow").click();
+        await wait();
+        box("Cursor").click();
+        await wait();
+        expect(document.querySelector(".confirm")).toBeNull();
+        await submit();
+        expect(patches()).toEqual([undefined, ["d2"]]);
+        expect(server.state.workflows[0].writers.map((w: { full_access: boolean }) => w.full_access)).toEqual([true, false]);
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is not offered for a workflow no change starts", async () => {
+      vi.useFakeTimers();
+      try {
+        const { el, wait, form, pick } = await workflows({ devices, workflows: [{ ...tidy, starts: [] }] });
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        expect(form().querySelector("#workflow-full-access-group")).toBeNull();
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("says who started a run, what a limited run went without, and opens the form at the list from it", async () => {
+      vi.useFakeTimers();
+      try {
+        const limited = ["read:tasks", "write:tasks"];
+        const run = (id: string, more: Record<string, unknown>) => ({ id, conversation_id: id, prompt: "Tidy", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", limited_to: null, started_by: null, asked_by: null, ...more });
+        const { el, wait, form } = await workflows({
+          devices, workflows: [tidy],
+          workflowRuns: { w1: [run("r1", { started_by: { id: "d2", name: "Claude" }, limited_to: limited }), run("r2", { asked_by: "Claude", limited_to: limited }), run("r3", { started_by: { id: "d3", name: "Cursor" } })] }
+        });
+        button(rowOf(el, "Tidy tasks"), "Runs").click();
+        await wait();
+        const runs = [...el.querySelectorAll(".ai-history-thread .ai-run")];
+        expect(runs.map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor"]);
+        expect(runs.map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
+          "Limited: tasks only. This run couldn't read notes, projects, calendar events, routines and extension records or fetch web pages, because Claude can only write tasks. Give Claude full access to this workflow",
+          "Limited: tasks only.",
+          undefined
+        ]);
+        button(runs[0] as HTMLElement, "Give Claude full access to this workflow").click();
+        await wait(50);
+        expect(form().querySelector("#workflow-full-access-group")).not.toBeNull();
+        expect(document.activeElement).toBe(form().querySelector("#workflow-full-access-group input:not(:disabled)"));
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("shows a run's error once when it is the error of one of its changes", async () => {
     vi.useFakeTimers();
     try {

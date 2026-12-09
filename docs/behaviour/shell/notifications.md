@@ -41,7 +41,7 @@ There is no extended phase for the list: each click is one complete step.
 
 ### While extended
 
-The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body on the line below in a muted colour (when there is one, cut to two lines) and, under them, the time since it was made, such as "2 h ago". Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button (24 px tall) beside the time while unread; its body is shown in full, since nothing else opens it.
+The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body on the line below in a muted colour (when there is one, cut to two lines) and, under them, the time since it was made, such as "2 h ago". Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button (24 px tall) beside the time while unread; its body is shown in full, since nothing else opens it. A `workflow_limited` row (a workflow ran with only a client's access) is also not one button: its title opens the workflow, its body is shown in full, and while it is unread "Allow for this workflow" and "Keep limited" sit beside the time, 44 px tall under a coarse pointer ([workflows](../workflows.md)).
 
 The heading "Notifications" has a "Mark all read" button, shown only while something is unread.
 
@@ -123,7 +123,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **AI and MCP.** No interaction.
 
-**Notifications and webhooks.** The server creates notifications of one kind: an integration sync error, for every member. The server also accepts the kind "routine_due", but no code creates it (routine reminders were removed). The daily and weekly reports go by email, and each member sets whether they get them ([week report](../today/week-report.md)).
+**Notifications and webhooks.** The server creates notifications for an integration sync error, for every member, and for a member's workflows, such as `workflow_limited` ([workflows](../workflows.md)). The server also accepts the kind "routine_due", but no code creates it (routine reminders were removed). The daily and weekly reports go by email, and each member sets whether they get them ([week report](../today/week-report.md)).
 
 **Preferences.** None.
 

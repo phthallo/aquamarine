@@ -309,6 +309,9 @@ export interface Notification {
   path: string | null;
   read_at: string | null;
   created_at: string;
+  // `workflow_limited`: the workflow, the client whose changes started it
+  // and the kinds the run could not reach.
+  data?: { workflow_id?: string; client?: { id: string; name: string }; unreached?: string[] } | null;
 }
 
 // What the search endpoint answers for one query; pages come without bodies.
@@ -745,6 +748,11 @@ export interface AiRun {
   keyed?: boolean;
   // The outside client whose ask started a workflow run.
   asked_by?: string | null;
+  // The client whose changes started a workflow run.
+  started_by?: { id: string; name: string } | null;
+  // The scopes a run started by an outside client was held to; null for a
+  // run with the workflow's full reach.
+  limited_to?: string[] | null;
 }
 
 export interface AiRecordItem {
@@ -897,7 +905,14 @@ export interface Workflow extends WorkflowAttrs {
   // What a device sends beside the changed notes when it runs this
   // extension workflow; null for any other workflow.
   device_context?: DeviceContextReach | null;
+  // The owner's own clients whose changes could start it, and the ids of
+  // those given full access; a run another client's changes start reaches
+  // only what that client's token can. `scopes` is the server's summary.
+  writers?: WorkflowWriter[];
+  full_access_clients?: string[];
 }
+
+export interface WorkflowWriter { id: string; name: string; scopes: string; full_access: boolean }
 
 // Whether a device run may be sent the notes tagged with the extension's id,
 // and People's people, as far as the extension's scopes reach; and the notes

@@ -1,6 +1,7 @@
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger } from "../../types";
+import type { AiRun, AiServer, AiWebSearch, Device, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import { confirmFullAccess, lostReach, scopeKinds, scopeWords, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
@@ -166,6 +167,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [servers, setServers] = createSignal<string[]>([]);
   const [saves, setSaves] = createSignal(false);
   const [device, setDevice] = createSignal(false);
+  // The clients whose changes start the workflow with its whole reach.
+  const [fullAccess, setFullAccess] = createSignal<ReadonlySet<string>>(new Set());
   // An extension's workflow takes only "Ask first" and the time of day from the form.
   const owned = () => !!editing()?.extension;
   // An outside client's proposal, opened for review. Saving turns it on,
@@ -230,6 +233,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setInstructions(w?.instructions ?? ""); setFetches(!w?.proposed_by && (w?.fetches ?? false));
       setServers(w?.proposed_by ? [] : w?.remote_server_ids ?? []); setSaves(!w?.proposed_by && (w?.saves ?? false));
       setDevice(w?.runs_on === "device");
+      setFullAccess(new Set(w?.full_access_clients ?? []));
       setChosenKeys(new Set<string>()); setKeyDays(30); setKeySearch(false); setRenewing(false);
       setSearchAfter(false); setSaveAfter(false);
       chooseTool(w?.tool ?? "");
@@ -292,9 +296,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const current = editing();
     const full = attrs(step);
     // A proposal's save sends every setting, which the server needs to turn it on.
-    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean; enabled?: boolean } = current?.extension
+    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean; enabled?: boolean; full_access_clients?: string[] } = current?.extension
       ? { name: current.name, saves: saves(), starts: startsOf(draft) }
-      : reviewing() && turnsOn() ? { ...full, enabled: true } : full;
+      : reviewing() && turnsOn() ? { ...full, enabled: true } : { ...full };
+    // The list replaces the server's, so it goes only when a tick changed.
+    const before = new Set(current?.full_access_clients ?? []);
+    if (trustOffered() && (before.size !== fullAccess().size || [...fullAccess()].some((id) => !before.has(id)))) sent.full_access_clients = [...fullAccess()];
     // Read now: closing the form clears them.
     const search = !!props.webSearch && keySearch();
     const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
@@ -439,6 +446,16 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     get records() { return props.blocks?.records; }
   };
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
+  // The trust list, for a saved workflow of the member's own that a change starts.
+  const trustOffered = () => !owned() && !reviewing() && !!editing()?.writers?.length && draft.starts.some((s) => s.start.kind === "change");
+  const [devices] = createResource(() => trustOffered() && editing()!.id, () => api().devices().catch(() => [] as Device[]), { initialValue: [] });
+  async function tickFull(writer: WorkflowWriter, box: HTMLInputElement) {
+    if (box.checked && !(await confirmFullAccess(writer.name))) {
+      box.checked = false;
+      return;
+    }
+    setFullAccess((set) => toggled(set, writer.id, box.checked));
+  }
   const keyLive = () => (!!copy() && !copy()!.expired) || granting();
   const risky = () =>!fixed() && !runsOnDevice() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
   // The server's copies for the workflow being edited.
@@ -480,8 +497,33 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const state = r.status === "running" ? "running" : r.status === "done" && !r.reply && !r.actions.length ? "no changes" : null;
-    return [text.charAt(0).toUpperCase() + text.slice(1), r.asked_by && `asked by ${r.asked_by}`, r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
+    const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
+    return [text.charAt(0).toUpperCase() + text.slice(1), by, r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
   };
+  // What a run held to its client's scopes went without, and the way to
+  // give a client that started it full access.
+  const limits = (r: AiRun, w: Workflow) => {
+    const scopes = r.limited_to;
+    if (!scopes) return undefined;
+    const client = r.started_by;
+    const lost = client && !r.asked_by ? unreachedKinds(scopes, w.fetches, w.remote_server_ids.length > 0) : [];
+    const trusts = !!client && !r.asked_by && w.writers?.some((x) => x.id === client.id) && !w.extension;
+    return (
+      <p class="ai-run-limits">
+        {`Limited: ${scopeKinds(scopes) || "nothing"} only.`}
+        <Show when={lost.length}>{` This run couldn't ${lostReach(lost)}, because ${client!.name} can only ${scopeWords(scopes)}.`}</Show>
+        <Show when={trusts}>{" "}<Button variant="link" onClick={() => openTrust(w)}>Give {client!.name} full access to this workflow</Button></Show>
+      </p>
+    );
+  };
+  function openTrust(w: Workflow) {
+    edit(w);
+    requestAnimationFrame(() => {
+      const field = document.getElementById("workflow-full-access-group");
+      field?.scrollIntoView?.({ block: "center" });
+      field?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus();
+    });
+  }
   // A run that failed on one change's error shows it on that change only.
   // A fixed step's reply that only restates its one change is left out: the
   // change's row shows the same summary and its status. A reply with a reason stays.
@@ -530,7 +572,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         </Row>
         <Show when={open() === id}>
           <div class="ai-history-thread">
-            <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} />}</For>
+            <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} detail={limits(r, w())} />}</For>
           </div>
         </Show>
       </>
@@ -691,6 +733,21 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="hint">A fetched page could tell this workflow to send your data to a remote server, and nothing asks you first.</div>
             </Show>
           </div>
+          <Show when={trustOffered()}>
+            <div class="field" role="group" aria-labelledby="workflow-full-access" id="workflow-full-access-group">
+              <span class="label" id="workflow-full-access">Full access when started by</span>
+              <div class="check-list">
+                <label class="check"><input type="checkbox" checked disabled />You, in the app</label>
+                <For each={editing()!.writers}>{(writer) => (
+                  <label class="check">
+                    <input type="checkbox" checked={fullAccess().has(writer.id)} onChange={(e) => void tickFull(writer, e.currentTarget)} />
+                    <span>{writer.name} <span class="muted">{writerReach(writer, devices())}</span></span>
+                  </label>
+                )}</For>
+                <div class="hint">Other clients start it with their own access only.</div>
+              </div>
+            </div>
+          </Show>
           <Show when={dropsCopy()}>
             <div class="hint">
               Saving removes the server's copy of the key, because {fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!fixed() && grants() && heldKeys().length ? " Renew to keep it." : ""}

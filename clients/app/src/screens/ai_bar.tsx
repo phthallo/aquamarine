@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { CalendarDays, ChevronRight, FileText, SquareCheckBig } from "lucide-solid";
 import type { Store } from "../store";
 import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
@@ -126,11 +126,13 @@ function outcome(action: AiAction) {
 // that can be undone gets an Undo button. With `store`, each change shows
 // as the AI session now has it, with Accept, Dismiss and Undo. `when` is
 // shown in place of the prompt, for a run nobody typed a prompt for.
-export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string }) {
+// `detail`: a line under the header, such as what a limited run went without.
+export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element }) {
   const session = props.store && useStore(props.store);
   return (
     <div class="ai-run">
       <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
+      {props.detail}
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop" })} />}</Show>
       <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
       <Show when={props.run.status === "cancelled"}><p class="muted">Stopped</p></Show>

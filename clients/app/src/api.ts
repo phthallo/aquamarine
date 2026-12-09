@@ -588,7 +588,11 @@ export class Api {
   // With `key`, the edit also replaces the server's copies of collection
   // keys; without it, changing the instructions or `saves`, or setting a
   // tool, deletes them.
-  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean; key?: WorkflowKeyGrant }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  // `full_access_clients` replaces the whole list, and only the member's own
+  // signed-in session may send it.
+  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean; key?: WorkflowKeyGrant; full_access_clients?: string[] }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  // One client's access: the answer to a `workflow_limited` notification.
+  setWorkflowClient(id: string, clientId: string, access: "full" | "limited") { return this.put<Workflow>(`/workflows/${id}/clients/${clientId}`, { access }); }
   // The public key a desktop wraps a workflow's copies to, and the hosts the
   // confirmation names. 422 when the server has no encryption key of its own.
   workflowKeyHolder() { return this.get<WorkflowKeyHolder>("/workflows/key_holder"); }

@@ -1224,6 +1224,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* A row that opens nothing is the only place its text can be read in full. */
 .notif.plain .text { display: block; overflow: visible; }
 .notif .meta { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--ink-3); font-size: var(--text-xs); }
+/* The title of a row with its own answers is what opens it. */
+.notif button.title { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .notif button.title:hover { text-decoration: underline; text-underline-offset: 2px; } }
+.notif .meta:has(> button) { flex-wrap: wrap; }
+@media (pointer: coarse) { .notif .meta > button { min-height: 44px; } }
 
 /* Routine cards */
 .routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); }
@@ -2049,6 +2054,8 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .ai-form .field > label.label { font-size: var(--text-sm); }
 .workflows .ai-history-thread { border-bottom: 1px solid var(--line); }
 .ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
+.ai-run-limits { margin: -4px 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
+.ai-run-limits .link { font-size: inherit; }
 .workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
 .workflows .row .row.key-status { justify-content: space-between; }
 .workflows :is(label.check, .hint).sub { padding-left: 22px; }

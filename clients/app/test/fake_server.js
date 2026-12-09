@@ -778,6 +778,11 @@ export function fakeServer(options = {}) {
         : item.items.flatMap((/** @type {any} */ c, /** @type {number} */ j) => (gone(c) ? [[i, j]] : []))));
     };
     const answer = (/** @type {any} */ w) => ({ ...w, conditions_gone: conditionsGone(w) });
+    // Sets a workflow's `full_access_clients` and its writers' `full_access`.
+    const trust = (/** @type {any} */ w, /** @type {string[]} */ ids) => {
+      w.full_access_clients = [...new Set(ids)];
+      for (const writer of w.writers || []) writer.full_access = ids.includes(writer.id);
+    };
     // A member's own workflows, not an extension's; waiting proposals don't count.
     const tooMany = () => state.workflows.filter((w) => !w.proposed_by && !w.extension).length >= 20 && json({ error: "You can have at most 20 workflows. Delete one first." }, 422);
     if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...answer(w) })));
@@ -920,6 +925,15 @@ export function fakeServer(options = {}) {
       workflow.key = key;
       return json(workflow);
     }
+    const clientMatch = path.match(/^\/workflows\/([^/]+)\/clients\/([^/]+)$/);
+    if (clientMatch && method === "PUT") {
+      const workflow = state.workflows.find((w) => w.id === clientMatch[1]);
+      if (!workflow) return json({ error: "Not found" }, 404);
+      if (!["full", "limited"].includes(body?.access)) return json({ error: "Access must be full or limited" }, 422);
+      const others = (workflow.full_access_clients || []).filter((/** @type {string} */ id) => id !== clientMatch[2]);
+      trust(workflow, body.access === "full" ? [...others, clientMatch[2]] : others);
+      return json(answer(workflow));
+    }
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {
       const workflow = state.workflows.find((w) => w.id === workflowMatch[1]);
@@ -945,7 +959,12 @@ export function fakeServer(options = {}) {
       }
       // Pausing clears the next start; resuming clears a possible loop.
       if (method === "PATCH") {
-        const { key: grant, ...sent } = body;
+        const { key: grant, full_access_clients: full, ...sent } = body;
+        // As `clients`: the whole list, each id one of the member's own writers.
+        if (full) {
+          if (full.some((/** @type {string} */ id) => !workflow.writers?.some((/** @type {any} */ x) => x.id === id))) return json({ error: "Not found" }, 404);
+          trust(workflow, full);
+        }
         if (workflow.proposed_by && grant) return json({ error: "A proposed workflow can't hold a key copy. Review and save it first." }, 422);
         if (workflow.proposed_by && !reviewed(sent) && sent.enabled) return json({ error: REVIEW_EVERY_SETTING }, 422);
         // The review save looks up all the proposal names, and counts toward 20.
