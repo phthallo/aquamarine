@@ -59,12 +59,14 @@ export function lostReach(unreached: string[]) {
 }
 
 // Asked once before a client or a connected account may start a workflow
-// with its whole reach.
-export function confirmFullAccess(name: string, integration = false) {
+// with its whole reach. `unreached`: what a limited run it started went
+// without (unreachedKinds).
+export function confirmFullAccess(name: string, integration = false, unreached: string[] = []) {
+  const gains = unreached.length ? ` Its runs can then also reach ${and(unreached)}.` : "";
   return confirm(`Give ${name} full access to this workflow?`, {
     body: integration
-      ? `${name} brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach.`
-      : `${name} will be able to start this workflow with everything the workflow can reach. Text it writes could steer the run.`,
+      ? `${name} brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach.${gains}`
+      : `${name} will be able to start this workflow with everything the workflow can reach.${gains} Text it writes could steer the run.`,
     action: "Allow"
   });
 }

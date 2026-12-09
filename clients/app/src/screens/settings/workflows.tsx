@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
-import { confirmFullAccess, integrationStarters, lostReach, scopeKinds, scopeWords, unreachedKinds, writerReach } from "../../workflow_access";
+import { confirmFullAccess, integrationStarters, scopeKinds, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
@@ -588,28 +588,36 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
     return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
   };
-  // What a run held to its client's scopes went without, and the way to
-  // give a client that started it full access.
+  // Whose access a run held to its starter's scopes ran with, after the
+  // reply, and the way to give that starter full access: a client of the
+  // member's (by id), or a connected account (no id, found by its name).
   const limits = (r: AiRun, w: Workflow) => {
     const scopes = r.limited_to;
     if (!scopes) return undefined;
-    const client = r.started_by;
-    const lost = client && !r.asked_by ? unreachedKinds(scopes, w.fetches, w.remote_server_ids.length > 0) : [];
-    const trusts = !!client && !r.asked_by && w.writers?.some((x) => x.id === client.id) && !w.extension;
+    const client = !r.asked_by ? r.started_by : null;
+    const kinds = scopeKinds(scopes) || "nothing";
+    const trusts = !!client && !w.extension && (client.id
+      ? !!w.writers?.some((x) => x.id === client.id) && !w.full_access_clients?.includes(client.id)
+      : true);
     return (
       <p class="ai-run-limits">
-        {`Limited: ${scopeKinds(scopes) || "nothing"} only.`}
-        <Show when={lost.length}>{` This run couldn't ${lostReach(lost)}, because ${client!.name} can only ${scopeWords(scopes)}.`}</Show>
-        <Show when={trusts}>{" "}<Button variant="link" onClick={() => openTrust(w)}>Give {client!.name} full access to this workflow</Button></Show>
+        {client ? `Ran with ${client.name}'s access (${kinds} only)` : `Ran with limited access (${kinds} only)`}
+        <Show when={trusts}>{" "}<Button variant="link" onClick={() => void giveFull(r, w)}>Give full access</Button></Show>
       </p>
     );
   };
-  function openTrust(w: Workflow) {
-    edit(w);
-    requestAnimationFrame(() => {
-      const field = document.getElementById("workflow-full-access-group");
-      field?.scrollIntoView?.({ block: "center" });
-      field?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus();
+  async function giveFull(r: AiRun, w: Workflow) {
+    const client = r.started_by!;
+    const unreached = unreachedKinds(r.limited_to!, w.fetches, w.remote_server_ids.length > 0);
+    await attempt(async () => {
+      let provider: Provider | undefined;
+      if (!client.id) {
+        provider = (await api().connections()).find((p) => p.name === client.name && p.connection);
+        if (!provider) throw new Error(`${client.name} is no longer connected.`);
+      }
+      if (!(await confirmFullAccess(client.name, !!provider, unreached))) return;
+      replace(await (provider ? api().setWorkflowIntegration(w.id, provider.provider, "full") : api().setWorkflowClient(w.id, client.id!, "full")));
+      note(`${client.name} has full access to ${w.name}`);
     });
   }
   // A device workflow whose start has come, which no device has taken and no key copy lets the server run.

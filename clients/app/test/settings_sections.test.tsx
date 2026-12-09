@@ -1330,29 +1330,44 @@ describe("settings sections", () => {
       }
     });
 
-    it("says who started a run, what a limited run went without, and opens the form at the list from it", async () => {
+    it("says after a limited run's reply whose access it ran with, and gives its client or connected account full access from there", async () => {
       vi.useFakeTimers();
       try {
         const limited = ["read:tasks", "write:tasks"];
         const run = (id: string, more: Record<string, unknown>) => ({ id, conversation_id: id, prompt: "Tidy", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", limited_to: null, started_by: null, asked_by: null, ...more });
-        const { el, wait, form } = await workflows({
-          devices, workflows: [tidy],
+        const connections = [{ provider: "todoist", name: "Todoist", summary: "", configured: true, settings: [], connection: { status: "ok" } }];
+        const { server, el, wait } = await workflows({
+          // A copy: an earlier test's save changed the shared one.
+          devices, connections, workflows: [{ ...tidy, writers: writers.map((w) => ({ ...w })), full_access_clients: ["d3"] }],
           workflowRuns: { w1: [run("r1", { started_by: { id: "d2", name: "Claude" }, limited_to: limited }), run("r2", { asked_by: "Claude", limited_to: limited }), run("r3", { started_by: { id: "d3", name: "Cursor" } }), run("r4", { started_by: { name: "Todoist" }, limited_to: limited })] }
         });
+        const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body.access]);
+        const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
         button(rowOf(el, "Tidy tasks"), "Runs").click();
         await wait();
-        const runs = [...el.querySelectorAll(".ai-history-thread .ai-run")];
-        expect(runs.map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist"]);
-        expect(runs.map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
-          "Limited: tasks only. This run couldn't read notes, projects, calendar events, routines and extension records or fetch web pages, because Claude can only write tasks. Give Claude full access to this workflow",
-          "Limited: tasks only.",
+        const runs = () => [...el.querySelectorAll<HTMLElement>(".ai-history-thread .ai-run")];
+        expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist"]);
+        expect(runs().map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
+          "Ran with Claude's access (tasks only) Give full access",
+          "Ran with limited access (tasks only)",
           undefined,
-          "Limited: tasks only. This run couldn't read notes, projects, calendar events, routines and extension records or fetch web pages, because Todoist can only write tasks."
+          "Ran with Todoist's access (tasks only) Give full access"
         ]);
-        button(runs[0] as HTMLElement, "Give Claude full access to this workflow").click();
-        await wait(50);
-        expect(form().querySelector("#workflow-full-access-group")).not.toBeNull();
-        expect(document.activeElement).toBe(form().querySelector("#workflow-full-access-group input:not(:disabled)"));
+        expect(runs()[0].querySelector(".ai-reply")!.nextElementSibling!.className).toBe("ai-run-limits");
+
+        button(runs()[0], "Give full access").click();
+        await wait();
+        expect(document.querySelector(".confirm")!.textContent).toContain("Its runs can then also reach notes, projects, calendar events, routines, extension records and web pages.");
+        confirmButton("Allow").click();
+        await wait();
+        expect(puts()).toEqual([["/workflows/w1/clients/d2", "full"]]);
+        expect(document.getElementById("note")?.textContent).toBe("Claude has full access to Tidy tasks");
+
+        button(runs()[3], "Give full access").click();
+        await wait();
+        confirmButton("Allow").click();
+        await wait();
+        expect(puts()).toEqual([["/workflows/w1/clients/d2", "full"], ["/workflows/w1/integrations/todoist", "full"]]);
         el.remove();
       } finally {
         vi.useRealTimers();
