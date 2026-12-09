@@ -403,7 +403,7 @@ export interface GithubWebStart {
 // A session of the signed-in identity. `token` comes with a new device only.
 export interface Device {
   id: string;
-  kind: "device" | "browser" | "extension";
+  kind: "device" | "browser" | "extension" | "runner";
   name: string | null;
   user_agent: string | null;
   ip_address: string | null;
@@ -418,6 +418,18 @@ export interface Device {
   collection_keys?: { extension_id: string; collection: string; key_version: number }[];
   current: boolean;
   token?: string;
+}
+
+// A self-hosted runner. `registered`: it sent its device key; `approved`:
+// a desktop granted it the decrypting half of the account key.
+export interface Runner {
+  id: string;
+  name: string;
+  registered: boolean;
+  approved: boolean;
+  created_at: string;
+  last_used_at: string | null;
+  runs_workflows: boolean;
 }
 
 // `secret` comes with a new webhook only.
@@ -849,7 +861,7 @@ export interface DeviceToolResult { id: string; content: unknown; is_error: bool
 export interface ProviderKey { kind: "anthropic" | "openai"; base_url: string; model: string; api_key: string | null }
 
 // Where a workflow run happened; null for runs from before this was recorded.
-export type RanOn = { kind: "device"; session_id: string; device_name: string | null } | { kind: "server" };
+export type RanOn = { kind: "device"; session_id: string; device_name: string | null; platform?: "runner" } | { kind: "server" };
 
 // What `aquamarine.workflows.status` answers an extension.
 export interface ExtensionWorkflowStatus {

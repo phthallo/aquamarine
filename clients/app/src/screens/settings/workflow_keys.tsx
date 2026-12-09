@@ -67,6 +67,16 @@ const holderOf = (store: Store) => {
   return holder;
 };
 
+// The names of the member's runners that report they run workflows, read
+// once per store until `forgetRunners`. A session that can't list runners has none.
+const runnerNames = new WeakMap<Store, Promise<string[]>>();
+const workingRunners = (store: Store) => {
+  let names = runnerNames.get(store);
+  if (!names) runnerNames.set(store, (names = store.api.runners().then((list) => list.filter((r) => r.runs_workflows).map((r) => r.name), () => [])));
+  return names;
+};
+export const forgetRunners = (store: Store) => runnerNames.delete(store);
+
 const SWITCH = "Run workflows while my devices are off";
 
 // The sentence in each encrypt confirm.
@@ -116,6 +126,7 @@ export function FallbackInfo(props: { hosts: string[] }) {
           <li>Tasks and events a run creates, unencrypted, like all tasks.</li>
         </ul>
         <p>During a run, the records it reads are decrypted in the server's memory and sent to your AI model{host()}. They are not stored.</p>
+        <p>While one of your runners is online, it runs them and the server doesn't.</p>
       </PopoverContent>
     </Popover>
   );
@@ -127,6 +138,12 @@ export function FallbackInfo(props: { hosts: string[] }) {
 function FallbackSwitch(props: { store: Store; extensionId: string; collection: string; copies: WorkflowKeyEntry[]; onChange: () => void }) {
   const store = useStore(props.store);
   const [holder] = createResource(() => holderOf(props.store));
+  const [runners] = createResource(() => workingRunners(props.store));
+  const runnerLine = () => {
+    const names = runners() ?? [];
+    if (!names.length) return null;
+    return names.length === 1 ? `Your runner ${names[0]} runs workflows when your other devices are off.` : `Your runners ${listed(names)} run workflows when your other devices are off.`;
+  };
   const covering = () => props.copies.filter((e) => covers(e, props.extensionId, props.collection));
   const hosts = () => [...new Set([holder()?.provider_host, ...covering().map((e) => e.provider_host)].filter((h): h is string => !!h))];
   const on = () => (store(), fallbackOn(props.store, props.extensionId, props.collection));
@@ -147,17 +164,20 @@ function FallbackSwitch(props: { store: Store; extensionId: string; collection: 
     setFallback(props.store, props.extensionId, props.collection, false);
   }
   return (
-    <div class="row">
+    <>
       <div class="row">
-        <span>{SWITCH}</span>
-        <FallbackInfo hosts={hosts()} />
+        <div class="row">
+          <span>{SWITCH}</span>
+          <FallbackInfo hosts={hosts()} />
+        </div>
+        <span class="switch-cell">
+          <Toggle checked={on()} onChange={set}>
+            <SwitchControl size="sm" label={SWITCH}><SwitchThumb /></SwitchControl>
+          </Toggle>
+        </span>
       </div>
-      <span class="switch-cell">
-        <Toggle checked={on()} onChange={set}>
-          <SwitchControl size="sm" label={SWITCH}><SwitchThumb /></SwitchControl>
-        </Toggle>
-      </span>
-    </div>
+      <Show when={runnerLine()}>{(line) => <div class="row"><div class="hint">{line()}</div></div>}</Show>
+    </>
   );
 }
 

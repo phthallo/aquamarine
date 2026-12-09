@@ -1,13 +1,14 @@
 // The agent loop of a workflow run that this device drives: it calls the
 // member's AI provider itself, and sends each tool call to the server's
 // run-bound endpoint, which applies the same tools and limits as a server
-// run. Ported from `routes/ai/agent.rs` (`request_body`, `anthropic_turn`,
-// `openai_turn`, `tool_result_messages`), which it must keep matching.
+// run. Ported from `aquamarine-core/src/agent.rs` (`request_body`,
+// `anthropic_turn`, `openai_turn`, `tool_result_messages`), which the
+// server and the runner use and this must keep matching.
 import { ApiError, type Api } from "./api";
 import { inTauri } from "./platform";
 import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey } from "./types";
 
-// The server's `MAX_TURNS`: it refuses tool calls after this many requests.
+// `agent::MAX_STEPS`: the server refuses tool calls after this many requests.
 const MAX_STEPS = 10;
 // Tool calls the server takes in one request.
 const CALLS_PER_REQUEST = 20;
@@ -36,7 +37,7 @@ class ProviderError extends Error {
 const blank = (text: unknown) => typeof text !== "string" || !text.trim();
 const asText = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value));
 
-// "\n\nNow is Sunday 15 November 2026, 13:40.", as the server's `now_line`.
+// "\n\nNow is Sunday 15 November 2026, 13:40.", as `agent::now_line`.
 export function nowLine(timeZone: string | undefined, at = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
     timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"

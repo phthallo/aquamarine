@@ -29,6 +29,8 @@ export function fakeServer(options = {}) {
     workflowTools: /** @type {any[]} */ (options.workflowTools || []),
     events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
+    /** @type {any[]} */
+    runners: options.runners || [],
     webhooks: options.webhooks || [],
     connections: options.connections || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
@@ -202,6 +204,21 @@ export function fakeServer(options = {}) {
       const device = { id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
       state.devices.push(device);
       return json({ ...device, token: `tok-${device.id}` }, 201);
+    }
+    // Runners. Adding one needs a desktop that holds the whole key, played
+    // by `options.wholeKey`.
+    if (path === "/settings/runners" && method === "GET") return json(state.runners);
+    if (path === "/settings/runners" && method === "POST") {
+      if (!options.wholeKey) return json({ error: "only a desktop device that holds the whole account key can add a runner" }, 403);
+      const runner = { id: `r${state.runners.length + 1}`, name: body.name, registered: false, approved: false, created_at: new Date().toISOString(), last_used_at: null, runs_workflows: false };
+      state.runners.push(runner);
+      return json({ runner, token: `runner-token-${runner.id}` }, 201);
+    }
+    const runner = path.match(/^\/settings\/runners\/([^/]+)$/);
+    if (runner && method === "DELETE") {
+      if (!state.runners.some((r) => r.id === runner[1])) return json({ error: "Not found" }, 404);
+      state.runners = state.runners.filter((r) => r.id !== runner[1]);
+      return json(null, 204);
     }
     const device = path.match(/^\/settings\/devices\/([^/]+)$/);
     if (device && method === "DELETE") {

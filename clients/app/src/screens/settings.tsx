@@ -18,6 +18,7 @@ import { inTauri } from "../platform";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
+import { Runners } from "./settings/runners";
 import { AccountKey } from "./settings/account_key";
 import { CollectionEncryption } from "./settings/collection_encryption";
 import { Passkeys } from "./settings/passkeys";
@@ -535,6 +536,7 @@ function SectionBody(props: { store: Store; extension?: string }) {
         </div>
         <Passkeys store={props.store} />
         <Devices store={props.store} />
+        <Runners store={props.store} />
         <SubpageLinks />
       </Match>
       <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>

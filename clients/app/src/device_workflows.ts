@@ -144,7 +144,8 @@ function contextIds(context: DeviceContext | undefined): DeviceContextIds | unde
 const attribute = (text: string) => text.replace(/"/g, "'");
 
 // The run's first user message, as the server's loop writes it for notes a
-// device sent (`DeviceNotes::prompt` and `device::Context::prompt`).
+// device sent (`DeviceNotes::prompt` and `device::Context::prompt`) and as
+// the runner writes it (`agent::device_run_text`).
 // `memory`: the memory note's text where the server can't read it, in the
 // <memory> tags its system prompt uses otherwise.
 function deviceRunText(instructions: string, batch: NotesBatch, context: DeviceContext | undefined, memory: string | undefined, timeZone: string | undefined, now = new Date()) {

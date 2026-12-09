@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
@@ -481,6 +481,11 @@ export class Api {
   // The token is in this answer only. Without scopes it has full access.
   createDevice(name: string, scopes?: string[]) { return this.post<Device>("/settings/devices", { name, scopes }); }
   deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
+  runners() { return this.get<Runner[]>("/settings/runners"); }
+  // The token is in this answer only. Refused unless this desktop holds the whole account key.
+  createRunner(name: string) { return this.post<{ runner: Runner; token: string }>("/settings/runners", { name }); }
+  // An approved runner is revoked with the account key's rotation instead.
+  deleteRunner(id: string) { return this.delete(`/settings/runners/${id}`); }
   webhooks() { return this.get<Webhook[]>("/settings/webhooks"); }
   // The secret is in this answer only.
   createWebhook(url: string, events: string[]) { return this.post<Webhook>("/settings/webhooks", { url, events }); }

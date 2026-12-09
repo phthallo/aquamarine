@@ -65,7 +65,8 @@ export function Devices(props: { store: Store }) {
   // needs the key list read.
   onMount(() => { keys().ready(true).catch(() => {}); });
 
-  const apps = () => devices().filter((d) => d.kind !== "browser");
+  // Runners have their own group.
+  const apps = () => devices().filter((d) => d.kind !== "browser" && d.kind !== "runner");
   const browsers = () => devices().filter((d) => d.kind === "browser");
   async function add(e: SubmitEvent) {
     e.preventDefault();

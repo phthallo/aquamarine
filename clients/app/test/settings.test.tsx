@@ -9,6 +9,7 @@ import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { CalendarSources, Connections } from "../src/screens/settings/connections";
+import { keysFor } from "../src/collection_keys";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
@@ -150,6 +151,50 @@ describe("settings", () => {
       vi.unstubAllGlobals();
       delete (navigator as { credentials?: unknown }).credentials;
     }
+  });
+
+  it("adds a runner only from a desktop that holds the whole key, showing its token and setup commands once", async () => {
+    const runners = [{ id: "r0", name: "Old box", registered: true, approved: false, created_at: "2026-12-01T10:00:00Z", last_used_at: null, runs_workflows: false }];
+    const screen = async (whole: boolean) => {
+      const server = fakeServer({ runners: [...runners], wholeKey: whole });
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      const keys = keysFor(store);
+      vi.spyOn(keys, "ready").mockResolvedValue(undefined as never);
+      vi.spyOn(keys, "desktop", "get").mockReturnValue(whole);
+      keys.status = { state: "approved", full: whole } as typeof keys.status;
+      const el = settingsScreen(store, "sign-in-and-devices").el;
+      document.body.append(el);
+      await tick(); await tick();
+      return { server, el };
+    };
+    const group = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(".group")].find((g) => g.querySelector("h2")?.textContent === "Runners")!;
+    const buttonIn = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+
+    const browser = await screen(false);
+    expect(group(browser.el).textContent).toContain("Old boxWaiting for approval");
+    expect(buttonIn(group(browser.el), "Add a runner")).toBeUndefined();
+    expect(group(browser.el).querySelector("p.muted")!.textContent).toBe("Add a runner from the desktop app on a computer that holds your whole account key.");
+    browser.el.remove();
+
+    const { server, el } = await screen(true);
+    buttonIn(group(el), "Add a runner")!.click();
+    await tick();
+    type(document.querySelector<HTMLInputElement>('input[aria-label="Runner name"]')!, "Home server");
+    document.querySelector<HTMLFormElement>('[role="dialog"] form')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await tick(); await tick();
+    expect(server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/settings/runners").map((r: { body: unknown }) => r.body)).toEqual([{ name: "Home server" }]);
+    const tokens = () => [...document.querySelectorAll('[role="dialog"] .token')].map((t) => t.textContent);
+    expect(tokens()).toEqual(["runner-token-r2", "aquamarine-runner init --server https://s", "aquamarine-runner run"]);
+    expect(group(el).textContent).toContain("Home serverWaiting to start");
+
+    buttonIn(document.querySelector('[role="dialog"]')!, "Done")!.click();
+    await tick();
+    buttonIn(group(el), "Add a runner")!.click();
+    await tick();
+    expect(tokens()).toEqual([]);
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Runner name"]')!.value).toBe("");
+    el.remove();
   });
 
   it("applies a preset, then overrides and resets one of its tokens", async () => {

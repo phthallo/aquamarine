@@ -32,6 +32,8 @@ pub struct IdentityGrant {
 pub struct Device {
     pub id: String,
     pub name: Option<String>,
+    #[serde(default)]
+    pub kind: String,
     pub public_key: String,
     #[serde(default)]
     pub current: bool,

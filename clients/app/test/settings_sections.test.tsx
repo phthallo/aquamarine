@@ -499,6 +499,7 @@ describe("settings sections", () => {
         run("r1", { kind: "device", session_id: "d1", device_name: "This desktop" }),
         run("r2", { kind: "device", session_id: "d9", device_name: "Work laptop" }),
         run("r3", { kind: "device", session_id: "d8", device_name: null }),
+        run("r6", { kind: "device", session_id: "d7", device_name: "Home server", platform: "runner" }),
         run("r4", { kind: "server" }),
         run("r5", null)
       ];
@@ -507,7 +508,7 @@ describe("settings sections", () => {
       await wait();
       expect(el.querySelector(".ai-history-thread > .hint")!.textContent).toBe("Waiting for one of your devices");
       expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([
-        " · On this device", " · On Work laptop", " · On a device", " · On the server", ""
+        " · On this device", " · On Work laptop", " · On a device", " · On your runner Home server", " · On the server", ""
       ]);
     } finally {
       vi.useRealTimers();

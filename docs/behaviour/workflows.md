@@ -293,8 +293,16 @@ A run on a device reads notes the app decrypted, so it can't send them out. Whil
 - With a live key copy the workflow is still offered to the member's devices first. The server runs it with the copy when no device claimed it within 10 minutes, or at once when none of the member's sessions that run workflows was used in the last 30 minutes. The form says "Your devices run it first. While they are off, the server runs it with the key." under "Encrypted data".
 - Closing the desktop app's window hides it after saving, and the app keeps running in the tray with its keys, also while the screen is locked. The tray menu has "Open Aquamarine" and "Quit". Quit saves (waiting at most 3 seconds) and ends the app, which drops the keys. In a release build, opening the app again while it runs in the tray shows the running window. Autostart opens the app in the tray with no window. Settings, "General", has the switch "Start when you log in" with the hint "Opens in the tray, so workflows run while the window is closed.", on from the first start of a release build; a debug build never starts on login and does not show the switch.
 - On start and after sign-in, the app tells the server what this session can do (`PUT /session/capabilities`): the desktop app sends `runs_workflows: true`, `background: true`, `platform: "desktop"`; a browser sends `runs_workflows: true`, `background: false`, `platform: "browser"`. `runs_workflows` is false while the app could not take a run: "Use AI" off, notes key not held, no AI model, in a browser a model at another address, or a provider this session could not reach. An older server without the route is ignored.
-- In a workflow's runs list, each run's hint line says where it ran: "On this device", "On <device name>", "On a device" for a device with no name, or "On the server". Runs from before this was recorded say nothing. A device workflow that is due, with no run going and no live key copy, shows "Waiting for one of your devices" above its runs.
+- In a workflow's runs list, each run's hint line says where it ran: "On this device", "On <device name>", "On a device" for a device with no name, "On your runner <name>" for a runner, or "On the server". Runs from before this was recorded say nothing. A device workflow that is due, with no run going and no live key copy, shows "Waiting for one of your devices" above its runs.
 - Where notes are encrypted, a device workflow with "Save at once" shows the indented checkbox "Save tasks and events without asking after reading encrypted notes" under "Save at once", off at first, with the hint "Off: what it saves outside encrypted notes waits for you, because text in a note could tell it what to copy." It is sent as `save_after_read`, and a key copy granted for the workflow, from the form or from the dialog the desktop app opens at start, is given the same choice. Changing it on a workflow with a copy removes the copy unless a new one is given, as a change to "Changes" does. A workflow that runs on the server and is being given a key copy shows "Save after reading encrypted data" in its place, as described under "Key copies".
+
+### Runners
+
+A runner is a machine the member controls that runs their device workflows the way an open app does (`crates/aquamarine-runner`). Settings, "Sign-in and devices", has a "Runners" group listing each by name, with its status as the hint: "Waiting to start" until it sends its device key, "Waiting for approval", "Runs workflows" while it reports so, else "Last seen <time>".
+
+- "Add a runner" shows only on a desktop that holds the whole account key; elsewhere the group reads "Add a runner from the desktop app on a computer that holds your whole account key." The dialog asks for a name (at most 100 characters), then shows the token once with Copy, the command `aquamarine-runner init --server <server>` ("Paste the token when it waits for input. Once it shows a code, approve the runner under Settings > Encryption."), then `aquamarine-runner run`, and the line "The runner can read your encrypted notes, so it is as private as the machine it runs on." Closing the dialog drops the token.
+- In Settings, "Encryption", a runner waiting for approval is listed with the hint "Runner, not approved" and one "Approve" button. The native dialog says it gets only the decrypting half of the account key, and the grant carries no signing half. An approved runner reads "Runner, holds only the decrypting half".
+- "Remove" on a runner that was never approved hides it with "Removed <name>" and Undo, and signs it out when the Undo window ends. On an approved runner it asks as Revoke does and replaces the account key, so it shows only on a desktop that holds the whole key.
 
 ### Running while the devices are off
 
@@ -307,6 +315,10 @@ Each end-to-end encrypted collection has a switch "Run workflows while my device
 > - Tasks and events a run creates, unencrypted, like all tasks.
 >
 > During a run, the records it reads are decrypted in the server's memory and sent to your AI model at <host>. They are not stored.
+>
+> While one of your runners is online, it runs them and the server doesn't.
+
+While a runner reports that it runs workflows, the switch has the line "Your runner <name> runs workflows when your other devices are off." under it ("Your runners <a> and <b> run" for several).
 
 `<host>` is the host of the workspace's AI model and of each copy that covers the collection, joined as "a and b"; with none known, the sentence ends "sent to your AI model.".
 
