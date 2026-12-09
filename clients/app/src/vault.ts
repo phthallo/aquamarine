@@ -908,6 +908,7 @@ export class Vault extends EventTarget {
     if (page.body != null) return page;
     try {
       const full = { ...page, ...(await this.store.api.page(page.id)) };
+      if (this.stopped()) return null;
       this.store.pages.set(page.id, full);
       return full;
     } catch {

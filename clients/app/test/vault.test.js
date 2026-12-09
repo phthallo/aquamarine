@@ -840,6 +840,33 @@ describe("vault", () => {
     expect(store.pages.get("p1").archived_at).toBeFalsy();
   });
 
+  it("puts no note of the last workspace in the next one's store or folder when a body fetch ends after the switch", async () => {
+    const { server, store, fs, vault } = await setup();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    await store.refresh();
+    store.write("vault_path:a2", "/w");
+    const page = store.api.page.bind(store.api);
+    let switching = null;
+    store.api.page = async (id) => {
+      const answer = await page(id);
+      // The fake server holds one workspace: Work's pages replace Personal's.
+      await (switching ??= (async () => {
+        server.state.pages = [{ id: "w1", title: "Budget", body: "Rent\n", updated_at: "2026-11-02T10:00:00Z" }];
+        await store.switchWorkspace("a2");
+        await store.refresh();
+      })());
+      return answer;
+    };
+    await vault.run();
+    expect(switching).not.toBeNull();
+    store.api.page = page;
+    vault.follow();
+    await vault.run();
+    expect([...fs.files.keys()].filter((p) => p.startsWith("/w/") && p.endsWith(".md") && !p.startsWith("/w/Tasks/"))).toEqual(["/w/Budget.md"]);
+    expect([...store.pages.keys()]).toEqual(["w1"]);
+    await expectCleanRun({ server, store, fs, vault, root: "/w" });
+  });
+
   it("removes the files of ten notes archived at once, and asks nothing", async () => {
     const { server, store, fs, vault } = await setup();
     for (let i = 1; i <= 10; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
