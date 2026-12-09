@@ -101,13 +101,18 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
 
   // The plain attachments still to be uploaded again sealed.
   const [filesSealed, setFilesSealed] = createSignal<string | null>(null);
-  const files = () => ({ left: props.store.attachments.plainLeft, taken: props.store.attachments.nameTaken });
-  const [plainLeft, setPlainLeft] = createSignal(files(), { equals: (a, b) => a.left === b.left && a.taken === b.taken });
+  const files = () => ({ left: props.store.attachments.plainLeft, taken: props.store.attachments.nameTaken, unopened: props.store.attachments.notOpened });
+  const [plainLeft, setPlainLeft] = createSignal(files(), { equals: (a, b) => a.left === b.left && a.taken === b.taken && a.unopened === b.unopened });
   onCleanup(props.store.attachments.watch(() => setPlainLeft(files())));
+  const attachments = (n: number) => (n === 1 ? "1 attachment" : `${n} attachments`);
   const filesHint = () => {
     if (filesSealed()) return filesSealed();
-    const { left, taken } = plainLeft();
-    if (taken) return `${taken === 1 ? "1 attachment" : `${taken} attachments`} could not be encrypted because another file has the same name`;
+    const { left, taken, unopened } = plainLeft();
+    const failed = [
+      taken ? `${attachments(taken)} could not be encrypted because another file has the same name` : "",
+      unopened ? `${attachments(unopened)} could not be encrypted on this device` : ""
+    ].filter(Boolean);
+    if (failed.length) return failed.join(". ");
     return left ? `${left === 1 ? "1 attachment is" : `${left} attachments are`} still being encrypted` : null;
   };
 

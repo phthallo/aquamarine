@@ -279,6 +279,10 @@ export class Attachments {
   // Plain files left as they are because a different sealed file has their
   // name, which the links cannot tell apart.
   nameTaken = 0;
+  // Plain files whose sealed copy did not open on this device: not tried
+  // again until the app starts again.
+  private unopened = new Set<string>();
+  get notOpened() { return this.unopened.size; }
 
   // Uses only the workspace, keys and Api it started with, and stops as soon
   // as the workspace changes, before anything more is uploaded or deleted.
@@ -299,12 +303,14 @@ export class Attachments {
     };
     const plain = rows.filter((r) => !r.sealed && r.name);
     this.plainLeft = plain.length;
-    this.nameTaken = plain.filter(taken).length;
+    this.nameTaken = 0;
     this.changed();
     let done = 0;
     for (const row of plain) {
       if (moved()) return;
-      if (!taken(row)) {
+      // Taken by a file sealed in this run too.
+      if (taken(row)) this.nameTaken++;
+      else if (!this.unopened.has(row.id)) {
         try {
           let copy = sealed.find((a) => key(a.name) === key(row.name!) && a.sha256 === row.sha256);
           if (!copy) {
@@ -347,6 +353,7 @@ export class Attachments {
     const [copy] = await this.opened([made], keys);
     switched();
     if (!copy || key(copy.name) !== key(row.name!)) {
+      this.unopened.add(row.id);
       await api.deleteAttachment(made.id).catch(() => {});
       throw new Error("could not open the uploaded file's details");
     }

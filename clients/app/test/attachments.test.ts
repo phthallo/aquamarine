@@ -278,15 +278,27 @@ describe("attachments", () => {
     expect(srv.posts.filter((p) => p.query.has("ciphertext"))).toEqual([]);
   });
 
-  it("deletes a sealed copy whose details do not open, so each try leaves no copy behind", async () => {
+  it("deletes a sealed copy whose details do not open, does not try that file again, and counts it as not encrypted", async () => {
     const { srv, attachments, held } = setUp();
     attachments.add(png(), note().edit);
     await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
     held.keys = { ...sealedKeys(), open: async (rows) => rows.map(() => null) };
     await attachments.sealPlain();
     await attachments.sealPlain();
-    expect(srv.posts.filter((p) => p.query.has("ciphertext"))).toHaveLength(2);
+    expect(srv.posts.filter((p) => p.query.has("ciphertext"))).toHaveLength(1);
     expect(srv.rows.map((r) => r.sealed)).toEqual([false]);
+    expect(attachments.notOpened).toBe(1);
+  });
+
+  it("counts a second plain file with the name of one sealed in the same run as not encrypted", async () => {
+    const { srv, attachments, held } = setUp();
+    attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    srv.rows.push({ ...srv.rows[0], id: "plain-2", sha256: "different bytes" });
+    held.keys = sealedKeys();
+    await attachments.sealPlain();
+    expect(srv.rows.map((r) => [r.id === "plain-2", r.sealed])).toEqual([[true, false], [false, true]]);
+    expect(attachments.nameTaken).toBe(1);
   });
 
   it("leaves a plain file whose name a different sealed file has, and counts it as not encrypted", async () => {
