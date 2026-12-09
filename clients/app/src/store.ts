@@ -3930,11 +3930,29 @@ export class Store extends EventTarget {
         this.atRisk();
       }
       if (this.stale(generation)) return;
+      // Writes kept before the person was known that are not this person's
+      // are no one's once this person is on record: dropped, or the next
+      // load would take them and send them as this person.
+      const unknown = `${this.server}|${this.accountId}|${UNKNOWN_PERSON}`;
+      let cleared = true;
+      if (!this.unknownIsMine(base)) {
+        // IndexedDB unread: what it holds stays there.
+        if (this._outboxUnread) cleared = false;
+        try {
+          for (const k of await this._outboxDb.keys()) if (k.startsWith(`${unknown}|`)) await this._outboxDb.write(k, null);
+          if (this.held?.key === unknown) this.write("held_writes", null);
+        } catch (e) {
+          cleared = false;
+          console.warn("Unsent changes kept before the person was known could not be cleared", e);
+        }
+        if (this.stale(generation)) return;
+      }
       this._outboxKey = key;
       this._outboxText = text;
       // Set once the earlier person's writes kept before they were known
       // were left to them, for the next start that does not know who it is.
-      this.write(lastPerson(this.server!, this.accountId!), user);
+      // Not while some are still kept: they would become this person's.
+      if (cleared) this.write(lastPerson(this.server!, this.accountId!), user);
       this._forgotten.delete(`${this.server}|${this.accountId}|`);
       if (this.held?.key === base) this.write("held_writes", null);
       let kept: Entry[] = [];

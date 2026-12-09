@@ -296,9 +296,31 @@ describe("writes kept before the person was known", () => {
     await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
     await store.flush();
     expect(patched(server, "Typed offline")).toHaveLength(sent ? 1 : 0);
-    expect(keys(storage).includes("outbox:https://s|a1|?|tab-x-1")).toBe(!sent);
-    if (sent) expect(store.heldWrites).toBe(0);
+    // Not theirs: dropped, as no one's.
+    expect(keys(storage)).not.toContain("outbox:https://s|a1|?|tab-x-1");
+    expect(store.heldWrites).toBe(0);
   });
+
+  it.each([["web", false], ["desktop", true]] as const)("left by another person, are not sent at a later sync or start (%s)", async (_, desktop) => {
+    webLocks();
+    if (desktop) mockIPC((cmd) => (cmd === "session_token_get" ? "tok" : cmd === "first_instance" ? true : null));
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", "outbox:https://s|a1|?|tab-x-1": unknown("Typed offline"), "last_person:https://s|a1": "u2" });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    await store.flush();
+    await store.sync();
+    await store.flush();
+    store.stop();
+    const again = await open(storage, server.fetch);
+    stores.push(again);
+    await vi.waitFor(() => expect(again.syncedAt).not.toBeNull());
+    await again.flush();
+    expect(patched(server, "Typed offline")).toEqual([]);
+    expect(keys(storage)).not.toContain("outbox:https://s|a1|?|tab-x-1");
+  });
+  afterEach(() => { clearMocks(); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
   it.each([
     ["a person is on record for the workspace", { last: "u1" }, 1],
