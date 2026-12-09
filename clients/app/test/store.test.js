@@ -332,6 +332,59 @@ describe("sign-in", () => {
 });
 
 describe("sync", () => {
+  it("keeps the feed's place no further than the offline copy saved, and refreshes in full after a copy that did not fit", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const server = fakeServer();
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const cursor = storage.getItem("cursor:https://s|a1");
+    const setItem = storage.setItem;
+    storage.setItem = (k, v) => {
+      if (k.startsWith("snapshot:")) throw new DOMException("full", "QuotaExceededError");
+      setItem(k, v);
+    };
+    server.change("Task", { id: "t9", title: "New", status: "inbox", position: 0, tags: [] });
+    await store.sync();
+    await store.saveNow();
+    expect(store.cursor).toBe(server.state.cursor);
+    expect(storage.getItem("cursor:https://s|a1")).toBe(cursor);
+    expect(storage.getItem("refreshed_at:https://s|a1")).toBeNull();
+  });
+
+  it("starts from what an earlier version kept: one offline copy, one outbox and its count", async () => {
+    for (const full of [false, true]) {
+      const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Plan", updated_at: "2026-11-01T10:00:00Z" }] });
+      const before = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await before.refresh();
+      await before.saveNow();
+      before.stop();
+      const copy = before.storage.getItem("snapshot:https://s|a1");
+      expect(copy).toContain("Trip");
+      const outbox = JSON.stringify({ outbox: [{ kind: "task.update", id: "t1", attrs: { title: "Buy oat milk" } }, { kind: "page.favorite", id: "p1" }] });
+      const storage = memoryStorage({
+        server: "https://s", token: "tok", account: "a1", snapshot: copy, cursor: "1", refreshed_at: String(Date.now()),
+        "outbox:https://s|a1|u1": outbox, held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" })
+      });
+      if (full) {
+        const setItem = storage.setItem;
+        storage.setItem = (k, v) => {
+          if (k.startsWith("snapshot:")) throw new DOMException("full", "QuotaExceededError");
+          setItem(k, v);
+        };
+      }
+      server.state.down = true;
+      const store = Store.load(storage, { fetch: server.fetch });
+      expect(store.pages.get("p1")?.title, `full: ${full}`).toBe("Trip");
+      server.state.down = false;
+      await store.refresh();
+      await store.flush();
+      const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+      expect(sent, `full: ${full}`).toEqual(["PATCH /tasks/t1", "POST /pages/p1/favorite"]);
+      expect(store.heldWrites, `full: ${full}`).toBe(0);
+      store.stop();
+    }
+  });
+
   it("applies the change feed and refetches today when records change", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

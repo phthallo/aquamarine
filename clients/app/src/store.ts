@@ -577,10 +577,6 @@ export class Store extends EventTarget {
   get token() { return this._keychainToken !== undefined ? this._keychainToken : this._token; }
   get accountId() { return this._account; }
   get cursor() { return this._cursor; }
-  private setCursor(cursor: number) {
-    this._cursor = cursor;
-    this.writeCopy("cursor", cursor);
-  }
   private remember(key: string, value: string | null) {
     try {
       value == null ? this._session.removeItem(key) : this._session.setItem(key, value);
@@ -1338,12 +1334,12 @@ export class Store extends EventTarget {
       this.replaceRecords(this.routines, routines);
       this.replaceRecords(this.focusSessions, focusSessions);
       this.replaceRecords(this.notifications, notifications);
-      this.setCursor(me.cursor);
-      this.writeCopy("refreshed_at", Date.now());
+      this._cursor = me.cursor;
       this.dropLeftWorkspaces(me, this.accounts);
       this.accounts = me.accounts;
       this.offline = false;
       this.syncedAt = new Date();
+      this.writeCopy("refreshed_at", Date.now());
       this.snapshot();
       // Loading the keys stores this workspace's encrypted collections on
       // this device (CollectionKeys.pin) for a later start with no network.
@@ -1447,7 +1443,7 @@ export class Store extends EventTarget {
           if (change.type === "Account" || change.type === "Tag") meChanged = true;
           else touched = this.apply(change) || touched;
         }
-        this.setCursor(feed.cursor);
+        this._cursor = feed.cursor;
         more = feed.more === true;
       }
       // The list is not kept between runs, and a restart resumes from the
@@ -3607,8 +3603,13 @@ export class Store extends EventTarget {
     const keys = keysFor(this);
     let sealer = keys.loaded && account ? keys.sealer() : null;
     const encrypts = (s: Sealer | null) => ({ pages: (s ?? keys).encrypted(CORE, "pages"), calendar_events: (s ?? keys).encrypted(CORE, "calendar_events") });
+    // The feed's place is kept with the records it brought, never ahead of
+    // them; a copy that could not be saved makes the next start refresh.
+    const cursor = this._cursor;
     const store = (text: string) => {
-      if (text !== this._snapshot && account) this.saveCopy(account, text);
+      if (!account) return;
+      if (text === this._snapshot || this.saveCopy(account, text)) this.writeCopy("cursor", cursor, account);
+      else this.writeCopy("refreshed_at", null, account);
     };
     // Which text to seal is not known: a workspace this device has never
     // seen online. The last snapshot stays as it was, and queued writes that
@@ -3656,7 +3657,7 @@ export class Store extends EventTarget {
   // of the other workspaces but the one refreshed last, and is tried once
   // more; a failure leaves the copy before, and never stops a write.
   private saveCopy(account: string, text: string) {
-    if (!this.sessionCurrent) return;
+    if (!this.sessionCurrent) return false;
     const key = this.copyKey("snapshot", account);
     try {
       this.write(key, text);
@@ -3668,10 +3669,11 @@ export class Store extends EventTarget {
         this.write(key, text);
       } catch (e) {
         console.warn("The offline copy could not be saved", e);
-        return;
+        return false;
       }
     }
     if (account === this.accountId) this._snapshot = text;
+    return true;
   }
 
   // This workspace's text is sealed or locked on this device.
@@ -3879,21 +3881,30 @@ export class Store extends EventTarget {
     return form;
   }
 
-  // Versions before kept one copy, of the workspace last opened in any tab.
+  // Versions before kept one copy, of the workspace last opened in any tab,
+  // and a link index, which is built again. The old copy goes once the new
+  // one is written; one that does not fit stays where it is and is read
+  // from there.
   private adoptOldCopy() {
     const account = this.read("account");
-    const old = this.read("snapshot");
-    if (old != null && account && this.server && this.read(this.copyKey("snapshot", account)) == null) {
-      for (const part of ["cursor", "refreshed_at", "snapshot"] as const) this.writeCopy(part, this.read(part), account);
+    if (this.read("snapshot") != null && account && this.server && this.read(this.copyKey("snapshot", account)) == null && this.sessionCurrent) {
+      try {
+        for (const part of ["snapshot", "cursor", "refreshed_at"] as const) this.write(this.copyKey(part, account), this.read(part));
+      } catch (e) {
+        console.warn("The offline copy could not be moved", e);
+        return;
+      }
     }
     for (const part of COPY) this.storage.removeItem(part);
   }
 
   restore() {
     this.adoptOldCopy();
-    const raw = this.accountId ? this.read(this.copyKey("snapshot")) : null;
-    this._snapshot = raw;
-    this._cursor = raw ? Number(this.read(this.copyKey("cursor")) || 0) : 0;
+    const old = this.read("account") === this.accountId && this.read(this.copyKey("snapshot")) == null;
+    const part = (name: CopyPart) => this.read(old ? name : this.copyKey(name));
+    const raw = this.accountId ? part("snapshot") : null;
+    this._snapshot = old ? null : raw;
+    this._cursor = raw ? Number(part("cursor") || 0) : 0;
     if (!raw) return;
     try {
       const data = JSON.parse(raw);
