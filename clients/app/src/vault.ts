@@ -574,7 +574,15 @@ export class Vault extends EventTarget {
   private async load(): Promise<Held> {
     const root = this.root!;
     const account = this.account!;
-    if (this.held?.root === root && this.held.account === account && (await this.readFile(`${META}/index.json`)) === this.held.text) return this.held;
+    if (this.held?.root === root && this.held.account === account) {
+      const now = await this.readFile(`${META}/index.json`);
+      if (now === this.held.text) return this.held;
+      // A drive no longer mounted leaves neither its index nor its notes.
+      // The held index stays, so the next run finds the drive again.
+      if (now === null && Object.keys(this.held.index.pages).length && !(await this.notes("").catch(() => [])).length) {
+        throw new Error("The workspace folder has no notes in it. Nothing was changed.");
+      }
+    }
     // The folder is read with it, also when the watcher saw no change.
     this.dirty = true;
     let index: Index | null = null;

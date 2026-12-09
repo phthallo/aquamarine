@@ -1069,6 +1069,21 @@ describe("vault", () => {
     await expectCleanRun({ server, store, fs, vault });
   });
 
+  it("writes nothing when the folder's index and notes vanish between two runs, and runs clean once they are back", async () => {
+    const { server, store, fs, vault } = await setup();
+    fs.watch = () => () => {};
+    vault.watch();
+    await vault.run();
+    // The drive holding the folder is no longer mounted.
+    const mounted = new Map(fs.files);
+    fs.files.clear();
+    await vault.run();
+    expect(vault.error).toBe("The workspace folder has no notes in it. Nothing was changed.");
+    expect([...fs.files.keys()]).toEqual([]);
+    for (const [p, text] of mounted) fs.files.set(p, text);
+    await expectCleanRun({ server, store, fs, vault });
+  });
+
   it("reverts no note and deletes no task when the folder is replaced by an older copy without an index between two runs", async () => {
     const { server, store, fs, vault } = await setup();
     // A watcher on the folder a drive is mounted over reports nothing.
