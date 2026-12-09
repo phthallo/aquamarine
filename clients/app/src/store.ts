@@ -922,7 +922,7 @@ export class Store extends EventTarget {
       if (keep && (this.me || this.outbox.length)) await within(this.loadOutbox(), HOLD_WAIT);
       if (keep) {
         this.dispatchEvent(new Event("save-drafts"));
-        sent = this.commitHolds();
+        sent = this.commitHolds(false, reason === "token" || reason === "unauthenticated");
       }
       unsent = this.outbox.length;
       // Not read in (the read timed out, or the person is unknown offline):
@@ -1652,7 +1652,8 @@ export class Store extends EventTarget {
   // has no restore for these. Closing the page (saveNow), switching the
   // workspace, signing out and a 401 end the window early and queue them.
   // `closing`: the page is going, so a request sent now must outlive it.
-  private holds = new Map<string, { commit: (closing?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void> } }>();
+  // `dead`: the session's token no longer works, so nothing is sent.
+  private holds = new Map<string, { commit: (closing?: boolean, dead?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void>; end?: () => unknown } }>();
 
   private heldBack(id: string) {
     for (const key of this.holds.keys()) if (key === id || this.serverId(key) === id) return true;
@@ -1660,8 +1661,8 @@ export class Store extends EventTarget {
   }
 
   // Settles once the deletes sent straight to the server are answered.
-  private commitHolds(closing = false) {
-    return Promise.all([...this.holds.values()].map(({ commit }) => commit(closing)));
+  private commitHolds(closing = false, dead = false) {
+    return Promise.all([...this.holds.values()].map(({ commit }) => commit(closing, dead)));
   }
 
   holdDelete(kind: "task" | "project" | "routine", id: string, wait?: Promise<unknown>) {
@@ -1710,92 +1711,76 @@ export class Store extends EventTarget {
     return this.api.updateTag(tag.id, { name });
   }
 
-  // A tag's delete, held like holdDelete's. The server cannot bring a tag
-  // back (the delete also takes the "#" out of titles and bodies), and it
-  // has no outbox entry, so it is sent when the window ends; a failure puts
-  // the tag back and says which one.
-  holdTagDelete(tag: { id: string; name: string }, wait?: Promise<unknown>) {
-    const key = `tag:${tag.id}`;
+  // A delete the server cannot undo and that has no outbox entry, held like
+  // holdDelete's and sent when its window ends, with the Api of the
+  // workspace it was made in. Nothing is sent once the workspace or session
+  // changed, or after a leave whose token no longer works. `answer` hears
+  // null once the server deleted it (a 404 too: another device did first),
+  // the error when it did not, and undefined when it was not sent.
+  private holdServerDelete(key: string, send: (api: Api, closing: boolean) => Promise<unknown>, answer: (error: unknown) => unknown, wait?: Promise<unknown>) {
     const already = this.holds.get(key);
     if (already) return already.handle;
-    const until = wait ?? undoWindow();
     const generation = this._generation;
+    const api = this.api;
     let settle!: () => void;
     const settled = new Promise<void>((done) => (settle = done));
     const current = () => this.holds.get(key)?.commit === commit;
+    const commit = (closing = false, dead = false) => {
+      settle();
+      if (!current()) return;
+      this.holds.delete(key);
+      if (dead || this.stale(generation)) return answer(undefined);
+      return send(api, closing).then(() => answer(null), (e) => answer(e instanceof ApiError && e.status === 404 ? null : e));
+    };
+    const end = () => commit();
+    const handle = {
+      undo: () => {
+        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
+        this.holds.delete(key);
+        settle();
+        answer(undefined);
+      },
+      settled,
+      end
+    };
+    this.holds.set(key, { commit, handle });
+    void (wait ?? undoWindow()).then(end, end);
+    return handle;
+  }
+
+  // A tag's delete. The server cannot bring a tag back: the delete also
+  // takes the "#" out of titles and bodies. A failure puts the tag back and
+  // says which one.
+  holdTagDelete(tag: { id: string; name: string }, wait?: Promise<unknown>) {
+    const generation = this._generation;
     const putBack = () => {
       if (this.stale(generation)) return;
       this.heldTags.delete(tag.name);
       this.changed();
     };
-    const commit = (closing = false) => {
-      settle();
-      if (!current()) return;
-      this.holds.delete(key);
-      if (this.stale(generation)) return;
-      const done = async () => {
-        if (this.stale(generation)) return;
+    const handle = this.holdServerDelete(`tag:${tag.id}`, (api, closing) => api.deleteTag(tag.id, closing), async (e) => {
+      if (e === null && !this.stale(generation)) {
         this.setTagColor(tag.name, null);
         // Items still carry the tag until the refresh brings them back without it.
         await this.refresh().catch(() => {});
-        putBack();
-      };
-      // A 404: another device deleted it first.
-      return this.api.deleteTag(tag.id, closing).then(done, (e) => {
-        if (e instanceof ApiError && e.status === 404) return done();
-        putBack();
-        note(`#${tag.name} wasn't deleted: ${errorText(e)}`, "error");
-      });
-    };
-    const handle = {
-      undo: () => {
-        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
-        this.holds.delete(key);
-        settle();
-        putBack();
-      },
-      settled
-    };
-    this.holds.set(key, { commit, handle });
+      }
+      putBack();
+      if (e != null) note(`#${tag.name} wasn't deleted: ${errorText(e)}`, "error");
+    }, wait);
     this.heldTags.add(tag.name);
-    const end = () => commit();
-    void until.then(end, end);
     this.changed();
     return handle;
   }
 
-  // A workflow's delete, held like a tag's. `sent` answers whether the
-  // server deleted it (true for a 404: another device did).
+  // A workflow's delete. `sent` answers whether the server deleted it.
   holdWorkflowDelete(id: string, wait?: Promise<unknown>) {
-    const key = `workflow:${id}`;
-    let settle!: () => void;
-    const settled = new Promise<void>((done) => (settle = done));
     let answer!: (deleted: boolean) => void;
     const sent = new Promise<boolean>((done) => (answer = done));
-    const current = () => this.holds.get(key)?.commit === commit;
-    const commit = (closing = false) => {
-      settle();
-      if (!current()) return;
-      this.holds.delete(key);
-      return this.api.deleteWorkflow(id, closing).then(() => answer(true), (e) => {
-        if (e instanceof ApiError && e.status === 404) return answer(true);
-        answer(false);
-        note(`The workflow wasn't deleted: ${errorText(e)}`, "error");
-      });
-    };
-    const handle = {
-      undo: () => {
-        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
-        this.holds.delete(key);
-        settle();
-        answer(false);
-      },
-      settled
-    };
-    this.holds.set(key, { commit, handle });
-    const end = () => commit();
-    void (wait ?? undoWindow()).then(end, end);
-    return { ...handle, sent, end };
+    const handle = this.holdServerDelete(`workflow:${id}`, (api, closing) => api.deleteWorkflow(id, closing), (e) => {
+      answer(e === null);
+      if (e != null) note(`The workflow wasn't deleted: ${errorText(e)}`, "error");
+    }, wait);
+    return { ...handle, sent, end: handle.end! };
   }
 
   // Takes a record out of the maps as its delete would, and answers how to

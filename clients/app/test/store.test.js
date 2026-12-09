@@ -216,6 +216,42 @@ describe("sign-in", () => {
     store.stop();
   });
 
+  it("sends no held tag or workflow delete to a workspace that is gone or with a token that no longer works, and says nothing", async () => {
+    for (const leave of ["gone", "401"]) {
+      const server = fakeServer();
+      server.me.accounts.push({ id: "a2", name: "Work" });
+      let gone = false;
+      const deletes = [];
+      const fetch = async (url, init = {}) => {
+        const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+        if (init.method === "DELETE" && /^\/(workflows|settings\/tags)\//.test(path)) deletes.push(path);
+        if (gone && init.headers?.["X-Aquamarine-Account"] === "a1") return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+        return server.fetch(url, init);
+      };
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+      await store.refresh();
+      const errors = [];
+      store.addEventListener("refused", (e) => errors.push(e.detail));
+      const hold = store.holdWorkflowDelete("w9", new Promise(() => {}));
+      store.holdTagDelete({ id: "tg1", name: "home" }, new Promise(() => {}));
+      if (leave === "gone") {
+        gone = true;
+        server.me.accounts = [{ id: "a2", name: "Work" }];
+        await store.refresh();
+        await vi.waitFor(() => expect(store.accountId).toBe("a2"));
+      } else {
+        server.state.unauthorized = true;
+        await store.refresh();
+        await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      }
+      await store.flush();
+      expect(deletes, leave).toEqual([]);
+      await expect(hold.sent, leave).resolves.toBe(false);
+      expect(document.getElementById("note")?.textContent ?? "", leave).not.toContain("wasn't deleted");
+      store.stop();
+    }
+  });
+
   // A create repeats harmlessly by its client id; a stretch or a completion
   // still unanswered after 10 s is sent again the same way, and repeats.
   it("a write still unanswered 10 s into a workspace switch is sent again on the way back and its late answer stays out of the new one", async () => {
