@@ -155,6 +155,12 @@ fn workflow_device_loop(env: &Env) -> Outcome {
     started.status(201)?;
     started.same("/instructions", json!("Tidy up."))?;
     started.same("/provider_id", json!(provider))?;
+    let system = started.at("/system_prompt").as_str().unwrap_or_default();
+    if !system.contains("Nobody is watching this run.") {
+        return Err(format!(
+            "the device was not given the unattended system prompt: {system}"
+        ));
+    }
     let offered: Vec<&str> = started
         .at("/tools")
         .as_array()
@@ -227,6 +233,14 @@ fn workflow_device_loop(env: &Env) -> Outcome {
         json!({ "calls": [{ "id": "d", "name": "tasks_list" }] }),
     )?
     .refused(409, "This run has ended.")?;
+    let listed = ws.get(&format!("/workflows/{workflow}/runs"))?;
+    listed.same("/0/ran_on/kind", json!("device"))?;
+    if !listed.at("/0/ran_on/session_id").is_string() {
+        return Err(format!(
+            "the run does not name its device: {}",
+            listed.at("/0")
+        ));
+    }
 
     // Started by hand, then its device is gone.
     let vanished = ws.post(
@@ -239,10 +253,20 @@ fn workflow_device_loop(env: &Env) -> Outcome {
         .as_str()
         .ok_or("the answer has no run_id")?
         .to_string();
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET created_at = created_at - interval '1 hour' WHERE id = $1")
-            .bind(uuid(&vanished)?),
-    )?;
+    // Its time counts from its last request, not from when it started.
+    let idle = |column: &str| {
+        env.exec(
+            sqlx::query(&format!(
+                "UPDATE ai_runs SET {column} = {column} - interval '1 hour' WHERE id = $1"
+            ))
+            .bind(Uuid::parse_str(&vanished).unwrap_or_default()),
+        )
+    };
+    idle("created_at")?;
+    run_workflows_job(env)?;
+    ws.get(&format!("/ai/runs/{vanished}"))?
+        .same("/status", json!("running"))?;
+    idle("updated_at")?;
     run_workflows_job(env)?;
     ws.get(&format!("/ai/runs/{vanished}"))?
         .same("/status", json!("failed"))?;
@@ -7294,7 +7318,10 @@ fn workflow_device_first(env: &Env) -> Outcome {
         run_workflows_job(env)?;
         let ran_keyed = |count: usize| -> Outcome {
             let run = step_run(ws, workflow, count)?;
-            if run["status"] != json!("done") || run["keyed"] != json!(true) {
+            if run["status"] != json!("done")
+                || run["keyed"] != json!(true)
+                || run["ran_on"] != json!({ "kind": "server" })
+            {
                 return Err(format!(
                     "the server's run is not a finished keyed one: {run}"
                 ));
@@ -7303,6 +7330,10 @@ fn workflow_device_first(env: &Env) -> Outcome {
         };
         ran_keyed(1)?;
         as_laptop("POST", &claim, json!({}))?.status(409)?;
+        let told = || notified(ws, &ws.token, "workflow_fallback").map(|n| n.len());
+        if told()? != 1 {
+            return Err("the first run on the server was not told".into());
+        }
 
         // No device that runs workflows used in 30 minutes: the server runs
         // it at once. The laptop is not used again, which would mark it used.
@@ -7315,7 +7346,11 @@ fn workflow_device_first(env: &Env) -> Outcome {
         )?;
         overdue(1)?;
         run_workflows_job(env)?;
-        ran_keyed(2)
+        ran_keyed(2)?;
+        match told()? {
+            1 => Ok(()),
+            n => Err(format!("{n} notices of runs on the server, not 1")),
+        }
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = model.join();

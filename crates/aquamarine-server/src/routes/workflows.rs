@@ -1149,8 +1149,8 @@ async fn run_now(
         }
     }
     let sent = match (&notes, &driven) {
-        (Some(notes), _) => FromDevice::Notes(notes),
-        (_, Some(driven)) => FromDevice::Loop(driven),
+        (Some(notes), _) => FromDevice::Notes(ctx.session.id, notes),
+        (_, Some(driven)) => FromDevice::Loop(ctx.session.id, driven),
         _ => FromDevice::Nothing,
     };
     let started = if claimed {
@@ -1192,14 +1192,14 @@ async fn run_now(
     })
 }
 
-/// What a device sends with a run it starts.
+/// What a device, by its session, sends with a run it starts.
 #[derive(Clone, Copy)]
 pub(crate) enum FromDevice<'a> {
     Nothing,
     /// Notes it decrypted, for the server's loop.
-    Notes(&'a DeviceNotes),
+    Notes(Uuid, &'a DeviceNotes),
     /// The device runs the loop itself and sends no note text.
-    Loop(&'a DeviceLoop),
+    Loop(Uuid, &'a DeviceLoop),
 }
 
 /// `{ loop: "device", memory_notes, through, more }`: a run of a workflow
@@ -1988,13 +1988,10 @@ async fn begin(
     trigger: Trigger,
     sent: FromDevice<'_>,
 ) -> Result<Option<Started>, ApiError> {
-    let notes = match sent {
-        FromDevice::Notes(notes) => Some(notes),
-        _ => None,
-    };
-    let driven = match sent {
-        FromDevice::Loop(driven) => Some(driven),
-        _ => None,
+    let (device, notes, driven) = match sent {
+        FromDevice::Nothing => (None, None, None),
+        FromDevice::Notes(session, notes) => (Some(session), Some(notes), None),
+        FromDevice::Loop(session, driven) => (Some(session), None, Some(driven)),
     };
     // Before the workflow's row is locked: a run that finishes locks its own
     // row and then its workflow's, and the other order could deadlock.
@@ -2170,6 +2167,18 @@ async fn begin(
     if tool.is_some() {
         fixed_step::mark(&mut context);
     }
+    // A fixed step runs on the server whoever started it.
+    context["ran_on"] = match device.filter(|_| tool.is_none()) {
+        Some(session) => {
+            let name: Option<Option<String>> =
+                sqlx::query_scalar("SELECT name FROM sessions WHERE id = $1")
+                    .bind(session)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            json!({ "kind": "device", "session_id": session.to_string(), "device_name": name.flatten() })
+        }
+        None => json!({ "kind": "server" }),
+    };
     // Only here does a run become keyed: the copies held when it is made
     // are the ones it may read with, and a client cannot ask for it.
     let instructions: Option<String> = row.try_get("instructions")?;
@@ -2202,11 +2211,9 @@ async fn begin(
     let by = (workflow_id, user, account);
     // A run with notes from a device reads what the device sent, and one a
     // device drives reads on the device, never with the server's copy.
-    let verdict = match sent {
-        FromDevice::Notes(_) | FromDevice::Loop(_) => workflow_keys::Start::None,
-        FromDevice::Nothing => {
-            workflow_keys::verdict(conn, by, &definition, stored.as_ref(), zone).await?
-        }
+    let verdict = match device {
+        Some(_) => workflow_keys::Start::None,
+        None => workflow_keys::verdict(conn, by, &definition, stored.as_ref(), zone).await?,
     };
     let keyed = match verdict {
         workflow_keys::Start::None => Ok(()),
@@ -2278,6 +2285,10 @@ async fn begin(
             // `runs::fail_stale` fails it.
             if driven.is_none() {
                 agent::enqueue(conn, run).await?;
+            }
+            if trigger == Trigger::Fallback {
+                let name: String = row.try_get("name")?;
+                notify_first_fallback(conn, account, user, workflow_id, &name).await?;
             }
             Ok(Some(Started::Run(run)))
         }
@@ -3012,6 +3023,47 @@ async fn notify_waiting(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
         )
         .await?;
     }
+    Ok(())
+}
+
+/// Tells the member once per workspace, on the first run the server makes
+/// with a key copy because none of their devices took it, that it read
+/// their encrypted data there.
+async fn notify_first_fallback(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    workflow: Uuid,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    let first: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE memberships SET workflow_fallback_notified_at = $3 WHERE account_id = $1 \
+         AND user_id = $2 AND workflow_fallback_notified_at IS NULL RETURNING id",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(time::now())
+    .fetch_optional(&mut *conn)
+    .await?;
+    if first.is_none() {
+        return Ok(());
+    }
+    let body = format!(
+        "{name} ran on the server because none of your devices took it. The server opened \
+         your encrypted data with the workflow's key copy."
+    );
+    notifications::notify_member(
+        conn,
+        ForMember {
+            account,
+            user,
+            kind: "workflow_fallback",
+            title: "A workflow ran on the server",
+            body: Some(&body),
+            path: &path(account, workflow),
+        },
+    )
+    .await?;
     Ok(())
 }
 

@@ -195,6 +195,7 @@ pub(crate) async fn of_workflow(
     let mut out = with_actions(conn, &runs, zone).await?;
     for (json, run) in out.iter_mut().zip(&runs) {
         json["keyed"] = json!(run.context.get("keyed").and_then(params::boolean) == Some(true));
+        json["ran_on"] = run.context.get("ran_on").cloned().unwrap_or(Value::Null);
     }
     Ok(out)
 }
@@ -228,7 +229,8 @@ pub(crate) enum Stale {
 /// scheduler looks at every such run each minute, the time counts from when
 /// the run was made, and the queue ends that job's run itself
 /// (`agent::discarded`). Nothing else ends a run whose job is gone, or whose
-/// job stays taken because the queue could not save how it ended.
+/// job stays taken because the queue could not save how it ended. A run a
+/// device drives has no job; its time counts from its last request.
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
     let (scope, id) = match which {
         Stale::Run(id) => ("id = $4", Some(id)),
@@ -244,7 +246,8 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
         "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
          WHEN workflow_id IS NULL THEN 'The request took too long and was stopped.' \
          ELSE 'The run stopped before it finished.' END \
-         WHERE {scope} AND status = 'running' AND created_at < $2 \
+         WHERE {scope} AND status = 'running' AND CASE \
+         WHEN context @> '{{\"device_loop\": true}}' THEN updated_at ELSE created_at END < $2 \
          AND (workflow_id IS NULL OR NOT EXISTS (SELECT 1 FROM queue_jobs q \
          WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL \
          AND (q.claimed_at IS NULL OR q.claimed_at > $3))) \

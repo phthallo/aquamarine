@@ -522,52 +522,22 @@ async fn drive(
     shown: &mut Vec<Value>,
 ) -> Result<(String, Option<Value>), Stop> {
     let mut conn = pool.acquire().await?;
-    let Setting {
-        account,
-        user_name,
-        timezone,
-        ws,
-        author,
-    } = setting(&mut conn, pool, run).await?;
+    let (setting, author) = setting(&mut conn, pool, run).await?;
+    let ws = &setting.ws;
     let provider = match run.ai_provider_id {
         Some(id) => providers::load(&mut conn, id).await?,
         None => None,
     }
     .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
     let Mode {
-        light,
-        capture,
-        unattended,
-        saves,
-        keyed,
-        ..
+        light, unattended, ..
     } = mode(&run.context);
     let previous = previous_run(&mut conn, run).await?;
     let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
     *loaded = tools.loaded().to_vec();
-    *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
-    // A keyed run follows its workflow's instructions only: the member's
-    // own instructions, About me and memory note can be changed without a key.
-    let personal = if keyed {
-        String::new()
-    } else {
-        let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
-        let about_me = super::settings::about_me(&mut conn, run.user_id).await?;
-        let sent = run.context.get("memory").and_then(Value::as_str);
-        let memory = memory(&mut conn, run.account_id, sent).await?;
-        personal_prompt(&instructions, &about_me, memory.as_deref())
-    };
-    let extensions = tools.extension_listing(&mut conn, run.account_id).await?;
+    *transcript = opening(&mut conn, ws, run, &provider, previous).await?;
+    let system = system(&mut conn, run, &setting, &tools).await?;
     drop(conn);
-    let system = system_prompt(
-        &account.name,
-        &user_name,
-        &timezone,
-        &tools.services(),
-        &extensions,
-    ) + &mode_prompt(capture, unattended, saves)
-        + &tools.after_read_prompt(saves)
-        + &personal;
 
     // A model often writes its reply beside its last lists and buttons, then
     // ends with an empty turn.
@@ -575,7 +545,7 @@ async fn drive(
     let mut stored: Option<String> = None;
     let mut calls = Calls {
         pool,
-        ws: &ws,
+        ws,
         run,
         tools,
         reads,
@@ -684,10 +654,14 @@ struct Setting {
     user_name: String,
     timezone: String,
     ws: Ws,
-    author: Author,
 }
 
-async fn setting(conn: &mut PgConnection, pool: &PgPool, run: &Run) -> Result<Setting, Stop> {
+/// The run's [`Setting`], and the author its tools write as.
+async fn setting(
+    conn: &mut PgConnection,
+    pool: &PgPool,
+    run: &Run,
+) -> Result<(Setting, Author), Stop> {
     let user = sqlx::query("SELECT name, ai_enabled FROM users WHERE id = $1")
         .bind(run.user_id)
         .fetch_one(&mut *conn)
@@ -722,13 +696,51 @@ async fn setting(conn: &mut PgConnection, pool: &PgPool, run: &Run) -> Result<Se
         name: user_name.clone(),
         preferences: preferences::merge(&account.preferences, &member.unwrap_or(Value::Null)),
     };
-    Ok(Setting {
+    let setting = Setting {
         account,
         user_name,
         timezone,
         ws,
-        author,
-    })
+    };
+    Ok((setting, author))
+}
+
+/// The system prompt of a run offered `tools`, the same whether the server
+/// or a device runs its loop.
+async fn system(
+    conn: &mut PgConnection,
+    run: &Run,
+    setting: &Setting,
+    tools: &Toolbox,
+) -> Result<String, Stop> {
+    let Mode {
+        capture,
+        unattended,
+        saves,
+        keyed,
+        ..
+    } = mode(&run.context);
+    // A keyed run follows its workflow's instructions only: the member's
+    // own instructions, About me and memory note can be changed without a key.
+    let personal = if keyed {
+        String::new()
+    } else {
+        let instructions = super::settings::instructions(conn, run.user_id).await?;
+        let about_me = super::settings::about_me(conn, run.user_id).await?;
+        let sent = run.context.get("memory").and_then(Value::as_str);
+        let memory = memory(conn, run.account_id, sent).await?;
+        personal_prompt(&instructions, &about_me, memory.as_deref())
+    };
+    let extensions = tools.extension_listing(conn, run.account_id).await?;
+    Ok(system_prompt(
+        &setting.account.name,
+        &setting.user_name,
+        &setting.timezone,
+        &tools.services(),
+        &extensions,
+    ) + &mode_prompt(capture, unattended, saves)
+        + &tools.after_read_prompt(saves)
+        + &personal)
 }
 
 /// The tools a run is offered, the same whether the server or a device
@@ -881,10 +893,12 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
     let offered = async {
         let mut conn = pool.acquire().await?;
         let run = device_run(&mut conn, id).await?;
-        let Setting { author, ws, .. } = setting(&mut conn, pool, &run).await?;
-        let (tools, _) = prepare(&mut conn, &run, author, ws.zone, None).await?;
+        let (setting, author) = setting(&mut conn, pool, &run).await?;
+        let (tools, _) = prepare(&mut conn, &run, author, setting.ws.zone, None).await?;
+        let system = system(&mut conn, &run, &setting, &tools).await?;
         Ok::<Value, Stop>(json!({
             "instructions": run.prompt,
+            "system_prompt": system,
             "provider_id": run.ai_provider_id.map(|p| p.to_string()),
             "tools": tools.definitions(),
         }))
@@ -937,12 +951,13 @@ pub(crate) async fn device_calls(
     let mut conn = pool.acquire().await?;
     let row = sqlx::query(&format!(
         "UPDATE ai_runs SET context = jsonb_set(context, '{{device_turns}}', \
-         to_jsonb(COALESCE((context->>'device_turns')::int, 0) + 1)) \
+         to_jsonb(COALESCE((context->>'device_turns')::int, 0) + 1)), updated_at = $3 \
          WHERE id = $1 AND status = 'running' AND context @> '{{\"device_loop\": true}}' \
          AND COALESCE((context->>'device_turns')::int, 0) < $2 RETURNING {RUN_COLUMNS}"
     ))
     .bind(id)
     .bind(MAX_TURNS as i32)
+    .bind(time::now())
     .fetch_optional(&mut *conn)
     .await?;
     let run = match row {
@@ -957,7 +972,7 @@ pub(crate) async fn device_calls(
         }
     };
     let answered = async {
-        let Setting { author, ws, .. } = setting(&mut conn, pool, &run).await?;
+        let (Setting { ws, .. }, author) = setting(&mut conn, pool, &run).await?;
         let (tools, reads) = prepare(&mut conn, &run, author, ws.zone, None).await?;
         let mut shown = Vec::new();
         let mut calls = Calls {
