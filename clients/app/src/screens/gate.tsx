@@ -134,7 +134,7 @@ type SignInStep = "probe" | "start" | "github" | "email" | "code";
 // The link in a sign-in email, `<server>/session/magic_link/<code>?email=…&proof=…`:
 // the server takes its proof in place of the token of the request that asked
 // for the code, so the link works where that request was refused or made elsewhere.
-function signInLink(text: string): { code: string; email: string; proof: string } | null {
+export function signInLink(text: string): { code: string; email: string; proof: string } | null {
   let url: URL;
   try {
     url = new URL(text.trim());

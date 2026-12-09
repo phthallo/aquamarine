@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } fro
 import { errorText } from "../../notify";
 import { shortList } from "../takedown";
 import { unopenedKeys } from "../confirm";
+import { signInLink } from "../gate";
 
 // The last row of Sign-in and devices.
 export function DeleteAccount(props: { store: Store }) {
@@ -33,6 +34,9 @@ function deleteAccount(store: Store) {
     // Set once the server said other members' devices haven't opened a key yet.
     const [unopened, setUnopened] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
+    // The last code request was refused (429).
+    const [refused, setRefused] = createSignal(false);
+    const label = () => !pending() ? "Link from the email" : refused() ? "Code or link from the email" : `Code sent to ${email()}`;
 
     async function run(action: () => Promise<void>) {
       if (busy()) return;
@@ -51,15 +55,24 @@ function deleteAccount(store: Store) {
       const address = email() ?? (await store.api.members()).members.find((m) => m.you)?.email_address;
       if (!address) throw new Error("Your email address could not be read. Try again.");
       setEmail(address);
-      // A refused request keeps the token of the code sent before.
-      setPending((await store.requestCode(address)).pending);
+      // A refused request keeps the token of the code sent before. With no
+      // token, the link in an email sent earlier still proves the address.
+      try {
+        setPending((await store.requestCode(address)).pending);
+        setRefused(false);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 429) setRefused(true);
+        throw e;
+      }
     });
 
     const confirmDelete = () => run(async () => {
       const typed = code().trim();
-      if (!typed) throw new Error("Enter the code from the email.");
+      if (!typed) throw new Error(pending() ? "Enter the code from the email." : "Paste the link from the email.");
+      const link = signInLink(typed);
+      if (!link && !pending()) throw new Error("Paste the link from the email, not the code.");
       try {
-        await store.deleteAccount(typed, pending()!, { takedown: takedown() != null, unopenedKeys: unopened() != null });
+        await store.deleteAccount(link?.code ?? typed, link?.proof ?? pending()!, { takedown: takedown() != null, unopenedKeys: unopened() != null });
         close();
       } catch (e) {
         const keys = unopenedKeys(e);
@@ -77,7 +90,7 @@ function deleteAccount(store: Store) {
           <DialogDescription>
             Your profile, sign-ins, passkeys and AI settings are deleted, with every workspace you own alone and everything in it. You leave your other workspaces; what you added there stays.
           </DialogDescription>
-          <Show when={pending()} fallback={
+          <Show when={pending() || refused()} fallback={
             <>
               <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
               <div class="form-actions">
@@ -88,7 +101,7 @@ function deleteAccount(store: Store) {
           }>
             <form class="stack" onSubmit={(e) => { e.preventDefault(); void confirmDelete(); }}>
               <label class="stack tight">
-                <span>Code sent to {email()}</span>
+                <span>{label()}</span>
                 <input type="text" autocomplete="one-time-code" spellcheck={false} value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
               </label>
               <Show when={takedown()}><p>{takedown()}</p></Show>

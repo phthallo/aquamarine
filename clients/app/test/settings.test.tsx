@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
+import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
@@ -233,6 +233,29 @@ describe("settings", () => {
       dialogButton("Delete account").click();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1", confirm_takedown: true }]);
+      el.remove();
+    });
+
+    it("accepts the link from an earlier email when the first code request is refused, and no typed code", async () => {
+      const opened = await open({}, "sign-in-and-devices");
+      const { server, store, el } = opened;
+      await tick();
+      // A code asked for earlier, from the sign-in screen.
+      server.state.codes.push({ email: "ada@example.com", pending: "elsewhere", proof: "proof-earlier", wrong: 0, used: false });
+      server.state.codeRefusal = "many";
+      opened.button("Delete my account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Delete your account?"));
+      dialogButton("Email me a code").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Link from the email"));
+      expect(dialog()?.querySelector("[role=alert]")?.textContent).toBe(CODE_REFUSALS.many);
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Paste the link from the email, not the code."));
+      expect(deletes(server)).toEqual([]);
+      typeCode(`https://s/session/magic_link/${SIGN_IN_CODE}?email=ada%40example.com&proof=proof-earlier`);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "proof-earlier" }]);
       el.remove();
     });
 
