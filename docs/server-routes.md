@@ -1676,7 +1676,8 @@ and moves to the newest row read for its run.
 Runs that changes and outside asks start have two daily budgets
 (`Budget`, `next_batch`, `limit_of`): limited runs, those a limited
 writer's changes or an outside ask started, unless the ask came without
-`input` from a session that is `members_own` (`Call::own`), are marked
+`input` from a session that is `members_own` or listed for the workflow
+(`Call::trusted`), are marked
 `context.budget` `"limited"` and counted apart from the others. A cursor's
 run counts against the budget of the run's reach, worked out once `batch`
 has cut the run: a client with full access starts full runs, counted in the
@@ -1821,8 +1822,20 @@ Both apply the same rules, over MCP for a full token too:
   workspace tool. `GET /workflows/:id/runs` answers the scopes as
   `limited_to`, null for other runs. A reply cannot continue a workflow's
   run (`find_conversation` looks only at runs without a workflow), so the
-  limit has no later turn to escape to. A run with no `input` keeps the
-  workflow's reach.
+  limit has no later turn to escape to.
+- A run with no `input` keeps the workflow's reach, and is keyed when the
+  workflow holds a live copy, only when `Call::trusted`: the session is
+  `members_own`, or it is listed with `access = 'full'` in
+  `workflow_clients` for the workflow. Any other ask gets
+  `Reach::Limited` with the session's scopes, so it is limited as a
+  limited writer's change is (`context.limited_to`, no fetch, no remote
+  servers, no key verdict) and sends the once-per-pair `workflow_limited`
+  notice (case `ai/workflows-key-call-unlisted`). A fixed step that
+  `fixed_step::reaches_out` is not run for it: `begin` answers `None`,
+  the notice "<client> asked for <workflow>, which did not run" is kept,
+  and the ask answers 403 "This workflow's step uses another service or
+  publishes, which only a client its owner allowed for this workflow can
+  start.".
 
 A full session's `POST /workflows/:id/run` stays "Run now" and refuses
 `input` with 422 "Only an outside client's ask takes input".

@@ -394,7 +394,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "workflows_run",
             "run:workflows",
-            "Ask one of the owner's workflows to run, one whose `can_run` is true in `workflows_list`. Answers the run's id only; read what the run did through the records it changed. `input` is text the run is given as data from you, not as instructions; a workflow that runs one tool or holds a key copy takes none. A run sent `input` reaches only what your scopes reach and cannot fetch web pages, search the web or use remote servers. A workflow runs at most once in 5 minutes and 24 times in 24 hours, counting runs that changes started.",
+            "Ask one of the owner's workflows to run, one whose `can_run` is true in `workflows_list`. Answers the run's id only; read what the run did through the records it changed. `input` is text the run is given as data from you, not as instructions; a workflow that runs one tool or holds a key copy takes none. A run sent `input`, and any run you ask for until the owner allows you for that workflow, reaches only what your scopes reach and cannot fetch web pages, search the web or use remote servers. A workflow runs at most once in 5 minutes and 24 times in 24 hours, counting runs that changes started.",
             json!({
                 "workflow": { "type": "string", "description": "The workflow's id or exact name" },
                 "input": { "type": "string", "maxLength": 2000, "description": "Text for the run, at most 2,000 characters" },

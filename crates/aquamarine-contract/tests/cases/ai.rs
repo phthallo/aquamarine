@@ -146,6 +146,7 @@ pub const CASES: &[Case] = &[
         "ai/workflows-key-full-access-client",
         workflow_key_full_access_client,
     ),
+    case("ai/workflows-key-call-unlisted", workflow_key_call_unlisted),
     case(
         "ai/workflows-key-extension-scopes",
         workflow_key_extension_scopes,
@@ -8976,7 +8977,8 @@ fn workflow_call(env: &Env) -> Outcome {
 /// a client with `read:tasks` and `run:workflows` gets no notes tool, no
 /// `web_fetch` and no remote servers, so a note's text reaches neither the
 /// model nor the run, even when the model asks for the note. Without input
-/// the same workflow keeps its own reach.
+/// the client is limited the same way until the member lists it for the
+/// workflow; then the workflow keeps its own reach.
 fn workflow_call_limited(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -9092,6 +9094,27 @@ fn workflow_call_limited(env: &Env) -> Outcome {
             return Err(format!("a run sent input keeps outbound tools: {context}"));
         }
 
+        // Without input, a client the member has not listed is limited the
+        // same way; once listed for the workflow it gets the full reach.
+        age_runs(env, &id)?;
+        let (tools, seen, listed) = run_with(None)?;
+        if tools.iter().any(|t| t == "notes_get" || t == "web_fetch") || seen.contains(SECRET) {
+            return Err(format!(
+                "an unlisted client's ask with no input kept the workflow's reach: {tools:?}"
+            ));
+        }
+        if listed["limited_to"] != json!(["read:tasks", "run:workflows"]) {
+            return Err(format!(
+                "an unlisted client's ask answers limited_to {}",
+                listed["limited_to"]
+            ));
+        }
+        let client_id = session_of(env, &client)?;
+        ws.put(
+            &format!("/workflows/{id}/clients/{client_id}"),
+            json!({ "access": "full" }),
+        )?
+        .status(200)?;
         age_runs(env, &id)?;
         let (tools, seen, listed) = run_with(None)?;
         if !tools.iter().any(|t| t == "notes_get") || !tools.iter().any(|t| t == "web_fetch") {
@@ -10710,6 +10733,112 @@ fn workflow_key_full_access_client(env: &Env) -> Outcome {
         let sent = requests.lock().map_err(|e| e.to_string())?;
         if !sent.iter().any(|r| r.body.contains("SECRET-NOTE")) {
             return Err("the keyed run did not read the sealed note".into());
+        }
+        drop(sent);
+        ws.delete(&path)?.status(204)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A client the member has not listed asks a keyed workflow to run, with no
+/// input: the run is limited to the client's scopes and opens no key copy,
+/// so nothing of the sealed note reaches the model or the run, and the
+/// member is told once. Listed for the workflow, the same client's ask runs
+/// keyed.
+fn workflow_key_call_unlisted(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 4013, false)?;
+        let ws = &keyed.ws;
+        let read = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_read", "type": "function", "function": { "name": "notes_get", "arguments": json!({ "id": keyed.note }).to_string() } },
+        ] } }] });
+        let read: &'static str = Box::leak(read.to_string().into_boxed_str());
+        let done = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Read it."}}]}"#;
+        model = Some(listen_with(
+            4013,
+            requests.clone(),
+            stop.clone(),
+            move |request, _| {
+                if request.body.contains("\"role\":\"tool\"") {
+                    (200, done)
+                } else {
+                    (200, read)
+                }
+            },
+        )?);
+        keyed.give(&keyed.given(false))?;
+        let path = format!("/workflows/{}", keyed.workflow);
+        ws.patch(&path, json!({ "starts": [{ "kind": "call" }] }))?
+            .same("/key/expired", json!(false))?;
+        let client = ws.scoped(&["read:tasks", "run:workflows"])?;
+        let client_id = session_of(env, &client)?;
+        let ask = || -> Result<Value, String> {
+            requests.lock().map_err(|e| e.to_string())?.clear();
+            let asked = env.call(
+                "POST",
+                &format!("{path}/run"),
+                Some(&client),
+                Some(&ws.account()),
+                Body::Json(&json!({})),
+            )?;
+            asked.status(201)?;
+            let run = asked.at("/run_id").as_str().ok_or("no run id")?.to_string();
+            finished(ws, &run)?.same("/status", json!("done"))?;
+            workflow_runs(ws, &keyed.workflow)?
+                .into_iter()
+                .find(|r| r["id"] == json!(run))
+                .ok_or_else(|| "the run is not listed".to_string())
+        };
+
+        let listed = ask()?;
+        if listed["keyed"] != json!(false)
+            || listed["limited_to"] != json!(["read:tasks", "run:workflows"])
+        {
+            return Err(format!("an unlisted client's ask ran as {listed}"));
+        }
+        let stored: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(reply, '') || transcript::text || context::text \
+                 FROM ai_runs WHERE id = $1",
+            )
+            .bind(
+                Uuid::parse_str(listed["id"].as_str().ok_or("no id")?)
+                    .map_err(|e| e.to_string())?,
+            ),
+        )?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        if sent.iter().any(|r| r.body.contains("SECRET-NOTE")) || stored.contains("SECRET-NOTE") {
+            return Err("an unlisted client's ask read the sealed note".into());
+        }
+        drop(sent);
+        let told = notified(ws, &ws.token, "workflow_limited")?;
+        if told.len() != 1 || told[0]["data"]["client"]["id"] != json!(client_id) {
+            return Err(format!("the member was told {told:?}"));
+        }
+
+        ws.put(
+            &format!("{path}/clients/{client_id}"),
+            json!({ "access": "full" }),
+        )?
+        .status(200)?;
+        age_runs(env, &keyed.workflow)?;
+        let listed = ask()?;
+        if listed["keyed"] != json!(true) || !listed["limited_to"].is_null() {
+            return Err(format!("a listed client's ask ran as {listed}"));
+        }
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        if !sent.iter().any(|r| r.body.contains("SECRET-NOTE")) {
+            return Err("a listed client's keyed ask did not read the sealed note".into());
         }
         drop(sent);
         ws.delete(&path)?.status(204)

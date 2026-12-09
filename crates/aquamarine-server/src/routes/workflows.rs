@@ -2781,9 +2781,12 @@ pub(crate) struct Call {
     pub(crate) input: Option<String>,
     /// The scopes of the token that asked; every scope for a full one.
     pub(crate) scopes: Vec<String>,
+    /// The session that asked.
+    pub(crate) session: Uuid,
     /// Whether the token is the member's own full one
-    /// (`Session::members_own`).
-    pub(crate) own: bool,
+    /// (`Session::members_own`), or a client the member listed in the
+    /// workflow's `full_access_clients`. Any other ask runs limited.
+    pub(crate) trusted: bool,
 }
 
 /// The most characters of `input` an outside client sends with a run.
@@ -2808,6 +2811,8 @@ fn not_callable() -> ApiError {
 }
 const INPUT_REFUSED: &str = "This workflow takes no input: it holds a key copy or runs one \
     tool.";
+const STEP_REFUSED: &str = "This workflow's step uses another service or publishes, which only \
+    a client its owner allowed for this workflow can start.";
 const CALL_FAILED: &str = "The run could not start. Its owner can see why in the app.";
 
 /// The outside client a run's `started_by` names, if one asked for it.
@@ -2889,6 +2894,15 @@ pub(crate) async fn ask(
     if !tool {
         require_ai_enabled(user)?;
     }
+    let trusted = session.members_own()
+        || sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM workflow_clients WHERE workflow_id = $1 \
+             AND session_id = $2 AND access = 'full')",
+        )
+        .bind(id)
+        .bind(session.id)
+        .fetch_one(&mut *tx)
+        .await?;
     let call = Call {
         client: session.client_name().to_string(),
         input,
@@ -2899,9 +2913,12 @@ pub(crate) async fn ask(
                 .map(|s| s.to_string())
                 .collect(),
         },
-        own: session.members_own(),
+        session: session.id,
+        trusted,
     };
-    // A call that cannot start is an error from `begin`, never `None`.
+    // A call that cannot start is an error from `begin`. `None` is a fixed
+    // step that reaches out, which an unlisted client does not start: the
+    // owner's notice about it is kept.
     let now = time::now();
     let started = begin(
         &mut tx,
@@ -2910,8 +2927,11 @@ pub(crate) async fn ask(
         Trigger::Called(&call),
         FromDevice::Nothing,
     )
-    .await?
-    .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
+    .await?;
+    let Some(started) = started else {
+        tx.commit().await?;
+        return Err(ApiError::forbidden(STEP_REFUSED));
+    };
     match started {
         Started::Run(run) => {
             tx.commit().await?;
@@ -3109,11 +3129,18 @@ async fn begin(
         Vec::new()
     };
     if let Some(call) = call {
-        // A run sent input is limited to the token's reach. A token that is
-        // not the member's own full one asks within the limited budget even
-        // without input, so that it cannot use up the runs the member's own
-        // changes start.
-        if call.input.is_some() || !call.own {
+        // A run sent input is limited to the token's reach. So is any ask
+        // from a client the member has not listed for the workflow, input
+        // or not: it opens no key copy and asks within the limited budget,
+        // so that it cannot use up the runs the member's own changes start.
+        if !call.trusted {
+            reach = Reach::Limited {
+                client: call.session,
+                scopes: call.scopes.clone(),
+                own: true,
+            };
+        }
+        if call.input.is_some() || !call.trusted {
             budget = Budget::Limited;
         }
         match limit_of(now, &starts, budget) {
@@ -3194,7 +3221,8 @@ async fn begin(
         if let Some(who) = limiter(&reach, &row)? {
             let name: String = row.try_get("name")?;
             let at = (workflow_id, account, user, now);
-            notify_limited(conn, at, &name, who, Told::Skipped).await?;
+            let asked = call.is_some();
+            notify_limited(conn, at, &name, who, Told::Skipped { asked }).await?;
         }
         return Ok(None);
     }
@@ -3456,9 +3484,11 @@ async fn begin(
     .bind(started_by.as_ref().map(|(_, soon)| soon))
     .execute(&mut *conn)
     .await?;
-    if trigger == Trigger::Changed {
+    if trigger == Trigger::Changed || call.is_some() {
         let name: String = row.try_get("name")?;
-        pause_if_looping(conn, workflow_id, account, user, &name).await?;
+        if trigger == Trigger::Changed {
+            pause_if_looping(conn, workflow_id, account, user, &name).await?;
+        }
         if let (true, Some(who), Some(scopes)) = (limited, limiter(&reach, &row)?, &scopes) {
             let fetches: bool = row.try_get("fetches")?;
             let lost = unreached(scopes, fetches, !servers.is_empty());
@@ -3975,7 +4005,7 @@ async fn notify_limited(
 ) -> Result<(), sqlx::Error> {
     let lost = match told {
         Told::Ran(lost) => lost,
-        Told::Skipped => &[],
+        Told::Skipped { .. } => &[],
     };
     let first: Option<i32> = match who {
         // The client may have been signed out since its change, and one
@@ -4023,9 +4053,13 @@ async fn notify_limited(
         }
     };
     let (title, body) = match told {
-        Told::Skipped => (
+        Told::Skipped { asked: false } => (
             format!("{shown}'s change did not run {name}"),
             "Its step uses another service or publishes, which a change with limited access does not run.".to_string(),
+        ),
+        Told::Skipped { asked: true } => (
+            format!("{shown} asked for {name}, which did not run"),
+            "Its step uses another service or publishes, which a client with limited access cannot start.".to_string(),
         ),
         Told::Ran(_) if lost.is_empty() => (
             format!("{shown} started {name} with limited reach"),
@@ -4057,11 +4091,12 @@ async fn notify_limited(
 }
 
 /// What [`notify_limited`] tells: that a limited run started and what it
-/// could not reach, or that a fixed step was not run.
+/// could not reach, or that a fixed step was not run for a change or, when
+/// `asked`, an outside ask.
 #[derive(Clone, Copy)]
 enum Told<'a> {
     Ran(&'a [&'a str]),
-    Skipped,
+    Skipped { asked: bool },
 }
 
 /// Whom the owner can allow for the limited `reach` of a change: one of
