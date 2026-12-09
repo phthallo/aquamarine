@@ -14,6 +14,7 @@ mod pages;
 mod projects;
 mod published;
 mod routines;
+mod runner;
 mod sealed;
 mod settings;
 mod signin;
@@ -54,6 +55,7 @@ pub fn all() -> Vec<Case> {
         ai::CASES,
         keys::CASES,
         sealed::CASES,
+        runner::CASES,
         mcp::CASES,
         sync::CASES,
     ]

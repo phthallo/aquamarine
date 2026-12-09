@@ -8,8 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use aquamarine_core::agent::{
+    Call, Turn, anthropic_turn, now_line, openai_turn, request_body, tool_result_messages,
+    user_message,
+};
 use axum::http::StatusCode;
-use chrono::{NaiveDateTime, TimeZone};
+use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
@@ -31,7 +35,7 @@ use crate::routes::tasks::Ws;
 use crate::routes::{workflow_keys, workflows};
 use crate::{ApiError, jobs, time};
 
-pub(super) const MAX_TURNS: usize = 10;
+pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
 pub(super) const SELECTION_LIMIT: usize = 20_000;
 /// A light run: a question about a quote in a note.
 const LIGHT_TURNS: usize = 3;
@@ -245,7 +249,6 @@ fn around(body: &str, quote: &str) -> String {
     chars[from..to].iter().collect()
 }
 const CONTEXT_RECORDS: usize = 20;
-const MAX_TOKENS: i64 = 16_000;
 const MEMORY_LIMIT: usize = 2_000;
 
 fn status_words(status: &str) -> &str {
@@ -317,20 +320,6 @@ impl Run {
             created_at: row.try_get("created_at")?,
         })
     }
-}
-
-struct Call {
-    id: Value,
-    name: String,
-    input: Value,
-}
-
-/// `Ai::Turn`.
-struct Turn {
-    text: String,
-    calls: Vec<Call>,
-    message: Value,
-    truncated: bool,
 }
 
 /// A tool call's result: `{ id:, content:, error: }`.
@@ -910,11 +899,17 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
         let (setting, author) = setting(&mut conn, pool, &run).await?;
         let (tools, _) = prepare(&mut conn, &run, author, setting.ws.zone, None).await?;
         let system = system(&mut conn, &run, &setting, &tools).await?;
+        // A runner has no app state to read these from: the zone ends the
+        // first user message, and a sealed memory note goes in it only for
+        // a member alone in the workspace.
+        let alone = alone(&mut conn, run.account_id).await?;
         Ok::<Value, Stop>(json!({
             "instructions": run.prompt,
             "system_prompt": system,
             "provider_id": run.ai_provider_id.map(|p| p.to_string()),
             "tools": tools.definitions(),
+            "time_zone": setting.timezone,
+            "alone": alone,
         }))
     }
     .await;
@@ -1296,207 +1291,6 @@ async fn write_partial(
     }
 }
 
-/// The request for one turn. Anthropic caches the prefix up to each
-/// `cache_control` mark, so the tools and the system prompt carry one and
-/// nothing in them changes from turn to turn. The last message carries one
-/// too, so the next turn reads the transcript so far from the cache.
-fn request_body(
-    kind: &str,
-    model: &str,
-    system: &str,
-    transcript: &[Value],
-    tools: &[Value],
-) -> Value {
-    let cached = json!({ "type": "ephemeral" });
-    if kind == "anthropic" {
-        let mut body = json!({
-            "model": model,
-            "max_tokens": MAX_TOKENS,
-            "system": [{ "type": "text", "text": system, "cache_control": cached }],
-            "messages": marked(transcript, &cached),
-        });
-        if !tools.is_empty() {
-            let mut tools = tools.to_vec();
-            if let Some(Value::Object(last)) = tools.last_mut() {
-                last.insert("cache_control".into(), cached);
-            }
-            body["tools"] = json!(tools);
-        }
-        body
-    } else {
-        let mut messages = vec![json!({ "role": "system", "content": system })];
-        messages.extend(transcript.iter().cloned());
-        let mut body = json!({
-            "model": model,
-            "max_tokens": MAX_TOKENS,
-            "messages": messages,
-        });
-        if !tools.is_empty() {
-            body["tools"] = tools
-                .iter()
-                .map(|t| {
-                    json!({ "type": "function", "function": {
-                        "name": t["name"], "description": t["description"], "parameters": t["input_schema"],
-                    } })
-                })
-                .collect();
-        }
-        body
-    }
-}
-
-/// The transcript with a cache mark on the last block of its last message.
-fn marked(transcript: &[Value], mark: &Value) -> Vec<Value> {
-    let mut messages = transcript.to_vec();
-    if let Some(Value::Object(last)) = messages.last_mut() {
-        match last.get_mut("content") {
-            Some(Value::String(text)) => {
-                let text = std::mem::take(text);
-                last.insert(
-                    "content".into(),
-                    json!([{ "type": "text", "text": text, "cache_control": mark }]),
-                );
-            }
-            Some(Value::Array(blocks)) => {
-                if let Some(Value::Object(block)) = blocks.last_mut() {
-                    block.insert("cache_control".into(), mark.clone());
-                }
-            }
-            _ => {}
-        }
-    }
-    messages
-}
-
-/// `Ai::AnthropicClient#turn`, from the parsed message.
-fn anthropic_turn(message: Value) -> Result<Turn, String> {
-    let stop = message.get("stop_reason").and_then(Value::as_str);
-    if stop == Some("refusal") {
-        return Err("The model declined to do that.".into());
-    }
-    let content: Vec<Value> = message
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|block| match block {
-            Value::Object(fields) => Value::Object(
-                fields
-                    .iter()
-                    .filter(|(_, v)| !v.is_null())
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            ),
-            other => other.clone(),
-        })
-        .collect();
-    let kind = |b: &Value, t: &str| b.get("type").and_then(Value::as_str) == Some(t);
-    let calls = content
-        .iter()
-        .filter(|b| kind(b, "tool_use"))
-        .map(|b| Call {
-            id: b.get("id").cloned().unwrap_or(Value::Null),
-            name: b.get("name").map(params::to_s).unwrap_or_default(),
-            input: b.get("input").cloned().unwrap_or_else(|| json!({})),
-        })
-        .collect();
-    let text = content
-        .iter()
-        .filter(|b| kind(b, "text"))
-        .map(|b| b.get("text").map(params::to_s).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(Turn {
-        text,
-        calls,
-        message: json!({ "role": "assistant", "content": content }),
-        truncated: stop == Some("max_tokens"),
-    })
-}
-
-/// `Ai::OpenaiClient#turn`, from the parsed answer.
-fn openai_turn(provider_name: &str, answer: &Value) -> Result<Turn, String> {
-    let choice = answer
-        .pointer("/choices/0")
-        .filter(|c| !c.is_null())
-        .ok_or_else(|| format!("{provider_name} sent an empty answer."))?;
-    let message = choice
-        .get("message")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let calls = workspace::array(message.get("tool_calls"))
-        .iter()
-        .map(|call| {
-            let input = match call.pointer("/function/arguments") {
-                Some(Value::String(args)) => {
-                    let args_text = if params::blank(args) {
-                        "{}"
-                    } else {
-                        args.as_str()
-                    };
-                    serde_json::from_str(args_text).unwrap_or_else(|_| json!({ "_unparsed": args }))
-                }
-                None | Some(Value::Null) => json!({}),
-                Some(other) => other.clone(),
-            };
-            Call {
-                id: call.get("id").cloned().unwrap_or(Value::Null),
-                name: call
-                    .pointer("/function/name")
-                    .map(params::to_s)
-                    .unwrap_or_default(),
-                input,
-            }
-        })
-        .collect();
-    let mut kept = Map::new();
-    for key in ["role", "content", "tool_calls"] {
-        if let Some(value) = message.get(key) {
-            kept.insert(key.into(), value.clone());
-        }
-    }
-    kept.insert("role".into(), json!("assistant"));
-    Ok(Turn {
-        text: message.get("content").map(params::to_s).unwrap_or_default(),
-        calls,
-        message: Value::Object(kept),
-        truncated: choice.get("finish_reason").and_then(Value::as_str) == Some("length"),
-    })
-}
-
-fn user_message(text: String) -> Value {
-    json!({ "role": "user", "content": text })
-}
-
-/// `tool_result_messages` of the provider's kind.
-fn tool_result_messages(kind: &str, results: &[Value]) -> Vec<Value> {
-    let error = |r: &Value| r.get("error").and_then(Value::as_bool).unwrap_or(false);
-    let content = |r: &Value| r.get("content").cloned().unwrap_or(Value::Null);
-    if kind == "anthropic" {
-        vec![
-            json!({ "role": "user", "content": results.iter().map(|r| json!({
-            "type": "tool_result",
-            "tool_use_id": r.get("id").cloned().unwrap_or(Value::Null),
-            "content": content(r),
-            "is_error": error(r),
-        })).collect::<Vec<_>>() }),
-        ]
-    } else {
-        results
-            .iter()
-            .map(|r| {
-                let text = if error(r) {
-                    json!(format!("Error: {}", params::to_s(&content(r))))
-                } else {
-                    content(r)
-                };
-                json!({ "role": "tool", "tool_call_id": r.get("id").cloned().unwrap_or(Value::Null), "content": text })
-            })
-            .collect()
-    }
-}
-
 /// The conversation's last finished run before this one, which `opening`
 /// continues.
 async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow>, sqlx::Error> {
@@ -1628,13 +1422,6 @@ fn carried_tools(previous: &PgRow) -> Result<Vec<String>, sqlx::Error> {
         .filter_map(Value::as_str)
         .map(str::to_string)
         .collect())
-}
-
-/// The current time, which ends each user message so that the system
-/// prompt stays the same from one request to the next.
-fn now_line(zone: Tz, at: NaiveDateTime) -> String {
-    let now = zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M");
-    format!("\n\nNow is {now}.")
 }
 
 /// `ask_question`.
@@ -3125,34 +2912,6 @@ mod tests {
     }
 
     #[test]
-    fn openai_arguments_that_are_not_json_are_kept_unparsed() {
-        let provider_answer = json!({ "choices": [{ "message": { "role": "assistant", "content": null,
-            "tool_calls": [
-                { "id": "a", "function": { "name": "tasks_get", "arguments": "{\"id\": \"x\"}" } },
-                { "id": "b", "function": { "name": "tasks_get", "arguments": "" } },
-                { "id": "c", "function": { "name": "tasks_get", "arguments": "{oops" } },
-            ] }, "finish_reason": "tool_calls" }] });
-        let turn = openai_turn("Local", &provider_answer).unwrap();
-        let inputs: Vec<&Value> = turn.calls.iter().map(|c| &c.input).collect();
-        assert_eq!(
-            inputs,
-            [
-                &json!({ "id": "x" }),
-                &json!({}),
-                &json!({ "_unparsed": "{oops" })
-            ]
-        );
-        assert_eq!(turn.text, "");
-        assert!(!turn.truncated);
-        assert_eq!(
-            openai_turn("Local", &json!({ "choices": [] }))
-                .err()
-                .as_deref(),
-            Some("Local sent an empty answer.")
-        );
-    }
-
-    #[test]
     fn a_question_keeps_four_short_distinct_options() {
         let call = Call {
             id: json!("q"),
@@ -3171,57 +2930,6 @@ mod tests {
             ask_question(&blank, Vec::new())["text"],
             "Can you tell me more?"
         );
-    }
-
-    #[test]
-    fn anthropic_requests_mark_the_tools_system_prompt_and_last_message_for_caching() {
-        let tools = [
-            json!({ "name": "notes_list", "input_schema": {} }),
-            json!({ "name": "tasks_list", "input_schema": {} }),
-        ];
-        let ephemeral = json!({ "type": "ephemeral" });
-        let results = json!({ "role": "user", "content": [
-            { "type": "tool_result", "tool_use_id": "a", "content": "one" },
-            { "type": "tool_result", "tool_use_id": "b", "content": "two" },
-        ] });
-        let body = request_body(
-            "anthropic",
-            "m",
-            "fixed",
-            &[user_message("Hi".into()), results.clone()],
-            &tools,
-        );
-        assert_eq!(body["messages"][0], user_message("Hi".into()));
-        assert_eq!(body["messages"][1]["content"][0], results["content"][0]);
-        assert_eq!(
-            body["messages"][1]["content"][1]["cache_control"],
-            ephemeral
-        );
-
-        let transcript = [user_message(
-            "Hi\n\nNow is Sunday 15 November 2026, 13:40.".into(),
-        )];
-        let body = request_body("anthropic", "m", "fixed", &transcript, &tools);
-        assert_eq!(
-            body["system"],
-            json!([{ "type": "text", "text": "fixed", "cache_control": { "type": "ephemeral" } }])
-        );
-        assert_eq!(body["tools"][0].get("cache_control"), None);
-        assert_eq!(
-            body["tools"][1]["cache_control"],
-            json!({ "type": "ephemeral" })
-        );
-        assert_eq!(
-            body["messages"][0]["content"],
-            json!([{ "type": "text", "text": "Hi\n\nNow is Sunday 15 November 2026, 13:40.", "cache_control": ephemeral }])
-        );
-
-        let openai = request_body("openai", "m", "fixed", &transcript, &tools);
-        assert_eq!(
-            openai["messages"][0],
-            json!({ "role": "system", "content": "fixed" })
-        );
-        assert!(!openai.to_string().contains("cache_control"));
     }
 
     #[test]
@@ -3269,20 +2977,5 @@ mod tests {
         let services = ["- Slack (slack_ab12__): 2 tools, including post, search".to_string()];
         let system = system_prompt("Home", "Ada", "Europe/Berlin", &services, "");
         assert!(system.contains("Other services' tools load with find_tools. Use them when they help with the request, not only when the user\nnames the service. The user's other services:\n- Slack (slack_ab12__): 2 tools, including post, search\n"));
-    }
-
-    #[test]
-    fn tool_results_follow_each_providers_shape() {
-        let results = [result(&json!("t1"), "boom", true)];
-        assert_eq!(
-            tool_result_messages("openai", &results),
-            [json!({ "role": "tool", "tool_call_id": "t1", "content": "Error: boom" })]
-        );
-        assert_eq!(
-            tool_result_messages("anthropic", &results),
-            [
-                json!({ "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "boom", "is_error": true }] })
-            ]
-        );
     }
 }

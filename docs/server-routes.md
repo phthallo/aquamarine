@@ -1661,7 +1661,7 @@ logged with origin `agent`, so it starts no workflow.
 - [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also in "Save at once"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
 - [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
-- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools; `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/workflows/:id/runs
 - [x] GET /api/v1/workflows/key_holder
 - [x] GET /api/v1/workflows/keys
@@ -1777,6 +1777,29 @@ Notifications of key copies, each with `user_id` set:
   where editing the workflow can turn this permission off." and the path
   `/<account>/settings/ai?workflow=<id>`, and hold neither the query nor any
   record's text.
+
+### Unit 28: Self-hosted runners (new in Rust)
+
+Cases: `runner/refused-outside-its-routes`, `runner/runs-a-device-workflow`.
+A runner is a session of kind `runner` that runs the member's device
+workflows on a machine they control (`crates/aquamarine-runner`; privacy
+model 4.4). Only the app on a desktop that holds the whole account key makes
+one. It has no scopes and reaches only the routes whose controller sets
+`RUNNER_READ` or `RUNNER_WRITE`; anything else answers 403 "a runner cannot
+use <controller path>", and `/mcp` answers 403 "a runner cannot use mcp".
+
+- [x] GET /api/v1/settings/runners (`[{ id, name, registered, approved, created_at, last_used_at, runs_workflows }]`, oldest first; `registered` once it sent a device key, `approved` once a desktop granted it the account key)
+- [x] POST /api/v1/settings/runners (`{ name }`, at most 100 characters; answers 201 `{ runner, token }`, the token shown only here; 403 unless the session is the app on a desktop that holds the whole account key)
+- [x] DELETE /api/v1/settings/runners/:id (204; signs the runner out. An approved runner holds the decrypting half of the account key, so the app revokes it with `PUT /identity_key/rotate` and `revoke_session_ids` instead)
+
+What a runner reaches:
+
+- `PUT /collection_keys/device`, `GET /identity_key`, `GET /collection_keys`. It is listed in `GET /identity_key` `devices` with kind `runner`, for a desktop to approve; `POST /identity_key/grants` with a `wrapped_signing_key` for it answers 422 "A runner gets only the decrypting half of the account key".
+- `PUT /session/capabilities`, where `platform` must be `runner` (422 "a runner's platform is runner").
+- `GET /workflows/due`, `POST /workflows/:id/claim`, and `POST /workflows/:id/run` with `loop: "device"` for a workflow it claimed (else 403 "a runner runs only a device workflow it claimed, with loop: device"). The run's `ran_on` gets `platform: "runner"`.
+- `GET /ai/providers/:id/key`.
+- `POST /ai/runs/:id/tool_calls` and `POST /ai/runs/:id/finish` for runs it started; another run answers 404.
+- `GET /pages`, `GET /pages/:id` and `GET /extensions/aquamarine/encryption/pages/records`. `GET /pages/daily` is refused, since it can make a note.
 
 ## Not yet covered by contract cases
 

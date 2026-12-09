@@ -32,6 +32,16 @@ impl Controller for SessionsController {
     const WRITE: Rule = Rule::All(&[]);
 }
 
+/// `PUT /session/capabilities`, which a self-hosted runner reaches too.
+pub struct CapabilitiesController;
+
+impl Controller for CapabilitiesController {
+    const PATH: &'static str = SessionsController::PATH;
+    const READ: Rule = SessionsController::READ;
+    const WRITE: Rule = SessionsController::WRITE;
+    const RUNNER_WRITE: Rule = Rule::Own;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/server", get(server))
@@ -517,11 +527,14 @@ async fn destroy(
 /// scope may. The workflows job reads `runs_workflows` with `last_used_at`
 /// to tell whether a device may still claim a due workflow.
 async fn capabilities(
-    ctx: Signed<SessionsController>,
+    ctx: Signed<CapabilitiesController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<StatusCode, ApiError> {
     let mut errors = Vec::new();
+    if ctx.session.runner() && params.get("platform").and_then(Value::as_str) != Some("runner") {
+        errors.push("a runner's platform is runner".to_string());
+    }
     for key in params.0.keys() {
         if !matches!(key.as_str(), "runs_workflows" | "background" | "platform") {
             errors.push(format!("{key} is not a capability"));

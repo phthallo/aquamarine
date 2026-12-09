@@ -40,9 +40,9 @@ pub(super) fn blob() -> Result<String, String> {
 
 /// A session with a registered public key.
 pub(super) struct Device {
-    token: String,
-    id: Uuid,
-    public_key: String,
+    pub(super) token: String,
+    pub(super) id: Uuid,
+    pub(super) public_key: String,
 }
 
 fn call(
@@ -118,7 +118,7 @@ fn key_params(key: &IdentityKey) -> Value {
 
 /// The account key wrapped to `device`, certified by the key; `full` adds
 /// the signing half.
-fn grant(account: &Account, device: &Device, full: bool) -> Result<Value, String> {
+pub(super) fn grant(account: &Account, device: &Device, full: bool) -> Result<Value, String> {
     let key = &account.key;
     let message = messages::device(
         &key.identity_id,

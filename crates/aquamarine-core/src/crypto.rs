@@ -137,6 +137,34 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// A new P-256 key from the system's random source.
+pub fn new_secret() -> SecretKey {
+    SecretKey::generate()
+}
+
+/// SHA-256 of each part followed by `|`.
+fn sha256_parts(parts: &[&str]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update(part.as_bytes());
+        hash.update(b"|");
+    }
+    hash.finalize().into()
+}
+
+/// Up to eight groups of five digits from the hash of `parts`, as people
+/// read them to each other.
+pub fn digits(parts: &[&str], groups: usize) -> String {
+    let hash = sha256_parts(parts);
+    (0..groups.min(8))
+        .map(|i| {
+            let n = u32::from_be_bytes(hash[i * 4..i * 4 + 4].try_into().expect("4 bytes"));
+            format!("{:05}", n % 100_000)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn public_key(encoded: &str) -> Result<PublicKey> {
     PublicKey::from_public_key_der(&decode(encoded)?).map_err(|_| Error::NotPublicKey)
 }

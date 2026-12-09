@@ -1,0 +1,311 @@
+//! `aquamarine-runner`: one more device of the member, on a machine they
+//! control. It claims their due device workflows, reads the notes with the
+//! decrypting half of their account key, calls their AI provider itself and
+//! sends each tool call to the server's run-bound endpoint.
+mod api;
+mod keys;
+mod notes;
+mod provider;
+mod store;
+
+use std::io::{self, BufRead};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use aquamarine_core::agent::{self, End};
+use aquamarine_core::crypto::{self, SecretKey};
+use aquamarine_core::trust::Pin;
+use chrono::Utc;
+use serde_json::{Value, json};
+
+use api::Api;
+use keys::Keys;
+use provider::{ProviderKey, Runner};
+
+const USAGE: &str = "usage:
+  aquamarine-runner init --server <url>   reads the runner token from standard input
+  aquamarine-runner run";
+const CHECK_EVERY: Duration = Duration::from_secs(60);
+const APPROVAL_EVERY: Duration = Duration::from_secs(5);
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime starts");
+    let done = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["init", "--server", server] => runtime.block_on(init(server)),
+        ["run"] => runtime.block_on(run()),
+        _ => Err(USAGE.to_string()),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("aquamarine-runner: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn device_key(state: &store::State) -> Result<SecretKey, String> {
+    crypto::decode(&state.device_key)
+        .ok()
+        .and_then(|der| crypto::from_pkcs8(&zeroize::Zeroizing::new(der)).ok())
+        .ok_or_else(|| "the device key in the runner file does not read".to_string())
+}
+
+/// Registers the device key with the runner's session. Sending the same
+/// key again succeeds.
+async fn register(api: &Api, device: &SecretKey) -> Result<(), String> {
+    api.put(
+        "/collection_keys/device",
+        &json!({ "public_key": crypto::public_key_of(device) }),
+    )
+    .await
+    .map(drop)
+    .map_err(|e| format!("could not register the device key: {e}"))
+}
+
+/// Shows the pairing code and waits until a desktop approves this runner
+/// under the account key the code was made from, which it then pins.
+async fn approve(api: &Api, device: &SecretKey) -> Result<Pin, String> {
+    let mut shown: Option<String> = None;
+    loop {
+        match keys::approval(api, device).await? {
+            keys::Approval::Waiting { code, key } => {
+                if shown.as_deref() != Some(key.signing_public_key.as_str()) {
+                    println!(
+                        "Approve this runner on a desktop that holds your account key, in Settings > Encryption, \
+                         after checking that the desktop shows this code:\n\n  {code}\n"
+                    );
+                    shown = Some(key.signing_public_key.clone());
+                }
+            }
+            keys::Approval::Approved { key } => {
+                if shown.as_deref() != Some(key.signing_public_key.as_str()) {
+                    return Err(
+                        "the runner was approved under an account key whose code was not shown here; \
+                         remove it and run init again"
+                            .into(),
+                    );
+                }
+                println!("Approved.");
+                return Ok(Pin::of(&key));
+            }
+        }
+        tokio::time::sleep(APPROVAL_EVERY).await;
+    }
+}
+
+async fn init(server: &str) -> Result<(), String> {
+    let place = store::place();
+    if !place.writable {
+        return Err("the runner file comes from systemd credentials; run init without them".into());
+    }
+    if place.path.exists() {
+        return Err(format!(
+            "{} exists; it holds this runner's device key, so init does not replace it \
+             (if the runner was never approved, `aquamarine-runner run` waits for the approval)",
+            place.path.display()
+        ));
+    }
+    let mut token = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut token)
+        .map_err(|e| e.to_string())?;
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Err("give the runner token on standard input".into());
+    }
+    let device = crypto::new_secret();
+    let mut state = store::State {
+        server: server.trim_end_matches('/').to_string(),
+        token,
+        device_key: crypto::encode(&crypto::pkcs8(&device)),
+        pin: None,
+    };
+    store::create(&place.path, &state)
+        .map_err(|e| format!("could not write {}: {e}", place.path.display()))?;
+    let api = Api::new(api::client(), &state.server, &state.token);
+    register(&api, &device).await?;
+    state.pin = Some(approve(&api, &device).await?);
+    store::replace(&place.path, &state).map_err(|e| e.to_string())?;
+    println!("Start it with: aquamarine-runner run");
+    Ok(())
+}
+
+async fn run() -> Result<(), String> {
+    let place = store::place();
+    let mut state = store::read(&place.path).map_err(|e| {
+        format!(
+            "could not read {}: {e}; run init first",
+            place.path.display()
+        )
+    })?;
+    let device = device_key(&state)?;
+    let client = api::client();
+    let api = Api::new(client.clone(), &state.server, &state.token);
+    register(&api, &device).await?;
+    let pin = match state.pin.clone() {
+        Some(pin) => pin,
+        None if place.writable => {
+            let pin = approve(&api, &device).await?;
+            state.pin = Some(pin.clone());
+            store::replace(&place.path, &state).map_err(|e| e.to_string())?;
+            pin
+        }
+        None => return Err("this runner was never approved; run init first".into()),
+    };
+    let mut reported: Option<bool> = None;
+    loop {
+        let keys = keys::load(&api, &device, &pin).await;
+        if let Err(e) = &keys {
+            eprintln!("aquamarine-runner: {e}");
+        }
+        let runs = keys.is_ok();
+        if reported != Some(runs) {
+            let sent = api
+                .put(
+                    "/session/capabilities",
+                    &json!({ "runs_workflows": runs, "background": true, "platform": "runner" }),
+                )
+                .await;
+            match sent {
+                Ok(_) => reported = Some(runs),
+                Err(e) => eprintln!("aquamarine-runner: could not report capabilities: {e}"),
+            }
+        }
+        if let Ok(keys) = &keys
+            && let Err(e) = run_due(&client, &api, keys).await
+        {
+            eprintln!("aquamarine-runner: {e}");
+        }
+        tokio::time::sleep(CHECK_EVERY).await;
+    }
+}
+
+/// Claims and runs each due workflow, one at a time. One another device
+/// claimed first is skipped; a claim that fails lapses on the server.
+async fn run_due(client: &reqwest::Client, api: &Api, keys: &Keys) -> Result<(), String> {
+    let due = api.get("/workflows/due").await.map_err(|e| e.to_string())?;
+    for workflow in due.as_array().into_iter().flatten() {
+        let Some(id) = workflow.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let claim = match api
+            .post(&format!("/workflows/{id}/claim"), &json!({}))
+            .await
+        {
+            Ok(claim) => claim,
+            Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        run_claimed(client, api, keys, id, &claim)
+            .await
+            .map_err(|e| format!("workflow {id}: {e}"))?;
+    }
+    Ok(())
+}
+
+async fn run_claimed(
+    client: &reqwest::Client,
+    api: &Api,
+    keys: &Keys,
+    id: &str,
+    claim: &Value,
+) -> Result<(), String> {
+    let error = |e: api::Error| e.to_string();
+    let since = claim.get("since").and_then(Value::as_str);
+    let listed = notes::list(api).await.map_err(error)?;
+    let batch = notes::since(api, keys, &listed, since, Utc::now())
+        .await
+        .map_err(error)?;
+    let context = match claim.get("device_context") {
+        Some(reach) if reach.is_object() => notes::context(api, keys, &listed, reach)
+            .await
+            .map_err(error)?,
+        _ => Vec::new(),
+    };
+    let opened = notes::sealed_titles(api, keys).await.map_err(error)?;
+    let (memory_notes, _) = notes::memory(&listed, &opened, &batch, &context, false);
+    let mut start = json!({
+        "loop": "device",
+        "memory_notes": memory_notes,
+        "through": batch.through,
+        "more": batch.more,
+    });
+    let ids = notes::context_ids(&context);
+    if !ids.is_null() {
+        start["context"] = ids;
+    }
+    let offer = api
+        .post(&format!("/workflows/{id}/run"), &start)
+        .await
+        .map_err(error)?;
+    let Some(run_id) = offer.get("run_id").and_then(Value::as_str) else {
+        return Err("the server started no run".into());
+    };
+    let text = |key: &str| offer.get(key).and_then(Value::as_str).unwrap_or("");
+    let alone = offer.get("alone").and_then(Value::as_bool).unwrap_or(false);
+    let (_, memory) = notes::memory(&listed, &opened, &batch, &context, alone);
+    let zone = text("time_zone")
+        .parse::<chrono_tz::Tz>()
+        .unwrap_or(chrono_tz::UTC);
+    let context: Vec<_> = context.into_iter().map(|(note, _)| note).collect();
+    let user_text = agent::device_run_text(
+        text("instructions"),
+        since,
+        batch.more,
+        &batch.notes,
+        &context,
+        memory.as_deref(),
+        &agent::now_line(zone, Utc::now().naive_utc()),
+    );
+    let tools: Vec<Value> = offer
+        .get("tools")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let failed = |message: String| End {
+        reply: None,
+        failed: true,
+        error: Some(message.chars().take(agent::ERROR_CHARS).collect()),
+    };
+    let end = match offer.get("provider_id").and_then(Value::as_str) {
+        None => Some(failed(
+            "No AI model is set up. Add one in Settings > Models and tools.".into(),
+        )),
+        Some(provider) => match api.get(&format!("/ai/providers/{provider}/key")).await {
+            Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => None,
+            Err(e) => Some(failed(e.message)),
+            Ok(answer) => {
+                let key = ProviderKey::from(answer);
+                let mut runner = Runner {
+                    client,
+                    api,
+                    run_id,
+                    key: &key,
+                };
+                agent::drive(
+                    &mut runner,
+                    &key.kind,
+                    &key.model,
+                    text("system_prompt"),
+                    &tools,
+                    user_text,
+                )
+                .await
+            }
+        },
+    };
+    if let Some(end) = end {
+        // Already ended, or the server fails it after 15 idle minutes.
+        let _ = api
+            .post(&format!("/ai/runs/{run_id}/finish"), &end.json())
+            .await;
+    }
+    eprintln!("aquamarine-runner: ran workflow {id} (run {run_id})");
+    Ok(())
+}
