@@ -265,6 +265,26 @@ describe("vault", () => {
     expect([...store.tasks.values()].filter((t) => t.title === "Feed cat")).toHaveLength(1);
   });
 
+  it("adds no task from task lists in a folder with no .aquamarine at all, and keeps lines that no longer match as a note", async () => {
+    const { server, store, fs, vault } = await setup();
+    // Written by an earlier copy of the app: "Call vet" was renamed or
+    // deleted since, and "Buy milk" ticked here while it is still open.
+    // "Call mum" was completed since this list was written.
+    const unscheduled = "- [x] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n- [ ] Call mum\n";
+    fs.files.set("/v/Tasks/Unscheduled.md", unscheduled);
+    fs.files.set("/v/Tasks/Done.md", "- [x] Call mum ✅ 2026-11-01\n");
+    const before = store.tasks.size;
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    expect(store.tasks.size).toBe(before);
+    expect(server.state.requests.filter((r) => r.method === "POST" && r.path.startsWith("/tasks"))).toEqual([]);
+    expect(store.tasks.get("t1").status).toBe("inbox");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(server.state.pages.filter((p) => p.title.endsWith("(earlier version)")).map((p) => [p.title, p.body])).toEqual([["Unscheduled (earlier version)", unscheduled]]);
+    expect(document.getElementById("note").textContent).toContain('The lists were kept as "Unscheduled (earlier version)".');
+  });
+
   it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
@@ -1055,12 +1075,12 @@ describe("vault", () => {
     expect(titles.filter((t) => t === "Trip")).toHaveLength(2);
     expect(titles).toEqual(expect.arrayContaining(["Ideas", "Old"]));
 
+    // A task list under the app's own name adds no task: its lines are kept
+    // as a note, and the list is written from the tasks.
     expect(fs.files.get("/v/.aquamarine/adopted/Tasks/Unscheduled.md")).toBe(before["/v/Tasks/Unscheduled.md"]);
-    const water = [...store.tasks.values()].filter((t) => t.title === "Water plants");
-    expect(water).toHaveLength(1);
-    expect(water[0]).toMatchObject({ status: "inbox", tags: ["home"], due_on: "2026-11-09" });
-    expect([...store.tasks.values()].find((t) => t.title === "Old thing")?.status).toBe("done");
-    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("- [ ] Water plants #home 📅 2026-11-09");
+    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum"]);
+    expect(store.pages.size && [...store.pages.values()].find((p) => p.title === "Unscheduled (earlier version)")?.body).toBe(before["/v/Tasks/Unscheduled.md"]);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("# Inbox\n- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
 
     // A second run imports nothing twice.
     const count = store.tasks.size + store.pages.size;

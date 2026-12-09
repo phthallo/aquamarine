@@ -858,20 +858,17 @@ export class Vault extends EventTarget {
     return task.id;
   }
 
-  // Task lists that were in the folder before it joined the workspace, or
-  // before its index was lost: the files are copied under
-  // .aquamarine/adopted. A line that is a task's line as this app writes
-  // it, or else has a task's title, is recorded as that task's and is not
-  // applied, since it may be older than the task, as with a lost index's
-  // notes; pullTasks adds a task for each other line. Lists this app wrote
-  // (the folder has its tasks.json) whose index was lost are not applied at
-  // all: another line may be a task renamed, completed or deleted since, so
-  // the lists are written again from the tasks, and a list with such lines
-  // is first kept as a note "<list> (earlier version)".
+  // Task lists in a folder with no index for this workspace (it joined the
+  // workspace, or its index was lost). The lists have the names this app
+  // writes, so they are taken as an earlier copy of its own: no line is
+  // applied, since one may be a task renamed, completed or deleted since.
+  // The files are copied under .aquamarine/adopted and written again from
+  // the tasks; a list with a line that matches no task, or whose tick
+  // differs from its task's, is first kept as a note "<list> (earlier
+  // version)".
   async adoptTasks(index: Index) {
     if (index.tasks) return;
     if (!this.store.syncedAt) { this.dirty = true; return; }
-    const ours = (await this.readTaskFile(`${META}/tasks.json`)) != null;
     const tasks = [...this.store.tasks.values()];
     const used = new Set<string>();
     const take = (match: (task: Task) => boolean) => {
@@ -879,23 +876,26 @@ export class Vault extends EventTarget {
       if (task) used.add(task.id);
       return task?.id;
     };
-    const read: [string, string, { raw: string; title: string }[]][] = [];
+    const read: [string, string, { raw: string; title: string; done: boolean }[]][] = [];
     for (const rel of Object.values(TASK_FILES)) {
       const text = await this.readTaskFile(rel);
       if (text == null) continue;
       await this.put(`${META}/adopted/${rel}`, text);
-      read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title }] : []; })]);
+      read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title, done: line.done }] : []; })]);
     }
     const ids = new Map<{ raw: string }, string | undefined>();
     for (const [, , lines] of read) for (const line of lines) ids.set(line, take((t) => taskLine(t) === line.raw));
     for (const [, , lines] of read) for (const line of lines) if (!ids.get(line)) ids.set(line, take((t) => t.title === line.title));
+    const matches = (l: { raw: string; done: boolean }) => {
+      const task = this.store.tasks.get(ids.get(l) ?? "");
+      return !!task && l.done === (task.status === "done");
+    };
     index.taskFiles = {};
     const kept: string[] = [];
     for (const [rel, text, lines] of read) {
-      index.taskFiles[rel] = { hash: ours ? hash(text) : "", lines: lines.flatMap((l) => { const id = ids.get(l); return id ? [{ id, text: l.raw }] : []; }), head: Vault.head(text) };
-      if (!ours) continue;
+      index.taskFiles[rel] = { hash: hash(text), lines: lines.flatMap((l) => { const id = ids.get(l); return id ? [{ id, text: l.raw }] : []; }), head: Vault.head(text) };
       this.editedTasks.add(rel);
-      if (lines.every((l) => ids.get(l))) continue;
+      if (lines.every(matches)) continue;
       const title = `${titleFromPath(rel)}${EARLIER_VERSION}`;
       // A run that stopped before writing the index may have made it already.
       if (![...this.store.pages.values()].some((p) => p.title === title && p.body === text)) this.store.createPage(title, text);
