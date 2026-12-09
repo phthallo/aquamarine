@@ -466,7 +466,7 @@ fn check_quota(used: i64, adding: u64, limit: u64) -> Result<(), ApiError> {
         return Ok(());
     }
     const MB: u64 = 1024 * 1024;
-    let size = if limit % (1024 * MB) == 0 {
+    let size = if limit.is_multiple_of(1024 * MB) {
         format!("{} GB", limit / (1024 * MB))
     } else {
         format!("{} MB", limit / MB)
