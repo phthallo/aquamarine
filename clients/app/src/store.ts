@@ -91,6 +91,22 @@ interface Locks {
 function webLocks(): Locks | null {
   return (typeof navigator !== "undefined" && (navigator as { locks?: Locks }).locks) || null;
 }
+// Joins outboxes in the order their writes were queued (`at`), keeping each
+// outbox's own order. Writes kept before `at` was recorded go first.
+function byAge(lists: unknown[][]): unknown[] {
+  const at = (e: unknown) => (e as { at?: number }).at ?? 0;
+  const next = lists.map(() => 0);
+  const out: unknown[] = [];
+  for (;;) {
+    let pick = -1;
+    lists.forEach((list, i) => {
+      if (next[i] < list.length && (pick < 0 || at(list[next[i]]) < at(lists[pick][next[pick]]))) pick = i;
+    });
+    if (pick < 0) return out;
+    out.push(lists[pick][next[pick]++]);
+  }
+}
+
 function keptEntries(text: string | null): unknown[] | null {
   try {
     const list = JSON.parse(text || "null")?.outbox;
@@ -146,7 +162,8 @@ const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // `tried`: sent at least once, so the server may have it. `refused`: why
 // the server refused a create; its record stays on this device as a draft,
 // and the create waits until the person tries again or discards it.
-type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string } & (
+// `at`: when it was queued, which orders the outboxes of several tabs.
+type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number } & (
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
@@ -498,7 +515,9 @@ export class Store extends EventTarget {
   }
 
   // Reads this tab's kept outbox, after taking over those of closed tabs
-  // for the same workspace and person: theirs first, as they are older.
+  // for the same workspace and person, merged in the order the writes were
+  // made. Without the Web Locks API no tab can tell another is closed, so
+  // only an earlier version's outbox and those this tab left are taken.
   private async readOutbox(key: string): Promise<string | null> {
     const base = baseOf(key);
     const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
@@ -507,23 +526,23 @@ export class Store extends EventTarget {
       const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || k.startsWith(`${unknown}|tab-`));
       let left = (await this._outboxDb.keys()).filter(ours);
       const locks = webLocks();
-      if (locks && left.length) {
+      if (!locks) left = left.filter((k) => k === base || k.startsWith(`${key}-`) || k.startsWith(`${unknown}|tab-${this._tab}-`));
+      else if (left.length) {
         const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
         left = left.filter((k) => k === base || !held.has(TAB_LOCK + k.slice(k.indexOf("|tab-") + "|tab-".length)));
       }
       const taken: string[] = [];
-      const entries: unknown[] = [];
+      const lists: unknown[][] = [];
       for (const k of left) {
         const list = keptEntries(await this._outboxDb.read(k));
         // Unreadable: left where it is.
         if (!list) continue;
         taken.push(k);
-        entries.push(...list);
+        lists.push(list);
       }
       if (!taken.length) return own;
-      const text = JSON.stringify({ outbox: [...entries, ...(keptEntries(own) ?? [])] });
-      await this._outboxDb.write(key, text);
-      for (const k of taken) await this._outboxDb.write(k, null);
+      const text = JSON.stringify({ outbox: byAge([...lists, keptEntries(own) ?? []]) });
+      await this._outboxDb.write(key, text, taken);
       return text;
     };
     const locks = webLocks();
@@ -1893,6 +1912,7 @@ export class Store extends EventTarget {
 
   // Queues an entry and starts a flush. The local change is already made.
   private enqueue(entry: Entry) {
+    entry.at ??= Date.now();
     this.outbox.push(entry);
     this.snapshot();
     this.changed();

@@ -81,6 +81,52 @@ describe("two tabs", () => {
     expect(made(server, "Pack bags")).toHaveLength(1);
   });
 
+  it("sends the offline writes of closed tabs in the order they were made", async () => {
+    const locks = webLocks();
+    const { server, storage, a, b } = await twoTabs();
+    const [lockA, lockB] = locks.tabs();
+    server.state.down = true;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const [tab, title, at] of [[a, "one", 1], [b, "two", 2], [a, "three", 3]] as const) {
+        vi.setSystemTime(Date.UTC(2026, 11, 9, 10, at));
+        await tab.updateTask("t1", { title });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    await a.saveNow();
+    await b.saveNow();
+    for (const [tab, lock] of [[a, lockA], [b, lockB]] as const) { tab.stop(); locks.close(lock); }
+    server.state.down = false;
+    const online = server.state.requests.length;
+    const c = await open(storage, server.fetch);
+    stores.push(c);
+    await vi.waitFor(() => expect(c.syncedAt).not.toBeNull());
+    await c.flush();
+    const titles = server.state.requests.slice(online).filter((r) => r.method === "PATCH" && r.path === "/tasks/t1").map((r) => r.body?.title);
+    expect(titles).toEqual(["one", "two", "three"]);
+  });
+
+  it("takes over no other tab's writes without the Web Locks API, so each is sent once", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const a = await open(storage, server.fetch);
+    stores.push(a);
+    await vi.waitFor(() => expect(a.syncedAt).not.toBeNull());
+    server.state.down = true;
+    await a.updateTask("t1", { title: "Buy oat milk" });
+    await a.saveNow();
+    const b = await open(storage, server.fetch);
+    stores.push(b);
+    server.state.down = false;
+    const online = server.state.requests.length;
+    await b.refresh();
+    await a.flush();
+    await b.flush();
+    expect(server.state.requests.slice(online).filter((r) => r.method === "PATCH" && r.path === "/tasks/t1")).toHaveLength(1);
+  });
+
   it("keeps a duplicated tab's offline writes apart from the tab it was copied from", async () => {
     webLocks();
     const server = fakeServer();
