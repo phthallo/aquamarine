@@ -382,8 +382,9 @@ async fn seal(api: &Api, keys: &Keys, ws: &Workspace, action: &Value) -> Result<
 }
 
 /// A day's note that does not exist yet, whole: the template, then `text`.
-/// The server makes it with the accept, in the daily notes folder, which
-/// must exist: a runner does not make folders.
+/// The server makes it with the accept, in the daily notes folder. A
+/// runner cannot write pages, so a missing folder is sealed here and sent
+/// with the note for the server to make first.
 async fn daily_note(
     api: &Api,
     keys: &Keys,
@@ -391,16 +392,9 @@ async fn daily_note(
     date: &str,
     text: &str,
 ) -> Result<Value, Refusal> {
-    let folder = ws
-        .listed
-        .iter()
-        .find(|p| {
-            p.kind == "folder"
-                && p.parent_id.is_none()
-                && !p.template
-                && ws.title(p) == DAILY_FOLDER
-        })
-        .ok_or(Refusal::Later)?;
+    let folder = ws.listed.iter().find(|p| {
+        p.kind == "folder" && p.parent_id.is_none() && !p.template && ws.title(p) == DAILY_FOLDER
+    });
     let template = ws
         .listed
         .iter()
@@ -417,6 +411,16 @@ async fn daily_note(
     };
     let mut note = sealed_note(keys, &new_id(), date, &appended(&start, text), Vec::new())?;
     note["created"] = json!(true);
-    note["parent_id"] = json!(folder.id);
+    match folder {
+        Some(folder) => note["parent_id"] = json!(folder.id),
+        None => {
+            let id = new_id();
+            let (ciphertext, key_version) = keys
+                .seal_page(&id, DAILY_FOLDER, "")
+                .ok_or(Refusal::Later)?;
+            note["folder"] =
+                json!({ "id": id, "ciphertext": ciphertext, "key_version": key_version });
+        }
+    }
     Ok(note)
 }
