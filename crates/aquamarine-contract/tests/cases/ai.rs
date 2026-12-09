@@ -122,6 +122,10 @@ pub const CASES: &[Case] = &[
         "ai/workflows-call-limited-budget",
         workflow_call_limited_budget,
     ),
+    case(
+        "ai/workflows-fixed-step-outward-limited",
+        workflow_fixed_step_outward_limited,
+    ),
     case("ai/workflows-starts", workflow_starts),
     case("ai/workflows-due-read-after-lock", workflow_due_after_lock),
     case(
@@ -7763,6 +7767,64 @@ fn workflow_limited_budget(env: &Env) -> Outcome {
     if runs()? != 27 {
         return Err("a change started a second run".into());
     }
+    ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// A fixed step that publishes is not run for a limited client's change:
+/// the change starts nothing and is not read again, and the member is told
+/// once. The member's own change still runs the step.
+fn workflow_fixed_step_outward_limited(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let note = ws.create("/pages", json!({ "title": "Plan", "body": "Beans" }))?;
+    let id = ws.create(
+        "/workflows",
+        json!({
+            "name": "Share", "instructions": null, "tool": "notes_publish",
+            "tool_arguments": { "id": note, "confirm": true },
+            "starts": [change_start("Task", "created")],
+        }),
+    )?;
+    let client = ws.scoped(&["read:tasks", "write:tasks"])?;
+    let client_task = || -> Outcome {
+        env.call(
+            "POST",
+            "/tasks",
+            Some(&client),
+            Some(&ws.account()),
+            Body::Json(&json!({ "title": "From the client" })),
+        )?
+        .status(201)
+    };
+    client_task()?;
+    workflows_job(env)?;
+    if !workflow_runs(&ws, &id)?.is_empty() {
+        return Err("a limited client's change ran a step that publishes".into());
+    }
+    let told = notified(&ws, &ws.token, "workflow_limited")?;
+    let [told] = told.as_slice() else {
+        return Err(format!(
+            "the member has {} limited notifications",
+            told.len()
+        ));
+    };
+    if told["title"] != json!("Contract's change did not run Share")
+        || told["body"]
+            != json!(
+                "Its step uses another service or publishes, which a change with limited access does not run."
+            )
+    {
+        return Err(format!("the notification: {told}"));
+    }
+    client_task()?;
+    workflows_job(env)?;
+    if !workflow_runs(&ws, &id)?.is_empty()
+        || notified(&ws, &ws.token, "workflow_limited")?.len() != 1
+    {
+        return Err("a second limited change ran the step or told the member again".into());
+    }
+    ws.create("/tasks", json!({ "title": "Mine" }))?;
+    workflows_job(env)?;
+    step_run(&ws, &id, 1)?;
     ws.delete(&format!("/workflows/{id}"))?.status(204)
 }
 

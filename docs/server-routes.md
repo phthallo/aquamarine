@@ -1868,7 +1868,13 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   `last_change_id` and does not wait for them.
 - A limited run of a workflow with instructions gets the outside ask's
   `context.limited_to`, `fetches` false and `remote_servers` `[]`, and no
-  key verdict is taken, so it is never keyed. A fixed step runs as saved.
+  key verdict is taken, so it is never keyed. A fixed step runs as saved,
+  except that a batch of limited or synced reach whose step
+  `fixed_step::reaches_out` (a tool that is not the workspace's own, or
+  `notes_publish`) starts no run: its changes are read on, and
+  `notify_limited` sends the once-per-pair `workflow_limited` notice as
+  "<client>'s change did not run <workflow>" (case
+  `ai/workflows-fixed-step-outward-limited`).
   `context.started_by_client` `{id, name}` names the client when one
   client made every change (or the limited writer), and `GET
   /workflows/:id/runs` answers it as `started_by`, null otherwise.

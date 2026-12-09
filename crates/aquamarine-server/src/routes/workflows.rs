@@ -3185,6 +3185,19 @@ async fn begin(
     // A fixed step runs with the arguments saved, whatever started it, so
     // its prompt names only the tool.
     let tool: Option<String> = row.try_get("tool")?;
+    // A fixed step runs with the workflow's full reach, so a writer with
+    // limited access never starts one that sends something out. Its changes
+    // were read on above and start nothing.
+    if let (Some(step), false) = (&tool, reach == Reach::Full)
+        && fixed_step::reaches_out(conn, account, step).await?
+    {
+        if let Some(who) = limiter(&reach, &row)? {
+            let name: String = row.try_get("name")?;
+            let at = (workflow_id, account, user, now);
+            notify_limited(conn, at, &name, who, Told::Skipped).await?;
+        }
+        return Ok(None);
+    }
     let prompt = match &tool {
         Some(tool) => fixed_step::prompt(conn, account, user, tool).await?,
         None => {
@@ -3443,21 +3456,11 @@ async fn begin(
     if trigger == Trigger::Changed {
         let name: String = row.try_get("name")?;
         pause_if_looping(conn, workflow_id, account, user, &name).await?;
-        let listable = !row.try_get::<bool, _>("extension_owned")?;
-        let who = match &reach {
-            Reach::Limited {
-                client, own: true, ..
-            } if !client.is_nil() => Some(Limiter::Client(*client)),
-            Reach::Synced { provider } if PROVIDERS.iter().any(|(key, _)| key == provider) => {
-                Some(Limiter::Provider(provider))
-            }
-            _ => None,
-        };
-        if let (true, true, Some(who), Some(scopes)) = (limited, listable, who, &scopes) {
+        if let (true, Some(who), Some(scopes)) = (limited, limiter(&reach, &row)?, &scopes) {
             let fetches: bool = row.try_get("fetches")?;
             let lost = unreached(scopes, fetches, !servers.is_empty());
             let at = (workflow_id, account, user, now);
-            notify_limited(conn, at, &name, who, &lost).await?;
+            notify_limited(conn, at, &name, who, Told::Ran(&lost)).await?;
         }
     }
     match provider {
@@ -3964,8 +3967,12 @@ async fn notify_limited(
     (workflow, account, user, now): (Uuid, Uuid, Uuid, NaiveDateTime),
     name: &str,
     who: Limiter<'_>,
-    lost: &[&str],
+    told: Told<'_>,
 ) -> Result<(), sqlx::Error> {
+    let lost = match told {
+        Told::Ran(lost) => lost,
+        Told::Skipped => &[],
+    };
     let first: Option<i32> = match who {
         // The client may have been signed out since its change, and one
         // that can't be listed has nothing to choose.
@@ -4011,10 +4018,19 @@ async fn notify_limited(
             shown
         }
     };
-    let body = if lost.is_empty() {
-        "It ran without web pages, remote servers or your own instructions.".to_string()
-    } else {
-        format!("It could not reach {}.", lost.join(", "))
+    let (title, body) = match told {
+        Told::Skipped => (
+            format!("{shown}'s change did not run {name}"),
+            "Its step uses another service or publishes, which a change with limited access does not run.".to_string(),
+        ),
+        Told::Ran(_) if lost.is_empty() => (
+            format!("{shown} started {name} with limited reach"),
+            "It ran without web pages, remote servers or your own instructions.".to_string(),
+        ),
+        Told::Ran(_) => (
+            format!("{shown} started {name} with limited reach"),
+            format!("It could not reach {}.", lost.join(", ")),
+        ),
     };
     let id = notifications::notify_member(
         conn,
@@ -4022,7 +4038,7 @@ async fn notify_limited(
             account,
             user,
             kind: "workflow_limited",
-            title: &format!("{shown} started {name} with limited reach"),
+            title: &title,
             body: Some(&body),
             path: &path(account, workflow),
         },
@@ -4034,6 +4050,32 @@ async fn notify_limited(
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// What [`notify_limited`] tells: that a limited run started and what it
+/// could not reach, or that a fixed step was not run.
+#[derive(Clone, Copy)]
+enum Told<'a> {
+    Ran(&'a [&'a str]),
+    Skipped,
+}
+
+/// Whom the owner can allow for the limited `reach` of a change: one of
+/// their own clients or a known provider, unless an extension owns the
+/// workflow `row`.
+fn limiter<'a>(reach: &'a Reach, row: &PgRow) -> Result<Option<Limiter<'a>>, sqlx::Error> {
+    if row.try_get::<bool, _>("extension_owned")? {
+        return Ok(None);
+    }
+    Ok(match reach {
+        Reach::Limited {
+            client, own: true, ..
+        } if !client.is_nil() => Some(Limiter::Client(*client)),
+        Reach::Synced { provider } if PROVIDERS.iter().any(|(key, _)| key == provider) => {
+            Some(Limiter::Provider(provider))
+        }
+        _ => None,
+    })
 }
 
 /// Who started a limited run that the owner can choose to allow.

@@ -434,6 +434,22 @@ fn missing_label(name: &str) -> String {
 /// from what a client sends.
 pub(crate) const RUN_IS_FIXED: &str = "r.context @> '{\"fixed\": true}'::jsonb";
 
+/// Whether the fixed step `tool` sends something out of the workspace: a
+/// tool of another service, or publishing a note. A tool that is not the
+/// workspace's own counts as another service's, so the remote servers are
+/// not asked.
+pub(crate) async fn reaches_out(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tool: &str,
+) -> Result<bool, ApiError> {
+    if tool == "notes_publish" {
+        return Ok(true);
+    }
+    let own = toolbox::own_tools(conn, account).await?;
+    Ok(!own.iter().any(|own| own.name == tool))
+}
+
 /// The marker in the context of a run of a workflow that has a `tool`.
 pub(crate) fn mark(context: &mut Value) {
     context["fixed"] = json!(true);
