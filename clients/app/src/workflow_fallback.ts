@@ -10,7 +10,8 @@ import { KeyError } from "./account_keys";
 import { attempt, errorText, note } from "./notify";
 
 // What a copy made by default is given: the longest time the server allows,
-// and neither permission to search or save after reading.
+// no permission to search after reading, and the workflow's own "save after
+// read" choice.
 export const FALLBACK_DAYS = 90;
 const RENEW_WITHIN_MS = 14 * 86_400_000;
 
@@ -56,7 +57,7 @@ function newCopy(store: Store, w: Workflow, holder: WorkflowKeyHolder, shared: b
     ask: {
       workflow_id: w.id, workflow_name: w.name, collections, days: FALLBACK_DAYS, provider_host: holder.provider_host ?? "",
       holder_public_key: holder.public_key, web_search: false, search_host: holder.search_host, saves: w.saves, shared,
-      search_after_read: false, save_after_read: false
+      search_after_read: false, save_after_read: !!w.save_after_read && w.saves
     }
   };
 }

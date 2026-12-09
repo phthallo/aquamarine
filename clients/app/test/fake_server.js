@@ -655,6 +655,23 @@ export function fakeServer(options = {}) {
       workflow.claimed = true;
       return json({ id: workflow.id, since: workflow.since ?? null, device_context: workflow.device_context ?? null });
     }
+    // A run a device drives: its tool calls, each answered with the tool's
+    // name, and its end. 409 once it has ended.
+    const driven = path.match(/^\/ai\/runs\/([^/]+)\/(tool_calls|finish)$/);
+    if (driven && method === "POST") {
+      const run = Object.values(state.workflowRuns).flat().find((r) => r.id === driven[1]);
+      if (!run) return json({ error: "Not found" }, 404);
+      if (run.status !== "running") return json({ error: "This run has ended." }, 409);
+      if (driven[2] === "tool_calls") return json({ results: body.calls.map((/** @type {any} */ c) => ({ id: c.id, content: `${c.name} done`, is_error: false })) });
+      Object.assign(run, { status: body.failed ? "failed" : "done", reply: body.reply, error: body.failed ? body.error : null });
+      const workflow = state.workflows.find((w) => w.last_run?.id === run.id);
+      if (workflow) workflow.last_run = { ...workflow.last_run, status: run.status, error: run.error };
+      return json(run);
+    }
+    // The member's own provider with its key.
+    if (/^\/ai\/providers\/[^/]+\/key$/.test(path) && method === "GET") {
+      return json(options.providerKey ?? { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-test", api_key: "sk-test-secret" });
+    }
     // An extension's workflows, from the manifest it registered.
     const extensionWorkflow = path.match(/^\/workflows\/extensions\/([^/]+)(?:\/([^/]+))?$/);
     if (extensionWorkflow && method === "PATCH") {
@@ -707,6 +724,16 @@ export function fakeServer(options = {}) {
         // A claimed workflow's run is its due start.
         if (workflow.claimed) Object.assign(workflow, { claimed: false, due: false });
         const created_at = new Date().toISOString();
+        // A device drives the run: it is offered the tools and runs on until it finishes.
+        if (body?.loop === "device") {
+          const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, prompt: workflow.instructions, reply: null, status: "running", error: null, question: null, actions: [], created_at };
+          runs.unshift(run);
+          workflow.last_run = { id: run.id, status: run.status, at: run.created_at, error: null, waiting: 0 };
+          return json({
+            run_id: run.id, instructions: workflow.instructions, system_prompt: "You run the member's workflows.", provider_id: "p1",
+            tools: [{ name: "tasks_create", description: "Create a task", input_schema: { type: "object", properties: { title: { type: "string" } } } }]
+          }, 201);
+        }
         // A workflow with a tool runs it once with no model. The reply
         // says whether the change was made or waits.
         const tool = state.workflowTools.find((t) => t.name === workflow.tool);
@@ -996,7 +1023,8 @@ export function fakeServer(options = {}) {
 // `saved`: the proposals were made before the app started.
 // `beforeApply`: runs when an apply arrives, before it is decided, so a test
 // can play another device that got there first.
-export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined), beforeApply = /** @type {((action: any, stored: Map<string, any>) => void) | undefined} */ (undefined) } = {}) {
+// `aiProviders`: what GET /ai/settings lists.
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined), beforeApply = /** @type {((action: any, stored: Map<string, any>) => void) | undefined} */ (undefined), aiProviders = /** @type {unknown[]} */ ([]) } = {}) {
   const { state, change } = server;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const stored = new Map();
@@ -1063,10 +1091,11 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   const fetch = async (input, init = {}) => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
-    if (!path.startsWith("/ai/")) return server.fetch(url, init);
+    // A run a device drives, and the provider key it fetches, are the server's.
+    if (!path.startsWith("/ai/") || /^\/ai\/(runs\/[^/]+\/(tool_calls|finish)|providers\/[^/]+\/key)$/.test(path)) return server.fetch(url, init);
     const method = init.method || "GET";
     requests.push({ method, path, query: new URL(url).search, body: init.body ? JSON.parse(init.body) : null });
-    if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
+    if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: aiProviders, servers: [], ai_instructions: "" });
     if (path === "/ai/runs" && method === "POST") {
       const body = JSON.parse(init.body);
       prompt = body.prompt;

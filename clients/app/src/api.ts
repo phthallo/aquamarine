@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContext, DeviceContextReach, DeviceNote, DueWorkflow } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
@@ -595,9 +595,17 @@ export class Api {
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run
   // could not start; that failed run is saved.
-  // A device workflow's run takes the notes this device decrypted; with the
-  // workflow claimed, it is its due start.
-  runWorkflow(id: string, notes?: { notes: DeviceNote[]; since: string | null; through: string | null; more: boolean; context?: DeviceContext }) { return this.post<{ run_id: string }>(`/workflows/${id}/run`, notes); }
+  runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
+  // A device workflow's run whose loop this device drives; with the
+  // workflow claimed, it is its due start. No note text is sent.
+  startDeviceLoop(id: string, attrs: { memory_notes: string[]; through: string | null; more: boolean }) {
+    return this.post<DeviceLoopOffer>(`/workflows/${id}/run`, { loop: "device", ...attrs });
+  }
+  // The member's own provider settings with the key, for a run this device drives.
+  aiProviderKey(id: string) { return this.get<ProviderKey>(`/ai/providers/${id}/key`); }
+  // 409 once the run has ended.
+  deviceToolCalls(runId: string, calls: DeviceToolCall[]) { return this.post<{ results: DeviceToolResult[] }>(`/ai/runs/${runId}/tool_calls`, { calls }); }
+  finishDeviceRun(runId: string, end: { reply: string | null; failed: boolean; error: string | null }) { return this.post<AiRun>(`/ai/runs/${runId}/finish`, end); }
   // Sets up the workflow an extension's manifest declares, or resumes it.
   // `scopes`: those of the scope option this member picked, which the member's runs of the extension's workflows get.
   ensureWorkflow(extensionId: string, key: string, scopes: string[]) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, { scopes }); }

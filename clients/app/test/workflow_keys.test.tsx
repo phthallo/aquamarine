@@ -322,6 +322,25 @@ describe("a workflow's key to encrypted data", () => {
     expect(sent("PATCH", "/workflows/w1")[0].key).toBeUndefined();
   });
 
+  it("offers a device workflow that saves at once to save tasks and events after reading encrypted notes, off at first, and sends the choice with the workflow and the copy", async () => {
+    const { el, box, type, submit, sent, command } = await open({ desktop: true });
+    const label = "Save tasks and events without asking after reading encrypted notes";
+    button(el, "Add workflow").click();
+    await wait();
+    type("#workflow-name", "Diary");
+    type("textarea", "Summarise yesterday's notes");
+    box("Save at once")!.click();
+    await wait();
+    expect(box(label)).toBeNull();
+    box("Run on this device when the app is open")!.click();
+    await wait();
+    expect(box(label)!.checked).toBe(false);
+    box(label)!.click();
+    await submit();
+    expect(sent("POST", "/workflows")[0]).toMatchObject({ runs_on: "device", saves: true, save_after_read: true });
+    expect(command.mock.calls.map(([r]) => r.save_after_read)).toEqual([true]);
+  });
+
   it("on a desktop that holds the whole key, asks once in one dialog for the workflows saved elsewhere and the copies that end within 14 days", async () => {
     const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
     const { server, store, sent, batch } = await open({

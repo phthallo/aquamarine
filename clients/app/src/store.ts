@@ -2874,7 +2874,8 @@ export class Store extends EventTarget {
     return this.aloneIn.alone;
   }
 
-  private async sealedMemory() {
+  // The memory note's text, only where the server can't read it itself.
+  async sealedMemory() {
     if (!(await this.encryptsPages()) || !(await this.alone())) return undefined;
     // A sealed page not opened yet has no title.
     let page = this.pageList.find((p) => (p.title || "").trim().toLowerCase() === "memory");
