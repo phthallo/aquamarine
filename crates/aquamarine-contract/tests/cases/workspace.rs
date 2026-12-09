@@ -41,6 +41,7 @@ const CLIENT_PREFERENCES: &[&str] = &[
     "/account/preferences/themes",
     "/account/preferences/sidebar",
     "/account/preferences/extensions",
+    "/account/preferences/workflow_fallback",
     "/tag_colors",
 ];
 

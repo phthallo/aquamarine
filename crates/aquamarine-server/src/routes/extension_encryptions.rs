@@ -36,6 +36,8 @@ impl Controller for ExtensionEncryptionsController {
     const PATH: &'static str = "extension_encryptions";
     const READ: Rule = Rule::Refused;
     const WRITE: Rule = Rule::Refused;
+    /// A runner reads sealed pages in bulk to find the memory note.
+    const RUNNER_READ: Rule = Rule::Own;
 }
 
 pub fn router() -> Router<AppState> {

@@ -4,7 +4,7 @@ import { useStore } from "../solid";
 import { isNote, type Store } from "../store";
 import type { Page } from "../types";
 import type { Nav } from "./shell";
-import { draggable, dropTarget, type Payload } from "../dnd";
+import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
 import { attempt, note, undoNote } from "../notify";
 import { fmtRelative } from "../format";
@@ -107,10 +107,8 @@ export function PageTree(props: TreeProps) {
   function target(el: Element, parent: () => Page | null) {
     const movable = (payload: Payload): payload is Extract<Payload, { page_id: string }> =>
       (payload.type === "page" || payload.type === "folder") && payload.page_id !== parent()?.id;
-    const off = dropTarget(el, {
+    const off = dropInto(el, {
       accepts: (payload) => movable(payload) && (payload.type === "page" || !within(parent(), payload.page_id)),
-      over: () => el.classList.add("drop-into"),
-      leave: () => el.classList.remove("drop-into"),
       drop: (payload) => {
         if (!movable(payload)) return;
         const into = parent();

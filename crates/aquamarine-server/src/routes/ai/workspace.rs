@@ -5,6 +5,10 @@
 //! `extension_tools.rs`.
 use std::collections::HashMap;
 
+#[cfg(test)]
+use aquamarine_core::note_write::NoSection;
+pub(super) use aquamarine_core::note_write::with_section;
+use aquamarine_core::note_write::{OUTLINE_TITLE_CHARS, appended, headings, section};
 use chrono::{Days, NaiveDate, NaiveTime};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -939,173 +943,7 @@ pub(super) fn daily_date(
         .map_err(|_| "date must be YYYY-MM-DD or today")
 }
 
-/// `body` with `text` after it, a blank line between them.
-fn appended(body: &str, text: &str) -> String {
-    let body = body.trim_end();
-    let text = text.trim_matches('\n');
-    if body.is_empty() {
-        format!("{text}\n")
-    } else {
-        format!("{body}\n\n{text}\n")
-    }
-}
-
-/// `line` without the up to three spaces of indent a Markdown block may
-/// have; `None` when it is indented further, which makes it code.
-fn unindented(line: &str) -> Option<&str> {
-    let spaces = line.len() - line.trim_start_matches(' ').len();
-    (spaces <= 3 && !line[spaces..].starts_with('\t')).then(|| &line[spaces..])
-}
-
-/// The level and text of a Markdown ATX heading line.
-fn heading(line: &str) -> Option<(usize, &str)> {
-    let line = unindented(line)?;
-    let level = line.chars().take_while(|c| *c == '#').count();
-    let rest = &line[level..];
-    ((1..=6).contains(&level) && (rest.is_empty() || rest.starts_with([' ', '\t'])))
-        .then(|| (level, rest.trim().trim_end_matches('#').trim_end()))
-}
-
-/// The character and length of a code fence's opening line. A backtick
-/// fence's info string may not hold a backtick.
-fn fence_open(line: &str) -> Option<(char, usize)> {
-    let line = unindented(line)?;
-    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let length = line.chars().take_while(|c| *c == mark).count();
-    let info = &line[length..];
-    (length >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, length))
-}
-
-/// Whether `line` closes a fence opened with `length` of `mark`.
-fn fence_closes(line: &str, mark: char, length: usize) -> bool {
-    let Some(line) = unindented(line) else {
-        return false;
-    };
-    let run = line.chars().take_while(|c| *c == mark).count();
-    run >= length && line[run..].trim().is_empty()
-}
-
-/// The lines a leading YAML frontmatter block takes, closing line included.
-fn frontmatter(lines: &[&str]) -> usize {
-    if lines.first().map(|l| l.trim_end()) != Some("---") {
-        return 0;
-    }
-    lines[1..]
-        .iter()
-        .position(|l| matches!(l.trim_end(), "---" | "..."))
-        .map_or(0, |at| at + 2)
-}
-
-/// The line index, level and text of each heading in `lines`. Lines inside
-/// code fences and frontmatter are not headings. A fence that never closes
-/// hides nothing, so that a section edit cannot run to the end of the note.
-fn headings<'a>(lines: &[&'a str]) -> Vec<(usize, usize, &'a str)> {
-    let mut found = Vec::new();
-    let mut i = frontmatter(lines);
-    while i < lines.len() {
-        if let Some((mark, length)) = fence_open(lines[i]) {
-            if let Some(close) = lines[i + 1..]
-                .iter()
-                .position(|l| fence_closes(l, mark, length))
-            {
-                i += close + 2;
-                continue;
-            }
-        } else if let Some((level, title)) = heading(lines[i]) {
-            found.push((i, level, title));
-        }
-        i += 1;
-    }
-    found
-}
-
-/// Why a heading name names no one section.
-#[derive(Debug, PartialEq)]
-pub(super) enum NoSection {
-    Missing,
-    /// The headings that start with a name cut short by `outline`.
-    Ambiguous(Vec<String>),
-}
-
-impl NoSection {
-    pub(super) fn message(&self, missing: &str) -> String {
-        match self {
-            Self::Missing => missing.to_string(),
-            Self::Ambiguous(titles) => format!(
-                "several headings start with that text; name one in full:\n{}",
-                titles.join("\n")
-            ),
-        }
-    }
-}
-
-/// The lines of the first section headed `name` (ignoring case): from its
-/// heading up to the next heading of the same or a higher level. A name
-/// that matches no heading but is `outline`'s cut of a longer one, ending
-/// in "…", matches the one heading that starts with it.
-fn section_lines(lines: &[&str], name: &str) -> Result<(usize, usize), NoSection> {
-    let name = name.trim().trim_start_matches('#').trim();
-    let all = headings(lines);
-    let at = match all
-        .iter()
-        .position(|(_, _, title)| title.eq_ignore_ascii_case(name))
-    {
-        Some(at) => at,
-        None => {
-            let start = name
-                .strip_suffix('…')
-                .filter(|s| s.chars().count() == OUTLINE_TITLE_CHARS)
-                .ok_or(NoSection::Missing)?;
-            let starts = |title: &str| {
-                title
-                    .get(..start.len())
-                    .is_some_and(|t| t.eq_ignore_ascii_case(start))
-            };
-            let matches: Vec<usize> = (0..all.len()).filter(|&i| starts(all[i].2)).collect();
-            match matches[..] {
-                [] => return Err(NoSection::Missing),
-                [at] => at,
-                _ => {
-                    let titles = matches.iter().map(|&i| all[i].2.to_string()).collect();
-                    return Err(NoSection::Ambiguous(titles));
-                }
-            }
-        }
-    };
-    let (start, level, _) = all[at];
-    let end = all[at + 1..]
-        .iter()
-        .find(|(_, l, _)| *l <= level)
-        .map_or(lines.len(), |(i, _, _)| *i);
-    Ok((start, end))
-}
-
-/// `body` with the text under the first heading named `name` replaced by
-/// `text`, as `section_lines` bounds it.
-pub(super) fn with_section(body: &str, name: &str, text: &str) -> Result<String, NoSection> {
-    let lines: Vec<&str> = body.lines().collect();
-    let (start, end) = section_lines(&lines, name)?;
-    let mut out: Vec<&str> = lines[..=start].to_vec();
-    let text = text.trim_matches('\n');
-    if !text.is_empty() {
-        out.extend(text.lines());
-    }
-    if end < lines.len() {
-        out.push("");
-        out.extend(&lines[end..]);
-    }
-    Ok(out.join("\n") + "\n")
-}
-
-/// The first section of `body` headed `name`, heading line included.
-fn section(body: &str, name: &str) -> Result<String, NoSection> {
-    let lines: Vec<&str> = body.lines().collect();
-    let (start, end) = section_lines(&lines, name)?;
-    Ok(lines[start..end].join("\n").trim_end().to_string() + "\n")
-}
-
 const OUTLINE_HEADINGS: usize = 200;
-const OUTLINE_TITLE_CHARS: usize = 80;
 
 /// One line per heading of `body`, indented by level.
 fn outline(body: &str) -> String {

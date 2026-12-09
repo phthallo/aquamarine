@@ -415,8 +415,12 @@ pub(super) struct Toolbox {
     /// Of `read_kinds`, those keyed reads reached; or what the run's row or
     /// its device says it read.
     read_now: std::sync::Mutex<Vec<String>>,
-    /// What a keyed run may still do once `read` is set.
+    /// What a keyed run may still do once `read` is set, and a device run
+    /// once `read_on_device` is.
     after_read: AfterRead,
+    /// A device run where notes are end-to-end encrypted: its device may
+    /// have read any of them, which the server cannot see.
+    read_on_device: bool,
     /// What the device of a device run sent, for the tools `on_device` adds.
     device: Option<device::Sent>,
     /// For a run of an extension's workflow: that extension and the scopes
@@ -578,6 +582,7 @@ impl Toolbox {
             read_kinds: Vec::new(),
             read_now: Default::default(),
             after_read: AfterRead::default(),
+            read_on_device: false,
             device: None,
             limited: None,
             caller: None,
@@ -753,9 +758,25 @@ impl Toolbox {
     }
 
     /// Whether the run has read encrypted data: a keyed run with a key copy,
-    /// or a device run its device sent decrypted records.
+    /// a device run its device sent decrypted records, or a device run where
+    /// notes are end-to-end encrypted, from its start.
     pub(super) fn has_read(&self) -> bool {
-        self.read.load(Ordering::SeqCst)
+        self.read_on_device || self.read.load(Ordering::SeqCst)
+    }
+
+    /// For a device run where notes are end-to-end encrypted: it counts as
+    /// having read them from its start, and `save` is the workflow's "save
+    /// after read". It searches nothing, as `no_outbound` left it.
+    pub(super) fn read_on_device(&mut self, save: bool) {
+        self.read_on_device = true;
+        self.after_read = AfterRead {
+            search: false,
+            save,
+        };
+        let mut read = self.read_now.lock().unwrap_or_else(|e| e.into_inner());
+        if read.is_empty() {
+            read.push("notes".into());
+        }
     }
 
     /// For a run whose row says it read encrypted data (`read_encrypted`):
@@ -813,21 +834,29 @@ impl Toolbox {
     }
 
     /// Whether a change outside encrypted collections waits for the member
-    /// because the run has read and the grant does not allow saving after
-    /// that.
+    /// because the run has read and its permission (the key copy's for a
+    /// keyed run, the workflow's for a device run) does not allow saving
+    /// after that. The one rule for server, keyed and device runs.
     pub(super) fn holds_plain_saves(&self) -> bool {
         self.has_read() && !self.after_read.save
     }
 
-    /// Whether a plain save now uses the grant's permission to save after
-    /// reading, which its owner is told of.
+    /// Whether a plain save now uses the permission to save after reading,
+    /// which its owner is told of.
     pub(super) fn saves_after_read(&self) -> bool {
         self.has_read() && self.after_read.save
     }
 
-    /// For a keyed run, the system prompt's sentences on what changes once
-    /// it has read encrypted data.
+    /// For a keyed or device run, the system prompt's sentences on what
+    /// changes once it has read encrypted data.
     pub(super) fn after_read_prompt(&self, saves: bool) -> String {
+        if self.read_on_device {
+            return if saves && !self.after_read.save {
+                "\n\nThis run has read encrypted data, so its changes outside encrypted records wait for the person instead of being saved.".into()
+            } else {
+                String::new()
+            };
+        }
         if self.reads.is_none() {
             // A device run read what its device decrypted before it began.
             return if saves && self.has_read() {

@@ -240,7 +240,15 @@ pub trait Controller {
     /// (`Session::KEY_TOKEN_CONTROLLERS`).
     const KEY_TOKENS: bool = false;
     const STORAGE: Storage = Storage::Plain;
+    /// What a self-hosted runner's session reaches here, by verb: `Own`
+    /// lets it in for the handler to check further, anything else refuses
+    /// it. It holds no scopes, so `READ` and `WRITE` never apply to it.
+    const RUNNER_READ: Rule = Rule::Refused;
+    const RUNNER_WRITE: Rule = Rule::Refused;
 }
+
+/// `sessions.kind` of a self-hosted runner.
+pub const RUNNER: &str = "runner";
 
 /// How a controller's writes keep their text, for [`refuse_plain_copy`].
 pub enum Storage {
@@ -372,6 +380,12 @@ impl Session {
         (self.kind == "extension")
             .then_some(self.extension_id.as_deref())
             .flatten()
+    }
+
+    /// A self-hosted runner's session, which reaches only what a device
+    /// workflow run needs ([`Controller::RUNNER_READ`]).
+    pub fn runner(&self) -> bool {
+        self.kind == RUNNER
     }
 
     /// Whether this is an aqm_ token, which carries collection keys.
@@ -1034,6 +1048,20 @@ pub(crate) async fn reads_decrypted_notes(
 
 /// `Api::V1::BaseController#require_scope`.
 fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<(), ApiError> {
+    if session.runner() {
+        let rule = if read_verb(method) {
+            C::RUNNER_READ
+        } else {
+            C::RUNNER_WRITE
+        };
+        return match rule {
+            Rule::Own => Ok(()),
+            _ => Err(ApiError::forbidden(format!(
+                "a runner cannot use {}",
+                C::PATH
+            ))),
+        };
+    }
     let rule = if read_verb(method) { C::READ } else { C::WRITE };
     if session.full() || matches!(rule, Rule::Own) {
         return Ok(());

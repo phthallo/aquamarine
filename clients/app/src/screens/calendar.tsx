@@ -35,6 +35,7 @@ import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEvent
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
+import { WhenRange } from "./when_field";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -1059,15 +1060,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <Segmented class="kind" label="Kind" options={[["event", "Event"], ["task", "Task"]]} value="event" onChange={() => asTask()} />
       </Show>
       <EditorRow icon={<Clock />}>
-        <span class="range">
-        <Field id="event-starts_at" label="Starts">
-          <input id="event-starts_at" type="datetime-local" value={starts()} onInput={(e) => typed("time", moveStart)(e.currentTarget.value)} />
-        </Field>
-        <span class="muted" aria-hidden="true">–</span>
-        <Field id="event-ends_at" label="Ends">
-          <input id="event-ends_at" type="datetime-local" value={ends()} onInput={(e) => typed("time", setEnds)(e.currentTarget.value)} />
-        </Field>
-        </span>
+        <WhenRange starts={starts()} ends={ends()} allDay={allDay()} timeFormat={props.store.timeFormat} onStarts={typed("time", moveStart)} onEnds={typed("time", setEnds)} />
         <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
         <TimezonePicker class="vselect zone" label="Event timezone" value={eventZone()} onChange={setEventZone} />
       </EditorRow>

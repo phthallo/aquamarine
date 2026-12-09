@@ -156,6 +156,8 @@ export function fakeServer(options = {}) {
     // Tokens answered 401, as the server does once it signs them out.
     signedOut: /** @type {(string | null)[]} */ ([]),
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
+    /** @type {any[]} */
+    runners: options.runners || [],
     webhooks: options.webhooks || [],
     connections: options.connections || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
@@ -283,6 +285,7 @@ export function fakeServer(options = {}) {
       return json({ token: "tok", user: me.user, accounts: me.accounts }, 201);
     }
     if (path === "/session" && method === "DELETE") return json(null, 204);
+    if (path === "/session/capabilities" && method === "PUT") return json(null, 204);
     if (path === "/session/github/device") return json({ device_code: "dev", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 1 });
     if (path === "/session/github/token") {
       state.githubPolls += 1;
@@ -363,6 +366,21 @@ export function fakeServer(options = {}) {
       const device = { id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
       state.devices.push(device);
       return json({ ...device, token: `tok-${device.id}` }, 201);
+    }
+    // Runners. Adding one needs a desktop that holds the whole key, played
+    // by `options.wholeKey`.
+    if (path === "/settings/runners" && method === "GET") return json(state.runners);
+    if (path === "/settings/runners" && method === "POST") {
+      if (!options.wholeKey) return json({ error: "only a desktop device that holds the whole account key can add a runner" }, 403);
+      const runner = { id: `r${state.runners.length + 1}`, name: body.name, registered: false, approved: false, created_at: new Date().toISOString(), last_used_at: null, runs_workflows: false };
+      state.runners.push(runner);
+      return json({ runner, token: `runner-token-${runner.id}` }, 201);
+    }
+    const runner = path.match(/^\/settings\/runners\/([^/]+)$/);
+    if (runner && method === "DELETE") {
+      if (!state.runners.some((r) => r.id === runner[1])) return json({ error: "Not found" }, 404);
+      state.runners = state.runners.filter((r) => r.id !== runner[1]);
+      return json(null, 204);
     }
     const device = path.match(/^\/settings\/devices\/([^/]+)$/);
     if (device && method === "DELETE") {
@@ -598,7 +616,7 @@ export function fakeServer(options = {}) {
     if (comment && method === "PATCH") {
       const row = (state.comments ?? []).find((c) => c.id === comment[2]);
       if (!row) return json({ error: "not found" }, 404);
-      row.data = body.data;
+      Object.assign(row, body.ciphertext ? { data: null, ciphertext: body.ciphertext, key_version: body.key_version } : { data: body.data });
       return json(row);
     }
     if (comment && method === "DELETE") {
@@ -918,6 +936,29 @@ export function fakeServer(options = {}) {
       workflow.claimed = true;
       return json({ id: workflow.id, since: workflow.since ?? null, device_context: workflow.device_context ?? null });
     }
+    // A run a device drives: its tool calls, each answered with the tool's
+    // name or with `refusedCalls[name]` as an error, and its end. 409 once
+    // it has ended.
+    const driven = path.match(/^\/ai\/runs\/([^/]+)\/(tool_calls|finish)$/);
+    if (driven && method === "POST") {
+      const run = Object.values(state.workflowRuns).flat().find((r) => r.id === driven[1]);
+      if (!run) return json({ error: "Not found" }, 404);
+      if (run.status !== "running") return json({ error: "This run has ended." }, 409);
+      if (driven[2] === "tool_calls") {
+        return json({ results: body.calls.map((/** @type {any} */ c) => {
+          const refused = options.refusedCalls?.[c.name];
+          return refused ? { id: c.id, content: refused, is_error: true } : { id: c.id, content: `${c.name} done`, is_error: false };
+        }) });
+      }
+      Object.assign(run, { status: body.failed ? "failed" : "done", reply: body.reply, error: body.failed ? body.error : null });
+      const workflow = state.workflows.find((w) => w.last_run?.id === run.id);
+      if (workflow) workflow.last_run = { ...workflow.last_run, status: run.status, error: run.error };
+      return json(run);
+    }
+    // The member's own provider with its key.
+    if (/^\/ai\/providers\/[^/]+\/key$/.test(path) && method === "GET") {
+      return json(options.providerKey ?? { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-test", api_key: "sk-test-secret" });
+    }
     // An extension's workflows, from the manifest it registered.
     const extensionWorkflow = path.match(/^\/workflows\/extensions\/([^/]+)(?:\/([^/]+))?$/);
     if (extensionWorkflow && method === "PATCH") {
@@ -996,6 +1037,16 @@ export function fakeServer(options = {}) {
         // A claimed workflow's run is its due start.
         if (workflow.claimed) Object.assign(workflow, { claimed: false, due: false });
         const created_at = new Date().toISOString();
+        // A device drives the run: it is offered the tools and runs on until it finishes.
+        if (body?.loop === "device") {
+          const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, prompt: workflow.instructions, reply: null, status: "running", error: null, question: null, actions: [], created_at };
+          runs.unshift(run);
+          workflow.last_run = { id: run.id, status: run.status, at: run.created_at, error: null, waiting: 0 };
+          return json({
+            run_id: run.id, instructions: workflow.instructions, system_prompt: "You run the member's workflows.", provider_id: "p1",
+            tools: [{ name: "tasks_create", description: "Create a task", input_schema: { type: "object", properties: { title: { type: "string" } } } }]
+          }, 201);
+        }
         // A workflow with a tool runs it once with no model. The reply
         // says whether the change was made or waits.
         const tool = state.workflowTools.find((t) => t.name === workflow.tool);
@@ -1304,7 +1355,8 @@ export function fakeServer(options = {}) {
 // `saved`: the proposals were made before the app started.
 // `beforeApply`: runs when an apply arrives, before it is decided, so a test
 // can play another device that got there first.
-export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined), beforeApply = /** @type {((action: any, stored: Map<string, any>) => void) | undefined} */ (undefined) } = {}) {
+// `aiProviders`: what GET /ai/settings lists.
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined), beforeApply = /** @type {((action: any, stored: Map<string, any>) => void) | undefined} */ (undefined), aiProviders = /** @type {unknown[]} */ ([]) } = {}) {
   const { state, change } = server;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const stored = new Map();
@@ -1371,10 +1423,11 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   const fetch = async (input, init = {}) => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
-    if (!path.startsWith("/ai/")) return server.fetch(url, init);
+    // A run a device drives, and the provider key it fetches, are the server's.
+    if (!path.startsWith("/ai/") || /^\/ai\/(runs\/[^/]+\/(tool_calls|finish)|providers\/[^/]+\/key)$/.test(path)) return server.fetch(url, init);
     const method = init.method || "GET";
     requests.push({ method, path, query: new URL(url).search, body: init.body ? JSON.parse(init.body) : null });
-    if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
+    if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: aiProviders, servers: [], ai_instructions: "" });
     if (path === "/ai/runs" && method === "POST") {
       const body = JSON.parse(init.body);
       prompt = body.prompt;
@@ -1385,6 +1438,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     if (path === "/ai/runs" && method === "POST") return json(run("running"), 202);
     const polled = path.match(/^\/ai\/runs\/(r\d+)$/);
     if (polled) { listed = true; return json(run("done", polled[1])); }
+    if (/^\/ai\/runs\/r\d+\/forget_reply$/.test(path) && method === "POST") return new Response(null, { status: 204 });
     if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
       return json([...stored.values()].filter((a) => a.status === "proposed" && listed).reverse());
     }

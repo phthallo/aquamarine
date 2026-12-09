@@ -230,8 +230,7 @@ describe("repeating events", () => {
     ["This and following events", "FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261109", { recurrence: "FREQ=WEEKLY;BYDAY=WE,FR" }]
   ])("moves a class to the next day for: %s", async (label, kept, made) => {
     const { server, store, closed } = await open(tenth);
-    type("event-starts_at", "2026-11-11T10:00");
-    type("event-ends_at", "2026-11-11T11:00");
+    type("event-start-date", "2026-11-11");
     button(".event-editor", "Save").click();
     await pick(label);
     expect(await closed).toBe(true);

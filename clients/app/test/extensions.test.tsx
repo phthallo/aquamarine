@@ -1768,7 +1768,8 @@ describe("extension tabs", () => {
   });
 
   it("shows how the Update Personal pages workflow stands on the index, and turns it on, resumes it and runs it on this device", async () => {
-    const { host, server, store } = await community("personal");
+    const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
+    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] } });
     const status = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
@@ -1810,15 +1811,15 @@ describe("extension tabs", () => {
     expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);
     Object.assign(workflow, { waiting: 0 });
 
-    // A device workflow's run gets the notes changed since its last successful run.
+    // A device workflow's run is driven here and reads the notes changed since its last successful run.
+    const changedAt = new Date().toISOString();
     Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } });
-    server.state.pages.push({ id: "n1", title: "Run log", body: "Ran with Anna.", updated_at: new Date().toISOString(), tags: [], links: [] });
+    server.state.pages.push({ id: "n1", title: "Run log", body: "Ran with Anna.", updated_at: changedAt, tags: [], links: [] });
     await store.refresh();
     const done = await host.viewAction("personal", "personal", "update_now", {}, "");
     expect(done.toast?.text).toBe("Updating your Personal pages");
     const run = server.state.requests.find((r: any) => r.method === "POST" && r.path === `/workflows/${workflow.id}/run`)!;
-    expect(run.body.since).toBe(ranAt);
-    expect(run.body.notes.map((n: any) => n.title)).toEqual(["Run log"]);
+    expect(run.body).toEqual({ loop: "device", memory_notes: [], through: changedAt, more: false });
 
     // Offline, the index leaves the line out rather than failing.
     server.state.down = true;

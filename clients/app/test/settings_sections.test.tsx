@@ -251,7 +251,7 @@ describe("settings sections", () => {
         await addStart("change:CalendarEvent");
         choose(inCard("Start 1", "Change"), "deleted");
       });
-      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, starts: [], conditions: null, runs_on: "server" };
+      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, starts: [], conditions: null, runs_on: "server", save_after_read: false };
       expect(sent("POST", "/workflows")).toEqual([
         { ...plain, name: "By hand", instructions: "Do By hand" },
         { ...plain, name: "Mornings", instructions: "Do Mornings", starts: [start("schedule", { days: "MO,WE", run_at: "06:30" })], saves: true, fetches: true, remote_server_ids: ["s1"] },
@@ -738,7 +738,7 @@ describe("settings sections", () => {
       await wait();
       expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/p1").map((r) => r.body)).toEqual([{
         name: "Tidy inbox", saves: false, instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
-        starts: [{ kind: "schedule", days: "daily", run_at: "07:00", on_record: null, on_action: null, every_hours: null }], conditions: null, runs_on: "server", enabled: true
+        starts: [{ kind: "schedule", days: "daily", run_at: "07:00", on_record: null, on_action: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false, enabled: true
       }]);
       expect(el.querySelector(".workflows h3")).toBeNull();
       expect(hint("Tidy inbox")).toBe("Every day at 07:00");
@@ -798,7 +798,7 @@ describe("settings sections", () => {
       await wait();
       expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/p1").map((r) => r.body)).toEqual([{
         name: "Tidy inbox", saves: false, instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, fetches: false, remote_server_ids: [],
-        starts: [{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }], conditions: null, runs_on: "server", enabled: true
+        starts: [{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false, enabled: true
       }]);
       expect(server.state.workflows[0]).toMatchObject({ proposed_by: null, enabled: true });
     } finally {
@@ -1360,6 +1360,30 @@ describe("settings sections", () => {
     });
   });
 
+  it("says in each run's hint where it ran, and that a due device workflow with no key copy waits for a device", async () => {
+    vi.useFakeTimers();
+    try {
+      const run = (id: string, ran_on: unknown) => ({ id, conversation_id: id, prompt: "Do it", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", ran_on });
+      const runs = [
+        run("r1", { kind: "device", session_id: "d1", device_name: "This desktop" }),
+        run("r2", { kind: "device", session_id: "d9", device_name: "Work laptop" }),
+        run("r3", { kind: "device", session_id: "d8", device_name: null }),
+        run("r6", { kind: "device", session_id: "d7", device_name: "Home server", platform: "runner" }),
+        run("r4", { kind: "server" }),
+        run("r5", null)
+      ];
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Brief", starts: [], runs_on: "device", due: true }], workflowRuns: { e1: runs } });
+      button(rowOf(el, "Brief"), "Runs").click();
+      await wait();
+      expect(el.querySelector(".ai-history-thread > .hint")!.textContent).toBe("Waiting for one of your devices");
+      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([
+        " · On this device", " · On Work laptop", " · On a device", " · On your runner Home server", " · On the server", ""
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a run's error once when it is the error of one of its changes", async () => {
     vi.useFakeTimers();
     try {
@@ -1444,7 +1468,7 @@ describe("settings sections", () => {
       const { server, el, wait, form, field, pick } = await workflows({ ai: { servers: [notion] }, workflowTools });
       const { choose, box, hints } = stepForm(form, field);
       const posted = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows").map((r) => r.body);
-      const plain = { saves: false, fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "server" };
+      const plain = { saves: false, fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "server", save_after_read: false };
 
       button(el, "Add workflow").click();
       type(field("Name"), "Morning");

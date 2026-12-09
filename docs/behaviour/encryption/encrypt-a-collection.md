@@ -12,7 +12,7 @@ On the desktop, with an approved account key, the user opens "Notes and calendar
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Plain: Encrypted on the server
+    [*] --> Plain: Not end-to-end encrypted
     Plain --> Confirm: Encrypt end to end
     Confirm --> Plain: Cancel
     Confirm --> Sealing: confirm
@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-Each row shows its state. For the core collections the hint is "Encrypted on the server" or "End-to-end encrypted, key N", with ". This device has no key" added when the device lacks it. The buttons are "Encrypt end to end" and "Move to a new key". They need the full account key, so they are on the desktop app only; a browser shows "Set up the account key in the desktop app first." before a key exists, and no buttons after. The confirm for notes reads "Titles and bodies are encrypted on this device. So are attachments' names, types and contents; ones added before are uploaded again encrypted and their plain copies deleted. The server still sees each note's tags, category, date, icon, folder and when it changed, and each attachment's size. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." Pages seal their title and body together; events seal title, location, meeting link and linked records. Events that came from Google stay plain. While a workflow holds a key copy of the collection, a line under its row reads "The server holds a copy of this key for the workflow "<name>" until 6 Jan 2027." (for another member's workflow, "...for <owner's name>'s workflow "<name>"..."; after the end, "The server's copy of this key for the workflow "<name>" ended on 6 Jan 2027."), with a "Remove" button for the workflow's owner and for an owner or admin. In an extension collection's row the button reads "Encrypting" or "Re-encrypting" while it works, and every button in the group is disabled.
+Each row shows its state. For the core collections the hint is "Not end-to-end encrypted" or "End-to-end encrypted, key N". An extension collection that is not end-to-end encrypted shows "Encrypted on the server", since the server encrypts its records at rest. While a workflow's key copy of the collection has not expired, ". The server can read it for workflows" is added, and ". This device has no key" comes last when the device lacks the key. The buttons are "Encrypt end to end" and "Move to a new key". They need the full account key, so they are on the desktop app only; a browser shows "Set up the account key in the desktop app first." before a key exists, and no buttons after. The confirm for notes reads "Titles and bodies are encrypted on this device. So are attachments' names, types and contents; ones added before are uploaded again encrypted and their plain copies deleted. The server still sees each note's tags, category, date, icon, folder and when it changed, and each attachment's size. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device. Tasks made from note text stay readable to the server." The confirm for calendar events says that titles, locations, meeting links, descriptions and linked records are encrypted, and that times, time zones and repeat rules stay readable. Pages seal their title and body together; events seal title, location, meeting link, description and linked records. Events that came from Google stay plain. While a workflow holds a key copy of the collection, a line under its row reads "The server holds a copy of this key for the workflow "<name>" until 6 Jan 2027." (for another member's workflow, "...for <owner's name>'s workflow "<name>"..."; after the end, "The server's copy of this key for the workflow "<name>" ended on 6 Jan 2027."), with a "Remove" button for the workflow's owner and for an owner or admin. In an extension collection's row the button reads "Encrypting" or "Re-encrypting" while it works, and every button in the group is disabled.
 
 ### Ending at once
 
@@ -46,7 +46,7 @@ Moving a collection to a new key removes every key copy of it, whoever gave it, 
 
 Search over encrypted records runs on this device. Linked records, mentions, the daily note and imports are worked out on the device, since the server cannot read titles. A plain note that links an encrypted extension record saves the kind of record, not its name.
 
-**Key tokens.** "New MCP token with keys" (Settings, Sign-in and devices, in the devices list, desktop only) asks for an expiry of 7, 30, 90 or 365 days and a "Can change records" checkbox. The token carries collection keys for pages, calendar events, extension records and MCP only. Before the token is made, a native dialog "Make a token that reads encrypted data?" lists the collections it will read; "Make the token" goes on and cancelling makes nothing. It never appears in a URL, a log or a response, expires, can be revoked, and failed checks from one address are throttled. "Revoke and re-key" cuts one token off and keeps the others working.
+**Key tokens.** "New MCP token with keys" (Settings, Sign-in and devices, on the "MCP clients" subpage, desktop only, once a collection is end-to-end encrypted) asks for an expiry of 7, 30, 90 or 365 days and a "Can change records" checkbox. The token carries collection keys for pages, calendar events, extension records and MCP only. Before the token is made, a native dialog "Make a token that reads encrypted data?" lists the collections it will read; "Make the token" goes on and cancelling makes nothing. It never appears in a URL, a log or a response, expires, can be revoked, and failed checks from one address are throttled. "Revoke and re-key" cuts one token off and keeps the others working.
 
 ## Modifiers
 
@@ -57,7 +57,7 @@ Search over encrypted records runs on this device. Linked records, mentions, the
 | Extension collection | Own row under "Extension data encryption". Disabling and enabling the extension keeps it encrypted. | No effect. |
 | Web app | Cannot turn on or move a key. | No effect. |
 | Shared workspace | The key goes to every member's key; signatures are checked. | A member who leaves loses their keys. |
-| Read-only key token | Reads and searches. | No effect. |
+| Read-only key token | Reads. Server search does not match sealed notes. | No effect. |
 | "Can change records" token | Also writes. | No effect. |
 
 ## Cancel and interrupt

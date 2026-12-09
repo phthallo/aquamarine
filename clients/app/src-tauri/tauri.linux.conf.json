@@ -4,8 +4,14 @@
   "mainBinaryName": "aquamarine",
   "bundle": {
     "linux": {
-      "rpm": { "desktopTemplate": "linux/aquamarine.desktop" },
-      "deb": { "desktopTemplate": "linux/aquamarine.desktop" }
+      "rpm": {
+        "desktopTemplate": "linux/aquamarine.desktop",
+        "depends": ["libayatana-appindicator-gtk3"]
+      },
+      "deb": {
+        "desktopTemplate": "linux/aquamarine.desktop",
+        "depends": ["libayatana-appindicator3-1"]
+      }
     }
   }
 }

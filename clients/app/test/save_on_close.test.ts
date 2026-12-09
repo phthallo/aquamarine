@@ -113,7 +113,7 @@ describe("saving on close", () => {
     expect(keptOutbox(OUTBOX(store))).toEqual([expect.objectContaining({ kind: "page.create" })]);
   });
 
-  it("closes the desktop window after the edit is stored sealed", async () => {
+  it("saves on closing the desktop window and keeps the app running, then ends it on Quit after the edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
     let closedWith: string | null | undefined;
     mockWindows("main");
@@ -122,12 +122,16 @@ describe("saving on close", () => {
 
     await store.updatePage(id, { body: "Dinner with Bob" });
     await emit("tauri://close-requested");
+    await vi.waitFor(() => expect(store.unsaved).toBe(false));
+    expect(closedWith).toBeUndefined();
+
+    await emit("quit-requested");
     await vi.waitFor(() => expect(closedWith).toBeDefined());
     expect(store.unsaved).toBe(false);
     expect(keptOutbox(closedWith)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
 
-  it("warns and keeps the desktop window open, unless told to close anyway, while a note it could not encrypt is held only in memory", async () => {
+  it("warns and keeps the desktop app running on Quit, unless told to quit anyway, while a note it could not encrypt is held only in memory", async () => {
     for (const closeAnyway of [false, true]) {
       const server = fakeServer();
       const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -151,7 +155,11 @@ describe("saving on close", () => {
       await store.saveNow();
       expect(JSON.stringify([store.read(SNAPSHOT), OUTBOX(store)])).not.toContain("Dinner");
       expect(warned).toBe(1);
+      // Closing only hides the window: nothing is lost, so nothing is asked.
       await emit("tauri://close-requested");
+      await new Promise((r) => setTimeout(r, 20));
+      expect([asked, closed]).toEqual([0, false]);
+      await emit("quit-requested");
       await vi.waitFor(() => expect(asked).toBe(1));
       await new Promise((r) => setTimeout(r, 20));
       expect(closed).toBe(closeAnyway);
@@ -163,7 +171,7 @@ describe("saving on close", () => {
     }
   });
 
-  it("asks once, in front, before closing the desktop window while a capture message could not be kept on this device", async () => {
+  it("asks once, in front, before quitting the desktop app while a capture message could not be kept on this device", async () => {
     const server = fakeServer({});
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const setItem = storage.setItem.bind(storage);
@@ -189,10 +197,10 @@ describe("saving on close", () => {
     let asked = 0;
     stop = await saveOnClose(store, () => { asked++; return new Promise((r) => { answer = r; }); });
 
-    await emit("tauri://close-requested");
+    await emit("quit-requested");
     await vi.waitFor(() => expect(asked).toBe(1));
     expect(focused).toBe(true);
-    await emit("tauri://close-requested");
+    await emit("quit-requested");
     await new Promise((r) => setTimeout(r, 20));
     expect(asked).toBe(1);
     answer(false);
@@ -201,7 +209,7 @@ describe("saving on close", () => {
     store.stop();
   });
 
-  it("asks after three seconds when sealing hangs, and closes the desktop window only if told to close anyway", async () => {
+  it("on Quit asks after three seconds when sealing hangs, and ends the desktop app only if told to quit anyway", async () => {
     for (const closeAnyway of [false, true]) {
       const { store, id } = await sealedWorkspace();
       let closed = false;
@@ -214,7 +222,7 @@ describe("saving on close", () => {
       vi.useFakeTimers({ toFake: ["setTimeout"] });
 
       await store.updatePage(id, { body: "Dinner with Bob" });
-      await emit("tauri://close-requested");
+      await emit("quit-requested");
       await vi.advanceTimersByTimeAsync(2900);
       expect(seal).toHaveBeenCalled();
       expect([asked, closed]).toEqual([0, false]);

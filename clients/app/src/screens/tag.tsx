@@ -15,7 +15,6 @@ import { TaskRow } from "./tasks";
 import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
 import { fmtFullDate, fmtRelative, parseTime } from "../format";
-import { tagChipClass } from "../views/task_views";
 import { hostFor } from "../extensions/host";
 import { iconElement } from "../extensions/icons";
 import { openRecord } from "./open_reference";
@@ -77,13 +76,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   return (
     <>
       <header>
-        {/* The chip's ::before adds the "#". */}
-        <h1><span class={tagChipClass(store().tagColors[props.name])} data-tag-menu={props.name}>{props.name}</span></h1>
-        <Show when={found()}>{(t) => (
-          <div class="actions">
-            <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={(c) => recolor(t(), c)} />
-          </div>
-        )}</Show>
+        <h1><span data-tag-menu={props.name}>#{props.name}</span></h1>
       </header>
       <Show when={found()} fallback={
         <Show when={!tag.loading}>
@@ -98,7 +91,8 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
       }>{(t) => (
         <div class="row tag-edit">
           <input type="text" maxlength={40} aria-label="Name" value={t().name} onChange={(e) => rename(t(), e.currentTarget)} />
-          <Button size="sm" variant="danger-quiet" onClick={() => remove(t())}>Delete tag</Button>
+          <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={(c) => recolor(t(), c)} />
+          <Button size="sm" variant="danger-quiet" class="ml-auto" onClick={() => remove(t())}>Delete tag</Button>
         </div>
       )}</Show>
       <Show when={total() === 0 && !events.loading && !records.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>

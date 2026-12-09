@@ -1,6 +1,7 @@
 //! `/ai/providers` (`Api::V1::Ai::ProvidersController`): the model
 //! endpoints a user set up: Anthropic, or anything that speaks the OpenAI
-//! chat completions API. The key never leaves the server.
+//! chat completions API. The key leaves the server only to the member's own
+//! signed-in device, for a workflow run that device drives (`key`).
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use super::{
     base_url, base_url_problem, decrypt, http_config, internal, key_hint, require_ai_enabled,
     stream, stream_http_config, text_param,
 };
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{Controller, Ctx, Rule, Session};
 use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, encryption, outbound, time};
 
@@ -44,6 +45,16 @@ impl Controller for ProvidersController {
     const WRITE: Rule = Rule::Refused;
 }
 
+/// `GET /ai/providers/:id/key`, which a self-hosted runner reaches too.
+pub struct ProviderKeyController;
+
+impl Controller for ProviderKeyController {
+    const PATH: &'static str = ProvidersController::PATH;
+    const READ: Rule = ProvidersController::READ;
+    const WRITE: Rule = ProvidersController::WRITE;
+    const RUNNER_READ: Rule = Rule::Own;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ai/providers", get(index).post(create))
@@ -52,6 +63,7 @@ pub fn router() -> Router<AppState> {
             patch(update).put(update).delete(destroy),
         )
         .route("/ai/providers/{id}/test", post(test))
+        .route("/ai/providers/{id}/key", get(key))
 }
 
 const KINDS: &[&str] = &["anthropic", "openai"];
@@ -473,6 +485,41 @@ async fn destroy(
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether `session` may take a provider's key, to call the provider from
+/// the member's own device or self-hosted runner in a workflow run that
+/// device drives.
+fn takes_key(session: &Session) -> bool {
+    (session.full() || session.runner())
+        && !session.key_token()
+        && session.kind() != "extension"
+        && session.extension_id().is_none()
+}
+
+/// `GET /ai/providers/:id/key`: `{ kind, base_url, model, api_key }` of
+/// the member's own provider, for a device that runs a workflow's loop.
+async fn key(
+    ctx: Ctx<ProviderKeyController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    if !takes_key(&ctx.session) {
+        return Err(ApiError::forbidden(
+            "this token cannot take a provider's key",
+        ));
+    }
+    require_ai_enabled(&ctx.user)?;
+    let provider = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, &id).await?
+    };
+    Ok(Json(json!({
+        "kind": provider.kind(),
+        "base_url": provider.endpoint(),
+        "model": provider.model(),
+        "api_key": provider.api_key,
+    })))
 }
 
 /// `POST /ai/providers/:id/test`: one short request with the saved

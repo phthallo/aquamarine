@@ -46,6 +46,20 @@ impl Controller for PagesController {
     const STORAGE: Storage = Storage::Sealed;
 }
 
+/// `GET /pages` and `GET /pages/:id`, which a self-hosted runner reaches
+/// too. `GET /pages/daily` may make a note, so it stays with
+/// [`PagesController`].
+pub struct PageReadsController;
+
+impl Controller for PageReadsController {
+    const PATH: &'static str = PagesController::PATH;
+    const READ: Rule = PagesController::READ;
+    const WRITE: Rule = PagesController::WRITE;
+    const KEY_TOKENS: bool = PagesController::KEY_TOKENS;
+    const STORAGE: Storage = Storage::Sealed;
+    const RUNNER_READ: Rule = Rule::Own;
+}
+
 type PageCtx = Ctx<PagesController>;
 
 pub fn router() -> Router<AppState> {
@@ -874,7 +888,7 @@ pub(crate) fn json_response(status: StatusCode, value: Value) -> Response {
 /// 0), unordered as Rails loads them; notes come 200 at a time, newest
 /// first, from `offset`.
 async fn index(
-    ctx: PageCtx,
+    ctx: Ctx<PageReadsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
@@ -939,14 +953,14 @@ async fn index(
 }
 
 /// The pages keys the request's aqm_ token carries.
-async fn ring(conn: &mut PgConnection, ctx: &PageCtx) -> Result<Option<Keys>, ApiError> {
+async fn ring<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Option<Keys>, ApiError> {
     sealed::keys(conn, KeySource::Token(&ctx.session), ctx.account.id, SEALED).await
 }
 
 /// `set_page`, opening a sealed page with the request's keys.
-async fn find_opened(
+async fn find_opened<C>(
     conn: &mut PgConnection,
-    ctx: &PageCtx,
+    ctx: &Ctx<C>,
     keys: Option<&Keys>,
     id: &str,
 ) -> Result<PageRow, ApiError> {
@@ -968,7 +982,7 @@ pub(crate) fn like_escape(s: &str) -> String {
 }
 
 async fn show(
-    ctx: PageCtx,
+    ctx: Ctx<PageReadsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {

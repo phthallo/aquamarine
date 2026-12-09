@@ -1,0 +1,35 @@
+{
+  "with_section": [
+    { "name": "replaces a section", "body": "# Trip\n## Packing\n- tent\n## Route\nnorth\n", "heading": "packing", "text": "boots\nhat" },
+    { "name": "heading given with marks", "body": "# Trip\n## Packing\n- tent\n## Route\nnorth\n", "heading": "## Route", "text": "south\n" },
+    { "name": "last section, no trailing newline", "body": "# A\none\n# B\ntwo", "heading": "B", "text": "\n\nthree\n\n" },
+    { "name": "subsections go with the section", "body": "# A\n## A1\nx\n### A2\ny\n# B\nz\n", "heading": "A1", "text": "" },
+    { "name": "heading inside a fence is not one", "body": "# Log\n```\n# Fake\n```\n# Real\nold\n", "heading": "Fake", "text": "x" },
+    { "name": "frontmatter is skipped", "body": "---\ntitle: # not\n---\n# Notes\nold\r\n", "heading": "notes", "text": "new" },
+    { "name": "indented four spaces is code", "body": "    # Code\n# Real\nold\n", "heading": "Code", "text": "x" },
+    { "name": "closing hashes", "body": "## Done ##\n- a\n", "heading": "done", "text": "- b" },
+    { "name": "missing heading", "body": "# A\none\n", "heading": "Weather", "text": "x" }
+  ],
+  "appended": [
+    { "name": "blank line between", "body": "# Log\n- one\n\n", "text": "- two" },
+    { "name": "empty note", "body": "", "text": "- two\n" },
+    { "name": "trims newlines of the text only", "body": "a  \n", "text": "\n\n  b\n\n" }
+  ],
+  "derived": [
+    { "name": "plain", "body": "Just text." },
+    { "name": "frontmatter fields", "body": "---\ncategory: \"work\"\ndate: '2026-12-09'\ntags: [one, \"#two\", 'three']\n---\nBody #four and #4 and #x/y-z\n" },
+    { "name": "list form tags", "body": "---\ntags:\n  - alpha\n  - beta\ntag: gamma\n---\n#alpha again\n" },
+    { "name": "tag falls back to tag", "body": "---\ntag: solo\n---\n" },
+    { "name": "empty tags key does not fall back", "body": "---\ntags:\ntag: solo\n---\n" },
+    { "name": "code is not tags", "body": "`#code` and ```\n#fenced\n``` and #real and ``#odd``\n" },
+    { "name": "lookbehind", "body": "a#no /#no &#no ##double #yes,#also\n" },
+    { "name": "unicode tags", "body": "#café #日本 #é #_under #123 #12a\n" },
+    { "name": "unclosed fence", "body": "```\n#inside #more\n" },
+    { "name": "later key wins", "body": "---\ncategory: a\ncategory: b\n---\n" },
+    { "name": "no closing frontmatter", "body": "---\ncategory: a\n#tag\n" }
+  ],
+  "template": [
+    { "name": "both fields", "body": "# {{title}}\nDate: {{date}} {{date}}\n", "title": "2026-12-09", "date": "2026-12-09" },
+    { "name": "nothing to fill", "body": "## Tasks\n", "title": "t", "date": "d" }
+  ]
+}

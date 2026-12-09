@@ -160,11 +160,31 @@ describe("task editor", () => {
     // +05:45 all year, unlike any zone a test machine is likely set to.
     const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], scheduled_at: "2026-11-20T04:15:00.000Z" }];
     const { server, dialog } = await open({ id: "t1" }, { tasks, preferences: { timezone: "Asia/Kathmandu" } });
-    expect(q(dialog, "#task-scheduled_at").value).toBe("2026-11-20T10:00");
-    type(q(dialog, "#task-scheduled_at"), "2026-11-20T11:30");
+    expect([q(dialog, "#task-scheduled-date").value, q(dialog, "#task-scheduled-time").value]).toEqual(["2026-11-20", "10:00"]);
+    type(q(dialog, "#task-scheduled-time"), "11:30");
     submit(dialog);
     await wait(10);
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: "2026-11-20T05:45:00.000Z" });
+  });
+
+  it("schedules a task at 09:00 on a picked day and clears Scheduled and Due with their buttons", async () => {
+    const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], due_on: "2026-11-21" }];
+    const { server, dialog } = await open({ id: "t1" }, { tasks, preferences: { timezone: "UTC" } });
+    expect(dialog.querySelector("#task-scheduled-time")).toBeNull();
+    type(q(dialog, "#task-scheduled-date"), "2026-11-20");
+    expect(q(dialog, "#task-scheduled-time").value).toBe("09:00");
+    button(dialog, "Clear due date").click();
+    submit(dialog);
+    await wait(10);
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: "2026-11-20T09:00:00.000Z", due_on: null });
+    server.state.requests.length = 0;
+
+    const again = await open({ id: "t1" }, { tasks: server.state.tasks, preferences: { timezone: "UTC" } });
+    button(again.dialog, "Clear scheduled date").click();
+    expect(again.dialog.querySelector("#task-scheduled-time")).toBeNull();
+    submit(again.dialog);
+    await wait(10);
+    expect(request(again.server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: null });
   });
 
   it("shows why a refused task was not saved, sends it again on Save, and discards it", async () => {
@@ -354,7 +374,7 @@ describe("event editor", () => {
     await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
     const dialog = document.querySelector<HTMLElement>(".event-editor")!;
 
-    for (const id of ["#event-title", "#event-starts_at", "#event-ends_at", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
+    for (const id of ["#event-title", "#event-start-date", "#event-start-time", "#event-end-time", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
     // An empty field that belongs to the connected calendar cannot be added here.
     expect([...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent)).toEqual(["Links", "Tags"]);
     button(dialog, "Tags").click();

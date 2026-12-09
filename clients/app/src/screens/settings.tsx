@@ -13,10 +13,12 @@ import { confirm, confirmLeave, withUnopenedKeys } from "./confirm";
 import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
-import { Row } from "./settings/row";
+import { Row, SwitchRow } from "./settings/row";
+import { inTauri } from "../platform";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
+import { Runners } from "./settings/runners";
 import { AccountKey } from "./settings/account_key";
 import { CollectionEncryption } from "./settings/collection_encryption";
 import { Passkeys } from "./settings/passkeys";
@@ -140,7 +142,28 @@ function General(props: { store: Store }) {
           <Pref store={props.store} name="double_click_new_tab" />
         </div>
       </Row>
+      <StartOnLogin />
     </div>
+  );
+}
+
+// The desktop app only. A debug build registers no autostart, so the row
+// stays hidden there.
+function StartOnLogin() {
+  const [on, setOn] = createSignal<boolean | null>(null);
+  const autostart = () => import("@tauri-apps/plugin-autostart");
+  onMount(() => {
+    if (inTauri()) autostart().then((m) => m.isEnabled()).then(setOn, () => {});
+  });
+  const set = (value: boolean) => attempt(async () => {
+    const m = await autostart();
+    await (value ? m.enable() : m.disable());
+    setOn(value);
+  });
+  return (
+    <Show when={on() !== null}>
+      <SwitchRow label="Start when you log in" hint="Opens in the tray, so workflows run while the window is closed." checked={on()!} onChange={set} />
+    </Show>
   );
 }
 
@@ -554,6 +577,7 @@ function SectionBody(props: { store: Store; extension?: string }) {
         </div>
         <Passkeys store={props.store} />
         <Devices store={props.store} />
+        <Runners store={props.store} />
         <SubpageLinks />
         <DeleteAccount store={props.store} />
       </Match>

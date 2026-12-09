@@ -106,6 +106,8 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-side-ws svg { width: 16px; height: 16px; }
 .home-side-nav { display: flex; flex-direction: column; gap: 1px; }
 .home-win .home-app-side button { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: 14px; white-space: nowrap; }
+/* The note tree opens notes at full width; the narrow layout has no tree. */
+.home-win .home-app-side .home-narrow { display: none; }
 .home-side-nav svg { width: 15px; height: 15px; }
 .home-win .home-app-side [aria-selected="true"], .home-tree [aria-current="true"] { background: var(--surface-2); color: var(--ink); }
 .home-side-nav [aria-selected="true"] { font-weight: 600; }
@@ -403,6 +405,7 @@ body.site:has(> .home) {
   .home-win .home-app-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   .home-side-nav { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
   .home-win .home-app-side button { flex: none; }
+  .home-win .home-app-side .home-narrow { display: flex; }
   .home-side-head, .home-tree-head, .home-tree, .home-tabs { display: none; }
   .home-plist { width: 170px; }
 }

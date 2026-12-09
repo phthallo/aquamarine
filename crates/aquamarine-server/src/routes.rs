@@ -47,6 +47,7 @@ pub mod sessions;
 pub mod settings_ask;
 pub mod settings_devices;
 pub mod settings_passkeys;
+pub mod settings_runners;
 pub mod settings_tags;
 pub mod settings_webhooks;
 pub mod sign_in;

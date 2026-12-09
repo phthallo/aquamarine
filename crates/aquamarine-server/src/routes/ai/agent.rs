@@ -8,7 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::{NaiveDateTime, TimeZone};
+use aquamarine_core::agent::{
+    Call, Turn, anthropic_turn, now_line, openai_turn, request_body, tool_result_messages,
+    user_message,
+};
+use axum::http::StatusCode;
+use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
@@ -30,7 +35,7 @@ use crate::routes::tasks::Ws;
 use crate::routes::{workflow_keys, workflows};
 use crate::{ApiError, jobs, time};
 
-pub(super) const MAX_TURNS: usize = 10;
+pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
 pub(super) const SELECTION_LIMIT: usize = 20_000;
 /// A light run: a question about a quote in a note.
 const LIGHT_TURNS: usize = 3;
@@ -129,6 +134,11 @@ fn mode(context: &Map<String, Value>) -> Mode {
         fetches: unattended && fetches(context),
         keyed: unattended && keyed(context),
     }
+}
+
+/// Whether a run's context makes it an "Ask about this" run.
+pub(crate) fn is_light(context: &Value) -> bool {
+    context.as_object().is_some_and(|c| mode(c).light)
 }
 
 /// A finished capture or "ask about this" run in a workspace whose notes are
@@ -263,7 +273,6 @@ fn around(body: &str, quote: &str) -> String {
     chars[from..to].iter().collect()
 }
 const CONTEXT_RECORDS: usize = 20;
-const MAX_TOKENS: i64 = 16_000;
 const MEMORY_LIMIT: usize = 2_000;
 
 fn status_words(status: &str) -> &str {
@@ -317,18 +326,24 @@ struct Run {
     created_at: chrono::NaiveDateTime,
 }
 
-struct Call {
-    id: Value,
-    name: String,
-    input: Value,
-}
-
-/// `Ai::Turn`.
-struct Turn {
-    text: String,
-    calls: Vec<Call>,
-    message: Value,
-    truncated: bool,
+impl Run {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            account_id: row.try_get("account_id")?,
+            workflow_id: row.try_get("workflow_id")?,
+            ai_provider_id: row.try_get("ai_provider_id")?,
+            prompt: row.try_get("prompt")?,
+            context: row
+                .try_get::<Value, _>("context")?
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            conversation_id: row.try_get("conversation_id")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
 }
 
 /// A tool call's result: `{ id:, content:, error: }`.
@@ -415,21 +430,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     }
     let step = fixed_step::of_run(&mut conn, id).await?;
     drop(conn);
-    let run = Run {
-        id: row.try_get("id")?,
-        user_id: row.try_get("user_id")?,
-        account_id: row.try_get("account_id")?,
-        workflow_id: row.try_get("workflow_id")?,
-        ai_provider_id: row.try_get("ai_provider_id")?,
-        prompt: row.try_get("prompt")?,
-        context: row
-            .try_get::<Value, _>("context")?
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-        conversation_id: row.try_get("conversation_id")?,
-        created_at: row.try_get("created_at")?,
-    };
+    let run = Run::from(&row)?;
     let mut transcript = Vec::new();
     let mut loaded = Vec::new();
     let mut shown = Vec::new();
@@ -450,14 +451,27 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         }
         None => drive(pool, &run, &mut transcript, &mut loaded, &mut shown).await,
     };
+    let keyed = mode(&run.context).keyed;
+    end(pool, id, keyed, outcome, transcript, &loaded, shown).await?;
+    Ok(())
+}
+
+/// Gives a running run its final state, as the server's loop and a device's
+/// end one, and answers whether it was still running.
+async fn end(
+    pool: &PgPool,
+    id: Uuid,
+    keyed: bool,
+    outcome: Result<(String, Option<Value>), Stop>,
+    mut transcript: Vec<Value>,
+    loaded: &[String],
+    shown: Vec<Value>,
+) -> Result<bool, sqlx::Error> {
     // A keyed run's transcript holds what it read from encrypted data, so
     // it is never written, and the provider's error text may quote it.
-    let keyed = mode(&run.context).keyed;
     if keyed {
         transcript.clear();
     }
-    // One transaction, so a poll never sees the run finished with its prompt.
-    let mut tx = pool.begin().await?;
     let (status, reply, question, error) = match outcome {
         Ok((reply, question)) => ("done", Some(reply), question, None),
         Err(Stop::Provider(message)) => ("failed", None, None, Some(message)),
@@ -467,12 +481,15 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
             tracing::error!(%id, reason, "an AI run failed");
             ("failed", None, None, Some(BROKEN.to_string()))
         }
-        Err(Stop::Cancelled) => return Ok(()),
+        Err(Stop::Cancelled) => return Ok(false),
     };
+    // One transaction, so a poll never sees the run finished with its prompt.
+    let mut tx = pool.begin().await?;
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, loaded_tools = $8, \
-         blocks = $9 WHERE id = $1 AND status = 'running'",
+         blocks = $9, context = context - 'device_note_reads' \
+         WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
     .bind(Value::Array(transcript))
@@ -486,10 +503,12 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .execute(&mut *tx)
     .await?;
     forget_sealed_text(&mut tx, id).await?;
-    if finished.rows_affected() > 0 {
+    let finished = finished.rows_affected() > 0;
+    if finished {
         workflows::ended(&mut tx, id).await?;
     }
-    tx.commit().await
+    tx.commit().await?;
+    Ok(finished)
 }
 
 /// The workspace a run works in.
@@ -516,138 +535,43 @@ async fn drive(
     shown: &mut Vec<Value>,
 ) -> Result<(String, Option<Value>), Stop> {
     let mut conn = pool.acquire().await?;
-    let user = sqlx::query("SELECT name, ai_enabled FROM users WHERE id = $1")
-        .bind(run.user_id)
-        .fetch_one(&mut *conn)
-        .await?;
-    let user_name: String = user.try_get("name")?;
-    if !user.try_get::<bool, _>("ai_enabled")? {
-        return Err(Stop::Provider(
-            "AI is turned off. Turn on Use AI in Settings > Behaviour.".into(),
-        ));
-    }
-    let account = account(&mut conn, run.account_id).await?;
-    let workspace_zone = preferences::get(&account.preferences, "timezone");
-    let timezone = run
-        .context
-        .get("timezone")
-        .and_then(Value::as_str)
-        .filter(|z| z.parse::<chrono_tz::Tz>().is_ok())
-        .or_else(|| workspace_zone.as_str())
-        .unwrap_or("UTC")
-        .to_string();
-    let ws = Ws::new(&account, time::zone(&timezone));
+    let (setting, author) = setting(&mut conn, pool, run).await?;
+    let ws = &setting.ws;
     let provider = match run.ai_provider_id {
         Some(id) => providers::load(&mut conn, id).await?,
         None => None,
     }
     .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
-    let member: Option<Value> = sqlx::query_scalar(
-        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-    )
-    .bind(run.account_id)
-    .bind(run.user_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let author = Author {
-        pool: pool.clone(),
-        id: run.user_id,
-        name: user_name.clone(),
-        preferences: preferences::merge(&account.preferences, &member.unwrap_or(Value::Null)),
-    };
     let Mode {
-        light,
-        capture,
-        unattended,
-        saves,
-        fetches,
-        keyed,
+        light, unattended, ..
     } = mode(&run.context);
     let previous = previous_run(&mut conn, run).await?;
-    let mut tools = Toolbox::load(&mut conn, author, run.account_id).await?;
-    if let Some(previous) = &previous {
-        tools.carry(&carried_tools(previous)?);
-    }
-    if light {
-        tools.read_only();
-    }
-    if capture {
-        tools.capture();
-    }
-    if unattended {
-        tools.unattended(&remote_servers(&run.context));
-    }
-    if fetches {
-        tools.fetching();
-    }
-    if let Some(sent) = toolbox::device::Sent::from_context(&run.context) {
-        tools.on_device(&mut conn, run.account_id, sent).await?;
-    }
-    if let Some(workflow) = run.workflow_id {
-        tools.for_extension_workflow(&mut conn, workflow).await?;
-    }
-    if let Some(scopes) = limited_to(&run.context) {
-        tools.for_caller(scopes);
-    }
-    if run.context.get("device_notes") == Some(&Value::Bool(true)) {
-        tools.no_outbound();
-    }
-    // Last, so that nothing above adds a tool that sends data out, and
-    // before `opening`, which reads the run's row.
-    let reads = match (keyed, run.workflow_id) {
-        (false, _) => None,
-        (true, None) => return Err(Stop::Broken("a keyed run has no workflow")),
-        (true, Some(workflow)) => {
-            let held = keyed_reads(&mut conn, run, workflow, ws.zone).await?;
-            tools
-                .keyed(&mut conn, run.account_id, workflow, &held)
-                .await?;
-            Some(workflow)
-        }
-    };
-    if let Some(kinds) = read_encrypted(&run.context) {
-        tools.already_read(kinds);
-    }
+    let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
     *loaded = tools.loaded().to_vec();
-    *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
-    // A keyed run follows its workflow's instructions only: the member's
-    // own instructions, About me and memory note can be changed without a key.
-    // An extension's workflow is not given them either, as they are the
-    // member's own text and not within its scopes, nor a run limited to
-    // the scopes of a client that sent input.
-    let personal = if keyed || tools.for_extension() || tools.for_caller_only() {
-        String::new()
-    } else {
-        let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
-        let about_me = super::settings::about_me(&mut conn, run.user_id).await?;
-        let sent = run.context.get("memory").and_then(Value::as_str);
-        let memory = memory(&mut conn, run.account_id, sent).await?;
-        personal_prompt(&instructions, &about_me, memory.as_deref())
-    };
-    let extensions = tools.extension_listing(&mut conn, run.account_id).await?;
+    *transcript = opening(&mut conn, ws, run, &provider, previous).await?;
+    let system = system(&mut conn, run, &setting, &tools).await?;
     drop(conn);
-    let system = system_prompt(
-        &account.name,
-        &user_name,
-        &timezone,
-        &tools.services(),
-        &extensions,
-    ) + &mode_prompt(capture, unattended, saves)
-        + &tools.after_read_prompt(saves)
-        + &personal;
 
     // A model often writes its reply beside its last lists and buttons, then
     // ends with an empty turn.
     let mut said = String::new();
     let mut stored: Option<String> = None;
-    let mut seen = Seen::default();
+    let mut calls = Calls {
+        pool,
+        ws,
+        run,
+        tools,
+        reads,
+        seen: Seen::default(),
+        shown,
+    };
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         still_running(pool, run.id).await?;
         if let Some(workflow) = reads {
             let mut conn = pool.acquire().await?;
             keyed_reads(&mut conn, run, workflow, ws.zone).await?;
         }
-        let definitions = tools.definitions();
+        let definitions = calls.tools.definitions();
         let turn = turn(
             pool,
             run.id,
@@ -682,7 +606,7 @@ async fn drive(
                 }
                 .into();
             }
-            if seen.held_after_read {
+            if calls.seen.held_after_read {
                 reply.push_str(HELD_AFTER_READ);
             }
             return Ok((reply, None));
@@ -691,79 +615,13 @@ async fn drive(
         if turn.calls.iter().all(|c| blocks::is_display(&c.name)) && !params::blank(&turn.text) {
             said = turn.text.clone();
         }
-        let (asks, calls): (Vec<&Call>, Vec<&Call>) = turn
+        let (asks, made): (Vec<&Call>, Vec<&Call>) = turn
             .calls
             .iter()
             .partition(|c| c.name == ASK && !unattended);
-        let mut calls: Vec<(usize, &Call)> = calls.into_iter().enumerate().collect();
-        // A keyed run's reads of a turn run first, so that a search or a
-        // save asked for in the same turn is judged as made after them.
-        if reads.is_some() {
-            calls.sort_by_key(|(_, call)| !tools.find(&call.name).is_some_and(toolbox::is_read));
-        }
-        let mut conn = pool.acquire().await?;
-        let mut results = Vec::new();
-        let mut order = Vec::new();
-        for (at, call) in calls {
-            order.push(at);
-            still_running(pool, run.id).await?;
-            if call.name == FIND_TOOLS {
-                let (text, error) = tools.find_tools(&call.input);
-                *loaded = tools.loaded().to_vec();
-                results.push(result(&call.id, text, error));
-            } else if unattended && (call.name == ASK || blocks::is_display(&call.name)) {
-                results.push(result(&call.id, NOBODY_HERE, true));
-            } else if call.name == SHOW_RECORDS {
-                let (block, told) = blocks::records(&mut conn, &ws, &call.input).await?;
-                blocks::keep(shown, block);
-                results.push(result(&call.id, told, false));
-            } else if call.name == JOURNAL_NOTE && capture {
-                let (block, told) = blocks::journal(&call.input);
-                if let Some(block) = block {
-                    blocks::keep(shown, block);
-                }
-                results.push(result(&call.id, told, false));
-            } else if call.name == NOT_JOURNAL && capture {
-                blocks::keep(shown, json!({ "type": NOT_JOURNAL }));
-                results.push(result(
-                    &call.id,
-                    "The message will be left out of today's note.".to_string(),
-                    false,
-                ));
-            } else if call.name == SUGGEST_ACTIONS {
-                let (block, told) = blocks::actions(&call.input);
-                if let Some(block) = block {
-                    blocks::keep(shown, block);
-                }
-                results.push(result(&call.id, told, false));
-            } else {
-                // A copy may have ended, or the provider changed, since the
-                // turn began.
-                if let Some(workflow) = reads {
-                    keyed_reads(&mut conn, run, workflow, ws.zone).await?;
-                }
-                let now = saves.then_some(pool);
-                results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
-                // Kept on the row once a keyed read opened a copy, so that a
-                // run built again from its row still holds its plain changes.
-                // Written again when a read reaches another kind.
-                let kinds = tools.read_kinds();
-                if tools.has_read() && seen.read_stored.as_ref() != Some(&kinds) {
-                    sqlx::query(
-                        "UPDATE ai_runs SET context = context || jsonb_build_object('read_encrypted', $2::jsonb) \
-                         WHERE id = $1",
-                    )
-                    .bind(run.id)
-                    .bind(json!(kinds))
-                    .execute(&mut *conn)
-                    .await?;
-                    seen.read_stored = Some(kinds);
-                }
-            }
-        }
-        let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
-        answered.sort_by_key(|(at, _)| *at);
-        let mut results: Vec<Value> = answered.into_iter().map(|(_, result)| result).collect();
+        let answered = calls.answer(made).await;
+        *loaded = calls.tools.loaded().to_vec();
+        let mut results = answered?;
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
         }
@@ -779,7 +637,8 @@ async fn drive(
             }
             return Ok((parts.join("\n\n"), Some(question)));
         }
-        progress(&mut conn, run.id, &turn.text, shown).await?;
+        let mut conn = pool.acquire().await?;
+        progress(&mut conn, run.id, &turn.text, calls.shown).await?;
         if !params::blank(&turn.text) {
             stored = Some(turn.text.clone());
         }
@@ -787,7 +646,7 @@ async fn drive(
     }
     let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
     if unattended {
-        let held = if seen.held_after_read {
+        let held = if calls.seen.held_after_read {
             HELD_AFTER_READ
         } else {
             ""
@@ -800,6 +659,510 @@ async fn drive(
         format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
+}
+
+/// Who a run acts as, and where.
+struct Setting {
+    account: Account,
+    user_name: String,
+    timezone: String,
+    ws: Ws,
+}
+
+/// The run's [`Setting`], and the author its tools write as.
+async fn setting(
+    conn: &mut PgConnection,
+    pool: &PgPool,
+    run: &Run,
+) -> Result<(Setting, Author), Stop> {
+    let user = sqlx::query("SELECT name, ai_enabled FROM users WHERE id = $1")
+        .bind(run.user_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let user_name: String = user.try_get("name")?;
+    if !user.try_get::<bool, _>("ai_enabled")? {
+        return Err(Stop::Provider(
+            "AI is turned off. Turn on Use AI in Settings > Behaviour.".into(),
+        ));
+    }
+    let account = account(conn, run.account_id).await?;
+    let workspace_zone = preferences::get(&account.preferences, "timezone");
+    let timezone = run
+        .context
+        .get("timezone")
+        .and_then(Value::as_str)
+        .filter(|z| z.parse::<chrono_tz::Tz>().is_ok())
+        .or_else(|| workspace_zone.as_str())
+        .unwrap_or("UTC")
+        .to_string();
+    let ws = Ws::new(&account, time::zone(&timezone));
+    let member: Option<Value> = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(run.account_id)
+    .bind(run.user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let author = Author {
+        pool: pool.clone(),
+        id: run.user_id,
+        name: user_name.clone(),
+        preferences: preferences::merge(&account.preferences, &member.unwrap_or(Value::Null)),
+    };
+    let setting = Setting {
+        account,
+        user_name,
+        timezone,
+        ws,
+    };
+    Ok((setting, author))
+}
+
+/// The system prompt of a run offered `tools`, the same whether the server
+/// or a device runs its loop.
+async fn system(
+    conn: &mut PgConnection,
+    run: &Run,
+    setting: &Setting,
+    tools: &Toolbox,
+) -> Result<String, Stop> {
+    let Mode {
+        capture,
+        unattended,
+        saves,
+        keyed,
+        ..
+    } = mode(&run.context);
+    // A keyed run follows its workflow's instructions only: the member's
+    // own instructions, About me and memory note can be changed without a key.
+    // An extension's workflow is not given them either, as they are the
+    // member's own text and not within its scopes, nor a run limited to
+    // the scopes of a client that sent input.
+    let personal = if keyed || tools.for_extension() || tools.for_caller_only() {
+        String::new()
+    } else {
+        let instructions = super::settings::instructions(conn, run.user_id).await?;
+        let about_me = super::settings::about_me(conn, run.user_id).await?;
+        let sent = run.context.get("memory").and_then(Value::as_str);
+        let memory = memory(conn, run.account_id, sent).await?;
+        personal_prompt(&instructions, &about_me, memory.as_deref())
+    };
+    let extensions = tools.extension_listing(conn, run.account_id).await?;
+    Ok(system_prompt(
+        &setting.account.name,
+        &setting.user_name,
+        &setting.timezone,
+        &tools.services(),
+        &extensions,
+    ) + &mode_prompt(capture, unattended, saves)
+        + &tools.after_read_prompt(saves)
+        + &personal)
+}
+
+/// The tools a run is offered, the same whether the server or a device
+/// runs its loop, and the workflow whose key copies a keyed run reads with.
+async fn prepare(
+    conn: &mut PgConnection,
+    run: &Run,
+    author: Author,
+    zone: Tz,
+    previous: Option<&PgRow>,
+) -> Result<(Toolbox, Option<Uuid>), Stop> {
+    let Mode {
+        light,
+        capture,
+        unattended,
+        fetches,
+        keyed,
+        ..
+    } = mode(&run.context);
+    let mut tools = Toolbox::load(conn, author, run.account_id).await?;
+    if let Some(previous) = previous {
+        tools.carry(&carried_tools(previous)?);
+    }
+    if light {
+        tools.read_only();
+    }
+    if capture {
+        tools.capture();
+    }
+    if unattended {
+        tools.unattended(&remote_servers(&run.context));
+    }
+    if fetches {
+        tools.fetching();
+    }
+    if let Some(sent) = toolbox::device::Sent::from_context(&run.context) {
+        tools.on_device(conn, run.account_id, sent).await?;
+    }
+    if let Some(workflow) = run.workflow_id {
+        tools.for_extension_workflow(conn, workflow).await?;
+    }
+    if let Some(scopes) = limited_to(&run.context) {
+        tools.for_caller(scopes);
+    }
+    let from_device = |key: &str| run.context.get(key) == Some(&Value::Bool(true));
+    if from_device("device_notes") || from_device("device_loop") {
+        tools.no_outbound();
+    }
+    // Read live, never from the context: a client cannot lift the hold, and
+    // turning the permission off holds the saves still to come. A run its
+    // device sent notes to counts only once they held encrypted data
+    // (`read_encrypted`); a run the device drives reads them itself.
+    if (from_device("device_loop")
+        || (from_device("device_notes") && run.context.get("read_encrypted").is_some()))
+        && crate::routes::sealed::current_version(conn, run.account_id, "pages")
+            .await?
+            .is_some()
+    {
+        let save: Option<bool> =
+            sqlx::query_scalar("SELECT save_after_read FROM workflows WHERE id = $1")
+                .bind(run.workflow_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        tools.read_on_device(save.unwrap_or(false));
+    }
+    // Last, so that nothing above adds a tool that sends data out, and
+    // before `opening`, which reads the run's row.
+    let reads = match (keyed, run.workflow_id) {
+        (false, _) => None,
+        (true, None) => return Err(Stop::Broken("a keyed run has no workflow")),
+        (true, Some(workflow)) => {
+            let held = keyed_reads(conn, run, workflow, zone).await?;
+            tools.keyed(conn, run.account_id, workflow, &held).await?;
+            Some(workflow)
+        }
+    };
+    if let Some(kinds) = read_encrypted(&run.context) {
+        tools.already_read(kinds);
+    }
+    Ok((tools, reads))
+}
+
+/// One run's tool calls, and what earlier calls of the run left for later
+/// ones. The server's loop and a device's loop both answer calls here.
+struct Calls<'a> {
+    pool: &'a PgPool,
+    ws: &'a Ws,
+    run: &'a Run,
+    tools: Toolbox,
+    reads: Option<Uuid>,
+    seen: Seen,
+    shown: &'a mut Vec<Value>,
+}
+
+impl Calls<'_> {
+    /// Answers the calls of one turn, in the order they were made. An
+    /// attended run's `ask_user` is left to the caller.
+    async fn answer(&mut self, made: Vec<&Call>) -> Result<Vec<Value>, Stop> {
+        let Mode {
+            capture,
+            unattended,
+            saves,
+            ..
+        } = mode(&self.run.context);
+        let (pool, ws, run, reads) = (self.pool, self.ws, self.run, self.reads);
+        let mut calls: Vec<(usize, &Call)> = made.into_iter().enumerate().collect();
+        // A keyed run's reads of a turn run first, so that a search or a
+        // save asked for in the same turn is judged as made after them.
+        if reads.is_some() {
+            let tools = &self.tools;
+            calls.sort_by_key(|(_, call)| !tools.find(&call.name).is_some_and(toolbox::is_read));
+        }
+        let mut conn = pool.acquire().await?;
+        let mut results = Vec::new();
+        let mut order = Vec::new();
+        for (at, call) in calls {
+            order.push(at);
+            still_running(pool, run.id).await?;
+            if call.name == FIND_TOOLS {
+                let (text, error) = self.tools.find_tools(&call.input);
+                results.push(result(&call.id, text, error));
+            } else if unattended && (call.name == ASK || blocks::is_display(&call.name)) {
+                results.push(result(&call.id, NOBODY_HERE, true));
+            } else if call.name == SHOW_RECORDS {
+                let (block, told) = blocks::records(&mut conn, ws, &call.input).await?;
+                blocks::keep(self.shown, block);
+                results.push(result(&call.id, told, false));
+            } else if call.name == JOURNAL_NOTE && capture {
+                let (block, told) = blocks::journal(&call.input);
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, false));
+            } else if call.name == NOT_JOURNAL && capture {
+                blocks::keep(self.shown, json!({ "type": NOT_JOURNAL }));
+                results.push(result(
+                    &call.id,
+                    "The message will be left out of today's note.".to_string(),
+                    false,
+                ));
+            } else if call.name == SUGGEST_ACTIONS {
+                let (block, told) = blocks::actions(&call.input);
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, false));
+            } else {
+                // A copy may have ended, or the provider changed, since the
+                // turn began.
+                if let Some(workflow) = reads {
+                    keyed_reads(&mut conn, run, workflow, ws.zone).await?;
+                }
+                let now = saves.then_some(pool);
+                let answer =
+                    handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
+                results.push(answer);
+                // Kept on the row once a keyed read opened a copy, so that a
+                // run built again from its row still holds its plain changes.
+                // Written again when a read reaches another kind.
+                let kinds = self.tools.read_kinds();
+                if self.tools.has_read() && self.seen.read_stored.as_ref() != Some(&kinds) {
+                    sqlx::query(
+                        "UPDATE ai_runs SET context = context || jsonb_build_object('read_encrypted', $2::jsonb) \
+                         WHERE id = $1",
+                    )
+                    .bind(run.id)
+                    .bind(json!(kinds))
+                    .execute(&mut *conn)
+                    .await?;
+                    self.seen.read_stored = Some(kinds);
+                }
+            }
+        }
+        let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
+        answered.sort_by_key(|(at, _)| *at);
+        Ok(answered.into_iter().map(|(_, result)| result).collect())
+    }
+}
+
+/// Tool calls a device may send in one request of a run it drives.
+const DEVICE_CALLS: usize = 20;
+
+/// What a device that drives the run `id` is told when it starts it: the
+/// run's instructions, its provider and the tools it is offered, as the
+/// server's loop would offer them. A run whose tools cannot be read is
+/// failed.
+pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiError> {
+    let offered = async {
+        let mut conn = pool.acquire().await?;
+        let run = device_run(&mut conn, id).await?;
+        let (setting, author) = setting(&mut conn, pool, &run).await?;
+        let (tools, _) = prepare(&mut conn, &run, author, setting.ws.zone, None).await?;
+        let system = system(&mut conn, &run, &setting, &tools).await?;
+        // A runner has no app state to read these from: the zone ends the
+        // first user message, and a sealed memory note goes in it only for
+        // a member alone in the workspace.
+        let alone = alone(&mut conn, run.account_id).await?;
+        Ok::<Value, Stop>(json!({
+            "instructions": run.prompt,
+            "system_prompt": system,
+            "provider_id": run.ai_provider_id.map(|p| p.to_string()),
+            "tools": tools.definitions(),
+            "time_zone": setting.timezone,
+            "alone": alone,
+        }))
+    }
+    .await;
+    match offered {
+        Ok(offer) => Ok(offer),
+        Err(stop) => {
+            let refused = refusal(&stop, id);
+            end(pool, id, false, Err(stop), Vec::new(), &[], Vec::new()).await?;
+            Err(refused)
+        }
+    }
+}
+
+/// Answers the tool calls `sent` (`[{ id, name, arguments }]`) of the run
+/// `id`, which a device drives, through the same [`Calls`] as the server's
+/// loop, each as `{ id, content, is_error }`. Each request counts as one of
+/// the run's `MAX_TURNS` steps.
+pub(crate) async fn device_calls(
+    pool: &PgPool,
+    id: Uuid,
+    sent: &[Value],
+) -> Result<Vec<Value>, ApiError> {
+    let refused = |message: &str| params::invalid(&[message.to_string()]);
+    if sent.is_empty() || sent.len() > DEVICE_CALLS {
+        return Err(refused(&format!(
+            "Send 1 to {DEVICE_CALLS} tool calls at a time"
+        )));
+    }
+    let mut made = Vec::with_capacity(sent.len());
+    for call in sent {
+        let (Some(call_id), Some(name)) = (
+            call.get("id").and_then(Value::as_str),
+            call.get("name").and_then(Value::as_str),
+        ) else {
+            return Err(refused("Each tool call needs its id and name"));
+        };
+        let input = match call.get("arguments") {
+            Some(arguments @ Value::Object(_)) => arguments.clone(),
+            None | Some(Value::Null) => json!({}),
+            Some(other) => json!({ "_unparsed": other }),
+        };
+        made.push(Call {
+            id: json!(call_id),
+            name: name.to_string(),
+            input,
+        });
+    }
+    let mut conn = pool.acquire().await?;
+    let row = sqlx::query(&format!(
+        "UPDATE ai_runs SET context = jsonb_set(context, '{{device_turns}}', \
+         to_jsonb(COALESCE((context->>'device_turns')::int, 0) + 1)), updated_at = $3 \
+         WHERE id = $1 AND status = 'running' AND context @> '{{\"device_loop\": true}}' \
+         AND COALESCE((context->>'device_turns')::int, 0) < $2 RETURNING {RUN_COLUMNS}"
+    ))
+    .bind(id)
+    .bind(MAX_TURNS as i32)
+    .bind(time::now())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let run = match row {
+        Some(row) => Run::from(&row)?,
+        None => {
+            device_run(&mut conn, id)
+                .await
+                .map_err(|stop| refusal(&stop, id))?;
+            return Err(refused(&format!(
+                "This run has taken its {MAX_TURNS} steps. Finish it."
+            )));
+        }
+    };
+    let answered = async {
+        let (Setting { ws, .. }, author) = setting(&mut conn, pool, &run).await?;
+        let (tools, reads) = prepare(&mut conn, &run, author, ws.zone, None).await?;
+        let mut shown = Vec::new();
+        let mut calls = Calls {
+            pool,
+            ws: &ws,
+            run: &run,
+            tools,
+            reads,
+            seen: Seen::default(),
+            shown: &mut shown,
+        };
+        calls.seen.notes = NoteReads::stored(run.context.get("device_note_reads"));
+        // Each request answers its calls afresh, and the owner is told of
+        // saves after reading once per run, so the notice carries over.
+        let saved = run.context.get("device_saved_after_read");
+        calls.seen.saved_after_read = saved
+            .and_then(|s| s["count"].as_u64())
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0);
+        calls.seen.saved_notice = saved
+            .and_then(|s| s["notice"].as_str())
+            .and_then(|n| Uuid::parse_str(n).ok());
+        let results = calls.answer(made.iter().collect()).await?;
+        let saved = json!({
+            "count": calls.seen.saved_after_read,
+            "notice": calls.seen.saved_notice.map(|n| n.to_string()),
+        });
+        sqlx::query(
+            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
+             '{device_saved_after_read}', $4), updated_at = $3 WHERE id = $1 AND status = 'running'",
+        )
+        .bind(id)
+        .bind(calls.seen.notes.stored_json())
+        .bind(time::now())
+        .bind(saved)
+        .execute(&mut *conn)
+        .await?;
+        Ok::<Vec<Value>, Stop>(results)
+    }
+    .await
+    .map_err(|stop| refusal(&stop, id))?;
+    Ok(answered
+        .into_iter()
+        .map(|answer| {
+            json!({
+                "id": answer["id"],
+                "content": answer["content"],
+                "is_error": answer["error"],
+            })
+        })
+        .collect())
+}
+
+/// Ends the run `id`, which a device drives, with the reply or error the
+/// device sends, as the server's loop ends one. It keeps no transcript.
+pub(crate) async fn device_finish(
+    pool: &PgPool,
+    id: Uuid,
+    reply: Option<&str>,
+    failed: bool,
+    error: Option<&str>,
+) -> Result<(), ApiError> {
+    let mut conn = pool.acquire().await?;
+    device_run(&mut conn, id)
+        .await
+        .map_err(|stop| refusal(&stop, id))?;
+    drop(conn);
+    let cut = |text: &str, limit: usize| -> Option<String> {
+        (!params::blank(text)).then(|| text.trim().chars().take(limit).collect())
+    };
+    let outcome = if failed {
+        let error = error.and_then(|e| cut(e, DEVICE_ERROR_CHARS));
+        Err(Stop::Provider(
+            error.unwrap_or_else(|| "The run stopped on the device.".into()),
+        ))
+    } else {
+        let reply = reply.and_then(|r| cut(r, DEVICE_REPLY_CHARS));
+        Ok((
+            reply.unwrap_or_else(|| "Finished without a summary.".into()),
+            None,
+        ))
+    };
+    if !end(pool, id, false, outcome, Vec::new(), &[], Vec::new()).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, RUN_ENDED));
+    }
+    Ok(())
+}
+
+const DEVICE_REPLY_CHARS: usize = 20_000;
+const DEVICE_ERROR_CHARS: usize = 500;
+const RUN_ENDED: &str = "This run has ended.";
+
+const RUN_COLUMNS: &str = "id, user_id, account_id, workflow_id, ai_provider_id, prompt, \
+     context, conversation_id, created_at";
+
+/// The run `id` while it runs and a device drives it.
+async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
+    let row = sqlx::query(&format!(
+        "SELECT {RUN_COLUMNS}, status FROM ai_runs WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Stop::Cancelled)?;
+    let status: String = row.try_get("status")?;
+    if status != "running" {
+        return Err(Stop::Cancelled);
+    }
+    let run = Run::from(&row)?;
+    if run.context.get("device_loop") != Some(&Value::Bool(true)) {
+        return Err(Stop::Provider(
+            "Only a run that one of your devices drives takes this.".into(),
+        ));
+    }
+    Ok(run)
+}
+
+/// What a device is answered when its run cannot go on.
+fn refusal(stop: &Stop, id: Uuid) -> ApiError {
+    match stop {
+        Stop::Cancelled => ApiError::new(StatusCode::CONFLICT, RUN_ENDED),
+        Stop::Provider(message) | Stop::Model(message) => {
+            params::invalid(std::slice::from_ref(message))
+        }
+        Stop::Broken(reason) => {
+            let reason: &'static str = reason;
+            tracing::error!(%id, reason, "a device's run could not go on");
+            super::internal(reason)
+        }
+    }
 }
 
 /// What a keyed run may read with now, or the error that stops it. The
@@ -979,207 +1342,6 @@ async fn write_partial(
     }
 }
 
-/// The request for one turn. Anthropic caches the prefix up to each
-/// `cache_control` mark, so the tools and the system prompt carry one and
-/// nothing in them changes from turn to turn. The last message carries one
-/// too, so the next turn reads the transcript so far from the cache.
-fn request_body(
-    kind: &str,
-    model: &str,
-    system: &str,
-    transcript: &[Value],
-    tools: &[Value],
-) -> Value {
-    let cached = json!({ "type": "ephemeral" });
-    if kind == "anthropic" {
-        let mut body = json!({
-            "model": model,
-            "max_tokens": MAX_TOKENS,
-            "system": [{ "type": "text", "text": system, "cache_control": cached }],
-            "messages": marked(transcript, &cached),
-        });
-        if !tools.is_empty() {
-            let mut tools = tools.to_vec();
-            if let Some(Value::Object(last)) = tools.last_mut() {
-                last.insert("cache_control".into(), cached);
-            }
-            body["tools"] = json!(tools);
-        }
-        body
-    } else {
-        let mut messages = vec![json!({ "role": "system", "content": system })];
-        messages.extend(transcript.iter().cloned());
-        let mut body = json!({
-            "model": model,
-            "max_tokens": MAX_TOKENS,
-            "messages": messages,
-        });
-        if !tools.is_empty() {
-            body["tools"] = tools
-                .iter()
-                .map(|t| {
-                    json!({ "type": "function", "function": {
-                        "name": t["name"], "description": t["description"], "parameters": t["input_schema"],
-                    } })
-                })
-                .collect();
-        }
-        body
-    }
-}
-
-/// The transcript with a cache mark on the last block of its last message.
-fn marked(transcript: &[Value], mark: &Value) -> Vec<Value> {
-    let mut messages = transcript.to_vec();
-    if let Some(Value::Object(last)) = messages.last_mut() {
-        match last.get_mut("content") {
-            Some(Value::String(text)) => {
-                let text = std::mem::take(text);
-                last.insert(
-                    "content".into(),
-                    json!([{ "type": "text", "text": text, "cache_control": mark }]),
-                );
-            }
-            Some(Value::Array(blocks)) => {
-                if let Some(Value::Object(block)) = blocks.last_mut() {
-                    block.insert("cache_control".into(), mark.clone());
-                }
-            }
-            _ => {}
-        }
-    }
-    messages
-}
-
-/// `Ai::AnthropicClient#turn`, from the parsed message.
-fn anthropic_turn(message: Value) -> Result<Turn, String> {
-    let stop = message.get("stop_reason").and_then(Value::as_str);
-    if stop == Some("refusal") {
-        return Err("The model declined to do that.".into());
-    }
-    let content: Vec<Value> = message
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|block| match block {
-            Value::Object(fields) => Value::Object(
-                fields
-                    .iter()
-                    .filter(|(_, v)| !v.is_null())
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            ),
-            other => other.clone(),
-        })
-        .collect();
-    let kind = |b: &Value, t: &str| b.get("type").and_then(Value::as_str) == Some(t);
-    let calls = content
-        .iter()
-        .filter(|b| kind(b, "tool_use"))
-        .map(|b| Call {
-            id: b.get("id").cloned().unwrap_or(Value::Null),
-            name: b.get("name").map(params::to_s).unwrap_or_default(),
-            input: b.get("input").cloned().unwrap_or_else(|| json!({})),
-        })
-        .collect();
-    let text = content
-        .iter()
-        .filter(|b| kind(b, "text"))
-        .map(|b| b.get("text").map(params::to_s).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(Turn {
-        text,
-        calls,
-        message: json!({ "role": "assistant", "content": content }),
-        truncated: stop == Some("max_tokens"),
-    })
-}
-
-/// `Ai::OpenaiClient#turn`, from the parsed answer.
-fn openai_turn(provider_name: &str, answer: &Value) -> Result<Turn, String> {
-    let choice = answer
-        .pointer("/choices/0")
-        .filter(|c| !c.is_null())
-        .ok_or_else(|| format!("{provider_name} sent an empty answer."))?;
-    let message = choice
-        .get("message")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let calls = workspace::array(message.get("tool_calls"))
-        .iter()
-        .map(|call| {
-            let input = match call.pointer("/function/arguments") {
-                Some(Value::String(args)) => {
-                    let args_text = if params::blank(args) {
-                        "{}"
-                    } else {
-                        args.as_str()
-                    };
-                    serde_json::from_str(args_text).unwrap_or_else(|_| json!({ "_unparsed": args }))
-                }
-                None | Some(Value::Null) => json!({}),
-                Some(other) => other.clone(),
-            };
-            Call {
-                id: call.get("id").cloned().unwrap_or(Value::Null),
-                name: call
-                    .pointer("/function/name")
-                    .map(params::to_s)
-                    .unwrap_or_default(),
-                input,
-            }
-        })
-        .collect();
-    let mut kept = Map::new();
-    for key in ["role", "content", "tool_calls"] {
-        if let Some(value) = message.get(key) {
-            kept.insert(key.into(), value.clone());
-        }
-    }
-    kept.insert("role".into(), json!("assistant"));
-    Ok(Turn {
-        text: message.get("content").map(params::to_s).unwrap_or_default(),
-        calls,
-        message: Value::Object(kept),
-        truncated: choice.get("finish_reason").and_then(Value::as_str) == Some("length"),
-    })
-}
-
-fn user_message(text: String) -> Value {
-    json!({ "role": "user", "content": text })
-}
-
-/// `tool_result_messages` of the provider's kind.
-fn tool_result_messages(kind: &str, results: &[Value]) -> Vec<Value> {
-    let error = |r: &Value| r.get("error").and_then(Value::as_bool).unwrap_or(false);
-    let content = |r: &Value| r.get("content").cloned().unwrap_or(Value::Null);
-    if kind == "anthropic" {
-        vec![
-            json!({ "role": "user", "content": results.iter().map(|r| json!({
-            "type": "tool_result",
-            "tool_use_id": r.get("id").cloned().unwrap_or(Value::Null),
-            "content": content(r),
-            "is_error": error(r),
-        })).collect::<Vec<_>>() }),
-        ]
-    } else {
-        results
-            .iter()
-            .map(|r| {
-                let text = if error(r) {
-                    json!(format!("Error: {}", params::to_s(&content(r))))
-                } else {
-                    content(r)
-                };
-                json!({ "role": "tool", "tool_call_id": r.get("id").cloned().unwrap_or(Value::Null), "content": text })
-            })
-            .collect()
-    }
-}
-
 /// The conversation's last finished run before this one, which `opening`
 /// continues.
 async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow>, sqlx::Error> {
@@ -1313,13 +1475,6 @@ fn carried_tools(previous: &PgRow) -> Result<Vec<String>, sqlx::Error> {
         .collect())
 }
 
-/// The current time, which ends each user message so that the system
-/// prompt stays the same from one request to the next.
-fn now_line(zone: Tz, at: NaiveDateTime) -> String {
-    let now = zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M");
-    format!("\n\nNow is {now}.")
-}
-
 /// `ask_question`.
 fn ask_question(call: &Call, results: Vec<Value>) -> Value {
     let input = call.input.as_object().cloned().unwrap_or_default();
@@ -1393,11 +1548,10 @@ async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Erro
         if !prompt.is_empty() {
             lines.push(format!("User: {prompt}"));
         }
-        lines.push(format!(
-            "You: {}",
-            row.try_get::<Option<String>, _>("reply")?
-                .unwrap_or_default()
-        ));
+        // A reply cleared by `forget_reply` is in a sealed comment.
+        if let Some(reply) = row.try_get::<Option<String>, _>("reply")? {
+            lines.push(format!("You: {reply}"));
+        }
     }
     let text = lines.join("\n");
     let count = text.chars().count();
@@ -1700,8 +1854,30 @@ async fn handle(
         toolbox::device::Check::Sealed => true,
         toolbox::device::Check::Other => false,
     };
-    if !on_device && writes_memory(conn, run, tool, &args).await? {
+    if writes_memory(conn, run, tool, &args).await? {
         return Ok(result(&call.id, toolbox::device::MEMORY_REFUSED, true));
+    }
+    if on_device
+        && let (Some(record), Some(read)) = (
+            args.get("id")
+                .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok()),
+            tools.device_read_at(&args),
+        )
+        && let Some(stale) = actions::device_edit_stale(
+            conn,
+            run.account_id,
+            run.id,
+            record,
+            read,
+            tool.extension.is_none(),
+        )
+        .await?
+    {
+        return Ok(result(
+            &call.id,
+            format!("{stale} Leave it: the next run reads it again."),
+            true,
+        ));
     }
     // A device run checked the body against the note its device sent.
     if tool.server.is_none() && !on_device && replaces_body(&tool.name, &args) {
@@ -1761,12 +1937,17 @@ async fn handle(
             replaced.join("; ")
         )
     };
-    // What a keyed run writes to a published note waits for the member in
-    // every mode, the app's own saving of encrypted notes included.
-    let waits = mode(&run.context).keyed && published_note(conn, ws, tool, &args).await?;
-    // Once a run has read encrypted data, with a key copy or from what its
-    // device sent, a change the server would save in plain form waits for
-    // the member, unless a key copy's grant allows it.
+    // What a keyed run, or a device run that read encrypted data, writes to
+    // a published note waits for the member in every mode, the app's own
+    // saving of encrypted notes included.
+    let waits = (mode(&run.context).keyed || tools.has_read())
+        && published_note(conn, ws, tool, &args).await?;
+    // Once a run has read encrypted data, with a key copy, from what its
+    // device sent, or on its device where notes are encrypted, a change the
+    // server would save in plain form waits for the member, unless the
+    // run's permission allows it (the key copy's grant for a keyed run, the
+    // workflow's `save_after_read` for a device run). A device seals its
+    // own writes.
     let held = save.is_some()
         && !sealed_note
         && !on_device
@@ -2032,7 +2213,7 @@ pub(super) async fn propose(
 
 /// Whether an extension's workflow run asks to write the note titled
 /// "memory", which it never may. A device run's writes to the notes it was
-/// sent are checked by `check_device`.
+/// sent with their titles are also checked by `check_device`.
 async fn writes_memory(
     conn: &mut PgConnection,
     run: &Run,
@@ -2098,13 +2279,13 @@ struct Seen {
     notes: NoteReads,
     quick: Vec<Uuid>,
     fetches: usize,
-    /// A keyed run's use of what its grant allows after reading encrypted
-    /// data: whether it searched, and the changes it saved with the notice
-    /// that counts them.
+    /// A keyed or device run's use of what its permissions allow after
+    /// reading encrypted data: whether it searched, and the changes it saved
+    /// with the notice that counts them.
     searched_after_read: bool,
     saved_after_read: usize,
     saved_notice: Option<Uuid>,
-    /// A change waits that a keyed run would have saved at once, because
+    /// A change waits that the run would have saved at once, because
     /// the run had read encrypted data.
     held_after_read: bool,
     /// The row's `read_encrypted` as this process last wrote it.
@@ -2117,6 +2298,22 @@ const FETCH_LIMIT: &str =
     "This run has reached its limit of 8 web pages. Carry on with what you have read.";
 
 impl NoteReads {
+    /// The reads a device-driven run kept between its requests, as
+    /// [`Self::stored_json`] wrote them.
+    fn stored(stored: Option<&Value>) -> Self {
+        let reads = stored
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, whole)| Some((id.clone(), whole.as_bool()?)))
+            .collect();
+        Self(reads)
+    }
+
+    fn stored_json(&self) -> Value {
+        json!(self.0)
+    }
+
     fn read(&mut self, input: &Value) {
         let Some(id) = input.get("id").map(note_key) else {
             return;
@@ -2794,34 +2991,6 @@ mod tests {
     }
 
     #[test]
-    fn openai_arguments_that_are_not_json_are_kept_unparsed() {
-        let provider_answer = json!({ "choices": [{ "message": { "role": "assistant", "content": null,
-            "tool_calls": [
-                { "id": "a", "function": { "name": "tasks_get", "arguments": "{\"id\": \"x\"}" } },
-                { "id": "b", "function": { "name": "tasks_get", "arguments": "" } },
-                { "id": "c", "function": { "name": "tasks_get", "arguments": "{oops" } },
-            ] }, "finish_reason": "tool_calls" }] });
-        let turn = openai_turn("Local", &provider_answer).unwrap();
-        let inputs: Vec<&Value> = turn.calls.iter().map(|c| &c.input).collect();
-        assert_eq!(
-            inputs,
-            [
-                &json!({ "id": "x" }),
-                &json!({}),
-                &json!({ "_unparsed": "{oops" })
-            ]
-        );
-        assert_eq!(turn.text, "");
-        assert!(!turn.truncated);
-        assert_eq!(
-            openai_turn("Local", &json!({ "choices": [] }))
-                .err()
-                .as_deref(),
-            Some("Local sent an empty answer.")
-        );
-    }
-
-    #[test]
     fn a_question_keeps_four_short_distinct_options() {
         let call = Call {
             id: json!("q"),
@@ -2840,57 +3009,6 @@ mod tests {
             ask_question(&blank, Vec::new())["text"],
             "Can you tell me more?"
         );
-    }
-
-    #[test]
-    fn anthropic_requests_mark_the_tools_system_prompt_and_last_message_for_caching() {
-        let tools = [
-            json!({ "name": "notes_list", "input_schema": {} }),
-            json!({ "name": "tasks_list", "input_schema": {} }),
-        ];
-        let ephemeral = json!({ "type": "ephemeral" });
-        let results = json!({ "role": "user", "content": [
-            { "type": "tool_result", "tool_use_id": "a", "content": "one" },
-            { "type": "tool_result", "tool_use_id": "b", "content": "two" },
-        ] });
-        let body = request_body(
-            "anthropic",
-            "m",
-            "fixed",
-            &[user_message("Hi".into()), results.clone()],
-            &tools,
-        );
-        assert_eq!(body["messages"][0], user_message("Hi".into()));
-        assert_eq!(body["messages"][1]["content"][0], results["content"][0]);
-        assert_eq!(
-            body["messages"][1]["content"][1]["cache_control"],
-            ephemeral
-        );
-
-        let transcript = [user_message(
-            "Hi\n\nNow is Sunday 15 November 2026, 13:40.".into(),
-        )];
-        let body = request_body("anthropic", "m", "fixed", &transcript, &tools);
-        assert_eq!(
-            body["system"],
-            json!([{ "type": "text", "text": "fixed", "cache_control": { "type": "ephemeral" } }])
-        );
-        assert_eq!(body["tools"][0].get("cache_control"), None);
-        assert_eq!(
-            body["tools"][1]["cache_control"],
-            json!({ "type": "ephemeral" })
-        );
-        assert_eq!(
-            body["messages"][0]["content"],
-            json!([{ "type": "text", "text": "Hi\n\nNow is Sunday 15 November 2026, 13:40.", "cache_control": ephemeral }])
-        );
-
-        let openai = request_body("openai", "m", "fixed", &transcript, &tools);
-        assert_eq!(
-            openai["messages"][0],
-            json!({ "role": "system", "content": "fixed" })
-        );
-        assert!(!openai.to_string().contains("cache_control"));
     }
 
     #[test]
@@ -2938,20 +3056,5 @@ mod tests {
         let services = ["- Slack (slack_ab12__): 2 tools, including post, search".to_string()];
         let system = system_prompt("Home", "Ada", "Europe/Berlin", &services, "");
         assert!(system.contains("Other services' tools load with find_tools. Use them when they help with the request, not only when the user\nnames the service. The user's other services:\n- Slack (slack_ab12__): 2 tools, including post, search\n"));
-    }
-
-    #[test]
-    fn tool_results_follow_each_providers_shape() {
-        let results = [result(&json!("t1"), "boom", true)];
-        assert_eq!(
-            tool_result_messages("openai", &results),
-            [json!({ "role": "tool", "tool_call_id": "t1", "content": "Error: boom" })]
-        );
-        assert_eq!(
-            tool_result_messages("anthropic", &results),
-            [
-                json!({ "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "boom", "is_error": true }] })
-            ]
-        );
     }
 }

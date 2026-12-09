@@ -2,11 +2,11 @@
 
 ## Summary
 
-"Archive" on a note, or "Delete" on a folder or section, moves it to the trash: it is archived, not erased. Archived pages leave the page tree and show in the "Archived" section of the Notes screen, each with a "Restore" button and a "Delete" button. Restoring puts the page back in the tree. "Delete" there erases the page for good, after a confirmation. This document owns archived state, the Archived list, restore, deleting for good, and the take-down confirmation for a published note.
+"Archive" on a note, or "Delete" on a folder or section, moves it to the trash: it is archived, not erased. Archived pages leave the page tree and show in the "Archived" section of the Notes screen, each with a "Restore" button and a "Delete" button. The section is closed each time the screen opens and shows only its heading and count; a click on the heading opens or closes it. Restoring puts the page back in the tree. "Delete" there erases the page for good, after a confirmation. This document owns archived state, the Archived list, restore, deleting for good, and the take-down confirmation for a published note.
 
 ## The simple case
 
-The user right clicks the note "Old plan" and chooses "Archive". The row leaves the tree at once. A status note reads "Archived Old plan" with an "Undo" button. On the Notes screen, "Old plan" shows under "Archived". They click "Restore"; the note returns to the tree.
+The user right clicks the note "Old plan" and chooses "Archive". The row leaves the tree at once. A status note reads "Archived Old plan" with an "Undo" button. On the Notes screen they click "Archived" and "Old plan" shows under it. They click "Restore"; the note returns to the tree.
 
 ## The interaction, event by event
 

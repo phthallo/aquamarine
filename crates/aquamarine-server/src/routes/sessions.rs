@@ -11,7 +11,7 @@ use aquamarine_core::api::session::{
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::TimeDelta;
 use regex::Regex;
@@ -32,10 +32,21 @@ impl Controller for SessionsController {
     const WRITE: Rule = Rule::All(&[]);
 }
 
+/// `PUT /session/capabilities`, which a self-hosted runner reaches too.
+pub struct CapabilitiesController;
+
+impl Controller for CapabilitiesController {
+    const PATH: &'static str = SessionsController::PATH;
+    const READ: Rule = SessionsController::READ;
+    const WRITE: Rule = SessionsController::WRITE;
+    const RUNNER_WRITE: Rule = Rule::Own;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/server", get(server))
         .route("/session", post(create).delete(destroy))
+        .route("/session/capabilities", put(capabilities))
         .route("/session/code", post(code))
         .route("/session/github/device", post(github_device))
         .route("/session/github/token", post(github_token))
@@ -592,6 +603,44 @@ async fn destroy(
     .bind(ctx.session.id)
     .execute(&state.pool)
     .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /session/capabilities`: what the device signed in with this token
+/// can do, `{ runs_workflows, background, platform }`, each required. Any
+/// scope may. The workflows job reads `runs_workflows` with `last_used_at`
+/// to tell whether a device may still claim a due workflow.
+async fn capabilities(
+    ctx: Signed<CapabilitiesController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    let mut errors = Vec::new();
+    if ctx.session.runner() && params.get("platform").and_then(Value::as_str) != Some("runner") {
+        errors.push("a runner's platform is runner".to_string());
+    }
+    for key in params.0.keys() {
+        if !matches!(key.as_str(), "runs_workflows" | "background" | "platform") {
+            errors.push(format!("{key} is not a capability"));
+        }
+    }
+    for key in ["runs_workflows", "background"] {
+        if !params.get(key).is_some_and(Value::is_boolean) {
+            errors.push(format!("{key} must be true or false"));
+        }
+    }
+    let platform = params.get("platform").and_then(Value::as_str);
+    if !matches!(platform, Some("desktop" | "browser" | "runner")) {
+        errors.push("platform must be desktop, browser or runner".to_string());
+    }
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    sqlx::query("UPDATE sessions SET capabilities = $2 WHERE id = $1")
+        .bind(ctx.session.id)
+        .bind(Value::Object(params.0))
+        .execute(&state.pool)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -154,6 +154,16 @@ export function dropTarget(el: Element, handlers: DropHandlers) {
   return () => targets.delete(el);
 }
 
+// A drop target that the whole drag lands in, marked with the shared
+// `drop-into` tint while the drag hovers it.
+export function dropInto(el: Element, handlers: Pick<DropHandlers, "accepts" | "drop">) {
+  return dropTarget(el, {
+    ...handlers,
+    over: () => el.classList.add("drop-into"),
+    leave: () => el.classList.remove("drop-into")
+  });
+}
+
 export function begin(payload: Payload, label = "", source: Element | null = null, pointer?: number) {
   if (drag) end();
   const doc = source?.ownerDocument || document;

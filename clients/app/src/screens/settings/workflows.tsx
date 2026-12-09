@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, Device, Provider, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, lostReach, scopeKinds, scopeWords, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
@@ -17,6 +17,7 @@ import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
 import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
+import { FALLBACK_DAYS, fallbackOn, waitsForCopy } from "../../workflow_fallback";
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -31,16 +32,17 @@ const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(
 // When the workflow starts, how its last run went, then its next start. The
 // days and times are on the workspace's clock, as `run_at` is. `needsAi`: the
 // workflow follows instructions and AI is off, so its next start would fail.
+// `waits`: it waits for a desktop app to give the server a key copy.
 // A failed run's error is shown in the runs list, not here.
-function workflowHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string) {
+function workflowHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
   const hint = hintParts(w, names, needsAi, timeFormat, tz).join(" · ");
-  const device = deviceSentence(w);
+  const device = deviceSentence(w, waits);
   return device ? `${hint.replace(/\.$/, "")}. ${device}` : hint;
 }
 
 // An extension's workflow names the extension first, in sentences.
-function extensionHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string) {
-  const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, names, needsAi, timeFormat, tz), deviceSentence(w)].filter((p): p is string => !!p);
+function extensionHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
+  const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, names, needsAi, timeFormat, tz), deviceSentence(w, waits)].filter((p): p is string => !!p);
   return parts.map((p) => p.replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, "")).join(". ") + ".";
 }
 
@@ -86,9 +88,20 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
 }
 
 // Where a device workflow runs, as a sentence after the hint.
-function deviceSentence(w: Workflow) {
-  if (!w.enabled || !onDevice(w)) return null;
+function deviceSentence(w: Workflow, waits: boolean) {
+  // With a live copy the server also runs it, and the hint names the copy.
+  if (!w.enabled || !onDevice(w) || (w.key && !w.key.expired)) return null;
+  if (waits) return "Runs on your devices until your desktop app is next open.";
   return w.due && w.last_run?.status !== "running" ? "Runs the next time the app is open." : "Runs when the app is open.";
+}
+
+// Where a run happened, in its hint line. Runs from before this was recorded say nothing.
+function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
+  if (!on) return null;
+  if (on.kind === "server") return "On the server";
+  if (on.session_id === thisSession) return "On this device";
+  if (on.platform === "runner") return on.device_name ? `On your runner ${on.device_name}` : "On your runner";
+  return on.device_name ? `On ${on.device_name}` : "On a device";
 }
 
 // The member's own workflows: jobs that start at a time, on an interval, on
@@ -116,8 +129,17 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [runs, setRuns] = createSignal<AiRun[]>([]);
   const rows = new Map<string, HTMLElement>();
 
+  // This session's id, to name a run it drove "On this device". Read once,
+  // when a run list first shows a device run.
+  const [thisSession, setThisSession] = createSignal<string | null>(null);
+  let sessionAsked = false;
   async function showRuns(id: string) {
-    if (await attempt(async () => setRuns(await api().workflowRuns(id)))) setOpen(id);
+    if (!(await attempt(async () => setRuns(await api().workflowRuns(id))))) return;
+    setOpen(id);
+    if (!sessionAsked && runs().some((r) => r.ran_on?.kind === "device")) {
+      sessionAsked = true;
+      void api().devices().then((list) => setThisSession(list.find((d) => d.current)?.id ?? null), () => {});
+    }
   }
   // Reads the list and the open runs again, saying nothing when it fails.
   async function refresh() {
@@ -192,8 +214,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     setGrants(keys().grantsWorkflowKeys);
   }), () => {});
   readKeys();
-  const [chosenKeys, setChosenKeys] = createSignal<ReadonlySet<string>>(new Set());
-  const [keyDays, setKeyDays] = createSignal(30);
+  // Null until the member changes the choice; the form then shows the default picks.
+  const [chosenKeys, setChosenKeys] = createSignal<ReadonlySet<string> | null>(null);
+  const [keyDays, setKeyDays] = createSignal(FALLBACK_DAYS);
   const [keySearch, setKeySearch] = createSignal(false);
   // Opt-outs of the rule that a run, once it has read encrypted data, stops
   // searching the web and saving without asking. Each needs its parent on.
@@ -237,8 +260,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setDevice(w?.runs_on === "device");
       setFullAccess(new Set(w?.full_access_clients ?? []));
       setFullIntegrations(new Set(w?.full_access_integrations ?? []));
-      setChosenKeys(new Set<string>()); setKeyDays(30); setKeySearch(false); setRenewing(false);
-      setSearchAfter(false); setSaveAfter(false);
+      setChosenKeys(null); setKeyDays(FALLBACK_DAYS); setKeySearch(false); setRenewing(false);
+      setSearchAfter(false); setSaveAfter(!w?.proposed_by && !!w?.save_after_read);
       chooseTool(w?.tool ?? "");
     });
   }
@@ -278,7 +301,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           remote_server_ids: outboundLocked() ? [] : servers().filter((id) => props.servers.some((s) => s.id === id))
         }),
       starts: startsOf(draft), conditions: conditionsOf(draft),
-      runs_on: deviceOffered() && device() ? "device" : "server"
+      runs_on: deviceOffered() && device() ? "device" : "server",
+      save_after_read: savesAfterRead()
     };
   }
   // True while the native dialog that gives the server a key is open.
@@ -300,7 +324,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const full = attrs(step);
     // A proposal's save sends every setting, which the server needs to turn it on.
     const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean; enabled?: boolean; full_access_clients?: string[] } = current?.extension
-      ? { name: current.name, saves: saves(), starts: startsOf(draft) }
+      ? { name: current.name, saves: saves(), starts: startsOf(draft), ...(afterReadOffered() ? { save_after_read: saveAfter() } : {}) }
       : reviewing() && turnsOn() ? { ...full, enabled: true } : { ...full };
     // The list replaces the server's, so it goes only when a tick changed.
     const before = new Set(current?.full_access_clients ?? []);
@@ -308,6 +332,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     // Read now: closing the form clears them.
     const search = !!props.webSearch && keySearch();
     const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
+    // The dialog opened by default: cancelling it still saves the edit, with no copy.
+    const byDefault = chosenKeys() === null;
     if (!scope.collections.length) {
       const ok = await attempt(async () => {
         if (current) {
@@ -326,6 +352,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       // nothing. A new workflow needs its id for the grant, so it is made first.
       if (current) {
         const grant = await giveKey(current.id, sent.name, sent.saves, scope);
+        if (grant === "cancelled" && byDefault && !current.key) {
+          if (await attempt(async () => {
+            replace(await api().updateWorkflow(current.id, sent));
+            await sendIntegrations(current.id, current);
+          })) reset();
+          return;
+        }
         if (grant === "cancelled") return note("Nothing was saved: you cancelled giving the server the key.");
         if ("error" in grant) return note(grant.error, "error");
         if (await attempt(async () => {
@@ -345,7 +378,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       }
       setList([...(loaded() ?? []), created]);
       reset();
-      const keyless = (why: string) => `Created ${created.name}. It can't read encrypted data: ${why}`;
+      const keyless = (why: string) => created.runs_on === "device"
+        ? `Created ${created.name}. It runs only on your devices: ${why}`
+        : `Created ${created.name}. It can't read encrypted data: ${why}`;
       const grant = await giveKey(created.id, created.name, created.saves, scope, holder);
       if (grant === "cancelled") return note(keyless("you cancelled giving the server the key."));
       if ("error" in grant) return note(keyless(grant.error), "error");
@@ -391,7 +426,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setChosenKeys(new Set(key.collections.map((c) => `${c.extension_id}|${c.collection}`)));
       setKeySearch(key.web_search && !!props.webSearch);
       setSearchAfter(key.search_after_read && key.web_search && !!props.webSearch);
-      setSaveAfter(key.save_after_read && saves());
+      // A device workflow's own switch stays as the member set it.
+      if (!afterReadOffered()) setSaveAfter(key.save_after_read && saves());
       setRenewing(true);
     });
   }
@@ -487,11 +523,39 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const risky = () =>!fixed() && !runsOnDevice() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
   // The server's copies for the workflow being edited.
   const copy = () => editing()?.key ?? null;
-  // The collection choices show on a desktop that holds keys, for a new grant or a renewal.
-  const choosing = () => !fixed() && grants() && heldKeys().length > 0 && (!copy() || renewing());
+  // Saving would delete the copy, because what it was given for changed.
+  const changesCopy = () => {
+    const w = editing();
+    return !!w?.key && (fixed() || instructions().trim() !== (w.instructions ?? "") || saves() !== w.saves || savesAfterRead() !== !!w.save_after_read);
+  };
+  // "Save after read" of a device workflow in a workspace whose notes are
+  // encrypted. A copy granted for it is given the same choice.
+  const afterReadOffered = () => sealed() && runsOnDevice() && saves();
+  const savesAfterRead = () => afterReadOffered() && saveAfter();
+  // The collection choices show on a desktop that holds keys, for a new
+  // grant or a renewal. A device workflow whose edit would delete its copy
+  // is offered a new one at once.
+  const choosing = () => !fixed() && grants() && offered().length > 0 && (!copy() || renewing() || (runsOnDevice() && changesCopy()));
+  // The held collections whose switch "Run workflows while my devices are
+  // off" is on: the only ones a copy may be given for.
+  const offered = () => heldKeys().filter(([e, c]) => (store(), fallbackOn(props.store, e, c)));
+  // A device workflow reads the encrypted notes on the device, so the copy
+  // that lets the server run it while the devices are off is chosen by
+  // default: every collection offered, or for a copy being replaced, those
+  // of the copy.
+  const defaultPicks = () => {
+    if (!runsOnDevice()) return new Set<string>();
+    const ids = offered().map((p) => p.join("|"));
+    const from = copy() ? copy()!.collections.map((c) => `${c.extension_id}|${c.collection}`) : ids;
+    return new Set(from.filter((id) => ids.includes(id)));
+  };
+  const picked = () => chosenKeys() ?? defaultPicks();
+  // Away from a desktop that holds the whole key, a device workflow with no
+  // copy waits for one; such a desktop asks for it when it next starts.
+  const waits = (w: Workflow) => !grants() && encrypted().length > 0 && (store(), waitsForCopy(props.store, w));
   // The collections a save would give the server a key to: those chosen that
   // this device holds. A choice it no longer holds is not sent.
-  const keyed = createMemo(() => (choosing() ? heldKeys().filter(([e, c]) => chosenKeys().has(`${e}|${c}`)) : []));
+  const keyed = createMemo(() => (choosing() ? offered().filter(([e, c]) => picked().has(`${e}|${c}`)) : []));
   const granting = () => keyed().length > 0;
   // What a run of the grant being given stops doing once it reads encrypted data.
   const stopsAfterRead = () => listed([keySearch() && props.webSearch && "searching the web", saves() && "saving without asking"].filter((s): s is string => !!s));
@@ -499,10 +563,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const outboundLocked = () => !fixed() && (!!copy() || granting() || runsOnDevice());
   const outboundChosen = () => !runsOnDevice() && (fetches() || servers().some((id) => props.servers.some((s) => s.id === id)));
   // Saving without a fresh grant deletes the copies when what they were given for changes.
-  const dropsCopy = () => {
-    const w = editing();
-    return !!w?.key && !granting() && (fixed() || instructions().trim() !== (w.instructions ?? "") || saves() !== w.saves);
-  };
+  const dropsCopy = () => changesCopy() && !granting();
   // The server's name for a collection, where a workflow's key copy gives one, so one form never names it two ways.
   const labels = createMemo(() => new Map((loaded() ?? []).flatMap((w) => w.key?.collections ?? []).map((c) => [`${c.extension_id}|${c.collection}`, c.label])));
   const keyName = ([e, c]: [string, string]) => labels().get(`${e}|${c}`) ?? (e === CORE ? (c === "pages" ? "Notes" : c === "calendar_events" ? "Calendar" : c) : `${c.replace(/_/g, " ")} (${e})`);
@@ -525,7 +586,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const state = r.status === "running" ? "running" : r.status === "done" && !r.reply && !r.actions.length ? "no changes" : null;
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
-    return [text.charAt(0).toUpperCase() + text.slice(1), by, r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
+    return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
   };
   // What a run held to its client's scopes went without, and the way to
   // give a client that started it full access.
@@ -551,6 +612,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       field?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus();
     });
   }
+  // A device workflow whose start has come, which no device has taken and no key copy lets the server run.
+  const waitingForDevice = (w: Workflow) => w.enabled && onDevice(w) && !!w.due && w.last_run?.status !== "running" && !(w.key && !w.key.expired);
   // A run that failed on one change's error shows it on that change only.
   // A fixed step's reply that only restates its one change is left out: the
   // change's row shows the same summary and its status. A reply with a reason stays.
@@ -581,7 +644,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const workflowRow = (id: string) => (
     <Show when={byId(id)}>{(w) => (
       <>
-        <Row label={w().name} clamp hint={(w().extension ? extensionHint : workflowHint)(w(), names, !props.enabled && !w().tool, store().timeFormat, store().timezone)} ref={(el) => rows.set(id, el)}>
+        <Row label={w().name} clamp hint={(w().extension ? extensionHint : workflowHint)(w(), names, !props.enabled && !w().tool, store().timeFormat, store().timezone, waits(w()))} ref={(el) => rows.set(id, el)}>
           <div class="row">
             <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
             <MoreMenu label={`${w().name} actions`} actions={[
@@ -599,7 +662,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         </Row>
         <Show when={open() === id}>
           <div class="ai-history-thread">
-            <For each={runs()} fallback={<p class="muted">No runs yet</p>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} detail={limits(r, w())} />}</For>
+            <Show when={waitingForDevice(w())}><p class="hint">{DEVICE_REPLY}</p></Show>
+            <For each={runs()} fallback={<Show when={!waitingForDevice(w())}><p class="muted">No runs yet</p></Show>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} detail={limits(r, w())} />}</For>
           </div>
         </Show>
       </>
@@ -695,24 +759,26 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="field" role="group" aria-labelledby="workflow-encrypted">
                 <span class="label" id="workflow-encrypted">Encrypted data</span>
                 <Show when={runsOnDevice()}>
-                  <div class="hint">{keyLive() ? "It runs on the server while the key is there, also when your devices are off." : "Giving the server a key lets it run while your devices are off."}</div>
+                  <div class="hint">{keyLive() ? "Your devices run it first. While they are off, the server runs it with the key." : "Giving the server a key lets it run while your devices are off."}</div>
                 </Show>
                 <Show when={copy()}>{(key) => (
                   <div class="row key-status">
                     <div class="hint">{keyHint(key(), props.store.timezone)}</div>
                     <div class="row">
-                      <Show when={grants() && heldKeys().length && !renewing()}><Button size="sm" variant="outline" type="button" onClick={() => renew(key())}>Renew</Button></Show>
+                      <Show when={grants() && offered().length && !renewing()}><Button size="sm" variant="outline" type="button" onClick={() => renew(key())}>Renew</Button></Show>
                       <Button size="sm" variant="outline" type="button" onClick={() => turnOff(editing()!)}>Turn off</Button>
                     </div>
                   </div>
                 )}</Show>
                 <Show when={choosing()} fallback={
-                  <Show when={!grants() || !heldKeys().length}><div class="hint">Needs the desktop app on a device that holds the key.</div></Show>
+                  <Show when={!grants() || !heldKeys().length} fallback={
+                    <Show when={!offered().length}><div class="hint">Off under "Run workflows while my devices are off" in Settings &gt; Encryption.</div></Show>
+                  }><div class="hint">Needs the desktop app on a device that holds the key.</div></Show>
                 }>
                   <div class="check-list">
-                    <For each={heldKeys()}>{(pair) => (
+                    <For each={offered()}>{(pair) => (
                       <label class="check">
-                        <input type="checkbox" checked={chosenKeys().has(pair.join("|"))} disabled={outboundChosen()} onChange={(e) => setChosenKeys(toggled(chosenKeys(), pair.join("|"), e.currentTarget.checked))} />{keyName(pair)}
+                        <input type="checkbox" checked={picked().has(pair.join("|"))} disabled={outboundChosen()} onChange={(e) => setChosenKeys(toggled(picked(), pair.join("|"), e.currentTarget.checked))} />{keyName(pair)}
                       </label>
                     )}</For>
                   </div>
@@ -748,11 +814,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => batch(() => { setSaves(false); setSaveAfter(false); })} />Ask me first</label>
               <label class="check"><input type="radio" name="workflow-saves" checked={saves()} onChange={() => setSaves(true)} />Save at once</label>
               <Show when={reviewing() && editing()!.proposed_saves}><div class="hint sub">{editing()!.proposed_by} asked for this</div></Show>
-              <Show when={granting() && saves()}>
-                <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
-              </Show>
-              <Show when={saves() && runsOnDevice() && encrypted().length}>
-                <div class="hint sub">Once this device sends encrypted notes, changes outside them wait for you.</div>
+              <Show when={afterReadOffered()} fallback={
+                <Show when={granting() && saves()}>
+                  <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
+                </Show>
+              }>
+                <label class="check sub"><input type="checkbox" checked={saveAfter()} aria-describedby="workflow-after-read" onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save tasks and events without asking after reading encrypted notes</label>
+                <div class="hint" id="workflow-after-read">Off: what it saves outside encrypted notes waits for you, because text in a note could tell it what to copy.</div>
               </Show>
               <div class="hint">{fixed() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
             </div>
@@ -783,7 +851,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </Show>
           <Show when={dropsCopy()}>
             <div class="hint">
-              Saving removes the server's copy of the key, because {fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!fixed() && grants() && heldKeys().length ? " Renew to keep it." : ""}
+              Saving removes the server's copy of the key, because {fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!fixed() && grants() && offered().length ? " Renew to keep it." : ""}
             </div>
           </Show>
           <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />}>

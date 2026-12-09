@@ -482,6 +482,8 @@ describe("page", () => {
     choose("Dismiss");
     await vi.waitFor(() => expect(server.state.comments).toEqual([]));
     await vi.waitFor(() => expect(reopened.el.querySelector(".sg-row[aria-label='How long is the crossing?']")).toBeNull());
+    // A plain answer is kept beside the note, so the run's reply stays.
+    expect(ai.requests.filter((r) => r.path.endsWith("/forget_reply"))).toEqual([]);
     reopened.dispose!();
     localStorage.clear();
   });
