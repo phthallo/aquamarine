@@ -161,7 +161,8 @@ pub fn run() {
             keys::keys_workflow_keys,
             keys::keys_forget,
             session_token::session_token_get,
-            session_token::session_token_set
+            session_token::session_token_set,
+            tray::quit_hold
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -36,6 +36,7 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
   if (inTauri()) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const { listen } = await import("@tauri-apps/api/event");
+    const { invoke } = await import("@tauri-apps/api/core");
     const win = getCurrentWindow();
     const saved = async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -57,13 +58,19 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
       await saved();
       if (store.unsaved) {
         asking = true;
+        // The tray ends the app on its own if the webview never answers; this
+        // stops it while the person decides.
+        await invoke("quit_hold", { hold: true }).catch(() => {});
+        let quitting = false;
         try {
           await win.show().catch(() => {});
           await win.setFocus().catch(() => {});
-          if (!(await closeAnyway())) return;
+          quitting = await closeAnyway();
         } finally {
           asking = false;
+          if (!quitting) await invoke("quit_hold", { hold: false }).catch(() => {});
         }
+        if (!quitting) return;
       }
       await win.destroy();
     });
