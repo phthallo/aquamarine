@@ -242,18 +242,27 @@ describe("vault", () => {
     store.stop();
   });
 
-  it("adds no task twice for task lists the app wrote when the folder's index is lost", async () => {
-    const { store, fs, vault: first } = await setup();
+  it("adds no task from the task lists the app wrote when the folder's index is lost, and keeps a list with unknown lines as a note", async () => {
+    const { server, store, fs, vault: first } = await setup();
     await first.run();
     fs.files.delete("/v/.aquamarine/index.json");
-    // Written before Buy milk's priority changed elsewhere, then given a new line.
-    fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md").replace("⏫", "🔼") + "- [ ] Call vet\n");
+    // Written before Buy milk's priority changed elsewhere; "Call vet" was
+    // renamed, completed or deleted elsewhere since.
+    const old = fs.files.get("/v/Tasks/Unscheduled.md").replace("⏫", "🔼") + "- [ ] Call vet\n";
+    fs.files.set("/v/Tasks/Unscheduled.md", old);
     const vault = new Vault(store, fs);
     await vault.run();
     await vault.run();
-    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Call vet"]);
+    await store.flush();
+    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum"]);
     expect(store.tasks.get("t1").priority).toBe(3);
-    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(server.state.pages.filter((p) => p.title === "Unscheduled (earlier version)").map((p) => p.body)).toEqual([old]);
+    expect(document.getElementById("note").textContent).toContain('The lists were kept as "Unscheduled (earlier version)".');
+    // A line added once the folder has an index again is a new task.
+    fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md") + "- [ ] Feed cat\n");
+    await vault.run();
+    expect([...store.tasks.values()].filter((t) => t.title === "Feed cat")).toHaveLength(1);
   });
 
   it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
@@ -781,21 +790,91 @@ describe("vault", () => {
     expect(server.state.pages.filter((p) => p.title === "Trip (from folder)")).toHaveLength(1);
   });
 
-  it("keeps a file whose note was deleted or archived elsewhere as a new note when the folder's index is lost", async () => {
-    for (const gone of ["deleted", "archived"]) {
-      const { server, store, fs, vault: first } = await setup();
-      await first.run();
-      fs.files.delete("/v/.aquamarine/index.json");
-      fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace("# Plan", "# Plan\nBook the hotel"));
-      if (gone === "deleted") server.state.pages = server.state.pages.filter((p) => p.id !== "p1");
-      else server.state.pages.find((p) => p.id === "p1").archived_at = "2026-11-03T10:00:00Z";
-      await store.refresh();
-      const vault = new Vault(store, fs);
-      await vault.run();
-      await vault.run();
-      await store.flush();
-      expect(server.state.pages.filter((p) => p.id !== "p1" && p.body.includes("Book the hotel")).length, gone).toBe(1);
+  it("keeps a file whose note was deleted elsewhere as a new note when the folder's index is lost", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace("# Plan", "# Plan\nBook the hotel"));
+    server.state.pages = server.state.pages.filter((p) => p.id !== "p1");
+    await store.refresh();
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.filter((p) => p.body.includes("Book the hotel")).length).toBe(1);
+  });
+
+  it("leaves the file of an archived note alone when the folder's index is lost, and says so once", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    const text = fs.files.get("/v/Trip.md").replace("# Plan", "# Plan\nBook the hotel");
+    fs.files.set("/v/Trip.md", text);
+    server.state.pages.find((p) => p.id === "p1").archived_at = "2026-11-03T10:00:00Z";
+    await store.refresh();
+    const notes = [];
+    const notice = new MutationObserver(() => notes.push(document.getElementById("note")?.textContent));
+    notice.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    notice.disconnect();
+    expect(fs.files.get("/v/Trip.md")).toBe(text);
+    expect(server.state.pages.filter((p) => p.body.includes("Book the hotel"))).toEqual([]);
+    expect(new Set(notes.filter((n) => n?.includes("archived")))).toEqual(new Set(["1 file belongs to an archived note and was left alone."]));
+    expect(server.state.pages.find((p) => p.id === "p1").archived_at).not.toBeNull();
+  });
+
+  it("matches files whose id line an earlier version wrote as `id` to their notes when the folder's index is lost", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    const notes = [...fs.files.keys()].filter((p) => p.endsWith(".md") && !p.startsWith("/v/Tasks/"));
+    for (const path of notes) fs.files.set(path, fs.files.get(path).replace(/^aquamarine-id:/m, "id:"));
+    const titles = () => server.state.pages.map((p) => p.title).sort();
+    const before = titles();
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    expect(titles()).toEqual(before);
+    expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path.startsWith("/pages/"))).toEqual([]);
+    expect(document.getElementById("note")?.textContent ?? "").not.toContain("differ from your notes");
+    for (const path of notes) {
+      expect(fs.files.get(path), path).toMatch(/^---\naquamarine-id: \S+\n/);
+      expect(fs.files.get(path), path).not.toMatch(/^id:/m);
     }
+  });
+
+  it("reads nothing back from a folder with no index before the workspace's first sync, and writes no note over it", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    await first.saveNow();
+    first.stop();
+    // Made on another device and synced into the folder by another tool.
+    server.state.pages.push({ id: "p9", title: "New", body: "From the other device\n", updated_at: "2026-11-05T10:00:00Z" });
+    fs.files.set("/v/New.md", "---\naquamarine-id: p9\n---\nFrom the other device\n");
+    fs.files.delete("/v/.aquamarine/index.json");
+    const folder = new Map(fs.files);
+    // A restart offline: the store holds this device's copy, without p9.
+    server.state.down = true;
+    const store = Store.load(first.storage, { fetch: server.fetch });
+    const vault = new Vault(store, fs);
+    await vault.run();
+    expect([...store.pages.values()].filter((p) => p.title === "New")).toEqual([]);
+    expect(new Map([...fs.files].filter(([p]) => p.endsWith(".md")))).toEqual(new Map([...folder].filter(([p]) => p.endsWith(".md"))));
+
+    server.state.down = false;
+    await store.refresh();
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.filter((p) => p.title === "New").map((p) => p.id)).toEqual(["p9"]);
+    expect(server.state.pages.map((p) => p.title)).not.toContain("New (from folder)");
+    store.stop();
   });
 
   it("never writes a note over a file the folder's index does not track", async () => {
