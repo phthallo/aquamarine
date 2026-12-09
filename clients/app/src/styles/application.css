@@ -216,9 +216,12 @@
 .c-amber { --c-dark: #f0b85a; }
 .c-rose { --c-dark: #f29ab0; }
 .c-violet { --c-dark: #b4a3f5; }
-[data-theme="dark"] :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: var(--c-dark); }
+/* Text on a 14% tint of the swatch: darkened on light surfaces, where the
+   plain swatch falls under 4.5:1 for all but violet. */
+:is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c-ink: color-mix(in srgb, var(--c) 85%, #000); }
+[data-theme="dark"] :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: var(--c-dark); --c-ink: var(--c-dark); }
 @media (prefers-color-scheme: dark) {
-  [data-theme="system"] :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: var(--c-dark); }
+  [data-theme="system"] :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: var(--c-dark); --c-ink: var(--c-dark); }
 }
 
 /* Reset */
@@ -405,7 +408,7 @@ select { appearance: auto; }
 .check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
-.chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
+.chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
 .chip.tag::before { content: "#"; opacity: 0.6; }
 /* Chip in src/ui/chip.tsx sets data-tone and data-size; the class names are
    for markup outside Solid. */

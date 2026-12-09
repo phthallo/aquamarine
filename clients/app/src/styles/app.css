@@ -2047,7 +2047,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .pick li.add { color: var(--accent-text); }
 
 /* Tags the workspace gave a colour, tinted like project chips */
-.chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
+.chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
 [data-tag] { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
   .chip[data-tag]:hover { filter: brightness(0.94); }
