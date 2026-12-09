@@ -1074,23 +1074,60 @@ pub fn keys_workflow_key(app: AppHandle, state: State<Keys>, request: workflow_k
             held(&inner, &request.account_id, extension_id, collection, *version)?;
         }
     }
-    let pins: workflow_key::Pins = store::read(&app, workflow_key::PINS_NAME)?
+    let (title, text) = workflow_key::statement(&grant);
+    ask_pinned(&app, &request, &title, text)?;
+    let inner = lock(&state)?;
+    signer_of(&inner)?;
+    wrap_grant(&inner, &request, grant)
+}
+
+// As keys_workflow_key for several workflows, asked in one dialog. Every
+// request must name the same server, account, holder key and collections;
+// statement_many refuses keys that differ in anything else it states.
+#[tauri::command(async)]
+pub fn keys_workflow_keys(app: AppHandle, state: State<Keys>, requests: Vec<workflow_key::Request>) -> Result<Vec<workflow_key::Body>> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(Error::other)?.as_secs();
+    let first = requests.first().ok_or_else(|| Error::other("choose at least one workflow"))?;
+    if requests.iter().any(|r| r.server != first.server || r.account_id != first.account_id || r.holder_public_key != first.holder_public_key || r.collections != first.collections) {
+        return Err(Error::other("these workflows' keys differ, so confirm them one at a time"));
+    }
+    let grants = requests.iter().map(|r| workflow_key::Grant::from_request(r, now)).collect::<std::result::Result<Vec<_>, _>>().map_err(Error::other)?;
+    crypto::public_key(&first.holder_public_key).map_err(|_| Error::other("the server's holder key is not a P-256 public key"))?;
+    {
+        let inner = lock(&state)?;
+        signer_of(&inner)?;
+        for (extension_id, collection, version) in &first.collections {
+            held(&inner, &first.account_id, extension_id, collection, *version)?;
+        }
+    }
+    let (title, text) = workflow_key::statement_many(&grants).map_err(Error::other)?;
+    ask_pinned(&app, first, &title, text)?;
+    let inner = lock(&state)?;
+    signer_of(&inner)?;
+    requests.iter().zip(grants).map(|(request, grant)| wrap_grant(&inner, request, grant)).collect()
+}
+
+// Asks, with a warning first when the server's holder key changed, and pins
+// the holder key once the person agrees.
+fn ask_pinned(app: &AppHandle, request: &workflow_key::Request, title: &str, text: String) -> Result<()> {
+    let pins: workflow_key::Pins = store::read(app, workflow_key::PINS_NAME)?
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let pin = workflow_key::pin(&pins, &request.server, &request.holder_public_key);
-    let (title, text) = workflow_key::statement(&grant);
-    ask(&app, &title, workflow_key::warned(text, &pin), "Give the server the key")?;
+    ask(app, title, workflow_key::warned(text, &pin), "Give the server the key")?;
     if pin != workflow_key::Pin::Same {
         let json = serde_json::to_vec(&workflow_key::pinned(pins, &request.server, &request.holder_public_key)).map_err(Error::other)?;
-        store::write(&app, workflow_key::PINS_NAME, &json)?;
+        store::write(app, workflow_key::PINS_NAME, &json)?;
     }
-    let inner = lock(&state)?;
-    signer_of(&inner)?;
+    Ok(())
+}
+
+fn wrap_grant(inner: &Inner, request: &workflow_key::Request, grant: workflow_key::Grant) -> Result<workflow_key::Body> {
     let collections = request
         .collections
         .iter()
         .map(|(extension_id, collection, version)| {
-            let key = held(&inner, &request.account_id, extension_id, collection, *version)?;
+            let key = held(inner, &request.account_id, extension_id, collection, *version)?;
             let aad = messages::workflow_key_aad(
                 &request.account_id,
                 &request.workflow_id,

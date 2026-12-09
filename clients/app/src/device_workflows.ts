@@ -2,13 +2,20 @@
 // due; an open app with the workspace's keys claims it, decrypts the notes
 // changed since its last successful run and starts the run with them. What
 // the run writes to encrypted notes waits for a device to seal it, as any
-// agent write does (`applyWaiting` in ai_session.ts).
+// agent write does (`applyWaiting` in ai_session.ts). A workflow with a key
+// copy is offered to devices first; the server runs it with the copy when
+// none claims it (see `routes/workflows.rs` on the server).
 import { ApiError } from "./api";
 import { hostFor } from "./extensions/hosts";
 import type { Store } from "./store";
 import type { DeviceContext, DeviceContextReach, DeviceNote, Workflow } from "./types";
 import { notesSealed } from "./suggest_setting";
+import { inTauri } from "./platform";
+import { askForCopies } from "./workflow_fallback";
 
+// The desktop app also runs in the tray with no window open, so it checks
+// often enough to claim a run before the server's 10 minutes pass.
+const DESKTOP_CHECK_MS = 60_000;
 const CHECK_EVERY_MS = 15 * 60_000;
 const RUN_POLL_MS = 5000;
 const RUN_WAIT_MS = 10 * 60_000;
@@ -139,14 +146,17 @@ export async function runOnDevice(store: Store, id: string, since: string | null
   return run_id;
 }
 
-// Whether a run starts on one of the member's devices: a live key copy on the server runs it there.
-export const onDevice = (w: Workflow) => w.runs_on === "device" && !(w.key && !w.key.expired);
+// Whether a run starts on one of the member's devices.
+export const onDevice = (w: Workflow) => w.runs_on === "device";
 
 // "Run now". A device workflow's run gets the notes this device decrypted
 // since its last successful run, and does not move where the next due run
 // starts reading.
+// A device that can't decrypt the notes leaves a workflow with a live key
+// copy to the server.
 export async function startWorkflowRun(store: Store, w: Workflow) {
-  if (!onDevice(w)) return (await store.api.runWorkflow(w.id)).run_id;
+  const keyed = !!w.key && !w.key.expired;
+  if (!onDevice(w) || (keyed && (await notesSealed(store)) && !store.holdsNotesKey)) return (await store.api.runWorkflow(w.id)).run_id;
   return runOnDevice(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, w.device_context);
 }
 
@@ -191,13 +201,29 @@ export async function runDueWorkflows(store: Store, wait = sleep) {
   }
 }
 
-// On a workspace's first sync and every 15 minutes while the app is open.
+// Tells the server what this session can do for workflows. An older server
+// has no such route.
+export function reportCapabilities(store: Store) {
+  const desktop = inTauri();
+  return store.api.reportCapabilities({ runs_workflows: true, background: desktop, platform: desktop ? "desktop" : "browser" }).catch(() => {});
+}
+
+// On a workspace's first sync, then every minute on the desktop and every
+// 15 minutes in a browser. The capabilities go once per session and workspace.
 export function watchDeviceWorkflows(store: Store) {
   let checked: string | null = null;
+  let reported: string | null = null;
   store.subscribe(() => {
-    if (!store.syncedAt || checked === store.accountId) return;
+    if (!store.syncedAt) return;
+    const session = `${store.token}|${store.accountId}`;
+    if (reported !== session) {
+      reported = session;
+      void reportCapabilities(store);
+    }
+    if (checked === store.accountId) return;
     checked = store.accountId;
     void runDueWorkflows(store);
+    if (inTauri()) void askForCopies(store);
   });
-  setInterval(() => void runDueWorkflows(store), CHECK_EVERY_MS);
+  setInterval(() => void runDueWorkflows(store), inTauri() ? DESKTOP_CHECK_MS : CHECK_EVERY_MS);
 }

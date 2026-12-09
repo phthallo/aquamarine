@@ -23,6 +23,7 @@
     "allow-keys-share",
     "allow-keys-key-token",
     "allow-keys-workflow-key",
+    "allow-keys-workflow-keys",
     "allow-keys-forget",
     "allow-session-token-get",
     "allow-session-token-set"

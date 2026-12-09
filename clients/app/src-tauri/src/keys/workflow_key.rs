@@ -59,6 +59,7 @@ pub struct Body {
 
 // The values the dialog prints, checked and cleaned. They are what goes into
 // each copy's associated data and the body.
+#[derive(Clone)]
 pub struct Grant {
     pub workflow_name: String,
     pub collections: Vec<(String, String)>,
@@ -198,6 +199,40 @@ fn sentence(items: &[String]) -> String {
 
 // The dialog's title and text.
 pub fn statement(grant: &Grant) -> (String, String) {
+    compose(&[grant.workflow_name.clone()], grant)
+}
+
+// One dialog for the copies of several workflows. Every value the statement
+// names must be the same for all of them; only the names and the Changes
+// setting may differ, and the save line used is true of both settings.
+pub fn statement_many(grants: &[Grant]) -> Result<(String, String), String> {
+    let first = grants.first().ok_or("choose at least one workflow")?;
+    if grants.len() == 1 {
+        return Ok(statement(first));
+    }
+    let sorted = |g: &Grant| {
+        let mut c = g.collections.clone();
+        c.sort();
+        c
+    };
+    let same = |g: &Grant| {
+        sorted(g) == sorted(first)
+            && g.expires_at == first.expires_at
+            && g.provider_host == first.provider_host
+            && g.search_host == first.search_host
+            && g.search_after_read == first.search_after_read
+            && g.save_after_read == first.save_after_read
+            && g.shared == first.shared
+    };
+    if !grants.iter().all(same) {
+        return Err("these workflows' keys differ, so confirm them one at a time".into());
+    }
+    let names: Vec<String> = grants.iter().map(|g| g.workflow_name.clone()).collect();
+    let merged = Grant { saves: grants.iter().any(|g| g.saves), ..first.clone() };
+    Ok(compose(&names, &merged))
+}
+
+fn compose(names: &[String], grant: &Grant) -> (String, String) {
     let nouns: Vec<Noun> = grant.collections.iter().map(|(e, c)| noun(e, c)).collect();
     let titles = sentence(&nouns.iter().map(|n| n.title.clone()).collect::<Vec<_>>());
     let plurals = sentence(&nouns.iter().map(|n| n.plural.clone()).collect::<Vec<_>>());
@@ -209,45 +244,59 @@ pub fn statement(grant: &Grant) -> (String, String) {
     let moves = if many { "move" } else { "moves" };
     let notes = grant.collections.iter().any(|(e, c)| e == "aquamarine" && c == "pages");
     let date = when(&grant.expires_at);
-    let name = &grant.workflow_name;
     let host = &grant.provider_host;
+    let workflows = names.len() > 1;
+    let quoted = sentence(&names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>());
+    // "this workflow" or "these workflows", with the verb that follows.
+    let (this, these_runs, this_s, may, saves_word, ends) = if workflows {
+        ("these workflows", "these workflows' runs", "these workflows'", "These workflows may", "these workflows still save", "Each copy ends")
+    } else {
+        ("this workflow", "this workflow's runs", "this workflow's", "This workflow may", "this workflow still saves", "It ends")
+    };
+    let this_cap = if workflows { "These workflows" } else { "This workflow" };
+    let opens_w = if workflows { "open" } else { "opens" };
+    let deleted = if workflows { "its workflow is deleted" } else { "the workflow is deleted" };
+    let turning = if workflows { "Turning one off" } else { "Turning it off" };
+    let ending = if workflows { "they end" } else { "it ends" };
 
     let opening = format!(
-        "Your {plurals} are end-to-end encrypted: the server stores them and cannot read them. If you continue, this device gives the server a copy of the {titles} {key}, so that runs of \"{name}\" can read {plurals} while your devices are off. Until you turn this off or it ends on {date}, the server can read every {singular} in this workspace, and so can anyone who controls it or gains access to it. Each run sends the {plurals} it reads to your AI model at {host}.",
+        "Your {plurals} are end-to-end encrypted: the server stores them and cannot read them. If you continue, this device gives the server a copy of the {titles} {key}, so that runs of {quoted} can read {plurals} while your devices are off. Until you turn this off or {ending} on {date}, the server can read every {singular} in this workspace, and so can anyone who controls it or gains access to it. Each run sends the {plurals} it reads to your AI model at {host}.",
         singular = singulars
     );
 
     let mut lines = Vec::new();
     let comments = if notes { " and the AI comments on notes" } else { "" };
     let others = if grant.shared { format!(" That includes other members' {plurals}. They are told.") } else { String::new() };
-    lines.push(format!("The {key} {opens} every {singulars} here{comments}, not only the {plurals} this workflow opens.{others}"));
-    lines.push(format!("The app uses the {key} only to read, during this workflow's runs. That is a rule in the server's code: whoever controls the server could also use {it} to change {plurals}."));
+    lines.push(format!("The {key} {opens} every {singulars} here{comments}, not only the {plurals} {this} {opens_w}.{others}"));
+    lines.push(format!("The app uses the {key} only to read, during {these_runs}. That is a rule in the server's code: whoever controls the server could also use {it} to change {plurals}."));
     lines.push("Text sent to the AI model cannot be taken back.".into());
     lines.push(format!("A run's reply is stored on the server without encryption and can repeat text from your {plurals}. What it read is not stored."));
     lines.push("What a run writes to encrypted notes waits on the server without encryption, for at most 30 days, until one of your devices saves it or you decide.".into());
     match &grant.search_host {
-        Some(search) if grant.search_after_read => lines.push(format!("After it has read encrypted data, this workflow may still search the web. Text planted in a note, a calendar event or a web page could then make it send text from your {plurals} to your search provider at {search}. You are notified each time it does.")),
-        Some(search) => lines.push(format!("This workflow may search the web only before it has read encrypted data in a run. A search is sent to your search provider at {search}. After reading, it can no longer search.")),
-        None => lines.push("This workflow can't search the web.".into()),
+        Some(search) if grant.search_after_read => lines.push(format!("After it has read encrypted data, {this} may still search the web. Text planted in a note, a calendar event or a web page could then make it send text from your {plurals} to your search provider at {search}. You are notified each time it does.")),
+        Some(search) => lines.push(format!("{may} search the web only before it has read encrypted data in a run. A search is sent to your search provider at {search}. After reading, it can no longer search.")),
+        None => lines.push(format!("{this_cap} can't search the web.")),
     }
-    lines.push("This workflow can't fetch web pages or use remote servers.".into());
+    lines.push(format!("{this_cap} can't fetch web pages or use remote servers."));
     if grant.saves && grant.save_after_read {
-        lines.push(format!("After it has read encrypted data, this workflow still saves tasks, events and other unencrypted records without asking. Text planted in a note, a calendar event or a web page could then make it copy text from your {plurals} into them, and those records are sent on to your synced calendars, webhooks, report emails and connected apps. You are notified each time it does. A change to a published note still asks you first."));
+        lines.push(format!("After it has read encrypted data, {saves_word} tasks, events and other unencrypted records without asking. Text planted in a note, a calendar event or a web page could then make it copy text from your {plurals} into them, and those records are sent on to your synced calendars, webhooks, report emails and connected apps. You are notified each time it does. A change to a published note still asks you first."));
     } else if grant.saves {
         lines.push(format!("Once a run has read encrypted data, what it saves outside encrypted {titles} waits for you, also in \"Save at once\". Before that it saves as any workflow does. A change to a published note always asks you first."));
     } else {
-        lines.push("In \"Ask me first\" this workflow's changes outside encrypted notes wait for you to accept them.".into());
+        lines.push(format!("In \"Ask me first\" {this_s} changes outside encrypted notes wait for you to accept them."));
     }
     let removed = if grant.shared { ", an owner or admin removes it, you stop being an owner or admin or leave the workspace" } else { "" };
     let search_pause = if grant.search_host.is_some() { ", and changing your search provider stops its web search until you confirm again" } else { "" };
     lines.push(format!(
-        "It ends on {date}, or sooner if you turn it off{removed}, the workflow is deleted, its instructions or Changes setting are edited without confirming again, it is changed to run one tool, you turn AI off, your account key is reset, or {titles} {moves} to a new key. Changing your AI model's address, its API key or the model stops its runs until you confirm again{search_pause}."
+        "{ends} on {date}, or sooner if you turn it off{removed}, {deleted}, its instructions or Changes setting are edited without confirming again, it is changed to run one tool, you turn AI off, your account key is reset, or {titles} {moves} to a new key. Changing your AI model's address, its API key or the model stops its runs until you confirm again{search_pause}."
     ));
-    lines.push(format!("Turning it off deletes the server's copy. A backup of the server made before then still holds it, and moving {titles} to a new key makes that copy useless."));
+    lines.push(format!("{turning} deletes the server's copy. A backup of the server made before then still holds it, and moving {titles} to a new key makes that copy useless."));
+    lines.push(format!("To stop this for all workflows, turn off \"Run workflows while my devices are off\" under {titles} in Settings > Encryption."));
 
     let list: Vec<String> = lines.iter().map(|line| format!("• {line}")).collect();
     let text = format!("{opening}\n\n{}\n\nIf you did not ask for this, cancel.", list.join("\n"));
-    (format!("Give the server a key to {titles}?"), text)
+    let title = if workflows { format!("Give the server a key to {titles} for {} workflows?", names.len()) } else { format!("Give the server a key to {titles}?") };
+    (title, text)
 }
 
 // The holder key each server used the last time this device gave it a
@@ -383,9 +432,44 @@ mod tests {
 • This workflow can't fetch web pages or use remote servers.\n\
 • In \"Ask me first\" this workflow's changes outside encrypted notes wait for you to accept them.\n\
 • It ends on 6 January 2027 at 03:12 UTC, or sooner if you turn it off, the workflow is deleted, its instructions or Changes setting are edited without confirming again, it is changed to run one tool, you turn AI off, your account key is reset, or Notes moves to a new key. Changing your AI model's address, its API key or the model stops its runs until you confirm again.\n\
-• Turning it off deletes the server's copy. A backup of the server made before then still holds it, and moving Notes to a new key makes that copy useless.\n\n\
+• Turning it off deletes the server's copy. A backup of the server made before then still holds it, and moving Notes to a new key makes that copy useless.\n\
+• To stop this for all workflows, turn off \"Run workflows while my devices are off\" under Notes in Settings > Encryption.\n\n\
 If you did not ask for this, cancel."
         );
+    }
+
+    #[test]
+    fn states_several_workflows_in_one_dialog_only_when_their_keys_match() {
+        let grant = |name: &str, saves: bool| {
+            let mut r = request(&[("aquamarine", "pages")]);
+            r.workflow_name = name.into();
+            r.saves = saves;
+            Grant::from_request(&r, NOW).unwrap()
+        };
+        let (title, body) = statement_many(&[grant("Morning news", false), grant("Diary", true)]).unwrap();
+        assert_eq!(title, "Give the server a key to Notes for 2 workflows?");
+        for line in [
+            "so that runs of \"Morning news\" and \"Diary\" can read notes while your devices are off. Until you turn this off or they end on 6 January 2027 at 03:12 UTC,",
+            "not only the notes these workflows open.\n",
+            "during these workflows' runs.",
+            "• These workflows can't search the web.\n",
+            // One of them saves at once, and this line is true of both settings.
+            "what it saves outside encrypted Notes waits for you, also in \"Save at once\".",
+            "• Each copy ends on 6 January 2027 at 03:12 UTC, or sooner if you turn it off, its workflow is deleted,",
+            "• Turning one off deletes the server's copy.",
+        ] {
+            assert!(body.contains(line), "missing {line:?} in {body}");
+        }
+        assert_eq!(statement_many(&[grant("Morning news", false)]).unwrap(), statement(&grant("Morning news", false)));
+
+        let mut calendar = request(&[("aquamarine", "pages"), ("aquamarine", "calendar_events")]);
+        calendar.workflow_name = "Week".into();
+        let mut later = request(&[("aquamarine", "pages")]);
+        later.days = 90;
+        for other in [Grant::from_request(&calendar, NOW).unwrap(), Grant::from_request(&later, NOW).unwrap()] {
+            assert!(statement_many(&[grant("Morning news", false), other]).is_err());
+        }
+        assert!(statement_many(&[]).is_err());
     }
 
     #[test]

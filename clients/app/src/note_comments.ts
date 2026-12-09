@@ -58,9 +58,16 @@ async function follow(store: Store, pageId: string, id: string, runId: string) {
     store.ai.track(run);
     const now = entry(store, pageId).list().find((c) => c.id === id);
     if (!now?.data) return;
+    if (run.status !== "failed" && !run.reply?.trim() && !run.question?.text) {
+      // Another session may have saved the answer and had the reply cleared.
+      const saved = (await store.api.aiComments(pageId)).find((c) => c.id === id)?.data;
+      if (saved?.answer != null) { patch(store, pageId, id, saved); return; }
+    }
     const data = { ...now.data, ...answerOf(run) };
     patch(store, pageId, id, data);
-    await store.api.saveAiComment(pageId, id, data, true);
+    const { sealed } = await store.api.saveAiComment(pageId, id, data, true);
+    // Not earlier: until the sealed answer is saved, a reopened note reads it from the run.
+    if (sealed) void store.api.forgetAiReply(runId).catch(() => { /* the reply stays */ });
   } catch {
     // Shown as asked; the next time the note opens it is checked again.
   } finally {
