@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { App, screenFor } from "../src/app";
 import { navigateTo } from "../src/platform";
 
@@ -74,10 +74,10 @@ describe("app", () => {
     type(container, "Code", "000000");
     fireEvent.click(button(container, "Sign in"));
     await wait();
-    expect(container.querySelector(".error")?.textContent).toBe("That code is wrong");
+    expect(container.querySelector(".error")?.textContent).toBe("That code is not right. Check it and try again.");
     expect(store.signedIn).toBe(false);
 
-    type(container, "Code", "123456");
+    type(container, "Code", SIGN_IN_CODE);
     fireEvent.click(button(container, "Sign in"));
     await wait(50);
     expect(store.accountId).toBe("a1");

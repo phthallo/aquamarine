@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import { serverAddress, unencrypted, UNENCRYPTED } from "../api";
+import { ApiError, serverAddress, unencrypted, UNENCRYPTED } from "../api";
 import type { GithubWebStart } from "../types";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
@@ -131,6 +131,22 @@ export function Setup(props: { store: Store }) {
 
 type SignInStep = "probe" | "start" | "github" | "email" | "code";
 
+// The link in a sign-in email, `<server>/session/magic_link/<code>?email=…&proof=…`:
+// the server takes its proof in place of the token of the request that asked
+// for the code, so the link works where that request was refused or made elsewhere.
+function signInLink(text: string): { code: string; email: string; proof: string } | null {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  const code = url.pathname.match(/\/session\/magic_link\/([A-Za-z0-9]+)$/)?.[1];
+  const email = url.searchParams.get("email");
+  const proof = url.searchParams.get("proof");
+  return code && code !== "new" && email && proof ? { code, email, proof } : null;
+}
+
 // A GitHub sign-in under way: in the system browser, polled with the code the
 // server gave, or GitHub's device flow with a code the person types in.
 type GithubPending = { kind: "web"; start: GithubWebStart } | { kind: "device"; device: DeviceCode };
@@ -149,6 +165,8 @@ export function SignIn(props: { store: Store }) {
   const [error, setError] = createSignal("");
   const [email, setEmail] = createSignal("");
   const [code, setCode] = createSignal("");
+  // The server refused to send a code (too soon or too many).
+  const [refused, setRefused] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let interval = 5000;
@@ -255,20 +273,43 @@ export function SignIn(props: { store: Store }) {
     }
   }
 
+  // The token the server answered the last code request with, for the
+  // address it was sent to. A refused request keeps the one before, so
+  // the code it asked for still works.
+  let codeToken: { email: string; pending: string } | null = null;
   async function sendCode() {
     const address = email().trim();
     if (!address) return setError("Enter your email address.");
     setEmail(address);
-    if (await request(() => props.store.requestCode(address))) {
+    if (busy()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { pending } = await props.store.requestCode(address);
+      codeToken = { email: address, pending };
+      setRefused(false);
       setCode("");
       set("code");
+    } catch (e) {
+      setError(errorText(e));
+      // A code sent earlier to the address still works, with its token or
+      // with the link in its email.
+      if (e instanceof ApiError && e.status === 429) {
+        setRefused(true);
+        setStep("code");
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
   function redeem() {
     const value = code().trim();
     if (!value) return setError("Enter the code from the email.");
-    return request(() => props.store.redeemCode(email(), value));
+    const link = signInLink(value);
+    if (link) return request(() => props.store.redeemCode(link.email, link.code, link.proof));
+    const pending = codeToken?.email === email() ? codeToken.pending : "";
+    return request(() => props.store.redeemCode(email(), value, pending));
   }
 
   if (props.store.signInKnown) begin();
@@ -376,6 +417,7 @@ export function SignIn(props: { store: Store }) {
             </TextField>
             <Button onClick={redeem} disabled={busy()}>{busy() ? "Signing in" : "Sign in"}</Button>
             {err()}
+            <Show when={refused()}><p class="muted">Paste the link from the email instead.</p></Show>
             <div class="row">
               <Button variant="ghost" size="sm" onClick={() => set("email")}>Back</Button>
               <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>

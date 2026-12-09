@@ -1129,8 +1129,8 @@ export class Store extends EventTarget {
 
   requestCode(email: string) { return this.api.requestCode(email); }
 
-  async redeemCode(email: string, code: string) {
-    await this.finishSignIn(await this.api.redeemCode(email, code, this.deviceName));
+  async redeemCode(email: string, code: string, pending: string) {
+    await this.finishSignIn(await this.api.redeemCode(email, code, pending, this.deviceName));
   }
 
   githubDeviceCode() { return this.api.githubDeviceCode(); }

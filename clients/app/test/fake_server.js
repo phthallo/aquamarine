@@ -110,6 +110,14 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
 }
 let startIds = 0;
 
+// The code every emailed sign-in code is in the fake server.
+export const SIGN_IN_CODE = "AB12CD34";
+// The 429s of POST /session/code (sessions.rs `CODE_TOO_SOON`, `CODE_TOO_MANY`).
+export const CODE_REFUSALS = {
+  soon: "A code was sent to this address less than a minute ago. Wait a minute, then request another.",
+  many: "Too many codes were sent to this address in the last hour. Use the last one sent, or try again later."
+};
+
 // A fetch stand-in that answers the API routes the store uses, with
 // records kept in memory.
 export function fakeServer(options = {}) {
@@ -120,6 +128,11 @@ export function fakeServer(options = {}) {
     githubPolls: 0,
     githubReady: options.githubReady ?? 1,
     githubSlowDown: options.githubSlowDown ?? false,
+    // Emailed sign-in codes, each with the pending token its request was
+    // answered and the proof its email link carries. Every code is SIGN_IN_CODE.
+    codes: /** @type {{ email: string, pending: string, proof: string, wrong: number, used: boolean }[]} */ ([]),
+    // While set, POST /session/code is refused with that limit's 429.
+    codeRefusal: /** @type {"soon" | "many" | null} */ (null),
     cursor: 3,
     changes: [],
     tasks: options.tasks || [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }],
@@ -189,6 +202,16 @@ export function fakeServer(options = {}) {
   const repeat = (list, body) => (body.id ? list.find((r) => r.id === body.id) : null);
   const captures = new Map();
 
+  // `redeem_magic_link`: the unused code of `email` that `pending` (the
+  // token POST /session/code answered, or its email link's proof) names,
+  // or why there is none.
+  function redeemCode(email, pending) {
+    const found = pending ? state.codes.find((c) => !c.used && c.email === String(email || "").trim().toLowerCase() && (c.pending === pending || c.proof === pending)) : null;
+    if (!found) return "That code has expired. Request a new one.";
+    if (found.wrong >= 10) return "Too many wrong codes. Request a new code.";
+    return found;
+  }
+
   // A distinct updated_at per write, as the server's would be.
   let clock = 0;
   const stamp = () => new Date(Date.UTC(2026, 10, 1) + ++clock).toISOString();
@@ -233,8 +256,22 @@ export function fakeServer(options = {}) {
     if (state.signedOut.includes(init.headers?.Authorization?.replace(/^Bearer /, ""))) return json({ error: "unauthenticated" }, 401);
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
-    if (path === "/session/code" && method === "POST") return json({ ok: true });
-    if (path === "/session" && method === "POST") return body.code === "123456" ? json({ token: "tok", user: me.user, accounts: me.accounts }, 201) : json({ error: "That code is wrong" }, 422);
+    if (path === "/session/code" && method === "POST") {
+      if (state.codeRefusal) return json({ error: CODE_REFUSALS[state.codeRefusal] }, 429);
+      const sent = { email: String(body.email_address || "").trim().toLowerCase(), pending: `pending-${state.codes.length + 1}`, proof: `proof-${state.codes.length + 1}`, wrong: 0, used: false };
+      state.codes.push(sent);
+      return json({ pending: sent.pending }, 202);
+    }
+    if (path === "/session" && method === "POST") {
+      const found = redeemCode(body.email_address, body.pending);
+      if (typeof found === "string") return json({ error: found }, 401);
+      if (String(body.code || "").trim().toUpperCase() !== SIGN_IN_CODE) {
+        found.wrong++;
+        return json({ error: "That code is not right. Check it and try again." }, 401);
+      }
+      found.used = true;
+      return json({ token: "tok", user: me.user, accounts: me.accounts }, 201);
+    }
     if (path === "/session" && method === "DELETE") return json(null, 204);
     if (path === "/session/github/device") return json({ device_code: "dev", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 1 });
     if (path === "/session/github/token") {

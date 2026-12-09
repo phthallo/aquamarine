@@ -1,9 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+
+// Asks for an emailed code and signs in with it and its request's token.
+async function signIn(store, email) {
+  const { pending } = await store.requestCode(email);
+  await store.redeemCode(email, SIGN_IN_CODE, pending);
+}
 
 function make(options = {}, initial = {}) {
   const server = fakeServer(options);
@@ -46,8 +52,7 @@ describe("connection", () => {
 describe("sign-in", () => {
   it("signs in with an email code and picks the only workspace", async () => {
     const { store } = make({}, { server: "https://s" });
-    await store.requestCode("ada@example.com");
-    await store.redeemCode("ada@example.com", "123456");
+    await signIn(store, "ada@example.com");
     expect(store.signedIn).toBe(true);
     expect(store.needsProfile).toBe(false);
     expect(store.accountId).toBe("a1");
@@ -107,7 +112,7 @@ describe("sign-in", () => {
       expect(store.heldWrites).toBe(2);
 
       server.state.unauthorized = false;
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       const captures = () => server.state.requests.filter((r) => r.method === "POST" && r.body?.text === "x");
       await vi.waitFor(() => expect(captures()).toHaveLength(2));
       await vi.waitFor(() => expect(store.pending).toBe(0));
@@ -131,7 +136,7 @@ describe("sign-in", () => {
       server.state.down = false;
 
       server.me.user = { id: "u2", name: "Bo", ai_enabled: false };
-      await store.redeemCode("bo@example.com", "123456");
+      await signIn(store, "bo@example.com");
       await vi.waitFor(() => expect(store.syncing).toBe(false));
       expect(server.state.tasks.map((t) => t.title)).not.toContain("Call mum");
       expect(store.heldWrites).toBe(1);
@@ -139,7 +144,7 @@ describe("sign-in", () => {
       await store.signOut();
 
       server.me.user = { id: "u1", name: "Ada", ai_enabled: false };
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Call mum"));
       expect(store.heldWrites).toBe(0);
     } finally {
@@ -801,7 +806,7 @@ describe("held deletes", () => {
       await store.refresh();
       store.holdDelete("task", "t1", new Promise(() => {}));
       await store.signOut();
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
     } finally {
       store.stop();
@@ -817,7 +822,7 @@ describe("held deletes", () => {
       await store.refresh();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       server.state.unauthorized = false;
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
     } finally {
       store.stop();

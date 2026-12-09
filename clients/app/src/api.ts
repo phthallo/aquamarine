@@ -213,8 +213,10 @@ export class Api {
     if (!response.ok) throw new ApiError(response.status, SERVER_FAULT);
     return response.json();
   }
-  requestCode(email: string) { return this.post("/session/code", { email_address: email }); }
-  redeemCode(email: string, code: string, deviceName: string) { return this.post<SignInResult>("/session", { email_address: email, code, device_name: deviceName }); }
+  // `pending` goes back with the code: the server takes a code only with the
+  // token of the request that asked for it, or the proof in its email link.
+  requestCode(email: string) { return this.post<{ pending: string }>("/session/code", { email_address: email }); }
+  redeemCode(email: string, code: string, pending: string, deviceName: string) { return this.post<SignInResult>("/session", { email_address: email, code, pending, device_name: deviceName }); }
   githubDeviceCode() { return this.post("/session/github/device"); }
   // `{status: pending | slow_down}` until approved, then the session.
   async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {

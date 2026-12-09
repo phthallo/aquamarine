@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { CODE_REFUSALS, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { App } from "../src/app";
 import { About } from "../src/screens/settings/about";
 
@@ -76,6 +76,94 @@ describe("sign-in gate", () => {
     fireEvent.click([...container.querySelectorAll("button")].find((b) => b.textContent === "Send code")!);
     await wait();
     expect(field(container, "Code").getAttribute("inputmode")).not.toBe("numeric");
+    store.stop();
+  });
+});
+
+describe("an emailed sign-in code", () => {
+  const PASTE = "Paste the link from the email instead.";
+  const press = (root: HTMLElement, label: string) => fireEvent.click([...root.querySelectorAll("button")].find((b) => b.textContent === label)!);
+  const typeIn = (root: HTMLElement, label: string, value: string) => fireEvent.input(field(root, label), { target: { value } });
+  const signIns = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r) => r.method === "POST" && r.path === "/session").map((r) => ({ code: r.body.code, pending: r.body.pending, email: r.body.email_address }));
+
+  async function codeForm(email = "sam@example.com") {
+    const server = fakeServer({ signIn: { github: false } });
+    const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await wait();
+    typeIn(container, "Email", email);
+    press(container, "Send code");
+    await wait();
+    return { server, store, container };
+  }
+
+  it("is sent with the token its request was answered", async () => {
+    const { server, store, container } = await codeForm();
+    expect(container.textContent).not.toContain(PASTE);
+    typeIn(container, "Code", SIGN_IN_CODE.toLowerCase());
+    press(container, "Sign in");
+    await wait(50);
+    expect(signIns(server)).toEqual([{ code: SIGN_IN_CODE.toLowerCase(), pending: "pending-1", email: "sam@example.com" }]);
+    expect(store.signedIn).toBe(true);
+    store.stop();
+  });
+
+  it.each(["soon", "many"] as const)("keeps working when a new code is refused as too %s, and offers the link", async (limit) => {
+    const { server, store, container } = await codeForm();
+    server.state.codeRefusal = limit;
+    press(container, "Send a new code");
+    await wait();
+    expect(container.querySelector(".error")?.textContent).toBe(CODE_REFUSALS[limit]);
+    expect(container.textContent).toContain(PASTE);
+    typeIn(container, "Code", SIGN_IN_CODE);
+    press(container, "Sign in");
+    await wait(50);
+    expect(signIns(server).map((s) => s.pending)).toEqual(["pending-1"]);
+    expect(store.signedIn).toBe(true);
+    store.stop();
+  });
+
+  it("takes a new code's token once a new code is sent", async () => {
+    const { server, store, container } = await codeForm();
+    press(container, "Send a new code");
+    await wait();
+    typeIn(container, "Code", SIGN_IN_CODE);
+    press(container, "Sign in");
+    await wait(50);
+    expect(signIns(server).map((s) => s.pending)).toEqual(["pending-2"]);
+    store.stop();
+  });
+
+  it("says a code that took too many wrong guesses needs a new one, with the form still open", async () => {
+    const { server, store, container } = await codeForm();
+    server.state.codes[0].wrong = 10;
+    typeIn(container, "Code", SIGN_IN_CODE);
+    press(container, "Sign in");
+    await wait();
+    expect(container.querySelector(".error")?.textContent).toBe("Too many wrong codes. Request a new code.");
+    expect(field(container, "Code")).toBeDefined();
+    expect(store.signedIn).toBe(false);
+    store.stop();
+  });
+
+  it("opens the code form when the first request is refused, and signs in with the emailed link pasted into it", async () => {
+    const server = fakeServer({ signIn: { github: false } });
+    // A code asked for earlier, on another device.
+    server.state.codes.push({ email: "sam@example.com", pending: "elsewhere", proof: "proof-earlier", wrong: 0, used: false });
+    server.state.codeRefusal = "many";
+    const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await wait();
+    typeIn(container, "Email", "sam@example.com");
+    press(container, "Send code");
+    await wait();
+    expect(container.querySelector(".error")?.textContent).toBe(CODE_REFUSALS.many);
+    expect(container.textContent).toContain(PASTE);
+    typeIn(container, "Code", ` https://s/session/magic_link/${SIGN_IN_CODE}?email=Sam%40example.com&proof=proof-earlier `);
+    press(container, "Sign in");
+    await wait(50);
+    expect(signIns(server)).toEqual([{ code: SIGN_IN_CODE, pending: "proof-earlier", email: "Sam@example.com" }]);
+    expect(store.signedIn).toBe(true);
     store.stop();
   });
 });
