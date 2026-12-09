@@ -1,12 +1,13 @@
 //! The notes a run reads, chosen and cut as `notesSince`, `deviceContext`,
 //! `memoryNotes` and `sealedMemory` in `clients/app/src/device_workflows.ts`
 //! and `store.ts` choose them. Lengths count code points, as the server does.
-use aquamarine_core::agent::{ContextNote, DeviceNote};
+use aquamarine_core::agent::{ContextNote, ContextPerson, DeviceContext, DeviceNote};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use crate::api::{self, Api};
 use crate::keys::Keys;
+use crate::people;
 
 pub const MAX_NOTES: usize = 40;
 const NOTE_CHARS: usize = 20_000;
@@ -14,6 +15,8 @@ const NOTES_CHARS: usize = 300_000;
 const CONTEXT_NOTES: usize = 40;
 const CONTEXT_CHARS: usize = 100_000;
 const TITLE_CHARS: usize = 400;
+const MAX_PEOPLE: usize = 500;
+const NAME_CHARS: usize = 200;
 const MEMORY_LIMIT: usize = 2_000;
 const FIRST_RUN_DAYS: i64 = 30;
 /// `GET /pages` answers this many notes at a time.
@@ -36,18 +39,34 @@ fn millis(at: &str) -> Option<i64> {
         .map(|t| t.timestamp_millis())
 }
 
-/// A note as `GET /pages` lists it.
+/// A note, folder or section as `GET /pages` lists it.
 pub struct Listed {
     pub id: String,
     /// Null where the note is sealed.
     pub title: Option<String>,
     pub updated_at: String,
+    pub kind: String,
+    pub template: bool,
+    pub parent_id: Option<String>,
     at: i64,
     tags: Vec<String>,
 }
 
+impl Listed {
+    pub fn is_note(&self) -> bool {
+        self.kind == "page" && !self.template
+    }
+}
+
 /// The workspace's notes, not templates and not archived, oldest first.
 pub async fn list(api: &Api) -> api::Result<Vec<Listed>> {
+    let mut all = list_all(api).await?;
+    all.retain(Listed::is_note);
+    Ok(all)
+}
+
+/// Every note, template, folder and section not archived, oldest first.
+pub async fn list_all(api: &Api) -> api::Result<Vec<Listed>> {
     let mut out = Vec::new();
     for offset in (0..).step_by(LISTED) {
         let page = api.get(&format!("/pages?offset={offset}")).await?;
@@ -65,13 +84,19 @@ pub async fn list(api: &Api) -> api::Result<Vec<Listed>> {
             else {
                 continue;
             };
-            if kind != "page" || template || archived {
+            if archived {
                 continue;
             }
             out.push(Listed {
                 id: id.to_string(),
                 title: p.get("title").and_then(Value::as_str).map(str::to_string),
                 updated_at: updated_at.to_string(),
+                kind: kind.to_string(),
+                template,
+                parent_id: p
+                    .get("parent_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 at,
                 tags: p
                     .get("tags")
@@ -96,6 +121,8 @@ pub struct Loaded {
     pub title: String,
     pub body: Option<String>,
     pub updated_at: Option<String>,
+    pub tags: Vec<String>,
+    pub archived: bool,
 }
 
 /// `GET /pages/:id`, `None` when it was deleted.
@@ -107,6 +134,15 @@ pub async fn load(api: &Api, keys: &Keys, id: &str) -> api::Result<Option<Loaded
     };
     let field = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
     let updated_at = field(&page, "updated_at");
+    let tags: Vec<String> = page
+        .get("tags")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    let archived = !page.get("archived_at").is_none_or(Value::is_null);
     let sealed = page.get("ciphertext").and_then(Value::as_str);
     let version = page
         .get("key_version")
@@ -121,12 +157,16 @@ pub async fn load(api: &Api, keys: &Keys, id: &str) -> api::Result<Option<Loaded
                 .unwrap_or_default(),
             body: opened.as_ref().and_then(|o| field(o, "body")),
             updated_at,
+            tags,
+            archived,
         }));
     }
     Ok(Some(Loaded {
         title: field(&page, "title").unwrap_or_default(),
         body: field(&page, "body"),
         updated_at,
+        tags,
+        archived,
     }))
 }
 
@@ -197,25 +237,109 @@ pub async fn since(
     })
 }
 
-/// The notes tagged with an extension's id, newest first, when its
-/// workflow's tools reach notes and notes are sealed. Each with the
-/// `updated_at` it had when read here.
+/// A run's `<device_context>`, each record with the `updated_at` it had
+/// when read here.
+#[derive(Default)]
+pub struct Context {
+    pub notes: Vec<(ContextNote, String)>,
+    /// Read when the workflow reaches People's people and they are sealed,
+    /// even when there are none.
+    pub people: Option<Vec<(ContextPerson, String)>>,
+}
+
+impl Context {
+    /// What goes in the prompt, `None` when nothing does.
+    pub fn prompt(self) -> Option<DeviceContext> {
+        (!self.notes.is_empty() || self.people.is_some()).then(|| DeviceContext {
+            notes: self.notes.into_iter().map(|(n, _)| n).collect(),
+            people: self
+                .people
+                .map(|people| people.into_iter().map(|(p, _)| p).collect()),
+        })
+    }
+
+    /// What the server keeps of it: ids and times only.
+    pub fn ids(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        if !self.notes.is_empty() {
+            out.insert(
+                "notes".into(),
+                self.notes
+                    .iter()
+                    .map(|(n, at)| json!({ "id": n.id, "cut": n.cut, "updated_at": at }))
+                    .collect(),
+            );
+        }
+        if let Some(people) = &self.people {
+            out.insert(
+                "people".into(),
+                people
+                    .iter()
+                    .map(|(p, at)| json!({ "id": p.id, "updated_at": at }))
+                    .collect(),
+            );
+        }
+        if out.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(out)
+        }
+    }
+}
+
+/// `deviceContext`: the notes tagged with an extension's id, newest first,
+/// when its workflow's tools reach notes and notes are sealed, then People's
+/// people, those with `close` first, when its tools reach them.
 pub async fn context(
     api: &Api,
     keys: &Keys,
     listed: &[Listed],
     reach: &Value,
-) -> api::Result<Vec<(ContextNote, String)>> {
-    let mut out = Vec::new();
-    let reaches = reach.get("notes").and_then(Value::as_bool).unwrap_or(false);
+) -> api::Result<Context> {
+    let mut out = Context::default();
     let Some(extension) = reach.get("extension").and_then(Value::as_str) else {
         return Ok(out);
     };
-    if !reaches || !keys.sealed() {
-        return Ok(out);
-    }
-    let tag = extension.to_lowercase();
+    let flag = |key: &str| reach.get(key).and_then(Value::as_bool).unwrap_or(false);
     let mut total = 0;
+    if flag("notes") && keys.sealed() {
+        out.notes = context_notes(api, keys, listed, extension, &mut total).await?;
+    }
+    if flag("people")
+        && let Some(mut found) = people::read(api, keys).await?
+    {
+        found.sort_by_key(|p| p.close == "null");
+        let mut sent = Vec::new();
+        for person in found {
+            let name = cut(&person.name, NAME_CHARS);
+            let size = length(&name) + length(&person.close);
+            if sent.len() == MAX_PEOPLE || total + size > CONTEXT_CHARS {
+                break;
+            }
+            total += size;
+            let name_json = serde_json::to_string(&name).unwrap_or_default();
+            sent.push((
+                ContextPerson {
+                    id: person.id,
+                    person: format!("{{\"name\":{name_json},\"close\":{}}}", person.close),
+                },
+                person.updated_at,
+            ));
+        }
+        out.people = Some(sent);
+    }
+    Ok(out)
+}
+
+async fn context_notes(
+    api: &Api,
+    keys: &Keys,
+    listed: &[Listed],
+    extension: &str,
+    total: &mut usize,
+) -> api::Result<Vec<(ContextNote, String)>> {
+    let mut out = Vec::new();
+    let tag = extension.to_lowercase();
     for note in listed
         .iter()
         .rev()
@@ -234,10 +358,10 @@ pub async fn context(
         let whole = whole.trim();
         let body = cut(whole, NOTE_CHARS);
         let size = length(&title) + length(&body);
-        if total + size > CONTEXT_CHARS {
+        if *total + size > CONTEXT_CHARS {
             continue;
         }
-        total += size;
+        *total += size;
         let was_cut = body.len() < whole.len();
         out.push((
             ContextNote {
@@ -250,14 +374,6 @@ pub async fn context(
         ));
     }
     Ok(out)
-}
-
-/// What the server keeps of `<device_context>`: ids and times only.
-pub fn context_ids(context: &[(ContextNote, String)]) -> Value {
-    if context.is_empty() {
-        return Value::Null;
-    }
-    json!({ "notes": context.iter().map(|(n, at)| json!({ "id": n.id, "cut": n.cut, "updated_at": at })).collect::<Vec<_>>() })
 }
 
 /// Every sealed note's id, title and body, opened here.

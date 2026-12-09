@@ -10,6 +10,8 @@ pub struct Error {
     /// `None` when no response came.
     pub status: Option<StatusCode>,
     pub message: String,
+    /// The response's JSON, `Null` when there was none.
+    pub body: Value,
 }
 
 impl std::fmt::Display for Error {
@@ -70,6 +72,7 @@ impl Api {
         let response = request.send().await.map_err(|_| Error {
             status: None,
             message: format!("could not reach {}", self.base),
+            body: Value::Null,
         })?;
         let status = response.status();
         let bytes = response.bytes().await.unwrap_or_default();
@@ -84,6 +87,7 @@ impl Api {
         Err(Error {
             status: Some(status),
             message,
+            body,
         })
     }
 

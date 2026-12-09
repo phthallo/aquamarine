@@ -1800,6 +1800,10 @@ What a runner reaches:
 - `GET /ai/providers/:id/key`.
 - `POST /ai/runs/:id/tool_calls` and `POST /ai/runs/:id/finish` for runs it started; another run answers 404.
 - `GET /pages`, `GET /pages/:id` and `GET /extensions/aquamarine/encryption/pages/records`. `GET /pages/daily` is refused, since it can make a note.
+- `GET /extensions/:extension_id/records/:collection` for a collection that is end-to-end encrypted (else 403 "a runner reads only end-to-end encrypted records"), without an extension data scope. The runner reads People this way to send them as `context`.
+- `GET /ai/actions?auto_apply=1`, and `POST /ai/actions/:id/apply` with `sealed` or `POST /ai/actions/:id/reject` for a proposed action that waits for a device to seal it. Anything else on `/ai/actions` answers 403 "a runner decides only the note writes that wait for a device". The runner seals these note writes as the app does, with the text helpers in `aquamarine_core::note_write`. It does not make the "Daily notes" folder: a write to a missing day's note waits until the folder exists.
+
+`runner/runs-a-device-workflow` runs the `aquamarine-runner` binary from the contract test's target directory, or `CONTRACT_RUNNER_BIN`, so build it first (`cargo build -p aquamarine-runner`). It uses port 3975 for its stand-in provider.
 
 ## Not yet covered by contract cases
 

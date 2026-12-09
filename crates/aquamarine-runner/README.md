@@ -97,5 +97,11 @@ docker run -d --restart unless-stopped \
 
 ## Sealing changes
 
-It does not seal the changes a run makes to end-to-end encrypted notes. They
-wait until the app on one of your devices seals them.
+When a workflow saves at once, the note changes its runs make to end-to-end
+encrypted notes wait for a device that holds the notes key. The runner seals
+and applies them after each check, the same way the app does. A change to a
+day's note that does not exist yet needs the "Daily notes" folder: the runner
+cannot make folders, so that change waits until the app makes the folder.
+
+With People installed and end-to-end encrypted, a run that reaches People
+gets the people's names and closeness in its prompt, as on a desktop.

@@ -18,7 +18,7 @@
 mod columns;
 mod html;
 pub mod publish;
-mod scan;
+pub(crate) mod scan;
 
 use std::ops::Range;
 

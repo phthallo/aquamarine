@@ -94,11 +94,15 @@ pub(super) struct Account {
 }
 
 fn new_key(identity: Uuid, version: u32) -> Account {
+    new_key_with(identity, version, &secret())
+}
+
+fn new_key_with(identity: Uuid, version: u32, encryption: &SecretKey) -> Account {
     let signing = secret();
     let key = keys::new_key(
         &identity.to_string(),
         version,
-        &secret(),
+        encryption,
         &signing,
         public(),
     );
@@ -151,7 +155,17 @@ pub(super) fn create_key(
     ws: &Workspace,
     device: &Device,
 ) -> Result<(Resp, Account), String> {
-    let mut account = new_key(ws.identity_id, 1);
+    create_key_with(env, ws, device, &secret())
+}
+
+/// `create_key` with the key's decrypting half given.
+pub(super) fn create_key_with(
+    env: &Env,
+    ws: &Workspace,
+    device: &Device,
+    encryption: &SecretKey,
+) -> Result<(Resp, Account), String> {
+    let mut account = new_key_with(ws.identity_id, 1, encryption);
     account.key.recovery_check = Some(blob()?);
     let resp = call(
         env,

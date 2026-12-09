@@ -447,9 +447,14 @@ except routes whose controller sets `RUNNER_READ` or `RUNNER_WRITE` to
 - `GET /identity_key`, `GET /collection_keys`, `PUT /collection_keys/device`
 - `GET /pages`, `GET /pages/:id`, and the sealed page records under
   `GET /extensions/aquamarine/encryption/pages/records`
+- `GET /extensions/:extension_id/records/:collection`, only for an end-to-end
+  encrypted collection (`src/routes/extension_records.rs`)
+- `GET /ai/actions?auto_apply=1`, and apply (with `sealed`) or reject only for
+  a proposed action that waits for a device to seal it
+  (`src/routes/ai/actions.rs`, `runner_may_decide`)
 
 `/mcp` refuses it. A runner's run leaves the server what a desktop's device
-run leaves: the ids and times of the notes it read, and the run's tool calls
+run leaves: the ids and times of the notes and people it read, and the run's tool calls
 and reply. The runner writes the notes and the memory note's text into the
 prompt it sends to the provider itself, so neither reaches the server.
 `ran_on` adds `platform: "runner"`.

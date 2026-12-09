@@ -5,8 +5,10 @@
 mod api;
 mod keys;
 mod notes;
+mod people;
 mod provider;
 mod store;
+mod waiting;
 
 use std::io::{self, BufRead};
 use std::process::ExitCode;
@@ -159,6 +161,7 @@ async fn run() -> Result<(), String> {
         None => return Err("this runner was never approved; run init first".into()),
     };
     let mut reported: Option<bool> = None;
+    let mut parked = waiting::Parked::new();
     loop {
         let keys = keys::load(&api, &device, &pin).await;
         if let Err(e) = &keys {
@@ -177,10 +180,13 @@ async fn run() -> Result<(), String> {
                 Err(e) => eprintln!("aquamarine-runner: could not report capabilities: {e}"),
             }
         }
-        if let Ok(keys) = &keys
-            && let Err(e) = run_due(&client, &api, keys).await
-        {
-            eprintln!("aquamarine-runner: {e}");
+        if let Ok(keys) = &keys {
+            if let Err(e) = run_due(&client, &api, keys).await {
+                eprintln!("aquamarine-runner: {e}");
+            }
+            if let Err(e) = waiting::apply(&api, keys, &mut parked).await {
+                eprintln!("aquamarine-runner: could not apply waiting note changes: {e}");
+            }
         }
         tokio::time::sleep(CHECK_EVERY).await;
     }
@@ -226,17 +232,17 @@ async fn run_claimed(
         Some(reach) if reach.is_object() => notes::context(api, keys, &listed, reach)
             .await
             .map_err(error)?,
-        _ => Vec::new(),
+        _ => notes::Context::default(),
     };
     let opened = notes::sealed_titles(api, keys).await.map_err(error)?;
-    let (memory_notes, _) = notes::memory(&listed, &opened, &batch, &context, false);
+    let (memory_notes, _) = notes::memory(&listed, &opened, &batch, &context.notes, false);
     let mut start = json!({
         "loop": "device",
         "memory_notes": memory_notes,
         "through": batch.through,
         "more": batch.more,
     });
-    let ids = notes::context_ids(&context);
+    let ids = context.ids();
     if !ids.is_null() {
         start["context"] = ids;
     }
@@ -249,17 +255,17 @@ async fn run_claimed(
     };
     let text = |key: &str| offer.get(key).and_then(Value::as_str).unwrap_or("");
     let alone = offer.get("alone").and_then(Value::as_bool).unwrap_or(false);
-    let (_, memory) = notes::memory(&listed, &opened, &batch, &context, alone);
+    let (_, memory) = notes::memory(&listed, &opened, &batch, &context.notes, alone);
     let zone = text("time_zone")
         .parse::<chrono_tz::Tz>()
         .unwrap_or(chrono_tz::UTC);
-    let context: Vec<_> = context.into_iter().map(|(note, _)| note).collect();
+    let context = context.prompt();
     let user_text = agent::device_run_text(
         text("instructions"),
         since,
         batch.more,
         &batch.notes,
-        &context,
+        context.as_ref(),
         memory.as_deref(),
         &agent::now_line(zone, Utc::now().naive_utc()),
     );

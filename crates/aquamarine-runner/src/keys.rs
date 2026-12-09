@@ -16,6 +16,7 @@ use crate::api::Api;
 
 pub const CORE: &str = "aquamarine";
 pub const PAGES: &str = "pages";
+pub const PEOPLE: &str = "people";
 
 /// What `GET /identity_key` says about this runner.
 pub enum Approval {
@@ -90,6 +91,8 @@ pub async fn approval(api: &Api, device: &SecretKey) -> Result<Approval, String>
 pub struct Keys {
     pub account_id: String,
     pub pages: HashMap<u32, Zeroizing<Vec<u8>>>,
+    /// People's people, when they are end-to-end encrypted.
+    pub people: HashMap<u32, Zeroizing<Vec<u8>>>,
 }
 
 impl Keys {
@@ -100,10 +103,39 @@ impl Keys {
 
     /// A sealed page's `{ title, body }`, or `None` when it does not open.
     pub fn open_page(&self, id: &str, version: u32, ciphertext: &str) -> Option<Value> {
-        let key = self.pages.get(&version)?;
-        let aad = messages::record_aad(&self.account_id, CORE, PAGES, id, version);
-        let plain = crypto::decrypt(key, ciphertext, &aad).ok()?;
+        let plain = self.open(CORE, PAGES, id, version, ciphertext)?;
         serde_json::from_slice(&plain).ok()
+    }
+
+    /// A sealed record's JSON text as it was sealed.
+    pub fn open(
+        &self,
+        extension: &str,
+        collection: &str,
+        id: &str,
+        version: u32,
+        ciphertext: &str,
+    ) -> Option<Zeroizing<Vec<u8>>> {
+        let held = match (extension, collection) {
+            (CORE, PAGES) => &self.pages,
+            (PEOPLE, PEOPLE) => &self.people,
+            _ => return None,
+        };
+        let key = held.get(&version)?;
+        let aad = messages::record_aad(&self.account_id, extension, collection, id, version);
+        crypto::decrypt(key, ciphertext, &aad).ok()
+    }
+
+    /// A note's `{ title, body }` sealed under the newest notes key, with
+    /// that key's version.
+    pub fn seal_page(&self, id: &str, title: &str, body: &str) -> Option<(String, u32)> {
+        let (&version, key) = self.pages.iter().max_by_key(|(v, _)| **v)?;
+        let aad = messages::record_aad(&self.account_id, CORE, PAGES, id, version);
+        let plain = Zeroizing::new(
+            serde_json::to_vec(&serde_json::json!({ "title": title, "body": body })).ok()?,
+        );
+        let sealed = crypto::encrypt(key, &plain, &aad).ok()?;
+        Some((sealed, version))
     }
 }
 
@@ -161,17 +193,20 @@ pub async fn load(api: &Api, device: &SecretKey, pin: &Pin) -> Result<Keys, Stri
         .collect();
     let mut account_id = String::new();
     let mut pages = HashMap::new();
+    let mut people = HashMap::new();
     for g in identity
         .get("collection_keys")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        if !ids.contains(&text(g, "id"))
-            || text(g, "identity_key_id") != current.id
-            || text(g, "extension_id") != CORE
-            || text(g, "collection") != PAGES
-        {
+        let (extension, collection) = (text(g, "extension_id"), text(g, "collection"));
+        let held = match (extension, collection) {
+            (CORE, PAGES) => &mut pages,
+            (PEOPLE, PEOPLE) => &mut people,
+            _ => continue,
+        };
+        if !ids.contains(&text(g, "id")) || text(g, "identity_key_id") != current.id {
             continue;
         }
         let Some(version) = g
@@ -189,8 +224,8 @@ pub async fn load(api: &Api, device: &SecretKey, pin: &Pin) -> Result<Keys, Stri
                     text(g, "signature"),
                     &messages::collection_grant(
                         account,
-                        CORE,
-                        PAGES,
+                        extension,
+                        collection,
                         version,
                         &current.encryption_public_key,
                         text(g, "ephemeral_public_key"),
@@ -205,14 +240,23 @@ pub async fn load(api: &Api, device: &SecretKey, pin: &Pin) -> Result<Keys, Stri
             &encryption,
             text(g, "ephemeral_public_key"),
             text(g, "wrapped_key"),
-            &messages::collection_grant_aad(&current.encryption_public_key, CORE, PAGES, version),
+            &messages::collection_grant_aad(
+                &current.encryption_public_key,
+                extension,
+                collection,
+                version,
+            ),
         ) else {
             continue;
         };
         if key.len() == crypto::KEY_BYTES {
             account_id = account.to_string();
-            pages.insert(version, key);
+            held.insert(version, key);
         }
     }
-    Ok(Keys { account_id, pages })
+    Ok(Keys {
+        account_id,
+        pages,
+        people,
+    })
 }
