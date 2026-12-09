@@ -456,7 +456,14 @@ pub(crate) async fn verdict(
 }
 
 /// The keys of a keyed run's context: exactly those `begin` writes.
-const RUN_CONTEXT: &[&str] = &["unattended", "saves", "remote_servers", "fetches", "keyed"];
+const RUN_CONTEXT: &[&str] = &[
+    "unattended",
+    "saves",
+    "remote_servers",
+    "fetches",
+    "keyed",
+    "ran_on",
+];
 
 /// The row of a keyed run, as `drive` read it.
 pub(crate) struct KeyedRun<'a> {

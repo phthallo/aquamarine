@@ -110,13 +110,16 @@ macro_rules! columns {
 }
 const COLUMNS: &str = columns!();
 
-/// Whether the workflow `w` runs on one of its owner's devices: it was set
-/// to, and the server holds no live key copy for it, which makes it run
-/// while those devices are off.
-const ON_DEVICE: &str = "(w.runs_on = 'device' AND NOT EXISTS (SELECT 1 FROM workflow_keys k \
-     WHERE k.workflow_id = w.id AND k.wrapped_key IS NOT NULL))";
+/// Whether the workflow `w` runs on one of its owner's devices. With a live
+/// key copy the server also runs it, when no device took it ([`fallback`]).
+const ON_DEVICE: &str = "(w.runs_on = 'device')";
 /// How long a device's claim on a due workflow holds when no run follows.
 const CLAIM_FOR: TimeDelta = TimeDelta::minutes(10);
+/// How long a due device workflow with a key copy waits for a device.
+const UNCLAIMED_FOR: TimeDelta = TimeDelta::minutes(10);
+/// A device that runs workflows and was used this recently may still claim
+/// a due one, so the server waits `UNCLAIMED_FOR` for it.
+const DEVICE_SEEN_WITHIN: TimeDelta = TimeDelta::minutes(30);
 /// The most workflows one manifest declares.
 const MAX_MANIFEST_WORKFLOWS: usize = 5;
 const PURPOSE_LIMIT: usize = 120;
@@ -1085,34 +1088,48 @@ async fn run_now(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut notes = DeviceNotes::parse(&params, ctx.zone)?;
+    let driven = DeviceLoop::parse(&params, ctx.zone)?;
+    if driven.is_some() && notes.is_some() {
+        return Err(params::invalid(&[
+            "A run its device drives is sent no notes".to_string(),
+        ]));
+    }
     let mut tx = state.pool.begin().await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
     // A fixed step reaches no model.
     if workflow.tool.is_none() {
         require_ai_enabled(&ctx.user)?;
+    } else if driven.is_some() {
+        return Err(params::invalid(&[
+            "A workflow that runs one tool runs on the server".to_string(),
+        ]));
     }
     let now = time::now();
-    let claimed = match &notes {
-        Some(_) => {
-            let place: Option<(bool, bool)> = sqlx::query_as(&format!(
-                "SELECT {ON_DEVICE}, w.claimed_by IS NOT DISTINCT FROM $2 \
+    let claimed = if notes.is_some() || driven.is_some() {
+        let place: Option<(bool, bool)> = sqlx::query_as(&format!(
+            "SELECT {ON_DEVICE}, w.claimed_by IS NOT DISTINCT FROM $2 \
                  AND w.claimed_until > $3 FROM workflows w WHERE w.id = $1"
-            ))
-            .bind(workflow.id)
-            .bind(ctx.session.id)
-            .bind(now)
-            .fetch_optional(&mut *tx)
-            .await?;
-            match place {
-                Some((true, claimed)) => claimed,
-                _ => {
-                    return Err(params::invalid(&[
-                        "Only a workflow that runs on a device takes notes".to_string(),
-                    ]));
-                }
+        ))
+        .bind(workflow.id)
+        .bind(ctx.session.id)
+        .bind(now)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match place {
+            Some((true, claimed)) => claimed,
+            _ if driven.is_some() => {
+                return Err(params::invalid(&[
+                    "Only a workflow that runs on a device can be run by one".to_string(),
+                ]));
+            }
+            _ => {
+                return Err(params::invalid(&[
+                    "Only a workflow that runs on a device takes notes".to_string(),
+                ]));
             }
         }
-        None => false,
+    } else {
+        false
     };
     // The context goes only as far as the tools the run will be offered.
     if let Some(notes) = notes.as_mut()
@@ -1131,9 +1148,15 @@ async fn run_now(
             notes.context = None;
         }
     }
+    let sent = match (&notes, &driven) {
+        (Some(notes), _) => FromDevice::Notes(ctx.session.id, notes),
+        (_, Some(driven)) => FromDevice::Loop(ctx.session.id, driven),
+        _ => FromDevice::Nothing,
+    };
     let started = if claimed {
-        let started = begin(&mut tx, workflow.id, now, Trigger::Due, notes.as_ref()).await?;
-        let more = notes.as_ref().is_some_and(|n| n.more);
+        let started = begin(&mut tx, workflow.id, now, Trigger::Due, sent).await?;
+        let more =
+            notes.as_ref().is_some_and(|n| n.more) || driven.as_ref().is_some_and(|d| d.more);
         if started.is_some() && !more {
             reschedule(&mut tx, "w.id = $1", workflow.id, minute(now)).await?;
         }
@@ -1145,11 +1168,16 @@ async fn run_now(
             .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "This workflow is no longer due."))?
     } else {
         runs::rate_limited(&state, ctx.user.id)?;
-        start(&mut tx, workflow.id, now, notes.as_ref()).await?
+        start(&mut tx, workflow.id, now, sent).await?
     };
     tx.commit().await?;
     let unprocessable = |body: Value| (StatusCode::UNPROCESSABLE_ENTITY, Json(body));
     Ok(match started {
+        Started::Run(run) if driven.is_some() => {
+            let mut offer = agent::device_offer(&state.pool, run).await?;
+            offer["run_id"] = json!(run.to_string());
+            (StatusCode::CREATED, Json(offer)).into_response()
+        }
         Started::Run(run) => (
             StatusCode::CREATED,
             Json(json!({ "run_id": run.to_string() })),
@@ -1162,6 +1190,70 @@ async fn run_now(
             unprocessable(json!({ "error": error, "run_id": run.to_string() })).into_response()
         }
     })
+}
+
+/// What a device, by its session, sends with a run it starts.
+#[derive(Clone, Copy)]
+pub(crate) enum FromDevice<'a> {
+    Nothing,
+    /// Notes it decrypted, for the server's loop.
+    Notes(Uuid, &'a DeviceNotes),
+    /// The device runs the loop itself and sends no note text.
+    Loop(Uuid, &'a DeviceLoop),
+}
+
+/// `{ loop: "device", memory_notes, through, more }`: a run of a workflow
+/// that runs on a device, whose loop the device runs, calling the provider
+/// itself and the run's tools through `/ai/runs/:id/tool_calls`.
+pub(crate) struct DeviceLoop {
+    /// The ids of the notes titled "memory", which the server cannot read
+    /// where notes are sealed, so that writes to them are refused.
+    memory_notes: Vec<Uuid>,
+    /// As for [`DeviceNotes`].
+    through: Option<String>,
+    more: bool,
+}
+
+impl DeviceLoop {
+    /// `None` when the request does not ask for one.
+    fn parse(params: &Params, zone: Tz) -> Result<Option<Self>, ApiError> {
+        let refused = |message: &str| params::invalid(&[message.to_string()]);
+        match params.get("loop") {
+            None | Some(Value::Null) => return Ok(None),
+            Some(Value::String(place)) if place == "device" => {}
+            Some(_) => return Err(refused("Loop must be device")),
+        }
+        let memory_notes = match params.get("memory_notes") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(ids)) if ids.len() <= MAX_NOTES => ids
+                .iter()
+                .map(|id| id.as_str().and_then(|id| Uuid::parse_str(id).ok()))
+                .collect::<Option<Vec<Uuid>>>()
+                .ok_or_else(|| refused("Memory notes must be note ids"))?,
+            Some(_) => {
+                return Err(refused(&format!(
+                    "Memory notes must be a list of at most {MAX_NOTES} ids"
+                )));
+            }
+        };
+        let through = match params.get("through") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(
+                time::parse_time(text, zone)
+                    .map(|at| time::json(at, zone))
+                    .ok_or_else(|| refused("Times must be ISO 8601"))?,
+            ),
+            Some(_) => return Err(refused("Times must be ISO 8601")),
+        };
+        Ok(Some(Self {
+            memory_notes,
+            through,
+            more: params
+                .get("more")
+                .and_then(params::boolean)
+                .unwrap_or(false),
+        }))
+    }
 }
 
 /// Notes a device decrypted and sends with a run of a workflow that runs on
@@ -1331,6 +1423,27 @@ async fn since(
 /// is not running.
 const CLAIMABLE: &str = "(w.claimed_until IS NULL OR w.claimed_until <= $3) \
      AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = w.id AND r.status = 'running')";
+
+/// Whether the server runs the device workflow `w` with its live key copy,
+/// with `now` the placeholder of the current time: it is [`CLAIMABLE`], and
+/// it has waited `UNCLAIMED_FOR` or none of its owner's sessions that run
+/// workflows was used in `DEVICE_SEEN_WITHIN`. A session bound to no
+/// workspace counts for every one.
+fn fallback(now: &str) -> String {
+    format!(
+        "({ON_DEVICE} AND {claimable} \
+         AND EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = w.id \
+         AND k.wrapped_key IS NOT NULL AND k.expires_at > {now}) \
+         AND (w.next_run_at <= {now} - make_interval(mins => {unclaimed}) \
+         OR NOT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.identity_id = s.identity_id \
+         WHERE u.id = w.user_id AND (s.account_id IS NULL OR s.account_id = w.account_id) \
+         AND s.capabilities->>'runs_workflows' = 'true' \
+         AND s.last_used_at > {now} - make_interval(mins => {seen}))))",
+        claimable = CLAIMABLE.replace("$3", now),
+        unclaimed = UNCLAIMED_FOR.num_minutes(),
+        seen = DEVICE_SEEN_WITHIN.num_minutes(),
+    )
+}
 
 /// `GET /workflows/due`: the member's workflows that run on a device, whose
 /// time has come and that no device has claimed, each as `{ id, name,
@@ -1841,9 +1954,9 @@ pub(crate) async fn start(
     conn: &mut PgConnection,
     workflow_id: Uuid,
     now: NaiveDateTime,
-    notes: Option<&DeviceNotes>,
+    sent: FromDevice<'_>,
 ) -> Result<Started, ApiError> {
-    begin(conn, workflow_id, now, Trigger::Asked, notes)
+    begin(conn, workflow_id, now, Trigger::Asked, sent)
         .await?
         .ok_or_else(ApiError::not_found)
 }
@@ -1857,36 +1970,53 @@ enum Trigger {
     Due,
     /// The scheduler found changes the workflow watches for.
     Changed,
+    /// The scheduler found a due device workflow that no device took, which
+    /// the server runs with its key copy ([`fallback`]).
+    Fallback,
 }
 
 /// Starts a run of a workflow: the one place a run is made, called inside
 /// the trigger's own transaction. `None` when the scheduler's reason to
 /// start it no longer holds once its row is locked: for `Due`, the workflow
 /// is paused or not due at `now`, because another process started it; for
-/// `Changed`, see [`unhandled`] and [`limit`].
+/// `Fallback`, also that a device claimed it or [`fallback`] no longer
+/// holds; for `Changed`, see [`unhandled`] and [`limit`].
 async fn begin(
     conn: &mut PgConnection,
     workflow_id: Uuid,
     now: NaiveDateTime,
     trigger: Trigger,
-    notes: Option<&DeviceNotes>,
+    sent: FromDevice<'_>,
 ) -> Result<Option<Started>, ApiError> {
+    let (device, notes, driven) = match sent {
+        FromDevice::Nothing => (None, None, None),
+        FromDevice::Notes(session, notes) => (Some(session), Some(notes), None),
+        FromDevice::Loop(session, driven) => (Some(session), None, Some(driven)),
+    };
     // Before the workflow's row is locked: a run that finishes locks its own
     // row and then its workflow's, and the other order could deadlock.
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
-    let row = sqlx::query(
+    // The fallback is read under the row's lock, so that a device's claim
+    // that came first wins and one that comes after finds the run.
+    let row = sqlx::query(&format!(
         "SELECT account_id, user_id, name, instructions, tool, saves, remote_server_ids, fetches, \
          enabled AND next_run_at <= $2 AS due, enabled AND trigger = 'change' AS watches, \
-         on_record, on_action, last_change_id, limit_notified_at FROM workflows \
+         on_record, on_action, last_change_id, limit_notified_at, {} AS fallback FROM workflows w \
          WHERE id = $1 FOR UPDATE",
-    )
+        fallback("$2")
+    ))
     .bind(workflow_id)
     .bind(now)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
-    if trigger == Trigger::Due && row.try_get::<Option<bool>, _>("due")? != Some(true) {
-        return Ok(None);
+    let due = row.try_get::<Option<bool>, _>("due")? == Some(true);
+    match trigger {
+        Trigger::Due if !due => return Ok(None),
+        Trigger::Fallback if !due || row.try_get::<Option<bool>, _>("fallback")? != Some(true) => {
+            return Ok(None);
+        }
+        _ => {}
     }
     let account: Uuid = row.try_get("account_id")?;
     let user: Uuid = row.try_get("user_id")?;
@@ -2021,9 +2151,34 @@ async fn begin(
             context["notes_through"] = json!(notes.through);
         }
     }
+    if let Some(driven) = driven.filter(|_| tool.is_none()) {
+        context["device_loop"] = json!(true);
+        // The device reads and sends decrypted text to the provider itself,
+        // so the run's changes are cleaned up as a device run's are.
+        context["device_read"] = json!(true);
+        if !driven.memory_notes.is_empty() {
+            let ids: Vec<String> = driven.memory_notes.iter().map(Uuid::to_string).collect();
+            context["memory_notes"] = json!(ids);
+        }
+        if matches!(trigger, Trigger::Due) {
+            context["notes_through"] = json!(driven.through);
+        }
+    }
     if tool.is_some() {
         fixed_step::mark(&mut context);
     }
+    // A fixed step runs on the server whoever started it.
+    context["ran_on"] = match device.filter(|_| tool.is_none()) {
+        Some(session) => {
+            let name: Option<Option<String>> =
+                sqlx::query_scalar("SELECT name FROM sessions WHERE id = $1")
+                    .bind(session)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            json!({ "kind": "device", "session_id": session.to_string(), "device_name": name.flatten() })
+        }
+        None => json!({ "kind": "server" }),
+    };
     // Only here does a run become keyed: the copies held when it is made
     // are the ones it may read with, and a client cannot ask for it.
     let instructions: Option<String> = row.try_get("instructions")?;
@@ -2054,7 +2209,13 @@ async fn begin(
         None => None,
     };
     let by = (workflow_id, user, account);
-    let keyed = match workflow_keys::verdict(conn, by, &definition, stored.as_ref(), zone).await? {
+    // A run with notes from a device reads what the device sent, and one a
+    // device drives reads on the device, never with the server's copy.
+    let verdict = match device {
+        Some(_) => workflow_keys::Start::None,
+        None => workflow_keys::verdict(conn, by, &definition, stored.as_ref(), zone).await?,
+    };
+    let keyed = match verdict {
         workflow_keys::Start::None => Ok(()),
         workflow_keys::Start::Keyed(_) => {
             context["keyed"] = json!(true);
@@ -2120,7 +2281,15 @@ async fn begin(
     }
     match provider {
         Ok(_) => {
-            agent::enqueue(conn, run).await?;
+            // A run its device drives has no job: when the device is gone,
+            // `runs::fail_stale` fails it.
+            if driven.is_none() {
+                agent::enqueue(conn, run).await?;
+            }
+            if trigger == Trigger::Fallback {
+                let name: String = row.try_get("name")?;
+                notify_first_fallback(conn, account, user, workflow_id, &name).await?;
+            }
             Ok(Some(Started::Run(run)))
         }
         Err(error) => {
@@ -2164,7 +2333,8 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     settle(&mut tx, "notify_waiting", done.map_err(|e| e.to_string())).await?;
     tx.commit().await?;
     let now = time::now();
-    // A workflow that runs on a device stays due until one of them claims it.
+    // A workflow that runs on a device stays due until one of them claims it,
+    // or, with a key copy, until the server takes it as its fallback.
     let due: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT w.id FROM workflows w WHERE w.enabled AND w.next_run_at <= $1 \
          AND NOT {ON_DEVICE} ORDER BY w.next_run_at, w.id"
@@ -2172,8 +2342,17 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     .bind(now)
     .fetch_all(pool)
     .await?;
-    for workflow in due {
-        if let Err(error) = start_due(pool, workflow, now).await {
+    let unclaimed: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT w.id FROM workflows w WHERE w.enabled AND w.next_run_at <= $1 AND {} \
+         ORDER BY w.next_run_at, w.id",
+        fallback("$1")
+    ))
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    let due = due.into_iter().map(|id| (id, Trigger::Due));
+    for (workflow, trigger) in due.chain(unclaimed.into_iter().map(|id| (id, Trigger::Fallback))) {
+        if let Err(error) = start_due(pool, workflow, now, trigger).await {
             let error = error.body();
             tracing::error!(%workflow, %error, "a due workflow could not be started");
         }
@@ -2230,7 +2409,15 @@ async fn settle(
 async fn start_changed(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
     let tried = async {
         let mut tx = pool.begin().await?;
-        match begin(&mut tx, workflow, now, Trigger::Changed, None).await {
+        match begin(
+            &mut tx,
+            workflow,
+            now,
+            Trigger::Changed,
+            FromDevice::Nothing,
+        )
+        .await
+        {
             // Deleted since the job read it.
             Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
             other => other?,
@@ -2839,6 +3026,47 @@ async fn notify_waiting(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// Tells the member once per workspace, on the first run the server makes
+/// with a key copy because none of their devices took it, that it read
+/// their encrypted data there.
+async fn notify_first_fallback(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    workflow: Uuid,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    let first: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE memberships SET workflow_fallback_notified_at = $3 WHERE account_id = $1 \
+         AND user_id = $2 AND workflow_fallback_notified_at IS NULL RETURNING id",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(time::now())
+    .fetch_optional(&mut *conn)
+    .await?;
+    if first.is_none() {
+        return Ok(());
+    }
+    let body = format!(
+        "{name} ran on the server because none of your devices took it. The server opened \
+         your encrypted data with the workflow's key copy."
+    );
+    notifications::notify_member(
+        conn,
+        ForMember {
+            account,
+            user,
+            kind: "workflow_fallback",
+            title: "A workflow ran on the server",
+            body: Some(&body),
+            path: &path(account, workflow),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 /// Where a workflow's notification opens.
 pub(crate) fn path(account: Uuid, workflow: Uuid) -> String {
     format!("/{account}/settings/ai?workflow={workflow}")
@@ -2857,10 +3085,15 @@ fn minute(at: NaiveDateTime) -> NaiveDateTime {
 /// started, could not, or was left out because one is still running. When
 /// starting it fails, the next start still moves on, in a transaction of its
 /// own: left in the past, the workflow would fail the same way every minute.
-async fn start_due(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
+async fn start_due(
+    pool: &PgPool,
+    workflow: Uuid,
+    now: NaiveDateTime,
+    trigger: Trigger,
+) -> Result<(), ApiError> {
     let tried = async {
         let mut tx = pool.begin().await?;
-        let started = match begin(&mut tx, workflow, now, Trigger::Due, None).await {
+        let started = match begin(&mut tx, workflow, now, trigger, FromDevice::Nothing).await {
             // Deleted since the job read it.
             Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
             other => other?,

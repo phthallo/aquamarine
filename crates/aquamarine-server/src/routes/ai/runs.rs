@@ -37,6 +37,9 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs/{id}", get(show).delete(destroy))
         .route("/ai/runs/{id}/conversation", get(conversation))
         .route("/ai/runs/{id}/cancel", post(cancel))
+        .route("/ai/runs/{id}/forget_reply", post(forget_reply))
+        .route("/ai/runs/{id}/tool_calls", post(tool_calls))
+        .route("/ai/runs/{id}/finish", post(finish))
 }
 
 const MAX_PER_CONVERSATION: i64 = 30;
@@ -192,6 +195,7 @@ pub(crate) async fn of_workflow(
     let mut out = with_actions(conn, &runs, zone).await?;
     for (json, run) in out.iter_mut().zip(&runs) {
         json["keyed"] = json!(run.context.get("keyed").and_then(params::boolean) == Some(true));
+        json["ran_on"] = run.context.get("ran_on").cloned().unwrap_or(Value::Null);
     }
     Ok(out)
 }
@@ -225,7 +229,8 @@ pub(crate) enum Stale {
 /// scheduler looks at every such run each minute, the time counts from when
 /// the run was made, and the queue ends that job's run itself
 /// (`agent::discarded`). Nothing else ends a run whose job is gone, or whose
-/// job stays taken because the queue could not save how it ended.
+/// job stays taken because the queue could not save how it ended. A run a
+/// device drives has no job; its time counts from its last request.
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
     let (scope, id) = match which {
         Stale::Run(id) => ("id = $4", Some(id)),
@@ -241,7 +246,8 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
         "UPDATE ai_runs SET status = 'failed', updated_at = $1, error = CASE \
          WHEN workflow_id IS NULL THEN 'The request took too long and was stopped.' \
          ELSE 'The run stopped before it finished.' END \
-         WHERE {scope} AND status = 'running' AND created_at < $2 \
+         WHERE {scope} AND status = 'running' AND CASE \
+         WHEN context @> '{{\"device_loop\": true}}' THEN updated_at ELSE created_at END < $2 \
          AND (workflow_id IS NULL OR NOT EXISTS (SELECT 1 FROM queue_jobs q \
          WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL \
          AND (q.claimed_at IS NULL OR q.claimed_at > $3))) \
@@ -410,6 +416,81 @@ async fn cancel(
     let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
     tx.commit().await?;
     Ok(Json(out.pop().unwrap_or_default()))
+}
+
+/// `POST /ai/runs/:id/tool_calls`: `{ calls: [{ id, name, arguments }] }`
+/// of a run one of the member's devices drives, answered `{ results: [{ id,
+/// content, is_error }] }` as a server run's calls are.
+async fn tool_calls(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let run = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, ctx.account.id, &id).await?
+    };
+    let calls = params
+        .get("calls")
+        .and_then(Value::as_array)
+        .ok_or_else(|| params::invalid(&["Calls must be a list".to_string()]))?;
+    let results = agent::device_calls(&state.pool, run.id, calls).await?;
+    Ok(Json(json!({ "results": results })))
+}
+
+/// `POST /ai/runs/:id/finish`: `{ reply, failed, error }` from the device
+/// that drove the run, which ends it as the server's loop ends one.
+async fn finish(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let run = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, ctx.account.id, &id).await?
+    };
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    let failed = params
+        .get("failed")
+        .and_then(params::boolean)
+        .unwrap_or(false);
+    agent::device_finish(&state.pool, run.id, text("reply"), failed, text("error")).await?;
+    let mut conn = state.pool.acquire().await?;
+    let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+    let mut out = with_actions(&mut conn, std::slice::from_ref(&run), ctx.zone).await?;
+    Ok(Json(out.pop().unwrap_or_default()))
+}
+
+/// `POST /ai/runs/:id/forget_reply`: clears the reply and the lists and
+/// buttons beside it of an "Ask about this" run that has ended, once the app
+/// saved the answer in a sealed comment.
+async fn forget_reply(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let run = find(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    if !agent::is_light(&run.context) {
+        return Err(params::invalid(&[
+            "Only an Ask about this run's reply can be forgotten".to_string(),
+        ]));
+    }
+    let cleared = sqlx::query(
+        "UPDATE ai_runs SET reply = NULL, blocks = '[]'::jsonb \
+         WHERE id = $1 AND status <> 'running'",
+    )
+    .bind(run.id)
+    .execute(&mut *tx)
+    .await?;
+    if cleared.rows_affected() == 0 {
+        return Err(params::invalid(&["This run is still going".to_string()]));
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `GET /ai/runs/:id/conversation`: every run of the conversation, oldest
