@@ -77,22 +77,6 @@ fn take_instance_lock(dir: &std::path::Path) -> Instance {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::take_instance_lock;
-
-    #[test]
-    fn only_the_first_copy_running_is_first_and_the_next_start_is_first_again() {
-        let dir = std::env::temp_dir().join(format!("aquamarine-instance-{}", std::process::id()));
-        let first = take_instance_lock(&dir);
-        assert!(first.first);
-        assert!(!take_instance_lock(&dir).first);
-        drop(first);
-        assert!(take_instance_lock(&dir).first);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
-
 #[tauri::command]
 fn first_instance(instance: tauri::State<Instance>) -> bool {
     instance.first
@@ -148,4 +132,20 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_instance_lock;
+
+    #[test]
+    fn only_the_first_copy_running_is_first_and_the_next_start_is_first_again() {
+        let dir = std::env::temp_dir().join(format!("aquamarine-instance-{}", std::process::id()));
+        let first = take_instance_lock(&dir);
+        assert!(first.first);
+        assert!(!take_instance_lock(&dir).first);
+        drop(first);
+        assert!(take_instance_lock(&dir).first);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
