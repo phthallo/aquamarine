@@ -258,7 +258,7 @@ describe("vault", () => {
     expect(store.tasks.get("t1").priority).toBe(3);
     expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
     expect(server.state.pages.filter((p) => p.title === "Unscheduled (earlier version)").map((p) => p.body)).toEqual([old]);
-    expect(document.getElementById("note").textContent).toContain('The lists were kept as "Unscheduled (earlier version)".');
+    expect(vault.notices.map((n) => n.text)).toEqual(['Task lines that match no task were kept as "Unscheduled (earlier version)".']);
     // A line added once the folder has an index again is a new task.
     fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md") + "- [ ] Feed cat\n");
     await vault.run();
@@ -282,7 +282,7 @@ describe("vault", () => {
     expect(store.tasks.get("t1").status).toBe("inbox");
     expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
     expect(server.state.pages.filter((p) => p.title.endsWith("(earlier version)")).map((p) => [p.title, p.body])).toEqual([["Unscheduled (earlier version)", unscheduled]]);
-    expect(document.getElementById("note").textContent).toContain('The lists were kept as "Unscheduled (earlier version)".');
+    expect(vault.notices.map((n) => n.text)).toEqual(['Task lines that match no task were kept as "Unscheduled (earlier version)".']);
   });
 
   it("writes the task lists again before it records them, so a run that stops after adopting them adds no old line later", async () => {
@@ -309,7 +309,7 @@ describe("vault", () => {
     await vault.run();
     expect(vault.error).toBeNull();
     expect([...store.pages.values()].some((p) => p.title === "New idea")).toBe(true);
-    expect(document.getElementById("note").textContent).toContain("1 file in the workspace folder could not be read");
+    expect(vault.notices.map((n) => n.text)).toEqual(["1 file could not be read and was left out."]);
   });
 
   it("waits to adopt task lists until notes can be written", async () => {
@@ -578,13 +578,53 @@ describe("vault", () => {
     const archived = () => server.state.pages.filter((p) => /^Day \d$/.test(p.title) && p.archived_at).length;
     expect(archived()).toBe(0);
     expect(fs.files.has("/v/Day 1.md")).toBe(false);
-    const notice = document.getElementById("note");
-    expect(notice.textContent).toBe("6 notes have no file in the folder. Nothing was changed.Archive those notes");
+    expect(document.getElementById("note").textContent).toBe("The workspace folder needs a look.Show");
+    // A later toast does not lose it: the notice stays, past a restart.
+    document.getElementById("note").textContent = "";
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).notices.map((n) => n.text)).toEqual(["6 notes have no file in the folder. Nothing was changed."]);
+    const again = new Vault(store, fs);
+    await again.run();
+    expect(again.notices.map((n) => n.text)).toEqual(["6 notes have no file in the folder. Nothing was changed."]);
+    expect(document.getElementById("note").textContent).toBe("The workspace folder needs a look.Show");
 
-    notice.querySelector("button").click();
+    await again.act("missing");
     await vi.waitFor(() => expect([...store.pages.values()].filter((p) => /^Day \d$/.test(p.title) && p.archived_at)).toHaveLength(6));
+    expect(again.notices).toEqual([]);
     await store.flush();
     expect(archived()).toBe(6);
+  });
+
+  it("removes no file, and asks, when more than five notes are gone at once", async () => {
+    const { server, store, fs, vault } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    server.state.pages = server.state.pages.filter((p) => !p.id.startsWith("n"));
+    await store.refresh();
+    await vault.run();
+    expect(fs.files.has("/v/Day 1.md")).toBe(true);
+    expect(vault.notices.map((n) => n.text)).toEqual(["6 files belong to notes that are gone. Nothing was changed."]);
+    await vault.act("gone");
+    expect([1, 2, 3, 4, 5, 6].filter((i) => fs.files.has(`/v/Day ${i}.md`))).toEqual([]);
+    expect(vault.notices).toEqual([]);
+  });
+
+  it("removes and rewrites nothing when it runs while the store leaves the workspace", async () => {
+    const { server, store, fs, vault } = await setup();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    await store.refresh();
+    await vault.run();
+    const before = new Map(fs.files);
+    // The run starts once the store has cleared its records, and the next
+    // workspace opens only after it ends, as when the leave's save is slow.
+    let during;
+    const clear = store.clearRecords.bind(store);
+    store.clearRecords = () => { clear(); store.clearRecords = clear; during = vault.run(); };
+    const choose = store.chooseWorkspace.bind(store);
+    store.chooseWorkspace = (id) => during.then(() => choose(id));
+    await store.switchWorkspace("a2");
+    await during;
+    for (const [path, text] of before) if (!path.startsWith("/v/.aquamarine/")) expect(fs.files.get(path), path).toBe(text);
   });
 
   it("leaves a note file and the index whole when a write fails part way", async () => {
@@ -781,10 +821,9 @@ describe("vault", () => {
     expect(titles()).toEqual([]);
     for (const [path, text] of stale) expect(fs.files.get(path)).toBe(text);
     expect(server.state.pages.find((p) => p.id === "n1").body).toBe("Day 1 notes\n");
-    const notice = document.getElementById("note");
-    expect(notice.textContent).toBe("6 files in the folder differ from your notes. Nothing was changed.Import as new notes");
+    expect(vault.notices.map((n) => n.text)).toEqual(["6 files differ from your notes. Nothing was changed."]);
 
-    notice.querySelector("button").click();
+    await vault.act("differing");
     await vi.waitFor(() => expect([...store.pages.values()].filter((p) => p.title.endsWith("(from folder)"))).toHaveLength(6));
     await store.flush();
     expect(titles().sort()).toEqual([1, 2, 3, 4, 5, 6].map((i) => `Day ${i} (from folder)`));
@@ -803,7 +842,7 @@ describe("vault", () => {
       for (let i = 1; i <= 7; i++) fs.files.set(`/v/Day ${i}.md`, fs.files.get(`/v/Day ${i}.md`).replace(`Day ${i} notes`, "From a backup"));
       const vault = new Vault(store, fs);
       await vault.run();
-      expect(document.getElementById("note").textContent, change).toContain("7 files in the folder differ from your notes. Nothing was changed.");
+      expect(vault.notices.map((n) => n.text), change).toEqual(["7 files differ from your notes. Nothing was changed."]);
       const gone = change === "deleted" ? [1, 2, 3, 4, 5, 6, 7] : [1, 2];
       for (const i of gone) fs.files.delete(`/v/Day ${i}.md`);
       await vault.run();
@@ -871,22 +910,19 @@ describe("vault", () => {
     fs.files.set("/v/Trip.md", text);
     server.state.pages.find((p) => p.id === "p1").archived_at = "2026-11-03T10:00:00Z";
     await store.refresh();
-    const notes = [];
-    const notice = new MutationObserver(() => notes.push(document.getElementById("note")?.textContent));
-    notice.observe(document.body, { childList: true, subtree: true, characterData: true });
     const vault = new Vault(store, fs);
     await vault.run();
     await vault.run();
     await store.flush();
-    notice.disconnect();
     expect(fs.files.get("/v/Trip.md")).toBe(text);
     expect(server.state.pages.filter((p) => p.body.includes("Book the hotel"))).toEqual([]);
-    expect(new Set(notes.filter((n) => n?.includes("archived")))).toEqual(new Set(["1 file belongs to an archived note and was left alone."]));
+    expect(vault.notices.map((n) => n.text)).toEqual(["1 file belongs to an archived note and was left alone."]);
     expect(server.state.pages.find((p) => p.id === "p1").archived_at).not.toBeNull();
-    // Not said again after a restart.
-    document.getElementById("note").textContent = "";
-    await new Vault(store, fs).run();
-    expect(document.getElementById("note").textContent).not.toContain("archived");
+    // Not said again after it was dismissed and the app restarted.
+    await vault.dismiss("archived");
+    const again = new Vault(store, fs);
+    await again.run();
+    expect(again.notices).toEqual([]);
   });
 
   it("makes a file with an `id` line an earlier version wrote for a note that is gone a new note without that line", async () => {

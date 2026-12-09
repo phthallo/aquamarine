@@ -74,7 +74,13 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // hash of the sections.json last written.
 // `files`: the name each attachment was written under, by id.
 // `toldArchived`: the files of archived notes last said to be left alone.
-interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; toldArchived?: string }
+// `notices`: what the folder row in Settings lists until it is acted on or
+// dismissed.
+interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; toldArchived?: string; notices?: FolderNotice[] }
+// `ids`: the notes an action on it works on.
+export interface FolderNotice { kind: NoticeKind; text: string; ids?: string[] }
+type NoticeKind = "differing" | "missing" | "gone" | "archived" | "earlier" | "unreadable";
+export const NOTICE_ACTIONS: Partial<Record<NoticeKind, string>> = { differing: "Import as new notes", missing: "Archive those notes", gone: "Remove those files" };
 interface SectionEntry { id?: string; name?: string; items?: string[] }
 // A task deleted from a list file, with the tasks of the lines around it
 // and the subtasks deleted with it.
@@ -301,14 +307,18 @@ export class Vault extends EventTarget {
   // A failed run shows a note; the runs after it stay quiet until one works.
   private failing = false;
   private queued = false;
-  // Held files differing from their notes (IndexEntry.held): whether this
-  // session said so, and whether the person asked to import them.
-  private toldDiffering = false;
+  // Held files differing from their notes (IndexEntry.held): whether the
+  // person asked to import them.
   private importDiffering = false;
   // Notes with no file, past MISSING_UNASKED: the ids this session told the
   // person about, and those they asked to archive.
   private toldMissing = "";
   private archiveMissing: Set<string> | null = null;
+  // Files of notes that are gone, past MISSING_UNASKED: those the person
+  // asked to remove.
+  private removeGone: Set<string> | null = null;
+  // The note pointing to the folder row is shown once per start.
+  private alerted = false;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
   private cached: Index | null = null;
@@ -445,6 +455,9 @@ export class Vault extends EventTarget {
   // settings and attachments go on as usual.
   async run() {
     if (!this.enabled) return;
+    // The store's records are being cleared; the run after the leave reads
+    // the folder.
+    if (this.store.leaving) { this.dirty = true; return; }
     if (this.busy) { this.queued = true; return; }
     this.busy = true;
     this.error = this.watchError;
@@ -536,6 +549,7 @@ export class Vault extends EventTarget {
     if (!index || index.account !== account) index = { pages: {}, account };
     index.pages ||= {};
     this.cached = index;
+    this.alert();
     return index;
   }
 
@@ -561,6 +575,44 @@ export class Vault extends EventTarget {
     await this.fs!.mkdir(this.file(META));
     await this.writeWhole(this.file(`${META}/index.json`), text);
     this.writtenIndex = text;
+  }
+
+  get notices(): FolderNotice[] { return this.cached?.notices ?? []; }
+
+  // Replaces the notice of this kind; it is written with the index.
+  private tell(kind: NoticeKind, text: string, ids?: string[]) {
+    const index = this.cached!;
+    index.notices = [...(index.notices ?? []).filter((n) => n.kind !== kind), { kind, text, ...(ids ? { ids } : {}) }];
+    this.alert();
+  }
+
+  private untell(kind: NoticeKind) {
+    const index = this.cached;
+    if (index?.notices?.some((n) => n.kind === kind)) index.notices = index.notices.filter((n) => n.kind !== kind);
+    if (index && !index.notices?.length) delete index.notices;
+  }
+
+  private alert() {
+    if (this.alerted || !this.cached?.notices?.length) return;
+    this.alerted = true;
+    note("The workspace folder needs a look.", "warning", { label: "Show", run: () => { location.hash = "#/settings/members-and-folder"; } });
+  }
+
+  async act(kind: NoticeKind) {
+    const ids = new Set(this.notices.find((n) => n.kind === kind)?.ids ?? []);
+    if (kind === "differing") this.importDiffering = true;
+    if (kind === "missing") this.archiveMissing = ids;
+    if (kind === "gone") this.removeGone = ids;
+    this.untell(kind);
+    this.dirty = true;
+    this.changed();
+    await this.run();
+  }
+
+  async dismiss(kind: NoticeKind) {
+    this.untell(kind);
+    this.changed();
+    if (this.cached) await this.writeIndex(this.cached);
   }
 
   // Writes a copy beside `path` and renames it over, so a crash or a full
@@ -614,7 +666,8 @@ export class Vault extends EventTarget {
     const index = await this.index();
     if (notes && !(await this.mirrorNotes(index, generation, pulled))) return;
     if (store.stale(generation)) return;
-    if (index.tasks) await this.mirrorTasks(index);
+    // Lists written from records not loaded yet would be empty.
+    if (index.tasks && store.syncedAt) await this.mirrorTasks(index);
     const prefs = store.preferences;
     await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
@@ -688,11 +741,23 @@ export class Vault extends EventTarget {
     // One dropped on purpose goes, unless it was edited since: pull then
     // reads it back as a new note.
     const keptPaths = new Set(Object.values(next).map((e) => e.path));
+    const gone: [string, IndexEntry][] = [];
     for (const [id, old] of Object.entries(index.pages)) {
       if (next[id] || keptPaths.has(old.path)) continue;
       const dropped = isLocal(id) && store.droppedNote(id);
-      if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) removals.push(old);
+      if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) gone.push([id, old]);
       else next[id] = old;
+    }
+    // Past MISSING_UNASKED at once, the files stay until the person asks.
+    const asked = this.removeGone ?? new Set<string>();
+    this.removeGone = null;
+    const unasked = gone.filter(([id]) => !asked.has(id));
+    if (unasked.length > MISSING_UNASKED) {
+      for (const [id, old] of gone) next[id] = old;
+      this.tell("gone", `${unasked.length} files belong to notes that are gone. Nothing was changed.`, unasked.map(([id]) => id));
+    } else {
+      this.untell("gone");
+      removals.push(...gone.map(([, old]) => old));
     }
     // The watcher reports a folder edit only after it settles, so a file
     // about to be replaced or removed is read first; one edited since it was
@@ -902,7 +967,7 @@ export class Vault extends EventTarget {
       if (![...this.store.pages.values()].some((p) => p.title === title && p.body === text)) this.store.createPage(title, text);
       kept.push(`"${title}"`);
     }
-    if (kept.length) note(`Some task lines in the workspace folder match no task. The lists were kept as ${kept.join(", ")}.`, "warning");
+    if (kept.length) this.tell("earlier", `Task lines that match no task were kept as ${kept.join(", ")}.`);
     // The lists are written from the tasks before the index records them,
     // so no line of the old lists can ever be read as a new task.
     await this.mirrorTasks(index);
@@ -1140,7 +1205,8 @@ export class Vault extends EventTarget {
     }
     const toldArchived = archived.sort().join("\n");
     if (toldArchived !== (index.toldArchived ?? "")) {
-      if (archived.length) note(`${archived.length === 1 ? "1 file belongs to an archived note and was" : `${archived.length} files belong to archived notes and were`} left alone.`, "warning");
+      if (archived.length) this.tell("archived", `${archived.length === 1 ? "1 file belongs to an archived note and was" : `${archived.length} files belong to archived notes and were`} left alone.`);
+      else this.untell("archived");
       index.toldArchived = toldArchived || undefined;
       touched = true;
     }
@@ -1153,7 +1219,8 @@ export class Vault extends EventTarget {
     this.archiveMissing = null;
     const unasked = missing.filter((id) => active(id) && !asked.has(id));
     const hold = unasked.length > MISSING_UNASKED ? new Set(unasked) : new Set<string>();
-    for (const id of missing) {
+    // Notes not loaded since the workspace changed are not archived.
+    for (const id of store.syncedAt ? missing : []) {
       if (hold.has(id)) continue;
       delete index.pages[id];
       if (active(id)) await store.archivePage(id);
@@ -1162,10 +1229,10 @@ export class Vault extends EventTarget {
     const told = [...hold].sort().join("\n");
     if (hold.size && told !== this.toldMissing) {
       this.toldMissing = told;
-      note(`${hold.size} notes have no file in the folder. Nothing was changed.`, "warning", {
-        label: "Archive those notes",
-        run: () => { this.archiveMissing = hold; this.dirty = true; void this.run(); }
-      });
+      this.tell("missing", `${hold.size} notes have no file in the folder. Nothing was changed.`, [...hold]);
+      touched = true;
+    } else if (!hold.size) {
+      this.untell("missing");
     }
     const dirs = this.dirs();
     for (const id of relocated) {
@@ -1249,15 +1316,14 @@ export class Vault extends EventTarget {
     if ((differing.length > FROM_FOLDER_UNASKED || held) && !this.importDiffering) {
       const fresh = differing.some(([e]) => !e.held);
       for (const [e] of differing) e.held = true;
-      if (fresh || !this.toldDiffering) {
-        this.toldDiffering = true;
+      // Held files were told about when they were held: a dismissed notice
+      // stays dismissed until another file differs.
+      if (fresh) {
         touched = true;
-        note(`${differing.length} files in the folder differ from your notes. Nothing was changed.`, "warning", {
-          label: "Import as new notes",
-          run: () => { this.importDiffering = true; this.dirty = true; void this.run(); }
-        });
+        this.tell("differing", `${differing.length} files differ from your notes. Nothing was changed.`);
       }
     } else {
+      this.untell("differing");
       for (const [e, page, text] of differing) {
         const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
         const body = fileBody(text, page.id);
@@ -1298,7 +1364,8 @@ export class Vault extends EventTarget {
     if (fromFolder) {
       note(`${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".`, "warning");
     }
-    if (unreadable.size) note(`${unreadable.size === 1 ? "1 file" : `${unreadable.size} files`} in the workspace folder could not be read and ${unreadable.size === 1 ? "was" : "were"} left out.`, "warning");
+    if (unreadable.size) this.tell("unreadable", `${unreadable.size === 1 ? "1 file" : `${unreadable.size} files`} could not be read and ${unreadable.size === 1 ? "was" : "were"} left out.`);
+    else this.untell("unreadable");
     if (await this.pullSections(index)) touched = true;
     if (touched) await this.writeIndex(index);
     return true;

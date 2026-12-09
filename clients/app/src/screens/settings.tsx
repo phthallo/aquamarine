@@ -33,6 +33,7 @@ import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 import { holdBodyClass } from "~/ui/body-class";
+import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
@@ -246,6 +247,19 @@ function Workspace(props: { store: Store }) {
               </Show>
             </div>
           </Row>
+          <Show when={vault().notices.length}>
+            <ul class="folder-notices" aria-label="Workspace folder">
+              <For each={vault().notices as FolderNotice[]}>{(n) => (
+                <li>
+                  <span>{n.text}</span>
+                  <Show when={NOTICE_ACTIONS[n.kind]}>
+                    {(label) => <Button size="sm" variant="outline" onClick={() => attempt(() => vault().act(n.kind))} disabled={vault().busy}>{label()}</Button>}
+                  </Show>
+                  <Button size="sm" variant="ghost" onClick={() => attempt(() => vault().dismiss(n.kind))}>Dismiss</Button>
+                </li>
+              )}</For>
+            </ul>
+          </Show>
         </Show>
       </div>
       <Members store={props.store} />

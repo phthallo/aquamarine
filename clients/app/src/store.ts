@@ -899,6 +899,7 @@ export class Store extends EventTarget {
     }
   }
   get heldWrites() { return this.held?.count ?? 0; }
+  get leaving() { return this._leaving != null; }
   get heldWorkspace() { return this.held?.workspace ?? ""; }
 
   // Every way off a workspace runs this, before anything of the next
@@ -1199,7 +1200,6 @@ export class Store extends EventTarget {
     this._cursor = 0;
     this._api = null;
     this.nextGeneration();
-    this.syncedAt = null;
     this.clearRecords();
     this.start();
   }
@@ -1291,6 +1291,9 @@ export class Store extends EventTarget {
   // A workspace or session change: work started before it is thrown away.
   private nextGeneration() {
     this._generation++;
+    // The records are cleared next: until a sync loads them again nothing,
+    // such as a workspace folder run, may take them for the workspace's.
+    this.syncedAt = null;
     this.syncing = false;
     this._flushHalted = false;
     // Undo would queue writes with the last workspace's ids.
