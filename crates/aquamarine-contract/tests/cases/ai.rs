@@ -9803,7 +9803,8 @@ fn workflow_proposed_refused(env: &Env) -> Outcome {
 /// A workflow with a key copy and two change starts: a run that a task and
 /// an event started lists both, still passes the check that its prompt is
 /// one the server made, and reads the sealed note. Changing the starts keeps
-/// the copy.
+/// the copy. A limited client's task then starts a run that is not keyed,
+/// though the copy is still live.
 fn workflow_key_change_starts(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -9858,6 +9859,30 @@ fn workflow_key_change_starts(env: &Env) -> Outcome {
             .is_some_and(|second| second.body.contains("SECRET-NOTE"))
         {
             return Err("the keyed run did not read the sealed note".into());
+        }
+        drop(sent);
+
+        // A limited client's task starts a run that the live copy does not
+        // open.
+        requests.lock().map_err(|e| e.to_string())?.clear();
+        age_runs(env, &keyed.workflow)?;
+        let client = ws.scoped(&["read:tasks", "write:tasks"])?;
+        env.call(
+            "POST",
+            "/tasks",
+            Some(&client),
+            Some(&ws.account()),
+            Body::Json(&json!({ "title": "Read the Plans note" })),
+        )?
+        .status(201)?;
+        workflows_job(env)?;
+        newest_run(ws, &keyed.workflow, 2)?;
+        let listed = ws.get(&format!("{path}/runs"))?;
+        listed.same("/0/keyed", json!(false))?;
+        listed.same("/0/limited_to", json!(["read:tasks", "write:tasks"]))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        if sent.is_empty() || sent.iter().any(|r| r.body.contains("SECRET-NOTE")) {
+            return Err("the limited run read the sealed note with the copy".into());
         }
         drop(sent);
         ws.delete(&path)?.status(204)

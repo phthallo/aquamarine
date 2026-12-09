@@ -301,22 +301,59 @@ fn workspace_limit(env: &Env) -> Outcome {
 
     // A copy that replaces a plain attachment counts without it; the plain
     // one stays until the device deletes it.
-    let copy = |replaces: &str| {
+    let copy = |replaces: &str, bytes: &'static [u8]| {
         ws.call(
             "POST",
             &format!(
                 "/attachments?id={}&name=copy.bin&replaces={replaces}",
                 Uuid::new_v4()
             ),
-            Body::Raw("application/octet-stream", b"copy"),
+            Body::Raw("application/octet-stream", bytes),
         )
     };
-    copy(&Uuid::new_v4().to_string())?.refused(
+    copy(&Uuid::new_v4().to_string(), b"copy")?.refused(
         422,
         "Replaces must name a plain attachment in this workspace",
     )?;
-    copy(&seed.to_string())?.status(201)?;
-    ws.get("/attachments")?.same("/attachments/4", Value::Null)
+    copy(&seed.to_string(), b"copy")?.status(201)?;
+    ws.get("/attachments")?
+        .same("/attachments/4", Value::Null)?;
+
+    // Copies that name the same plain attachment share the room it frees:
+    // with 4 bytes left once it is gone, a second 4-byte copy fits and a
+    // third is refused, so the workspace holds at most the limit plus that
+    // attachment until the device deletes it.
+    let used = ws
+        .get("/settings/members")?
+        .at("/files/used")
+        .as_i64()
+        .ok_or("no used bytes")?;
+    let others = used - (LIMIT - 1003 - FILE.len() as i64);
+    env.exec(
+        sqlx::query(
+            "INSERT INTO attachments (id, account_id, name, content_type, size, sha256, sealed, \
+             created_by, created_at) VALUES ($1, $2, 'filler.bin', 'application/octet-stream', $3, \
+             'filler', false, $4, now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(account)
+        .bind(LIMIT - 4 - others)
+        .bind(ws.user_id),
+    )?;
+    copy(&seed.to_string(), b"cop2")?.status(201)?;
+    copy(&seed.to_string(), b"cop3")?.status(413)?;
+    let held = ws
+        .get("/settings/members")?
+        .at("/files/used")
+        .as_i64()
+        .ok_or("no used bytes")?;
+    let seed_size = LIMIT - 1003 - FILE.len() as i64;
+    if held != LIMIT + seed_size {
+        return Err(format!(
+            "copies of one attachment hold {held} bytes, not the limit plus it"
+        ));
+    }
+    Ok(())
 }
 
 const FILES: &str = "/extensions/recipes/files";

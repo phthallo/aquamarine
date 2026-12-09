@@ -558,6 +558,22 @@ fn session_code_mail(env: &Env) -> Outcome {
     }
     let expired = "That code has expired. Request a new one.";
     let wrong = "That code is not right. Check it and try again.";
+    // A request without `pending` at all, as an app from before it sends,
+    // is refused as expired and counts against no code (checked below).
+    for code in ["ZZZZZZZZ", second.as_str()] {
+        let sent = json!({ "code": code, "email_address": ws.email, "device_name": "Phone" });
+        env.call_out(
+            "POST",
+            "/api/v1/session",
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", "203.0.113.90"),
+            ],
+            Some(sent.to_string().as_bytes()),
+        )?
+        .refused(401, expired)?;
+    }
     // The right code is refused without its own token: with none, with a
     // made-up one, or with the other code's token, which it counts against.
     guess(&second, "", 0)?.refused(401, expired)?;
