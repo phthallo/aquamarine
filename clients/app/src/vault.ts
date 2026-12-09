@@ -1004,8 +1004,19 @@ export class Vault extends EventTarget {
   // version)".
   async adoptTasks(index: Index) {
     if (index.tasks) return;
-    // An earlier version note cannot be made while notes cannot be written.
-    if (!this.store.syncedAt || this.store.writeBlockedNow("pages")) { this.dirty = true; return; }
+    if (!this.store.syncedAt) { this.dirty = true; return; }
+    const found: [string, string][] = [];
+    for (const rel of Object.values(TASK_FILES)) {
+      const text = await this.readTaskFile(rel);
+      if (text != null) found.push([rel, text]);
+    }
+    // An earlier version note cannot be made while notes cannot be written;
+    // a folder with no lists needs none. A list that can't be read is
+    // waited for.
+    if ((found.length && this.store.writeBlockedNow("pages")) || [...TASK_PATHS].some((rel) => this.unreadable.has(rel))) {
+      this.dirty = true;
+      return;
+    }
     const tasks = [...this.store.tasks.values()];
     const used = new Set<string>();
     const take = (match: (task: Task) => boolean) => {
@@ -1014,9 +1025,7 @@ export class Vault extends EventTarget {
       return task?.id;
     };
     const read: [string, string, { raw: string; title: string; done: boolean }[]][] = [];
-    for (const rel of Object.values(TASK_FILES)) {
-      const text = await this.readTaskFile(rel);
-      if (text == null) continue;
+    for (const [rel, text] of found) {
       await this.put(`${META}/adopted/${rel}`, text);
       read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title, done: line.done }] : []; })]);
     }

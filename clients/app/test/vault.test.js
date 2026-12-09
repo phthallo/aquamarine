@@ -344,6 +344,28 @@ describe("vault", () => {
     expect([...store.pages.values()].filter((p) => p.title === "Unscheduled (earlier version)")).toHaveLength(1);
   });
 
+  it("writes the task lists into a new folder while notes can't be written", async () => {
+    const { store, fs, vault } = await setup();
+    vi.spyOn(store, "writeBlockedNow").mockReturnValue("Unlock your notes to save this.");
+    vi.spyOn(store, "writeBlocked").mockResolvedValue("Unlock your notes to save this.");
+    await vault.run();
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Buy milk");
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).tasks).toBe(true);
+    expect([...fs.files.keys()].some((p) => p.startsWith("/v/.aquamarine/adopted/"))).toBe(false);
+  });
+
+  it("waits to adopt the task lists while one of them can't be read", async () => {
+    const { fs, vault } = await setup();
+    fs.files.set("/v/Tasks/Unscheduled.md", "- [ ] Call vet\n");
+    const readText = fs.readText;
+    fs.readText = async (p) => { if (p === "/v/Tasks/Unscheduled.md") throw new Error("Permission denied"); return readText(p); };
+    await vault.run();
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).tasks).toBeUndefined();
+    fs.readText = readText;
+    await vault.run();
+    expect(fs.files.get("/v/.aquamarine/adopted/Tasks/Unscheduled.md")).toBe("- [ ] Call vet\n");
+  });
+
   it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
