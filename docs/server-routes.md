@@ -1658,10 +1658,10 @@ logged with origin `agent`, so it starts no workflow.
 - [x] GET /api/v1/workflows
 - [x] GET /api/v1/workflows/tools
 - [x] GET /api/v1/workflows/writers
-- [x] POST /api/v1/workflows
-- [x] PATCH /api/v1/workflows/:id
+- [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also in "Save at once"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
+- [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
-- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools; `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/workflows/:id/runs
 - [x] GET /api/v1/workflows/key_holder
 - [x] GET /api/v1/workflows/keys
@@ -1768,7 +1768,8 @@ Notifications of key copies, each with `user_id` set:
   after reading encrypted data under `search_after_read`, before the query
   is sent: "<name> searched the web after reading encrypted data".
 - `workflow_key_saved`, to the owner once per run that saves changes outside
-  encrypted collections after reading under `save_after_read`, in the
+  encrypted collections after reading under `save_after_read` (the key
+  copy's for a keyed run, the workflow's for a device run), in the
   transaction that saves the first one and retitled for each later one:
   "<name> saved <n> change(s) outside encrypted data after reading it".
 

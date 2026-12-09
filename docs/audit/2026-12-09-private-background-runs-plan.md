@@ -16,6 +16,7 @@ Owner, 2026-12-09:
 - The desktop agent keeps its keys while the screen is locked. Dropping them would send those runs to the server fallback, which exposes more than keys in the memory of a locked computer.
 - Native mobile apps are out of scope. Mobile uses the web app.
 - End-to-end encryption must not make the app harder to use.
+- A run a device drives follows the same after-read rule as a server run with a key copy: once it has read encrypted notes, its saves of plain records (tasks, events) wait for the member, unless that workflow has "save after read" on. Writes that stay encrypted still save at once.
 
 Settled earlier (do not reopen): tasks made from note text keep plain titles; a key token on `/mcp` may write plain copies; AI features live inside existing screens; one filled button per area; no compatibility code (zero users).
 
@@ -86,7 +87,7 @@ Check: a test that the closed-window app claims a due run; build only for the tr
 ### Phase 3b. Device-side agent loop (4 to 5 days)
 
 - The device runs the loop: it calls the provider directly, and each tool call goes to a new run-bound endpoint, `POST /ai/runs/:id/tool_calls`. That endpoint applies the same toolbox as a server run: tool scopes, ask-first proposals and Undo in `ai_actions`, the after-read limits, and agent origin on changes, so change triggers do not loop. Sealed reads and writes stay on the device.
-- The loop lives in one Rust module shared by the server and the runner (moved out of `routes/ai/agent.rs` into a crate both build). The desktop calls it through a Tauri command; the browser has a TypeScript copy limited to the provider formats it can reach.
+- The desktop and the browser run one TypeScript loop (`src/device_loop.ts`) in the webview. The server and the runner share one Rust loop (Phase 5 moves it out of `routes/ai/agent.rs` into a crate both build). Both loops call the same run-bound endpoint, so the server's rules hold whichever runs.
 - The device needs the member's provider key: `GET /ai/providers/:id/key` answers it to the provider owner's full session or runner session only. Key tokens and other scoped tokens are refused. The device keeps it in memory.
 - A browser tab runs workflows only while open, and only with providers that accept browser requests. Otherwise it does not claim.
 - What this buys: on a device run, the server no longer receives decrypted notes or prompts. With the fallback switch off, the server never sees the text at all. With it on, the server could still open the collection with its copy, but it no longer handles the text on every run.
