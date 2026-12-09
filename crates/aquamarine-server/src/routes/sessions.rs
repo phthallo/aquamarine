@@ -56,9 +56,8 @@ pub fn router() -> Router<AppState> {
 
 const MAGIC_LINK_LIFETIME: TimeDelta = TimeDelta::minutes(15);
 const PENDING_LIFETIME: TimeDelta = TimeDelta::minutes(10);
-/// Wrong guesses a code takes before it stops working. Each wrong guess at
-/// an address counts against every live code of that address, since a
-/// guess is compared with all of them.
+/// Wrong guesses a code takes before it stops working, counted apart for
+/// guesses with `pending` and with the link's proof (`redeem_magic_link`).
 const CODE_ATTEMPTS: i32 = 10;
 /// Codes sent to one address: at most one a minute and five an hour,
 /// counted from `magic_links`, so the limits hold across restarts and
@@ -239,9 +238,7 @@ pub(crate) async fn send_magic_link(
          VALUES ($1, $2, 'sign_in', $3, $4, $4, $5) RETURNING id",
     )
     .bind(identity)
-    .bind(encryption::encrypt(
-        &token::alphanumeric(8)?.to_uppercase(),
-    )?)
+    .bind(encryption::encrypt(&token::sign_in_code(8)?)?)
     .bind(now + MAGIC_LINK_LIFETIME)
     .bind(now)
     .bind(pending_digest(&pending))
