@@ -280,7 +280,9 @@ pub(crate) fn link_proof(magic_link: Uuid) -> Result<String, ApiError> {
 /// for it or the proof in its email. A guess without either is refused as
 /// an expired code and counts against nothing; a wrong guess counts only
 /// against the code whose proof it carries, and the caller commits that even
-/// though sign-in fails.
+/// though sign-in fails. Guesses with `pending` and with the link's proof
+/// are counted apart: whoever asked for a code for someone else's address
+/// can lock only their own way in, never the link its owner was sent.
 pub(crate) async fn redeem_magic_link(
     conn: &mut PgConnection,
     code: &str,
@@ -291,9 +293,10 @@ pub(crate) async fn redeem_magic_link(
         return Ok(Redeemed::Expired);
     }
     let now = time::now();
-    let found: Vec<(Uuid, Uuid, String, i32, Option<String>)> = sqlx::query_as(
+    let found: Vec<(Uuid, Uuid, String, i32, Option<String>, i32)> = sqlx::query_as(
         "SELECT magic_links.id, magic_links.identity_id, magic_links.code, \
-         magic_links.wrong_guesses, magic_links.pending_digest FROM magic_links \
+         magic_links.wrong_guesses, magic_links.pending_digest, \
+         magic_links.link_wrong_guesses FROM magic_links \
          JOIN identities ON identities.id = magic_links.identity_id \
          WHERE identities.email_address = $1 AND magic_links.used_at IS NULL \
          AND magic_links.expires_at > $2 FOR UPDATE OF magic_links",
@@ -309,13 +312,22 @@ pub(crate) async fn redeem_magic_link(
             .4
             .as_deref()
             .is_some_and(|stored| auth::constant_time_eq(stored.as_bytes(), digest.as_bytes()));
-        if by_token || crate::key_ring::sealed(pending, &["sign-in link", &row.0.to_string()])? {
-            held = Some(row);
+        if by_token {
+            held = Some((row, "wrong_guesses"));
+            break;
+        }
+        if crate::key_ring::sealed(pending, &["sign-in link", &row.0.to_string()])? {
+            held = Some((row, "link_wrong_guesses"));
             break;
         }
     }
-    let Some((id, identity, stored, wrong, _)) = held else {
+    let Some(((id, identity, stored, by_pending, _, by_link), counter)) = held else {
         return Ok(Redeemed::Expired);
+    };
+    let wrong = if counter == "wrong_guesses" {
+        by_pending
+    } else {
+        by_link
     };
     if wrong >= CODE_ATTEMPTS {
         return Ok(Redeemed::TooManyAttempts);
@@ -337,10 +349,12 @@ pub(crate) async fn redeem_magic_link(
             .await?;
         return Ok(Redeemed::Identity(identity));
     }
-    sqlx::query("UPDATE magic_links SET wrong_guesses = wrong_guesses + 1 WHERE id = $1")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(&format!(
+        "UPDATE magic_links SET {counter} = {counter} + 1 WHERE id = $1"
+    ))
+    .bind(id)
+    .execute(&mut *conn)
+    .await?;
     Ok(Redeemed::Wrong)
 }
 

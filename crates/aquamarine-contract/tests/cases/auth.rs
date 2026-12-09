@@ -27,6 +27,7 @@ pub const CASES: &[Case] = &[
     case("auth/key-token-reaches-only-records", key_token),
     case("auth/session-code", session_code),
     case("auth/session-code-mails-the-code", session_code_mail),
+    case("auth/session-code-link-lockout", session_code_link_lockout),
     case("auth/session-create", session_create),
     case("auth/session-create-scoped", session_create_scoped),
     case("auth/session-github-web", github_web),
@@ -421,6 +422,91 @@ fn session_code(env: &Env) -> Outcome {
     let body = json!({ "email_address": ws.email });
     let resp = env.call("POST", "/session/code", None, None, Body::Json(&body))?;
     env.expect(&resp, "session_code")
+}
+
+/// Someone who asks for a code for another person's address and burns it
+/// with ten wrong guesses through their own `pending` locks only that way
+/// in: the link the person was sent still signs in with the code. Ten wrong
+/// guesses with the link's proof lock only the link, and the requester's
+/// `pending` still works.
+fn session_code_link_lockout(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Each request names its own client address, so that only the limits
+    // counted by email address, code and token apply.
+    let post = |path: &str, body: Value, n: u8| {
+        env.call_out(
+            "POST",
+            path,
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", &format!("198.51.100.{n}")),
+            ],
+            Some(body.to_string().as_bytes()),
+        )
+    };
+    // A code for the address: the requester's `pending`, and the code and
+    // the link's proof from the message.
+    let request = |n: u8| -> Result<(String, String, String), String> {
+        mail::forget(&ws.email);
+        env.exec(
+            sqlx::query(
+                "UPDATE magic_links SET created_at = created_at - interval '2 minutes' \
+                 WHERE identity_id = $1",
+            )
+            .bind(ws.identity_id),
+        )?;
+        let asked = post(
+            "/api/v1/session/code",
+            json!({ "email_address": ws.email }),
+            n,
+        )?;
+        asked.status(202)?;
+        let pending = asked
+            .at("/pending")
+            .as_str()
+            .ok_or("no pending token")?
+            .to_string();
+        let sent = mail::to(&ws.email)?;
+        let code = sent
+            .subject
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let proof = sent
+            .text
+            .split("&proof=")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .ok_or("the message has no link proof")?
+            .to_string();
+        Ok((pending, code, proof))
+    };
+    let guess = |code: &str, pending: &str, n: u8| {
+        post(
+            "/api/v1/session",
+            json!({ "code": code, "email_address": ws.email, "device_name": "Phone", "pending": pending }),
+            n,
+        )
+    };
+    let wrong = "That code is not right. Check it and try again.";
+    let locked = "Too many wrong codes. Request a new code.";
+
+    let (pending, code, proof) = request(1)?;
+    for n in 10..20 {
+        guess("ZZZZZZZZ", &pending, n)?.refused(401, wrong)?;
+    }
+    guess(&code, &pending, 20)?.refused(401, locked)?;
+    guess(&code, &proof, 21)?.status(201)?;
+
+    let (pending, code, proof) = request(2)?;
+    for n in 30..40 {
+        guess("ZZZZZZZZ", &proof, n)?.refused(401, wrong)?;
+    }
+    guess(&code, &proof, 40)?.refused(401, locked)?;
+    guess(&code, &pending, 41)?.status(201)?;
+    Ok(())
 }
 
 /// The emailed code is the one the server stored, in the subject, the text

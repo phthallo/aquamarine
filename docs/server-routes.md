@@ -145,8 +145,12 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
   `POST /session/code` answered, or the emailed link's `proof`; a guess
   without one that names a live code of the address answers as an expired
   code and counts nothing, and a wrong guess counts only against the code
-  it names, so someone who knows the address cannot end its codes. Cases
-  `auth/session-code-mails-the-code`, `signin/magic-link-other-browser`.)
+  it names, so someone who knows the address cannot end its codes. Guesses
+  with `pending` count in `magic_links.wrong_guesses` and those with the
+  proof in `link_wrong_guesses` (migration `20261209150000`), each capped at
+  10, so the requester of a code cannot lock its emailed link. Cases
+  `auth/session-code-mails-the-code`, `auth/session-code-link-lockout`,
+  `signin/magic-link-other-browser`.)
 - [x] DELETE /api/v1/session
 - [x] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`;
   new in Rust: answers `pending`, stored as `magic_links.pending_digest`,
