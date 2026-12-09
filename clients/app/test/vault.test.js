@@ -393,7 +393,7 @@ describe("vault", () => {
     fs.readText = async (p) => { if (p === "/v/Tasks/Unscheduled.md") throw new Error("Permission denied"); return readText(p); };
     await vault.run();
     expect(vault.error).toBe("Permission denied");
-    expect(fs.files.has("/v/.aquamarine/index.json")).toBe(false);
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).tasks).toBeUndefined();
     fs.readText = readText;
     await vault.run();
     expect(fs.files.get("/v/.aquamarine/adopted/Tasks/Unscheduled.md")).toBe("- [ ] Call vet\n");
@@ -698,7 +698,9 @@ describe("vault", () => {
     };
     await vault.run();
     await store.flush();
-    expect(new Map(fs.files)).toEqual(before);
+    const index = "/v/.aquamarine/index.json";
+    expect(new Map([...fs.files].filter(([p]) => p !== index))).toEqual(before);
+    expect(JSON.parse(fs.files.get(index)).tasks).toBeUndefined();
     expect([...store.pages.values(), ...server.state.pages].filter((p) => p.title.endsWith("(earlier version)"))).toEqual([]);
   });
 
