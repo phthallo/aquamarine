@@ -858,6 +858,8 @@ fn for_proposer(out: &mut Value) {
         start["missing"] = json!(false);
     }
     out["conditions_gone"] = json!([]);
+    // Worked out on the workspace's time zone.
+    out["warning"] = Value::Null;
 }
 
 /// The member's own workflows in the workspace and their waiting
@@ -1304,7 +1306,7 @@ async fn destroy(
     }
     match delete(&mut tx, &[workflow.id]).await {
         Ok(()) => tx.commit().await?,
-        Err(error) if deadlock(&error) => {
+        Err(error) if crate::error::deadlock(&error) => {
             let _ = tx.rollback().await;
             let mut tx = state.pool.begin().await?;
             delete(&mut tx, &[workflow.id]).await?;
@@ -1313,15 +1315,6 @@ async fn destroy(
         Err(error) => return Err(error.into()),
     }
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// Postgres stopped this transaction to end a deadlock.
-fn deadlock(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .and_then(|error| error.code())
-        .as_deref()
-        == Some("40P01")
 }
 
 /// Deletes workflows, their runs first. A run that finishes locks its own
@@ -1749,19 +1742,32 @@ async fn due(
             Ok(conditions) => conditions.map_or_else(Vec::new, |c| c.clock),
             Err(_) => {
                 workflow_conditions::log_unreadable(id);
-                workflow_starts::move_on(&mut conn, id, now, minute(now)).await?;
+                skip_due(&state.pool, id, now).await?;
                 continue;
             }
         };
         if !allows_any(&clock, &due_times(&mut conn, id, now).await?, ctx.zone) {
             // Skipped, as the job skips a server workflow's held-back start.
-            workflow_starts::move_on(&mut conn, id, now, minute(now)).await?;
+            skip_due(&state.pool, id, now).await?;
             continue;
         }
         let since = since(&mut conn, id, ctx.zone).await?;
         out.push(json!({ "id": id.to_string(), "name": name, "since": since }));
     }
     Ok(Json(out))
+}
+
+/// Moves a device workflow's due starts on without a run, holding its row
+/// as the job and a claim do.
+async fn skip_due(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM workflows WHERE id = $1 FOR UPDATE")
+        .bind(workflow)
+        .execute(&mut *tx)
+        .await?;
+    workflow_starts::move_on(&mut tx, workflow, now, minute(now)).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// `POST /workflows/:id/claim`: this session takes a due device workflow
@@ -1773,6 +1779,11 @@ async fn claim(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let mut tx = state.pool.begin().await?;
+    let (unlocked, _) = find(&mut tx, &ctx, &id).await?;
+    sqlx::query("SELECT 1 FROM workflows WHERE id = $1 FOR UPDATE")
+        .bind(unlocked.id)
+        .execute(&mut *tx)
+        .await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
     let now = time::now();
     let times = due_times(&mut tx, workflow.id, now).await?;
@@ -1834,6 +1845,14 @@ fn manifest_starts(fields: &serde_json::Map<String, Value>) -> Result<Vec<Start>
     let kind = match fields.get("trigger") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::String(kind)) if kind == "manual" => return Ok(Vec::new()),
+        // Only the member opens a workflow to outside clients.
+        Some(Value::String(kind)) if kind == "call" => {
+            return Err(vec![
+                "trigger \"call\" is not allowed: only the member lets outside clients start a \
+                 workflow"
+                    .to_string(),
+            ]);
+        }
         Some(kind) => kind.clone(),
     };
     let mut start = serde_json::Map::new();
@@ -2405,26 +2424,25 @@ pub(crate) async fn ask(
         client: session.client_name().to_string(),
         input,
     };
-    let started = begin(&mut tx, id, time::now(), Trigger::Called(&call), None).await?;
+    // A call that cannot start is an error from `begin`, never `None`.
+    let started = begin(&mut tx, id, time::now(), Trigger::Called(&call), None)
+        .await?
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
     match started {
-        Some(Started::Run(run)) => {
+        Started::Run(run) => {
             tx.commit().await?;
             Ok(run)
         }
-        Some(Started::Failed { run, .. }) => {
+        Started::Failed { run, .. } => {
             tx.commit().await?;
             Err(ApiError::with(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({ "error": CALL_FAILED, "run_id": run.to_string() }),
             ))
         }
-        Some(Started::AlreadyRunning) => Err(ApiError::new(
+        Started::AlreadyRunning => Err(ApiError::new(
             StatusCode::CONFLICT,
             "This workflow is already running.",
-        )),
-        None => Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "This workflow cannot start now.",
         )),
     }
 }
@@ -2451,7 +2469,8 @@ async fn begin(
          enabled, last_change_id, limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
          {CALLABLE} AS callable, \
-         EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id) AS key_copy, \
+         EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id \
+         AND k.wrapped_key IS NOT NULL) AS key_copy, \
          proposed_by IS NOT NULL AS proposed FROM workflows WHERE id = $1 FOR UPDATE",
     ))
     .bind(workflow_id)
@@ -2561,7 +2580,9 @@ async fn begin(
     }
     let mut extra_prompt = None;
     let mut started_by = None;
-    if let Some(call) = call {
+    // The runs a call or a change started in the last day, which `limit`
+    // counts; a time start and "Run now" have no limit.
+    let allowed = if call.is_some() || watched.is_some() {
         let starts: Vec<NaiveDateTime> = sqlx::query_scalar(
             "SELECT created_at FROM ai_runs WHERE workflow_id = $1 AND started_by IS NOT NULL \
              AND created_at > $2",
@@ -2570,7 +2591,12 @@ async fn begin(
         .bind(now - TimeDelta::days(1))
         .fetch_all(&mut *conn)
         .await?;
-        match limit(now, &starts) {
+        limit(now, &starts)
+    } else {
+        Limit::Start
+    };
+    if let Some(call) = call {
+        match allowed {
             Limit::Start => {}
             Limit::Wait => {
                 return Err(ApiError::new(
@@ -2594,15 +2620,6 @@ async fn begin(
     // The changes are read only once a run may start: a workflow that waits
     // would otherwise read the same rows every minute.
     if let Some((watched, cursor)) = &watched {
-        let starts: Vec<NaiveDateTime> = sqlx::query_scalar(
-            "SELECT created_at FROM ai_runs WHERE workflow_id = $1 AND started_by IS NOT NULL \
-             AND created_at > $2",
-        )
-        .bind(workflow_id)
-        .bind(now - TimeDelta::days(1))
-        .fetch_all(&mut *conn)
-        .await?;
-        let allowed = limit(now, &starts);
         if allowed == Limit::Wait {
             return Ok(None);
         }
@@ -2713,15 +2730,6 @@ async fn begin(
         fetches: row.try_get("fetches")?,
         remote_servers: !servers.is_empty(),
     };
-    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-        .bind(account)
-        .fetch_one(&mut *conn)
-        .await?;
-    let zone = time::zone(
-        preferences::get(&preferences, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    );
     // A fixed step reaches no model, so it needs neither AI turned on nor a
     // provider; its run has none.
     let chosen = match tool {
@@ -2881,10 +2889,11 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     // workspace's lock (`Changes::save`), so no change below it can commit
     // later. Rows another transaction holds (a run starting) are skipped
     // rather than waited for, so this takes no row locks out of order.
+    let installed = installed();
     let changed: Vec<Uuid> = sqlx::query_scalar(&format!(
         "WITH probed AS (SELECT w.id, w.last_change_id, {NEWEST_CHANGE} AS newest, EXISTS \
          (SELECT 1 FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
-         AND s.kind = 'change' AND {INSTALLED} \
+         AND s.kind = 'change' AND {installed} \
          AND c.account_id = w.account_id AND c.id > w.last_change_id \
          AND c.origin IS DISTINCT FROM 'agent') AS hit FROM workflows w \
          WHERE w.enabled AND w.proposed_by IS NULL AND w.last_change_id IS NOT NULL \
@@ -3091,11 +3100,16 @@ const MATCHES: &str = "c.record_type = s.on_record \
     AND c.collection = s.collection))";
 
 /// Whether the change start `s` of the workflow `w` is on a collection that
-/// an installed extension declares, or on none. `aquamarine` is
-/// `extensions::CORE`, whose collections are not extension records.
-const INSTALLED: &str = "(s.extension_id IS NULL OR EXISTS (SELECT 1 FROM extension_installs i \
-    WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
-    AND i.extension_id <> 'aquamarine' AND i.declaration -> 'collections' ? s.collection))";
+/// an installed extension declares, or on none. `extensions::CORE`'s
+/// collections are not extension records.
+fn installed() -> String {
+    format!(
+        "(s.extension_id IS NULL OR EXISTS (SELECT 1 FROM extension_installs i \
+         WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
+         AND i.extension_id <> '{}' AND i.declaration -> 'collections' ? s.collection))",
+        extensions::CORE
+    )
+}
 
 /// A row of `changes` that a change start reads.
 struct Change {
@@ -3399,7 +3413,7 @@ pub(crate) fn begun_with(instructions: &str, prompt: &str) -> bool {
 }
 
 /// Whether a workflow's change starts may start a run now.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Limit {
     Start,
     /// A run started less than `MIN_GAP` ago. The changes stay unread and

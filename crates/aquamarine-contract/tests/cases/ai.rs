@@ -3966,6 +3966,28 @@ fn workflow_extension_steps(
         json!({ "name": "Broken", "version": "1.0.0", "scopes": ["read:everything"] }),
     )?
     .status(422)?;
+    // Only the member opens a workflow to outside clients.
+    let called = ws.put(
+        "/extensions/broken",
+        json!({
+            "name": "Broken", "version": "1.0.0", "scopes": ["read:tasks"],
+            "workflows": [{
+                "id": "open", "name": "Open", "purpose": "answer other apps",
+                "instructions": "Answer.", "trigger": "call",
+            }],
+        }),
+    )?;
+    called.status(422)?;
+    if !called
+        .body
+        .to_string()
+        .contains("trigger \\\"call\\\" is not allowed")
+    {
+        return Err(format!(
+            "a manifest's call trigger was answered {}",
+            called.body
+        ));
+    }
 
     let made = ws.put("/workflows/extensions/daily/daily", json!({}))?;
     made.status(201)?;
@@ -8369,14 +8391,29 @@ fn workflow_call_refused(env: &Env) -> Outcome {
         .ok()?;
     keyed.give(&keyed.given(false))?;
     let keyed_client = keyed.ws.scoped(&["run:workflows"])?;
-    env.call(
-        "POST",
-        &format!("/workflows/{}/run", keyed.workflow),
-        Some(&keyed_client),
-        Some(&keyed.ws.account()),
-        Body::Json(&json!({ "input": "Read the plans." })),
-    )?
-    .refused(422, INPUT_REFUSED)
+    let with_input = || {
+        env.call(
+            "POST",
+            &format!("/workflows/{}/run", keyed.workflow),
+            Some(&keyed_client),
+            Some(&keyed.ws.account()),
+            Body::Json(&json!({ "input": "Read the plans." })),
+        )
+    };
+    with_input()?.refused(422, INPUT_REFUSED)?;
+    // A copy that has expired no longer holds the input back.
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_keys SET wrapped_key = NULL, ephemeral_public_key = NULL \
+             WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(&keyed.workflow).map_err(|e| e.to_string())?),
+    )?;
+    let expired = with_input()?;
+    if expired.body["error"] == json!(INPUT_REFUSED) {
+        return Err("input was refused after the key copy expired".into());
+    }
+    Ok(())
 }
 
 const NOT_REVIEWED: &str =
@@ -8533,6 +8570,30 @@ fn workflow_proposed(env: &Env) -> Outcome {
     let second = format!("/workflows/{}", second.at("/id").as_str().ok_or("no id")?);
     as_client(&client, "DELETE", &second, json!({}))?.status(204)?;
     ws.patch(&second, json!({ "name": "Gone" }))?.status(404)?;
+
+    // The warning is worked out on the workspace's time zone, so only the
+    // member gets it.
+    let held = as_client(
+        &client,
+        "POST",
+        "/workflows",
+        json!({
+            "name": "Night", "instructions": "Look.",
+            "starts": [{ "kind": "schedule", "days": "daily", "run_at": "03:00" }],
+            "conditions": { "clock": [{ "kind": "time_between", "from": "09:00", "to": "10:00" }] },
+        }),
+    )?;
+    held.status(201)?;
+    held.same("/warning", Value::Null)?;
+    let held = format!("/workflows/{}", held.at("/id").as_str().ok_or("no id")?);
+    let member = ws.get("/workflows")?;
+    if !member.body.as_array().is_some_and(|all| {
+        all.iter()
+            .any(|w| w["name"] == json!("Night") && w["warning"].is_object())
+    }) {
+        return Err("the member was not warned about a start that never runs".into());
+    }
+    as_client(&client, "DELETE", &held, json!({}))?.status(204)?;
 
     // What a proposal names is not looked up: a tag or collection that is
     // not there gets the answer one that is gets. The member's review
