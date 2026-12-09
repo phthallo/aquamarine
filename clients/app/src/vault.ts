@@ -504,6 +504,9 @@ export class Vault extends EventTarget {
           this.dirty = false;
           try {
             read = await this.pull(!blocked);
+            // The app may be closed before the run ends: what was applied
+            // from the folder is recorded first.
+            await this.writeIndex(work);
           } catch (e) {
             this.dirty = true;
             throw e;
@@ -873,6 +876,9 @@ export class Vault extends EventTarget {
       this.editedTasks.delete(rel);
     }
     index.tasks = true;
+    // Lines the app wrote are never read back as new tasks, even when the app
+    // is closed before the run ends.
+    await this.writeIndex(this.work!);
     await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
   }

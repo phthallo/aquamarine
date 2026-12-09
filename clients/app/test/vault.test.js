@@ -53,23 +53,29 @@ async function setup() {
 }
 
 // The run after an interrupted or failed one: it makes, deletes and archives
-// nothing, and leaves the folder holding the store's notes and tasks.
+// nothing, and leaves the folder holding the store's notes and tasks. Only
+// that first run may send a folder edit the interrupted one did not apply.
 async function expectCleanRun({ server, store, fs, vault, root = "/v" }) {
+  const changes = (from) => server.state.requests.slice(from).filter((r) => r.method === "DELETE" || (r.method === "POST" && /^\/(tasks|pages)(\/[^/]+\/archive)?$/.test(r.path)) || (r.method === "PATCH" && /^\/(tasks|pages)\/[^/]+$/.test(r.path))).map((r) => `${r.method} ${r.path}`);
   await store.flush();
   const from = server.state.requests.length;
   await vault.run();
   await store.flush();
+  expect(changes(from).filter((c) => !c.startsWith("PATCH"))).toEqual([]);
+  const second = server.state.requests.length;
   await vault.run();
   await store.flush();
   expect(vault.error).toBeNull();
-  const changes = server.state.requests.slice(from).filter((r) => r.method === "DELETE" || (r.method === "POST" && /^\/(tasks|pages)(\/[^/]+\/archive)?$/.test(r.path)));
-  expect(changes.map((r) => `${r.method} ${r.path}`)).toEqual([]);
+  expect(changes(second)).toEqual([]);
+  const index = JSON.parse(fs.files.get(`${root}/.aquamarine/index.json`));
+  const known = new Set([...Object.values(index.pages).map((e) => e.path), "Tasks/Unscheduled.md", "Tasks/Planned.md", "Tasks/Done.md"]);
+  const extra = [...fs.files.keys()].filter((p) => p.startsWith(`${root}/`) && !p.startsWith(`${root}/.aquamarine/`) && !known.has(p.slice(root.length + 1)));
+  expect(extra).toEqual([]);
   const byPosition = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   for (const [status, list] of [["inbox", "Unscheduled"], ["planned", "Planned"], ["done", "Done"]]) {
     const lines = (fs.files.get(`${root}/Tasks/${list}.md`) ?? "").split("\n").filter((l) => l.startsWith("- ["));
     expect(lines, list).toEqual(byPosition.filter((t) => t.status === status).map(taskLine));
   }
-  const index = JSON.parse(fs.files.get(`${root}/.aquamarine/index.json`));
   for (const page of store.pages.values()) {
     if (page.archived_at || page.kind === "section" || page.kind === "folder" || page.body == null) continue;
     expect(fs.files.get(`${root}/${index.pages[page.id]?.path}`), page.title).toContain(page.body.replace(/^---\n[\s\S]*?\n---\n/, ""));
@@ -966,6 +972,53 @@ describe("vault", () => {
     // The app is closed, and the next start reads the index again.
     await expectCleanRun({ server, store, fs, vault: new Vault(store, fs) });
     expect(store.pages.get("p3").body).toBe("Results are final\n");
+  });
+
+  it("makes no note or task twice from folder edits applied by a run the app was closed during", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/New idea.md", "Grow basil\n");
+    fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md") + "Day one\n");
+    fs.files.set("/v/Tasks/Unscheduled.md", fs.files.get("/v/Tasks/Unscheduled.md") + "- [ ] Water plants\n");
+    const writeText = fs.writeText;
+    let closed;
+    const closing = new Promise((resolve) => { closed = resolve; });
+    // The first write after the folder was read never ends: the app is closed
+    // there, with New idea.md not yet given its id line.
+    fs.writeText = (p, t) => {
+      if (p.startsWith("/v/.aquamarine/index.json")) return writeText(p, t);
+      closed();
+      return new Promise(() => {});
+    };
+    void vault.run();
+    await closing;
+    fs.writeText = writeText;
+    expect(fs.files.get("/v/New idea.md")).toBe("Grow basil\n");
+    await expectCleanRun({ server, store, fs, vault: new Vault(store, fs) });
+    expect(server.state.pages.filter((p) => p.title === "New idea")).toHaveLength(1);
+    expect(server.state.tasks.filter((t) => t.title === "Water plants")).toHaveLength(1);
+    expect(store.pages.get("p1").body.match(/Day one/g)).toHaveLength(1);
+  });
+
+  it("adds no task from a list line it wrote in a run the app was closed during", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    await store.createTask({ title: "Water plants" });
+    await store.flush();
+    const writeText = fs.writeText;
+    let closed;
+    const closing = new Promise((resolve) => { closed = resolve; });
+    fs.writeText = (p, t) => {
+      if (!p.startsWith("/v/.aquamarine/tasks.json")) return writeText(p, t);
+      closed();
+      return new Promise(() => {});
+    };
+    void vault.run();
+    await closing;
+    fs.writeText = writeText;
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Water plants");
+    await expectCleanRun({ server, store, fs, vault: new Vault(store, fs) });
+    expect(server.state.tasks.filter((t) => t.title === "Water plants")).toHaveLength(1);
   });
 
   // Files with a mode, links that readDir does not follow, and a rename
