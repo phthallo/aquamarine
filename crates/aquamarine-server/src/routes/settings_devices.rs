@@ -48,8 +48,8 @@ const TOKEN_LENGTH: usize = 36;
 
 /// `Current.user_agent` and `Current.ip_address`, which a new session keeps.
 pub struct RequestDetails {
-    user_agent: Option<String>,
-    ip_address: Option<String>,
+    pub(crate) user_agent: Option<String>,
+    pub(crate) ip_address: Option<String>,
 }
 
 impl FromRequestParts<AppState> for RequestDetails {

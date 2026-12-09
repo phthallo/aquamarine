@@ -26,6 +26,8 @@ impl Controller for IdentityKeysController {
     const PATH: &'static str = "identity_keys";
     const READ: Rule = Rule::Refused;
     const WRITE: Rule = Rule::Refused;
+    /// A runner reads its grant; it approves, rotates and signs nothing.
+    const RUNNER_READ: Rule = Rule::Own;
 }
 
 pub struct CollectionKeysController;
@@ -34,6 +36,17 @@ impl Controller for CollectionKeysController {
     const PATH: &'static str = "collection_keys";
     const READ: Rule = Rule::Refused;
     const WRITE: Rule = Rule::Refused;
+    const RUNNER_READ: Rule = Rule::Own;
+}
+
+/// `PUT /collection_keys/device`, which a runner uses to register its key.
+pub struct DeviceKeyController;
+
+impl Controller for DeviceKeyController {
+    const PATH: &'static str = CollectionKeysController::PATH;
+    const READ: Rule = CollectionKeysController::READ;
+    const WRITE: Rule = CollectionKeysController::WRITE;
+    const RUNNER_WRITE: Rule = Rule::Own;
 }
 
 pub fn router() -> Router<AppState> {
@@ -265,11 +278,12 @@ struct Device {
     public_key: Option<String>,
     key_token: bool,
     account_id: Option<Uuid>,
+    runner: bool,
 }
 
 async fn find_session(conn: &mut PgConnection, id: Uuid) -> Result<Option<Device>, ApiError> {
     let row = sqlx::query(
-        "SELECT id, identity_id, name, public_key, secret_digest, account_id FROM sessions WHERE id = $1",
+        "SELECT id, identity_id, name, public_key, secret_digest, account_id, kind FROM sessions WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -283,14 +297,16 @@ async fn find_session(conn: &mut PgConnection, id: Uuid) -> Result<Option<Device
         public_key: row.try_get("public_key")?,
         key_token: !blank(digest.as_deref()),
         account_id: row.try_get("account_id")?,
+        runner: row.try_get::<String, _>("kind")? == crate::auth::RUNNER,
     }))
 }
 
 /// `require_device`: only the person's own full app sessions with a
-/// registered key manage the account key.
+/// registered key manage the account key. A runner passes too, but its
+/// rules let it read only (`RUNNER_READ`).
 async fn require_device<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<(), ApiError> {
     let device = find_session(conn, ctx.session.id).await?;
-    let ok = ctx.session.full()
+    let ok = (ctx.session.full() || ctx.session.runner())
         && device.is_some_and(|d| !d.key_token && !blank(d.public_key.as_deref()));
     if ok {
         Ok(())
@@ -580,6 +596,9 @@ async fn insert_grant(
     }
     if signing && !well_formed(wrapped_signing.as_deref()) {
         errors.push("Wrapped signing key is not an encrypted value".into());
+    }
+    if signing && session.is_some_and(|d| d.runner) {
+        errors.push("A runner gets only the decrypting half of the account key".into());
     }
     match session {
         None if !signing => {
@@ -1787,7 +1806,7 @@ async fn member_tokens(
 /// `PUT /collection_keys/device`: registers this session's public key,
 /// once. Sending the registered key again succeeds.
 async fn device(
-    ctx: Ctx<CollectionKeysController>,
+    ctx: Ctx<DeviceKeyController>,
     State(state): State<AppState>,
     request: Request,
 ) -> Result<Response, ApiError> {

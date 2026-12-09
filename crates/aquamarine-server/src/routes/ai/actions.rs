@@ -33,6 +33,19 @@ impl Controller for ActionsController {
     const WRITE: Rule = Rule::Refused;
 }
 
+/// The routes a self-hosted runner also reaches, to seal and apply the
+/// note writes that wait for a device: listing them, applying one and
+/// skipping one that can never be applied (`runner_may_decide`).
+pub struct WaitingActionsController;
+
+impl Controller for WaitingActionsController {
+    const PATH: &'static str = ActionsController::PATH;
+    const READ: Rule = ActionsController::READ;
+    const WRITE: Rule = ActionsController::WRITE;
+    const RUNNER_READ: Rule = Rule::Own;
+    const RUNNER_WRITE: Rule = Rule::Own;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ai/actions", get(index))
@@ -208,12 +221,15 @@ pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, 
 /// the waiting changes of workflow runs that save at once, oldest first, for
 /// the app to apply without asking.
 async fn index(
-    ctx: Ctx<ActionsController>,
+    ctx: Ctx<WaitingActionsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let status = params.get("status").and_then(Value::as_str);
     let waiting = params.get("auto_apply").and_then(params::boolean) == Some(true);
+    if ctx.session.runner() && !waiting {
+        return Err(ApiError::forbidden(RUNNER_ONLY));
+    }
     let (filter, order) = match status {
         _ if waiting => (
             format!(
@@ -315,8 +331,8 @@ enum Step {
 /// change named is one a workflow's fixed step made: no model had a part in
 /// those. The run says so, not the workflow, which may have had a tool put
 /// in place of its instructions since a model proposed the change.
-async fn require_ai(
-    ctx: &Ctx<ActionsController>,
+async fn require_ai<C: Controller>(
+    ctx: &Ctx<C>,
     state: &AppState,
     ids: &[String],
 ) -> Result<(), ApiError> {
@@ -348,13 +364,47 @@ async fn require_ai(
     require_ai_enabled(&ctx.user)
 }
 
+const RUNNER_ONLY: &str = "a runner decides only the note writes that wait for a device";
+
+/// A runner reaches only the changes the app would apply without asking:
+/// waiting note writes of a "Save at once" run, which it seals itself.
+async fn runner_may_decide(
+    ctx: &Ctx<WaitingActionsController>,
+    state: &AppState,
+    id: &str,
+) -> Result<(), ApiError> {
+    if !ctx.session.runner() {
+        return Ok(());
+    }
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let waiting: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions a WHERE a.id = $1 AND a.user_id = $2 \
+         AND a.account_id = $3 AND a.status = 'proposed' AND {})",
+        agent::auto_apply_sql()
+    ))
+    .bind(id)
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_one(&state.pool)
+    .await?;
+    if waiting {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(RUNNER_ONLY))
+    }
+}
+
 async fn apply(
-    ctx: Ctx<ActionsController>,
+    ctx: Ctx<WaitingActionsController>,
     state: State<AppState>,
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Response, ApiError> {
     require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
+    runner_may_decide(&ctx, &state, &id).await?;
+    if ctx.session.runner() && params.get("sealed").is_none_or(Value::is_null) {
+        return Err(ApiError::forbidden(RUNNER_ONLY));
+    }
     decide(
         ctx,
         state,
@@ -365,11 +415,12 @@ async fn apply(
 }
 
 async fn reject(
-    ctx: Ctx<ActionsController>,
+    ctx: Ctx<WaitingActionsController>,
     state: State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
+    runner_may_decide(&ctx, &state, &id).await?;
     decide(ctx, state, id, Step::Reject).await
 }
 
@@ -381,8 +432,8 @@ async fn undo(
     decide(ctx, state, id, Step::Undo).await
 }
 
-async fn decide(
-    ctx: Ctx<ActionsController>,
+async fn decide<C: Controller>(
+    ctx: Ctx<C>,
     State(state): State<AppState>,
     id: String,
     step: Step,
@@ -405,8 +456,8 @@ enum Decided {
 
 /// One decision in its own transaction, under the action's row lock. A
 /// refusal rolls back.
-async fn decide_one(
-    ctx: &Ctx<ActionsController>,
+async fn decide_one<C: Controller>(
+    ctx: &Ctx<C>,
     state: &AppState,
     id: &str,
     step: Step,

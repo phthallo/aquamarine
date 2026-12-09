@@ -324,6 +324,7 @@ granted. This is inherent to bearer tokens and is already recorded in
 | MCP OAuth token | The consent page of `/oauth/authorize` | the MCP scopes in 4.3, plus `publish:notes` only when the person ticks it | no | `src/routes/mcp_oauth.rs`, `MCP_SCOPES`, `decide`, `create_token` |
 | Extension token | `POST /settings/devices` with `kind: extension`, minted by the app with the manifest's scopes | the manifest's scopes, plus those of the `scopeChoices` option the member picked; reaches its own extension's records and files without a scope, and never another extension's | no | `src/routes/settings_devices.rs`, `inherit`; `src/routes/extension_records.rs`, `require_extension_data_scope`; `clients/app/src/extensions/host.ts` (token minted where `kind: "extension"` is sent) |
 | Key token | Desktop only, see 3.3 | limited set | yes | `src/routes/settings_devices.rs`, `create_key_token` |
+| Runner | `POST /settings/runners` from a desktop that holds the whole account key; the token is shown once | none; reaches only the routes in 4.4, in the workspace it was made in | no; its keys stay on its own machine (4.4) | `src/routes/settings_runners.rs`, `create`; `src/auth.rs`, `require_scope` |
 
 A token made by a scoped token can only hold scopes the maker holds, needs
 `write:settings`, and is bound to the maker's workspace
@@ -421,6 +422,58 @@ MCP servers. `POST /ai/servers/:id/sign_in` answers a signed start link, and
 `/integrations/mcp/start` and `/integrations/mcp/callback` run the flow; the
 server keeps the pending sign-in and tokens encrypted
 (`src/routes/ai/servers.rs`, `sign_in`; `src/routes/ai/oauth.rs`).
+
+### 4.4 Self-hosted runner
+
+A runner (`crates/aquamarine-runner`) is one more device of the member, on a
+machine they run. It registers a P-256 device key like the app does, and a
+desktop approves it after the member compares the pairing code. The desktop
+wraps only the decrypting half of the account key to it: the server refuses a
+grant that adds the signing half (`src/routes/keys.rs`, `insert_grant`), so a
+runner can read notes but cannot approve devices, sign collection keys or
+rotate the account key.
+
+Its session is of kind `runner`, has no scopes and is refused everywhere
+except routes whose controller sets `RUNNER_READ` or `RUNNER_WRITE` to
+`Rule::Own` (`src/auth.rs`, `require_scope`). Those are:
+
+- `GET /workflows/due`, `POST /workflows/:id/claim`, and
+  `POST /workflows/:id/run` only for a workflow it claimed and only with
+  `loop: "device"` (`src/routes/workflows.rs`, `DeviceRunsController`)
+- `POST /ai/runs/:id/tool_calls` and `/finish`, only for runs whose
+  `ran_on.session_id` is its own (`src/routes/ai/runs.rs`, `runner_drives`)
+- `GET /ai/providers/:id/key` (`src/routes/ai/providers.rs`, `takes_key`)
+- `PUT /session/capabilities`, with platform `runner`
+- `GET /identity_key`, `GET /collection_keys`, `PUT /collection_keys/device`
+- `GET /pages`, `GET /pages/:id`, and the sealed page records under
+  `GET /extensions/aquamarine/encryption/pages/records`
+- `GET /extensions/:extension_id/records/:collection`, only for an end-to-end
+  encrypted collection (`src/routes/extension_records.rs`)
+- `GET /ai/actions?auto_apply=1`, and apply (with `sealed`) or reject only for
+  a proposed action that waits for a device to seal it
+  (`src/routes/ai/actions.rs`, `runner_may_decide`)
+
+`/mcp` refuses it. A runner's run leaves the server what a desktop's device
+run leaves: the ids and times of the notes and people it read, and the run's tool calls
+and reply. The runner writes the notes and the memory note's text into the
+prompt it sends to the provider itself, so neither reaches the server.
+`ran_on` adds `platform: "runner"`.
+
+The runner keeps its token, its device key and the pinned account key in one
+file, `runner.json`, mode 0600 in a 0700 directory (`$STATE_DIRECTORY`,
+`$XDG_STATE_HOME/aquamarine-runner`, `~/.local/state/aquamarine-runner` or
+`/var/lib/aquamarine-runner`), or reads it from `$CREDENTIALS_DIRECTORY`
+when systemd passes it as a credential. The account key, the notes keys and
+the provider key exist only in its memory; it fetches the provider key for
+each run and never logs it. Notes read by a runner are as private as that
+machine: anyone who can read `runner.json` and reach the server can read
+the workspace's notes.
+
+Revoking a runner that was never approved deletes its session
+(`DELETE /settings/runners/:id`). An approved runner holds the decrypting
+half, so it is revoked like an approved device: `PUT /identity_key/rotate`
+with its session in `revoke_session_ids`, and the collections moved to new
+keys.
 
 ## 5. Paths where plaintext reaches the server or a third party
 

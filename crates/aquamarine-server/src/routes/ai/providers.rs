@@ -45,6 +45,16 @@ impl Controller for ProvidersController {
     const WRITE: Rule = Rule::Refused;
 }
 
+/// `GET /ai/providers/:id/key`, which a self-hosted runner reaches too.
+pub struct ProviderKeyController;
+
+impl Controller for ProviderKeyController {
+    const PATH: &'static str = ProvidersController::PATH;
+    const READ: Rule = ProvidersController::READ;
+    const WRITE: Rule = ProvidersController::WRITE;
+    const RUNNER_READ: Rule = Rule::Own;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ai/providers", get(index).post(create))
@@ -478,10 +488,10 @@ async fn destroy(
 }
 
 /// Whether `session` may take a provider's key, to call the provider from
-/// the member's own device in a workflow run that device drives. A runner
-/// session (Phase 5 of the background runs plan) is to be added here.
+/// the member's own device or self-hosted runner in a workflow run that
+/// device drives.
 fn takes_key(session: &Session) -> bool {
-    session.full()
+    (session.full() || session.runner())
         && !session.key_token()
         && session.kind() != "extension"
         && session.extension_id().is_none()
@@ -490,7 +500,7 @@ fn takes_key(session: &Session) -> bool {
 /// `GET /ai/providers/:id/key`: `{ kind, base_url, model, api_key }` of
 /// the member's own provider, for a device that runs a workflow's loop.
 async fn key(
-    ctx: Ctx<ProvidersController>,
+    ctx: Ctx<ProviderKeyController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {

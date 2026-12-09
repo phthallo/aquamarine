@@ -42,6 +42,8 @@ impl Controller for ExtensionRecordsController {
     const KEY_TOKENS: bool = true;
     // `Access` checks the collection.
     const STORAGE: Storage = Storage::Sealed;
+    // `Access` lets a runner read end-to-end encrypted collections only.
+    const RUNNER_READ: Rule = Rule::Own;
 }
 
 pub fn router() -> Router<AppState> {
@@ -147,7 +149,10 @@ impl FromRequestParts<AppState> for Access {
             return Err(ApiError::not_found());
         }
         let ctx = Ctx::<ExtensionRecordsController>::from_request_parts(parts, state).await?;
-        require_extension_data_scope(&ctx, &extension_id, read_verb(&parts.method))?;
+        let runner = ctx.session.runner();
+        if !runner {
+            require_extension_data_scope(&ctx, &extension_id, read_verb(&parts.method))?;
+        }
 
         let mut conn = state.pool.acquire().await?;
         // The core install's collections are pages and calendar events,
@@ -173,6 +178,12 @@ impl FromRequestParts<AppState> for Access {
             keys,
             at_rest: state.at_rest.clone(),
         };
+        // A runner opens records itself, so it gets only ciphertext.
+        if runner && !records.install.encrypted(&records.collection) {
+            return Err(ApiError::forbidden(
+                "a runner reads only end-to-end encrypted records",
+            ));
+        }
         // A token that carries keys reaches only the collections it has
         // the current key for.
         if records.keys.is_some()

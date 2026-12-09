@@ -31,6 +31,17 @@ impl Controller for RunsController {
     const WRITE: Rule = Rule::Refused;
 }
 
+/// `tool_calls` and `finish` of a run a device drives, which a self-hosted
+/// runner reaches too.
+pub struct DeviceLoopController;
+
+impl Controller for DeviceLoopController {
+    const PATH: &'static str = RunsController::PATH;
+    const READ: Rule = RunsController::READ;
+    const WRITE: Rule = RunsController::WRITE;
+    const RUNNER_WRITE: Rule = Rule::Own;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ai/runs", get(index).post(create))
@@ -422,7 +433,7 @@ async fn cancel(
 /// of a run one of the member's devices drives, answered `{ results: [{ id,
 /// content, is_error }] }` as a server run's calls are.
 async fn tool_calls(
-    ctx: Ctx<RunsController>,
+    ctx: Ctx<DeviceLoopController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
@@ -430,7 +441,9 @@ async fn tool_calls(
     require_ai_enabled(&ctx.user)?;
     let run = {
         let mut conn = state.pool.acquire().await?;
-        find(&mut conn, ctx.user.id, ctx.account.id, &id).await?
+        let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+        runner_drives(&mut conn, &ctx, run.id).await?;
+        run
     };
     let calls = params
         .get("calls")
@@ -440,17 +453,43 @@ async fn tool_calls(
     Ok(Json(json!({ "results": results })))
 }
 
+/// A runner reaches only the runs it started itself.
+async fn runner_drives(
+    conn: &mut PgConnection,
+    ctx: &Ctx<DeviceLoopController>,
+    run: Uuid,
+) -> Result<(), ApiError> {
+    if !ctx.session.runner() {
+        return Ok(());
+    }
+    let mine: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE id = $1 \
+         AND context->'ran_on'->>'session_id' = $2::text)",
+    )
+    .bind(run)
+    .bind(ctx.session.id.to_string())
+    .fetch_one(&mut *conn)
+    .await?;
+    if mine {
+        Ok(())
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
 /// `POST /ai/runs/:id/finish`: `{ reply, failed, error }` from the device
 /// that drove the run, which ends it as the server's loop ends one.
 async fn finish(
-    ctx: Ctx<RunsController>,
+    ctx: Ctx<DeviceLoopController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let run = {
         let mut conn = state.pool.acquire().await?;
-        find(&mut conn, ctx.user.id, ctx.account.id, &id).await?
+        let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+        runner_drives(&mut conn, &ctx, run.id).await?;
+        run
     };
     let text = |key: &str| params.get(key).and_then(Value::as_str);
     let failed = params

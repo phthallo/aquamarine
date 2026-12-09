@@ -1,0 +1,158 @@
+{
+  "with_section": [
+    {
+      "name": "replaces a section",
+      "out": "# Trip\n## Packing\nboots\nhat\n\n## Route\nnorth\n"
+    },
+    {
+      "name": "heading given with marks",
+      "out": "# Trip\n## Packing\n- tent\n## Route\nsouth\n"
+    },
+    {
+      "name": "last section, no trailing newline",
+      "out": "# A\none\n# B\nthree\n"
+    },
+    {
+      "name": "subsections go with the section",
+      "out": "# A\n## A1\n\n# B\nz\n"
+    },
+    {
+      "name": "heading inside a fence is not one",
+      "out": null
+    },
+    {
+      "name": "frontmatter is skipped",
+      "out": "---\ntitle: # not\n---\n# Notes\nnew\n"
+    },
+    {
+      "name": "indented four spaces is code",
+      "out": null
+    },
+    {
+      "name": "closing hashes",
+      "out": "## Done ##\n- b\n"
+    },
+    {
+      "name": "missing heading",
+      "out": null
+    }
+  ],
+  "appended": [
+    {
+      "name": "blank line between",
+      "out": "# Log\n- one\n\n- two\n"
+    },
+    {
+      "name": "empty note",
+      "out": "- two\n"
+    },
+    {
+      "name": "trims newlines of the text only",
+      "out": "a\n\n  b\n"
+    }
+  ],
+  "derived": [
+    {
+      "name": "plain",
+      "category": null,
+      "date": null,
+      "tags": []
+    },
+    {
+      "name": "frontmatter fields",
+      "category": "work",
+      "date": "2026-12-09",
+      "tags": [
+        "one",
+        "two",
+        "three",
+        "four",
+        "x/y-z"
+      ]
+    },
+    {
+      "name": "list form tags",
+      "category": null,
+      "date": null,
+      "tags": [
+        "alpha",
+        "beta"
+      ]
+    },
+    {
+      "name": "tag falls back to tag",
+      "category": null,
+      "date": null,
+      "tags": [
+        "solo"
+      ]
+    },
+    {
+      "name": "empty tags key does not fall back",
+      "category": null,
+      "date": null,
+      "tags": []
+    },
+    {
+      "name": "code is not tags",
+      "category": null,
+      "date": null,
+      "tags": [
+        "real",
+        "odd"
+      ]
+    },
+    {
+      "name": "lookbehind",
+      "category": null,
+      "date": null,
+      "tags": [
+        "yes",
+        "also"
+      ]
+    },
+    {
+      "name": "unicode tags",
+      "category": null,
+      "date": null,
+      "tags": [
+        "café",
+        "_under",
+        "12a"
+      ]
+    },
+    {
+      "name": "unclosed fence",
+      "category": null,
+      "date": null,
+      "tags": [
+        "inside",
+        "more"
+      ]
+    },
+    {
+      "name": "later key wins",
+      "category": "b",
+      "date": null,
+      "tags": []
+    },
+    {
+      "name": "no closing frontmatter",
+      "category": null,
+      "date": null,
+      "tags": [
+        "tag"
+      ]
+    }
+  ],
+  "template": [
+    {
+      "name": "both fields",
+      "out": "# 2026-12-09\nDate: 2026-12-09 2026-12-09\n"
+    },
+    {
+      "name": "nothing to fill",
+      "out": "## Tasks\n"
+    }
+  ]
+}

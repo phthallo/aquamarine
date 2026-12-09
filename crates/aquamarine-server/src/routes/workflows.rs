@@ -36,6 +36,18 @@ impl Controller for WorkflowsController {
     const WRITE: Rule = Rule::Refused;
 }
 
+/// `due`, `claim` and `run`, the routes of [`WorkflowsController`] a
+/// self-hosted runner reaches too.
+pub struct DeviceRunsController;
+
+impl Controller for DeviceRunsController {
+    const PATH: &'static str = WorkflowsController::PATH;
+    const READ: Rule = WorkflowsController::READ;
+    const WRITE: Rule = WorkflowsController::WRITE;
+    const RUNNER_READ: Rule = Rule::Own;
+    const RUNNER_WRITE: Rule = Rule::Own;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/workflows", get(index).post(create))
@@ -424,9 +436,9 @@ fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
 }
 
 /// The member's own workflow in this workspace, as stored and as answered.
-async fn find(
+async fn find<C>(
     conn: &mut PgConnection,
-    ctx: &Ctx<WorkflowsController>,
+    ctx: &Ctx<C>,
     id: &str,
 ) -> Result<(Workflow, Value), ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
@@ -691,10 +703,10 @@ async fn index(
 /// workflow: `{ extension, notes, people }`, whether the run may be offered
 /// tools for the notes tagged with the extension's id and for People. Null
 /// for any other workflow.
-async fn device_context(
+async fn device_context<C>(
     conn: &mut PgConnection,
     pool: &PgPool,
-    ctx: &Ctx<WorkflowsController>,
+    ctx: &Ctx<C>,
     workflow: &Workflow,
 ) -> Result<Value, ApiError> {
     let Some((extension, _)) = workflow.extension.as_ref() else {
@@ -1095,7 +1107,7 @@ pub(crate) async fn delete_of_member(
 /// is its due start: the claim ends and the next start moves on, unless
 /// `more` says notes were left for another run.
 async fn run_now(
-    ctx: Ctx<WorkflowsController>,
+    ctx: Ctx<DeviceRunsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
@@ -1144,6 +1156,12 @@ async fn run_now(
     } else {
         false
     };
+    // A runner sends no note text and never starts a server run.
+    if ctx.session.runner() && !(claimed && driven.is_some()) {
+        return Err(ApiError::forbidden(
+            "a runner runs only a device workflow it claimed, with loop: device",
+        ));
+    }
     // The context goes only as far as the tools the run will be offered.
     let context = match (notes.as_mut(), driven.as_mut()) {
         (Some(notes), _) => Some(&mut notes.context),
@@ -1473,7 +1491,7 @@ fn fallback(now: &str) -> String {
 /// time has come and that no device has claimed, each as `{ id, name,
 /// since }`. An open app asks on start and every 15 minutes.
 async fn due(
-    ctx: Ctx<WorkflowsController>,
+    ctx: Ctx<DeviceRunsController>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
@@ -1499,7 +1517,7 @@ async fn due(
 /// for `CLAIM_FOR`, answering `{ id, since, device_context }`. Of two
 /// devices that ask at once, one gets it and the other 409.
 async fn claim(
-    ctx: Ctx<WorkflowsController>,
+    ctx: Ctx<DeviceRunsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
@@ -2197,12 +2215,18 @@ async fn begin(
     // A fixed step runs on the server whoever started it.
     context["ran_on"] = match device.filter(|_| tool.is_none()) {
         Some(session) => {
-            let name: Option<Option<String>> =
-                sqlx::query_scalar("SELECT name FROM sessions WHERE id = $1")
+            let found: Option<(Option<String>, String)> =
+                sqlx::query_as("SELECT name, kind FROM sessions WHERE id = $1")
                     .bind(session)
                     .fetch_optional(&mut *conn)
                     .await?;
-            json!({ "kind": "device", "session_id": session.to_string(), "device_name": name.flatten() })
+            let (name, kind) = found.unzip();
+            let mut on = json!({ "kind": "device", "session_id": session.to_string(), "device_name": name.flatten() });
+            // From the session's kind, never from the capabilities it reports.
+            if kind.as_deref() == Some(crate::auth::RUNNER) {
+                on["platform"] = json!(crate::auth::RUNNER);
+            }
+            on
         }
         None => json!({ "kind": "server" }),
     };
