@@ -309,6 +309,23 @@ describe("a second copy of the desktop app", () => {
     expect(server.state.requests.filter((r) => r.method === "PATCH" && r.body?.title === "Typed in the first copy")).toEqual([]);
     expect(storage.getItem("outbox:https://s|a1|u1|tab-first")).toBe(first);
   });
+
+  it("as the first copy, leaves to a second copy the writes it keeps while both run", async () => {
+    webLocks();
+    mockIPC((cmd) => (cmd === "session_token_get" ? "tok" : cmd === "first_instance" ? true : null));
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    // Saved by a second copy started since, whose Web Lock this copy cannot see.
+    const second = JSON.stringify({ outbox: [{ kind: "task.update", id: "t1", attrs: { title: "Typed in the second copy" }, at: 1 }] });
+    storage.setItem("outbox:https://s|a1|u1|tab-second", second);
+    await store.sync();
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.method === "PATCH" && r.body?.title === "Typed in the second copy")).toEqual([]);
+    expect(storage.getItem("outbox:https://s|a1|u1|tab-second")).toBe(second);
+  });
 });
 
 describe("a workspace the person lost", () => {

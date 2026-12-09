@@ -572,10 +572,11 @@ export class Store extends EventTarget {
 
   // Takes over the outboxes of tabs closed since this one loaded its own, so
   // their writes are sent now, merged with this tab's in the order they were
-  // made, rather than at the next page load.
+  // made, rather than at the next page load. Not in the desktop app: it has
+  // one window, and a second copy's Web Locks are not seen by the first.
   private async takeClosedTabs() {
     const key = this._outboxKey;
-    if (key == null || !webLocks() || this._secondCopy || this._outboxUnread) return;
+    if (key == null || !webLocks() || inTauri() || this._secondCopy || this._outboxUnread) return;
     const generation = this._generation;
     const { text, taken } = await this.readOutbox(key);
     if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
