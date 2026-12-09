@@ -18,7 +18,7 @@ import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
-import { clearUndo, errorText, note, undoWindow } from "./notify";
+import { clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
@@ -1772,7 +1772,14 @@ export class Store extends EventTarget {
   // workspace, signing out and a 401 end the window early and queue them.
   // `closing`: the page is going, so a request sent now must outlive it.
   // `dead`: the session's token no longer works, so nothing is sent.
-  private holds = new Map<string, { commit: (closing?: boolean, dead?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void>; end?: () => unknown } }>();
+  private holds = new Map<string, { commit: (closing?: boolean, dead?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void>; end?: () => unknown }; until?: Promise<unknown> }>();
+
+  // Commits the holds whose Undo window has run out while a timer of the
+  // page, put in the background, was stopped: a mobile browser may close it
+  // there without a pagehide.
+  commitEndedHolds() {
+    for (const { commit, until } of [...this.holds.values()]) if (until && undoWindowOver(until)) commit(true);
+  }
 
   private heldBack(id: string) {
     for (const key of this.holds.keys()) if (key === id || this.serverId(key) === id) return true;
@@ -1813,7 +1820,7 @@ export class Store extends EventTarget {
       },
       settled
     };
-    this.holds.set(id, { commit, handle });
+    this.holds.set(id, { commit, handle, until });
     void until.then(commit, commit);
     this.snapshot();
     this.changed();
@@ -1862,8 +1869,9 @@ export class Store extends EventTarget {
       settled,
       end
     };
-    this.holds.set(key, { commit, handle });
-    void (wait ?? undoWindow()).then(end, end);
+    const until = wait ?? undoWindow();
+    this.holds.set(key, { commit, handle, until });
+    void until.then(end, end);
     return handle;
   }
 

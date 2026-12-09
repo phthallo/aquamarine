@@ -99,6 +99,39 @@ describe("saving on close", () => {
     expect(deletes()).toEqual(["/tasks/t1"]);
   });
 
+  it("sends a held delete when the page is hidden after its Undo window ran out with its timer stopped, and not before", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    stop = await saveOnClose(store);
+    const deletes = () => server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path);
+    // A background tab's timers stop; only the clock moves on.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const start = Date.now();
+    store.holdDelete("task", "t1");
+    const hide = () => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      try {
+        document.dispatchEvent(new Event("visibilitychange"));
+      } finally {
+        delete (document as { hidden?: boolean }).hidden;
+      }
+    };
+
+    vi.setSystemTime(start + 5000);
+    hide();
+    vi.useRealTimers();
+    await store.flush();
+    expect(deletes()).toEqual([]);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start + 11000);
+    hide();
+    vi.useRealTimers();
+    await store.flush();
+    expect(deletes()).toEqual(["/tasks/t1"]);
+  });
+
   it("never holds the page for a workspace that saves without sealing", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

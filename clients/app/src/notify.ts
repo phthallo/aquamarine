@@ -30,13 +30,28 @@ function runWindow(w: UndoWindow) {
   w.started = Date.now();
   w.timer = setTimeout(() => { if (noteWindow === w) noteWindow = null; w.done(); }, w.left);
 }
-export const undoWindow = () => new Promise<void>((done) => {
-  const w: UndoWindow = { left: UNDO_WINDOW_MS, started: 0, done };
-  // Its note is shown in the same turn; a window no note took is not paused.
-  fresh = w;
-  queueMicrotask(() => { if (fresh === w) fresh = null; });
-  runWindow(w);
-});
+const windows = new WeakMap<Promise<void>, UndoWindow>();
+export const undoWindow = () => {
+  let w!: UndoWindow;
+  const ended = new Promise<void>((done) => {
+    w = { left: UNDO_WINDOW_MS, started: 0, done };
+    // Its note is shown in the same turn; a window no note took is not paused.
+    fresh = w;
+    queueMicrotask(() => { if (fresh === w) fresh = null; });
+    runWindow(w);
+  });
+  windows.set(ended, w);
+  return ended;
+};
+
+// Whether an Undo window has run its time by the clock. A page in the
+// background may have its timers stopped, so its end can be late.
+export function undoWindowOver(ended: Promise<unknown>) {
+  const w = windows.get(ended as Promise<void>);
+  if (!w) return false;
+  const running = !(paused && noteWindow === w);
+  return w.left - (running ? Date.now() - w.started : 0) <= 0;
+}
 function pauseNote(on: boolean) {
   if (on === paused || (on && pausedFor >= PAUSE_MAX_MS)) return;
   paused = on;

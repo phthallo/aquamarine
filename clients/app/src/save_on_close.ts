@@ -15,12 +15,17 @@ const CLOSE_WAIT_MS = 3000;
 // Deletes waiting out their Undo window are sent only once the page is
 // really going (pagehide, the desktop window closing to the tray or
 // quitting): a hidden page, or one whose "leave site?" is answered with
-// stay, can still undo them.
+// stay, can still undo them. A page hidden after their window ran out sends
+// them then, as a mobile browser may close it without a pagehide.
 // Resolves to a function that removes the listeners.
 export async function saveOnClose(store: Store, closeAnyway: () => Promise<boolean> = async () => false): Promise<() => void> {
   const save = () => { void store.saveNow(); };
   const gone = () => { void store.saveNow(true); };
-  const hidden = () => { if (document.hidden) save(); };
+  const hidden = () => {
+    if (!document.hidden) return;
+    store.commitEndedHolds();
+    save();
+  };
   const leaving = (e: BeforeUnloadEvent) => {
     save();
     if (store.unsaved) e.preventDefault();
