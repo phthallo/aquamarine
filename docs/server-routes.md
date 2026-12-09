@@ -491,9 +491,16 @@ Every address that is not a member yet gets a pending invitation and an
 `InvitationMailer.invite` job (unit 25), people with a profile included;
 an address that is already a member gets no mail. A pending address is
 mailed again only 10 minutes after its last mail (`invitations.mailed_at`),
-and a member creates or mails at most 20 invitations an hour, counted from
-`invitations.created_by`/`created_at` and `mailed_by`/`mailed_at` inside the
-invite's transaction, so both rules hold across restarts and processes.
+and at most 20 invitation mails go out an hour from one member, in any
+workspace, and 20 from one workspace, by any member (429 "You can send 20
+invitations an hour. Try again later." or "This workspace can send 20
+invitations an hour. Try again later."). They are counted from
+`invitation_mails`, one row per mail queued, which deleting or declining an
+invitation does not touch (case `settings/invitations-limited-after-delete`).
+The invite takes the workspace row lock and the member's advisory lock
+before it reads the pending invitation, so two invites at once are counted
+one after the other and the second reads the first as mailed. Both rules
+hold across restarts and processes.
 
 An import sends `page.updated` through `webhooks.rs` for each existing note
 whose body it changes. Creates send no webhook.

@@ -68,7 +68,7 @@ When a request is refused, an error note shows the server's message for 6 second
 | Member | Sees the list only. | Same. |
 | Address already has a profile | A pending invitation and an email, as for any address; the person sees "Join" and "Decline" in their workspace menu. | Not applicable. |
 | Address already invited | The pending invitation is reused and the email is sent again, unless it was sent in the last 10 minutes; no second row. | Not applicable. |
-| 20 invitations in an hour | The member has created or emailed 20 other invitations in the last hour, in any workspace: the server refuses with "You can send 20 invitations an hour. Try again later." and an error note shows it. Each invitation counts once however often it is emailed. | Not applicable. |
+| 20 invitations in an hour | The member has had 20 invitation emails sent in the last hour, in any workspace: the server refuses with "You can send 20 invitations an hour. Try again later." and an error note shows it. A workspace whose members have had 20 sent in the last hour is refused with "This workspace can send 20 invitations an hour. Try again later.". Every email counts, one sent again included, and deleting or declining an invitation does not give it back. | Not applicable. |
 | Address already a member | Nothing changes and no email is sent. | Not applicable. |
 | Narrow window | Same. | No effect. |
 | Web app or desktop app | Same. | No effect. |

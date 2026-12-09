@@ -366,6 +366,13 @@ async fn invite(
     let normalized = params::strip(&email).to_lowercase();
     let mut tx = state.pool.begin().await?;
     lock_account(&mut tx, account).await?;
+    // Two invites at once from one member are counted one after the other,
+    // whichever workspaces they are in, and the second reads the first's
+    // invitation as already mailed.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('invitations:' || $1::text))")
+        .bind(ctx.user.id)
+        .execute(&mut *tx)
+        .await?;
     let member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM identities i JOIN users u ON u.identity_id = i.id \
          JOIN memberships m ON m.user_id = u.id WHERE i.email_address = $1 AND m.account_id = $2)",
@@ -395,26 +402,31 @@ async fn invite(
             _ => true,
         };
         if mails {
-            // Two invites at once from one member are counted one after
-            // the other, whichever workspaces they are in.
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtext('invitations:' || $1::text))")
-                .bind(ctx.user.id)
-                .execute(&mut *tx)
-                .await?;
-            let sent: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM invitations WHERE id IS DISTINCT FROM $3 \
-                 AND ((created_by = $1 AND created_at > $2) OR (mailed_by = $1 AND mailed_at > $2))",
+            // Counted from the mails sent, which deleting or declining an
+            // invitation leaves, by this member anywhere and in this
+            // workspace by anyone.
+            let (by_member, in_workspace): (i64, i64) = sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE sent_by = $1), count(*) FILTER (WHERE account_id = $2) \
+                 FROM invitation_mails WHERE (sent_by = $1 OR account_id = $2) AND sent_at > $3",
             )
             .bind(ctx.user.id)
+            .bind(account)
             .bind(now - chrono::TimeDelta::hours(1))
-            .bind(pending.map(|(id, _)| id))
             .fetch_one(&mut *tx)
             .await?;
-            if sent >= INVITATIONS_PER_HOUR {
+            if by_member >= INVITATIONS_PER_HOUR {
                 return Err(ApiError::new(
                     StatusCode::TOO_MANY_REQUESTS,
                     format!(
                         "You can send {INVITATIONS_PER_HOUR} invitations an hour. Try again later."
+                    ),
+                ));
+            }
+            if in_workspace >= INVITATIONS_PER_HOUR {
+                return Err(ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    format!(
+                        "This workspace can send {INVITATIONS_PER_HOUR} invitations an hour. Try again later."
                     ),
                 ));
             }
@@ -449,6 +461,24 @@ async fn invite(
             }
         };
         if mails {
+            // Only the last hour counts, so older rows of this member and
+            // this workspace go.
+            sqlx::query(
+                "DELETE FROM invitation_mails WHERE (sent_by = $1 OR account_id = $2) AND sent_at < $3",
+            )
+            .bind(ctx.user.id)
+            .bind(account)
+            .bind(now - chrono::TimeDelta::days(1))
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO invitation_mails (account_id, sent_by, sent_at) VALUES ($1, $2, $3)",
+            )
+            .bind(account)
+            .bind(ctx.user.id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
             let job = Job::new(
                 jobs::INVITATION_MAIL,
                 json!({ "invitation_id": invitation }),

@@ -1932,7 +1932,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Invites `email_address`: the address gets a pending invitation and an email, and joins only by accepting it. Inviting a pending address again within 10 minutes of its last email answers as usual and sends no second email. Answers 429 \"You can send 20 invitations an hour. Try again later.\" when the member has created or emailed 20 other invitations in the last hour, in any workspace; each invitation counts once however often it is emailed. Both rules are kept in the database. Admins only."
+          "description": "Invites `email_address`: the address gets a pending invitation and an email, and joins only by accepting it. Inviting a pending address again within 10 minutes of its last email answers as usual and sends no second email. Answers 429 \"You can send 20 invitations an hour. Try again later.\" when 20 invitation emails went out for the member in the last hour, in any workspace, and \"This workspace can send 20 invitations an hour. Try again later.\" when 20 went out from the workspace; every email counts, and deleting or declining an invitation does not give it back. Both rules are kept in the database. Admins only."
         },
         {
           "verbs": [

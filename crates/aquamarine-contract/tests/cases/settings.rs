@@ -34,6 +34,10 @@ pub const CASES: &[Case] = &[
     case("settings/invitations-check-the-address", invitations),
     case("settings/invitations-mail-the-address", invitation_mail),
     case("settings/invitations-are-limited", invitations_limited),
+    case(
+        "settings/invitations-limited-after-delete",
+        invitations_limited_after_delete,
+    ),
     case("settings/passkeys", passkeys),
     case("settings/passkeys-registration", passkey_registration),
     case("settings/passkeys-refusals", passkey_refusals),
@@ -1038,11 +1042,47 @@ fn invitations_limited(env: &Env) -> Outcome {
     )?;
     invite(&address)?.same("/invitations/0/id", json!(invitation))?;
     mail::to(&address)?;
-    for _ in 1..20 {
+    // Each mail counts, the one sent again too: 2 so far.
+    for _ in 2..20 {
         invite(&format!("cy-{}@contract.test", Uuid::new_v4().simple()))?.status(201)?;
     }
     invite(&format!("dee-{}@contract.test", Uuid::new_v4().simple()))?
         .refused(429, "You can send 20 invitations an hour. Try again later.")
+}
+
+/// Deleting an invitation does not give its mail back: invite and delete
+/// one address 20 times, and the next invite is refused.
+fn invitations_limited_after_delete(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let address = format!("zed-{}@contract.test", Uuid::new_v4().simple());
+    let invite = || ws.post("/settings/invitations", json!({ "email_address": address }));
+    for _ in 0..20 {
+        let id = id_of(invite()?.at("/invitations/0"))?;
+        ws.delete(&format!("/settings/invitations/{id}"))?
+            .status(204)?;
+    }
+    invite()?.refused(429, "You can send 20 invitations an hour. Try again later.")?;
+    // Another admin of the workspace has sent none, and is refused too.
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    let membership = env.member(ws.account_id, ana.expect("a user"), 0)?;
+    ws.patch(
+        &format!("/settings/members/{membership}"),
+        json!({ "role": "admin" }),
+    )?
+    .status(200)?;
+    env.call(
+        "POST",
+        "/settings/invitations",
+        Some(&ana_token),
+        Some(&ws.account()),
+        Body::Json(
+            &json!({ "email_address": format!("eve-{}@contract.test", Uuid::new_v4().simple()) }),
+        ),
+    )?
+    .refused(
+        429,
+        "This workspace can send 20 invitations an hour. Try again later.",
+    )
 }
 
 /// Asks for creation options and answers them with `ceremony` changed by
