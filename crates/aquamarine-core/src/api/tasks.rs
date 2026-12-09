@@ -27,9 +27,14 @@ pub struct Task {
     /// The `HH:MM` stamp of the journal entry in `page_id` the task came from.
     #[serde(default)]
     pub source_anchor: Option<String>,
-    /// The name of the agent that made the task, when one did.
+    /// The name of the agent that made the task, when one did:
+    /// `Workflow: <name>` for a workflow.
     #[serde(default)]
     pub created_by: Option<String>,
+    /// `client` or `workflow`, set with `created_by`. Tell a workflow's
+    /// task by this, not by the text of `created_by`.
+    #[serde(default)]
+    pub created_by_kind: Option<String>,
     /// How many of the task's subtasks are done, and how many it has.
     #[serde(default)]
     pub subtasks_done: i64,

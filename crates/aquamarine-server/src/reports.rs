@@ -319,10 +319,6 @@ async fn recipients(pool: &PgPool, account_id: Uuid, key: &str) -> Result<Vec<Uu
     Ok(users)
 }
 
-fn local_now(ws: &Ws) -> NaiveDateTime {
-    ws.zone.from_utc_datetime(&time::now()).naive_local()
-}
-
 /// How often `DailyReportJob` runs (`queue::recurring`).
 pub(crate) const DAILY_EVERY_MINUTES: u32 = 15;
 
@@ -341,45 +337,191 @@ fn workday_just_ended(now: NaiveDateTime, work_end: &str) -> Option<NaiveDate> {
     })
 }
 
-/// `DailyReportJob`: once the workday has ended in a workspace's zone, the
-/// members who asked for it get the day's summary, and Slack gets the next
-/// day's plan.
-pub(crate) async fn daily(pool: &PgPool) -> Result<(), Failure> {
-    for (account, ws) in onboarded(pool).await? {
-        let now = local_now(&ws);
-        let work_end = preferences::text(&preferences::get(&account.preferences, "work_end"));
-        let Some(date) = workday_just_ended(now, &work_end) else {
-            continue;
-        };
-        for user in recipients(pool, account.id, "daily_report_email").await? {
-            let args =
-                json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
-            queue::enqueue_now(pool, Job::new(jobs::DAILY_REPORT_MAIL, args)).await?;
+/// How late a report job may run and still send for its slot.
+const LATE_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(3);
+
+/// The slot (UTC) a recurring job was queued for, from `args.slot`, or
+/// `now` for a job queued without one.
+fn slot_of(args: &Value, now: NaiveDateTime) -> NaiveDateTime {
+    args.get("slot")
+        .and_then(Value::as_str)
+        .and_then(|at| NaiveDateTime::parse_from_str(at, queue::SLOT_FORMAT).ok())
+        .unwrap_or(now)
+}
+
+/// The workday a `DailyReportJob` for `slot` (UTC) reports on in `zone`:
+/// the one whose end that slot is the first run after, unless the job runs
+/// at `now` more than [`LATE_LIMIT`] after its slot.
+fn daily_date(
+    slot: NaiveDateTime,
+    now: NaiveDateTime,
+    zone: chrono_tz::Tz,
+    work_end: &str,
+) -> Option<NaiveDate> {
+    if now - slot > LATE_LIMIT {
+        return None;
+    }
+    workday_just_ended(zone.from_utc_datetime(&slot).naive_local(), work_end)
+}
+
+/// The Sunday a `WeeklyReportJob` for `slot` (UTC) sends for, when the
+/// slot falls on Sunday between 18:00 and 19:00 in `zone`, unless the job
+/// runs at `now` more than [`LATE_LIMIT`] after its slot.
+fn weekly_date(slot: NaiveDateTime, now: NaiveDateTime, zone: chrono_tz::Tz) -> Option<NaiveDate> {
+    if now - slot > LATE_LIMIT {
+        return None;
+    }
+    let local = zone.from_utc_datetime(&slot).naive_local();
+    (local.weekday() == chrono::Weekday::Sun && local.hour() == 18).then(|| local.date())
+}
+
+/// Queues the `mail` about `date` for each member of `account` who has
+/// `kind` switched on, once per `key` day: the record and the mail job are
+/// written together.
+async fn mail_once(
+    pool: &PgPool,
+    account: Uuid,
+    kind: &str,
+    mail: &'static str,
+    key: NaiveDate,
+    date: NaiveDate,
+) -> Result<(), Failure> {
+    for user in recipients(pool, account, kind).await? {
+        let mut tx = pool.begin().await?;
+        if claim_delivery(&mut tx, account, Some(user), key, kind).await? {
+            let args = json!({ "user_id": user, "account_id": account, "date": date.to_string() });
+            queue::enqueue(&mut tx, Job::new(mail, args)).await?;
         }
-        if let Some(tomorrow) = date.succ_opt() {
-            // Rails rescues nothing here, so one workspace's Slack error
-            // stops the run; logging it lets the others go on.
-            if let Err(error) = integrations::post_daily_plan(pool, account.id, tomorrow).await {
-                tracing::warn!(account = %account.id, ?error, "daily plan not posted");
-            }
-        }
+        tx.commit().await?;
     }
     Ok(())
 }
 
-/// `WeeklyReportJob`: Sunday at 18:00 in the workspace's zone.
-pub(crate) async fn weekly(pool: &PgPool) -> Result<(), Failure> {
+/// Records that the `kind` report for `date` went to `user` (or, with
+/// `None`, to the workspace). False when it already had.
+async fn claim_delivery(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Option<Uuid>,
+    date: NaiveDate,
+    kind: &str,
+) -> Result<bool, sqlx::Error> {
+    let inserted = sqlx::query(
+        "INSERT INTO report_deliveries (account_id, user_id, local_date, kind, created_at) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(date)
+    .bind(kind)
+    .bind(time::now())
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(inserted > 0)
+}
+
+/// `DailyReportJob`: once the workday has ended in a workspace's zone, the
+/// members who asked for it get the day's summary, and Slack gets the next
+/// day's plan, each once per workday. A job decides from the slot it was
+/// queued for (`args.slot`), so one that runs late still sends for it.
+pub(crate) async fn daily(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let now = time::now();
+    let slot = slot_of(args, now);
     for (account, ws) in onboarded(pool).await? {
-        let now = local_now(&ws);
-        if !(now.weekday() == chrono::Weekday::Sun && now.hour() == 18) {
+        let work_end = preferences::text(&preferences::get(&account.preferences, "work_end"));
+        let Some(date) = daily_date(slot, now, ws.zone, &work_end) else {
             continue;
+        };
+        let (kind, mail) = ("daily_report_email", jobs::DAILY_REPORT_MAIL);
+        mail_once(pool, account.id, kind, mail, date, date).await?;
+        let claimed: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO report_deliveries (account_id, user_id, local_date, kind, created_at, \
+             state, claimed_at) VALUES ($1, NULL, $2, $3, $4, 'sending', $4) \
+             ON CONFLICT DO NOTHING RETURNING id",
+        )
+        .bind(account.id)
+        .bind(date)
+        .bind(DAILY_PLAN)
+        .bind(time::now())
+        .fetch_optional(pool)
+        .await?;
+        if let Some(id) = claimed {
+            post_plan(pool, id, account.id, date).await?;
         }
-        let date = ending_week_day(&account.preferences, now.date());
-        for user in recipients(pool, account.id, "weekly_report_email").await? {
-            let args =
-                json!({ "user_id": user, "account_id": account.id, "date": date.to_string() });
-            queue::enqueue_now(pool, Job::new(jobs::WEEKLY_REPORT_MAIL, args)).await?;
-        }
+    }
+    retry_plans(pool).await
+}
+
+const DAILY_PLAN: &str = "daily_plan";
+
+/// How many times a workday's Slack plan is posted before it is given up.
+const PLAN_ATTEMPTS: i32 = 3;
+
+/// A plan claimed this long ago and still `sending` was left by a job that
+/// stopped, and is tried again.
+const ABANDONED_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+
+/// Posts the plan for the day after `date` for a claimed delivery, and marks
+/// it `sent` or `failed`.
+async fn post_plan(pool: &PgPool, id: Uuid, account: Uuid, date: NaiveDate) -> Result<(), Failure> {
+    let posted = match date.succ_opt() {
+        Some(tomorrow) => integrations::post_daily_plan(pool, account, tomorrow).await,
+        None => Ok(()),
+    };
+    // Rails rescues nothing here, so one workspace's Slack error stops the
+    // run; logging it lets the others go on.
+    if let Err(error) = &posted {
+        tracing::warn!(%account, ?error, "daily plan not posted");
+    }
+    sqlx::query("UPDATE report_deliveries SET state = $2 WHERE id = $1")
+        .bind(id)
+        .bind(if posted.is_ok() { "sent" } else { "failed" })
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Tries again the plans that failed, or that a stopped job left
+/// `sending`, while they are within the late limit of their first claim
+/// and have attempts left. Each is claimed again before it is posted, so
+/// two jobs never post the same one.
+async fn retry_plans(pool: &PgPool) -> Result<(), Failure> {
+    let now = time::now();
+    let due: Vec<(Uuid, Uuid, NaiveDate)> = sqlx::query_as(
+        "UPDATE report_deliveries SET state = 'sending', claimed_at = $1, attempts = attempts + 1 \
+         WHERE kind = $2 AND attempts < $3 AND created_at > $4 \
+         AND (state = 'failed' OR (state = 'sending' AND claimed_at < $5)) \
+         RETURNING id, account_id, local_date",
+    )
+    .bind(now)
+    .bind(DAILY_PLAN)
+    .bind(PLAN_ATTEMPTS)
+    .bind(now - LATE_LIMIT)
+    .bind(now - ABANDONED_AFTER)
+    .fetch_all(pool)
+    .await?;
+    for (id, account, date) in due {
+        post_plan(pool, id, account, date).await?;
+    }
+    Ok(())
+}
+
+/// `WeeklyReportJob`: Sunday at 18:00 in the workspace's zone, once per
+/// week, decided from the slot the job was queued for as `daily` is.
+pub(crate) async fn weekly(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let now = time::now();
+    let slot = slot_of(args, now);
+    for (account, ws) in onboarded(pool).await? {
+        let Some(sunday) = weekly_date(slot, now, ws.zone) else {
+            continue;
+        };
+        let (kind, mail) = ("weekly_report_email", jobs::WEEKLY_REPORT_MAIL);
+        // Kept by the Sunday, not the week's last day, so that a
+        // `week_start` changed between two slots of that Sunday does not
+        // send it again.
+        let date = ending_week_day(&account.preferences, sunday);
+        mail_once(pool, account.id, kind, mail, sunday, date).await?;
     }
     Ok(())
 }
@@ -405,6 +547,55 @@ mod tests {
         for (week_start, expected) in [("sunday", saturday), ("monday", sunday)] {
             let prefs = json!({ "week_start": week_start });
             assert_eq!(ending_week_day(&prefs, sunday), expected, "{week_start}");
+        }
+    }
+
+    #[test]
+    fn a_weekly_job_reports_on_its_sunday_evening_slot_within_three_hours() {
+        let sunday = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let at = |day: NaiveDate, hm: &str| {
+            day.and_time(NaiveTime::parse_from_str(hm, "%H:%M").unwrap())
+        };
+        let monday = sunday.succ_opt().unwrap();
+        let (utc, syd) = (chrono_tz::UTC, chrono_tz::Australia::Sydney);
+        for (slot, now, zone, expected) in [
+            (at(sunday, "18:00"), at(sunday, "18:00"), utc, Some(sunday)),
+            (at(sunday, "18:00"), at(sunday, "20:59"), utc, Some(sunday)),
+            (at(sunday, "18:00"), at(sunday, "21:01"), utc, None),
+            (at(sunday, "17:00"), at(sunday, "18:00"), utc, None),
+            (at(monday, "18:00"), at(monday, "18:00"), utc, None),
+            // 07:00 UTC is 18:00 in Sydney (UTC+11).
+            (at(sunday, "07:00"), at(sunday, "07:00"), syd, Some(sunday)),
+        ] {
+            assert_eq!(
+                weekly_date(slot, now, zone),
+                expected,
+                "slot {slot} run at {now} in {zone}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_daily_job_reports_on_its_slot_however_late_it_runs_within_three_hours() {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let at = |hm: &str| day.and_time(NaiveTime::parse_from_str(hm, "%H:%M").unwrap());
+        let (utc, sydney) = (chrono_tz::UTC, chrono_tz::Australia::Sydney);
+        for (slot, now, zone, expected) in [
+            ("17:30", "17:30", utc, Some(day)),
+            // Busy queue slots: run late, still for the 17:30 slot.
+            ("17:30", "20:29", utc, Some(day)),
+            ("17:30", "20:31", utc, None),
+            // The 17:45 slot is not the first after 17:30, however early it runs.
+            ("17:45", "17:45", utc, None),
+            // 06:30 UTC is 17:30 in Sydney (UTC+11).
+            ("06:30", "06:31", sydney, Some(day)),
+        ] {
+            let (slot, now) = (at(slot), at(now));
+            assert_eq!(
+                daily_date(slot, now, zone, "17:30"),
+                expected,
+                "slot {slot} run at {now} in {zone}"
+            );
         }
     }
 

@@ -12,7 +12,7 @@ Both need the server to be reachable, except in an encrypted workspace, where th
 
 The user opens Settings, then "Data", and presses "Download" on "Pages as Markdown". The button reads "Preparing" for a moment. On the web, the browser saves a file named like "my-notes-2026-11-11.zip". In the desktop app, a save dialog titled "Save export" opens with that name; the user picks a place and confirms. A status note says "Saved my-notes-2026-11-11.zip". Opening the zip shows one Markdown file per note, in folders named after the note's parents.
 
-For import, the user presses "Choose files" and picks that zip. The button reads "Reading" while the app works out what each file would do, then the "Import notes" dialog opens with a summary such as "12 new notes, 3 as copies, 2 unchanged." and a table of each file's path and result. A file whose note has other text reads "Imported as a copy beside the existing note". The user presses "Import", the button reads "Importing", and a status note says "15 pages added." The new notes are in the page tree.
+For import, the user presses "Choose files" and picks that zip. The button reads "Reading" while the app works out what each file would do, then the "Import notes" dialog opens with a summary such as "12 new notes, 3 as copies, 2 unchanged." and a table of each file's path and result. A file whose note has other text reads "Imported as a copy beside the existing note". The user presses "Import", the button reads "Importing", and a status note says "15 notes added." (the 12 new notes and the 3 copies). The new notes are in the notes tree.
 
 ## The interaction, event by event
 
@@ -65,7 +65,7 @@ After a successful export, the web app shows "Saved <file name>" as soon as the 
 
 Files that are not notes (not `.md`, and not hidden like `.obsidian/`) are uploaded as attachments under their own file name, before the notes. A file whose name and bytes already exist is not uploaded again, so re-importing the same vault adds nothing. A file whose name is taken by different bytes gets the next free name, and only links to that file in the imported notes are rewritten to the new name. Links find files as Obsidian does: a link with a folder (`![[b/photo.png]]`) goes to the file whose path ends with it, and a bare name goes to the file of that name in the note's own folder, else the one with the shortest path. Links inside code spans and code blocks are left as written. An encrypted workspace seals the files. The result note adds "N files added" and "N files not uploaded".
 
-The status note joins the counts: "N pages added" ("1 page added" for one), "N skipped" (files over 2 MB, not UTF-8 or without a title, as the preview listed them), ending with a full stop. If there is nothing, it reads "No Markdown notes found.". After a result that added anything, this device reloads its pages. The chosen files stay unchanged on disk.
+The status note joins the counts: "N notes added" ("1 note added" for one), "N skipped" (files over 2 MB, not UTF-8 or without a title, as the preview listed them), ending with a full stop. If there is nothing, it reads "No Markdown notes found.". After a result that added anything, this device reloads its pages. The chosen files stay unchanged on disk.
 
 If both a zip and other files are chosen, only the zip is used. If the file named ".zip" is not an archive, an error note says "That file is not a zip archive.".
 

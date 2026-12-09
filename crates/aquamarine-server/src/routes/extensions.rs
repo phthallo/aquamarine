@@ -63,7 +63,7 @@ pub(crate) fn routable(id: &str) -> bool {
 }
 
 /// `ExtensionInstall::NAME`.
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     let bytes = text.as_bytes();
     (1..=31).contains(&bytes.len())
         && bytes[0].is_ascii_lowercase()
@@ -441,12 +441,14 @@ pub(crate) async fn restored_encryption(
     Ok(Value::Object(versions))
 }
 
-/// Whether `scopes` is a list of known scopes.
+/// Whether `scopes` is a list of known scopes that an extension may hold.
 pub(crate) fn known_scopes(scopes: &Value) -> bool {
     scopes.as_array().is_some_and(|scopes| {
-        scopes
-            .iter()
-            .all(|s| s.as_str().is_some_and(crate::auth::known_scope))
+        scopes.iter().all(|s| {
+            s.as_str().is_some_and(|s| {
+                crate::auth::known_scope(s) && !crate::auth::OUTSIDE_SCOPES.contains(&s)
+            })
+        })
     })
 }
 

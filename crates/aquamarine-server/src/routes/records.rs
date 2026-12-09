@@ -476,6 +476,7 @@ pub(crate) async fn by_ids(
                         "title": row.try_get::<String, _>("title")?,
                         "body": row.try_get::<Option<String>, _>("body")?,
                         "path": row.try_get::<Option<String>, _>("path")?,
+                        "data": row.try_get::<Option<Value>, _>("data")?,
                         "read_at": at(row.try_get("read_at")?, zone),
                         "created_at": time::json(row.try_get("created_at")?, zone),
                     }))
@@ -485,7 +486,7 @@ pub(crate) async fn by_ids(
         }
         // `data` is Active Record encrypted; until that is ported (with the
         // extension records routes) a plain record answers it as null.
-        "ExtensionRecord" => {
+        crate::changes::EXTENSION_RECORD => {
             let rows = fetch!(format!(
                 "SELECT id, extension_id, collection, created_at, updated_at, ciphertext, key_version, \
                  {} FROM extension_records WHERE id = ANY($1) AND account_id = $2",

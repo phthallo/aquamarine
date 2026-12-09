@@ -44,7 +44,7 @@ The route moves from `page/new` to the new note, so a second change updates the 
 
 ### Finishing
 
-The create is queued and sent ([records and sync](../foundations/records-and-sync.md)). When the server accepts it, the note takes its server id and the route follows. If the server refuses it, an error note shows the reason and the note stays on this device as a draft with its text: its tree row shows "Not saved" (the reason on hover), and the note shows "Not saved: <reason>" with "Try again" and "Discard" above the text. The note can still be edited; "Try again" saves and sends it as it now reads, and "Discard" removes it and opens the Notes screen. Writes made to the note meanwhile are sent after the create ([records and sync](../foundations/records-and-sync.md)).
+The create is queued and sent ([records and sync](../foundations/records-and-sync.md)). When the server accepts it, the note takes its server id and the route follows. If the server refuses it, the note stays on this device as a draft with its text, and the sync status counts it as not saved: its tree row shows "Not saved" (the reason on hover), and the note shows "Not saved: <reason>" with "Try again" and "Discard" above the text. The note can still be edited; "Try again" saves and sends it as it now reads, and "Discard" removes it and opens the Notes screen. Writes made to the note meanwhile are sent after the create ([records and sync](../foundations/records-and-sync.md)).
 
 A new note is created at the top level, or inside the container it was made from, with position 0. The title is not unique: a second note with the same title is allowed.
 

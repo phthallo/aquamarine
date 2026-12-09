@@ -1,6 +1,7 @@
 // The app keeps running in the tray when its window is closed, with its
 // keys in memory, so device workflows run while no window is open. Quit in
 // the tray menu ends the process, which drops the keys.
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -20,17 +21,72 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+// Whether Quit's fallback exit may still fire. Each Quit starts one, and
+// the webview answers it with a hold while it asks about unsaved changes,
+// so a "Keep open" answer is not overridden. A webview that crashed or hangs
+// never answers, so the fallback ends the app, even after an earlier hold.
+#[derive(Default)]
+pub struct QuitGate(Mutex<GateState>);
+
+#[derive(Default)]
+struct GateState {
+    // The fallback that may still exit, by the number its Quit was given.
+    pending: Option<u64>,
+    count: u64,
+}
+
+impl QuitGate {
+    // The number of a new fallback to start, or None while one is waiting.
+    fn request(&self) -> Option<u64> {
+        let mut s = self.0.lock().unwrap();
+        if s.pending.is_some() {
+            return None;
+        }
+        s.count += 1;
+        s.pending = Some(s.count);
+        s.pending
+    }
+
+    // A hold cancels the waiting fallback; letting go changes nothing until
+    // the next Quit.
+    fn hold(&self, hold: bool) {
+        if hold {
+            self.0.lock().unwrap().pending = None;
+        }
+    }
+
+    fn may_exit(&self, quit: u64) -> bool {
+        let mut s = self.0.lock().unwrap();
+        if s.pending != Some(quit) {
+            return false;
+        }
+        s.pending = None;
+        true
+    }
+}
+
+#[tauri::command]
+pub fn quit_hold(gate: tauri::State<'_, QuitGate>, hold: bool) {
+    gate.hold(hold);
+}
+
 // The webview saves its last changes and destroys the window, which ends the app.
 fn quit<R: Runtime>(app: &AppHandle<R>) {
+    // Started before the webview hears of it, so its hold cancels this one.
+    let quit = app.state::<QuitGate>().request();
     let _ = app.emit("quit-requested", ());
+    let Some(quit) = quit else { return };
     let handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(QUIT_WAIT);
-        handle.exit(0);
+        if handle.state::<QuitGate>().may_exit(quit) {
+            handle.exit(0);
+        }
     });
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    app.manage(QuitGate::default());
     let open = MenuItem::with_id(app, "open", "Open Aquamarine", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit_item])?;
@@ -63,5 +119,45 @@ pub fn autostart_default<R: Runtime>(app: &AppHandle<R>) {
     if app.autolaunch().enable().is_ok() {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(marker, b"");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QuitGate;
+
+    #[test]
+    fn the_fallback_exit_fires_only_when_the_webview_never_holds_the_quit() {
+        let gate = QuitGate::default();
+        let first = gate.request().expect("first Quit starts a fallback");
+        assert_eq!(gate.request(), None, "a second Quit starts no second fallback");
+        assert!(gate.may_exit(first), "a webview that never answers is ended");
+
+        let asked = gate.request().unwrap();
+        gate.hold(true);
+        assert!(!gate.may_exit(asked), "Keep open is not overridden");
+
+        gate.hold(false);
+        let again = gate.request().expect("Quit after Keep open starts a fallback again");
+        assert!(!gate.may_exit(asked));
+        assert!(gate.may_exit(again));
+    }
+
+    #[test]
+    fn a_held_quit_still_ends_a_webview_that_stops_answering() {
+        let gate = QuitGate::default();
+        let asked = gate.request().unwrap();
+        gate.hold(true);
+        assert!(!gate.may_exit(asked));
+
+        // Quit again while the question is open: a live webview answers with
+        // another hold, so nothing exits.
+        let live = gate.request().expect("a held Quit still starts a fallback");
+        gate.hold(true);
+        assert!(!gate.may_exit(live), "a webview that answers keeps the app open");
+
+        // The webview has since crashed: nothing answers, so the fallback exits.
+        let dead = gate.request().expect("a held Quit still starts a fallback");
+        assert!(gate.may_exit(dead), "a webview that never answers is ended");
     }
 }

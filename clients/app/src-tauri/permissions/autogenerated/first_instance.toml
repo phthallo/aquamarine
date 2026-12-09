@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-first-instance"
+description = "Enables the first_instance command without any pre-configured scope."
+commands.allow = ["first_instance"]
+
+[[permission]]
+identifier = "deny-first-instance"
+description = "Denies the first_instance command without any pre-configured scope."
+commands.deny = ["first_instance"]

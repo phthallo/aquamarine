@@ -25,7 +25,7 @@ stateDiagram-v2
 
 ### Starting
 
-A template is used by choosing "Duplicate" on its row in the page tree (right click, the context menu), or "Duplicate page" in the palette while the template is open. Both work on any note, template or not. Folders and sections have no "Duplicate" item.
+A template is used by choosing "Duplicate" on its row in the page tree (right click, the context menu), or "Duplicate note" in the palette while the template is open. Both work on any note, template or not. Folders and sections have no "Duplicate" item.
 
 ### Ending at once
 

@@ -1,11 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "default",
-  "description": "The main window may open links in the system browser, read and write only the folders and files the person picked in a dialog, make, keep and drop the workspace folder, show it in the file manager, end the app from the tray's Quit once its last changes are saved, and turn starting on login on or off.",
+  "description": "The main window may open links in the system browser, read and write only the folders and files the person picked in a dialog, read a file's mode so a rewritten file keeps it, make, keep and drop the workspace folder, show it in the file manager, show itself and come to the front to ask about unsaved changes, end the app from the tray's Quit once its last changes are saved or hold the Quit while it asks about them, turn starting on login on or off, and ask whether another copy of the app is running.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-destroy",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
@@ -20,11 +22,15 @@
     "fs:allow-write-text-file",
     "fs:allow-write-file",
     "fs:allow-remove",
+    "fs:allow-rename",
+    "fs:allow-stat",
     "fs:allow-watch",
     "fs:allow-unwatch",
     "allow-open-workspace-folder",
     "allow-create-workspace-folder",
     "allow-keep-workspace-folder",
-    "allow-forget-workspace-folder"
+    "allow-forget-workspace-folder",
+    "allow-first-instance",
+    "allow-quit-hold"
   ]
 }

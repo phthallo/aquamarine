@@ -71,6 +71,12 @@ function refusalText(status: number) {
   return `The server refused this (${status}).`;
 }
 
+// Work started in a workspace the person has since left: it stops and
+// writes nothing, with no message.
+export class Superseded extends Error {
+  constructor() { super("Stopped after a workspace switch."); }
+}
+
 export class ApiError extends Error {
   status: number;
   // The parsed error body, e.g. the publications a 409 names.
@@ -89,6 +95,13 @@ export class ApiError extends Error {
   // The server did not answer: no network, or it is down.
   get unreachable(): boolean {
     return this.status === 0 || this.status >= 500;
+  }
+
+  // The server met a concurrent change twice and wrote nothing: the same
+  // request can be sent again. It has no code of its own, only these words
+  // (routes/pages.rs `once_more`, routes/settings_tags.rs `tag_changed`).
+  get retryable(): boolean {
+    return this.status === 409 && this.message.endsWith(" changed meanwhile. Try again.");
   }
 }
 
@@ -138,8 +151,9 @@ export class Api {
 
   // The response, with network failures and 4xx/5xx turned into ApiErrors.
   // A FormData body goes as multipart, a Blob or bytes as they are with
-  // `contentType`; anything else as JSON.
-  async request(method: string, path: string, { query, body, contentType, timeout }: { query?: Query; body?: unknown; contentType?: string; timeout?: number } = {}): Promise<Response> {
+  // `contentType`; anything else as JSON. `keepalive`: sent even if the
+  // page closes meanwhile.
+  async request(method: string, path: string, { query, body, contentType, timeout, keepalive }: { query?: Query; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } = {}): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
     for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -157,7 +171,8 @@ export class Api {
         method,
         headers,
         body: body === undefined ? undefined : multipart || raw ? (body as BodyInit) : JSON.stringify(body),
-        signal: AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000))
+        signal: AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000)),
+        ...(keepalive && { keepalive })
       });
     } catch {
       recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
@@ -176,7 +191,7 @@ export class Api {
     return response;
   }
 
-  async send<T = any>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<T> {
+  async send<T = any>(method: string, path: string, options: { query?: Query; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
     const response = await this.request(method, path, options);
     if (response.status === 204) return null as T;
     const text = await response.text();
@@ -195,7 +210,7 @@ export class Api {
   post<T = any>(path: string, body: unknown = {}) { return this.send<T>("POST", path, { body }); }
   patch<T = any>(path: string, body: unknown) { return this.send<T>("PATCH", path, { body }); }
   put<T = any>(path: string, body: unknown) { return this.send<T>("PUT", path, { body }); }
-  delete<T = any>(path: string) { return this.send<T>("DELETE", path); }
+  delete<T = any>(path: string, keepalive = false) { return this.send<T>("DELETE", path, { keepalive }); }
 
   // Sign-in
   serverInfo() { return this.get("/server"); }
@@ -205,8 +220,10 @@ export class Api {
     if (!response.ok) throw new ApiError(response.status, SERVER_FAULT);
     return response.json();
   }
-  requestCode(email: string) { return this.post("/session/code", { email_address: email }); }
-  redeemCode(email: string, code: string, deviceName: string) { return this.post<SignInResult>("/session", { email_address: email, code, device_name: deviceName }); }
+  // `pending` goes back with the code: the server takes a code only with the
+  // token of the request that asked for it, or the proof in its email link.
+  requestCode(email: string) { return this.post<{ pending: string }>("/session/code", { email_address: email }); }
+  redeemCode(email: string, code: string, pending: string, deviceName: string) { return this.post<SignInResult>("/session", { email_address: email, code, pending, device_name: deviceName }); }
   githubDeviceCode() { return this.post("/session/github/device"); }
   // `{status: pending | slow_down}` until approved, then the session.
   async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {
@@ -227,6 +244,18 @@ export class Api {
   // Published pages go offline with it, which the caller has confirmed.
   deleteWorkspace(id: string, confirmTakedown = false) {
     return this.send("DELETE", `/accounts/${id}`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
+  }
+  // A member other than the owner leaves the open workspace.
+  // `confirmUnopened`: go ahead though another member's devices have not
+  // opened a key this person gave them (answered 409 otherwise).
+  leaveMembership(confirmUnopened = false) {
+    return this.send("DELETE", "/settings/membership", { body: confirmUnopened ? { confirm_unopened_keys: true } : undefined });
+  }
+  // Deletes the signed-in person's account, confirmed with a fresh emailed
+  // code and its request's `pending` token. Workspaces they own alone go
+  // too; their published pages go offline only with `confirmTakedown`.
+  deleteProfile(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}) {
+    return this.send("DELETE", "/profile", { body: { code, pending, ...(confirm.takedown ? { confirm_takedown: true } : {}), ...(confirm.unopenedKeys ? { confirm_unopened_keys: true } : {}) } });
   }
 
   // Onboarding
@@ -492,7 +521,9 @@ export class Api {
   updateWebhook(id: string, attrs: Partial<Pick<Webhook, "url" | "events" | "enabled">>) { return this.patch<Webhook>(`/settings/webhooks/${id}`, attrs); }
   deleteWebhook(id: string) { return this.delete(`/settings/webhooks/${id}`); }
   members() { return this.get<Members>("/settings/members"); }
-  removeMember(id: string) { return this.delete(`/settings/members/${id}`); }
+  removeMember(id: string, confirmUnopened = false) {
+    return this.send("DELETE", `/settings/members/${id}`, { body: confirmUnopened ? { confirm_unopened_keys: true } : undefined });
+  }
   // The owner only. Answers the members list.
   setMemberRole(id: string, role: "admin" | "member") { return this.patch<Members>(`/settings/members/${id}`, { role }); }
   // Answers the members list: an address with a profile joins at once, any
@@ -531,7 +562,7 @@ export class Api {
   }
   tagUses() { return this.get<TagUse[]>("/settings/tags"); }
   updateTag(id: string, attrs: { name?: string; color?: string }) { return this.patch<TagUse>(`/settings/tags/${id}`, attrs); }
-  deleteTag(id: string) { return this.delete(`/settings/tags/${id}`); }
+  deleteTag(id: string, keepalive = false) { return this.delete(`/settings/tags/${id}`, keepalive); }
   connections() { return this.get<Provider[]>("/settings/connections"); }
   // The browser URL that starts the provider's OAuth flow.
   connect(provider: string) { return this.post<{ url: string }>("/settings/connections", { provider }); }
@@ -585,7 +616,13 @@ export class Api {
   // With `key`, the edit also replaces the server's copies of collection
   // keys; without it, changing the instructions or `saves`, or setting a
   // tool, deletes them.
-  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean; key?: WorkflowKeyGrant }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  // `full_access_clients` replaces the whole list, and only the member's own
+  // signed-in session may send it.
+  updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean; key?: WorkflowKeyGrant; full_access_clients?: string[] }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
+  // One client's access: the answer to a `workflow_limited` notification.
+  setWorkflowClient(id: string, clientId: string, access: "full" | "limited") { return this.put<Workflow>(`/workflows/${id}/clients/${clientId}`, { access }); }
+  // A connected account's access, by provider ("todoist").
+  setWorkflowIntegration(id: string, provider: string, access: "full" | "limited") { return this.put<Workflow>(`/workflows/${id}/integrations/${provider}`, { access }); }
   // The public key a desktop wraps a workflow's copies to, and the hosts the
   // confirmation names. 422 when the server has no encryption key of its own.
   workflowKeyHolder() { return this.get<WorkflowKeyHolder>("/workflows/key_holder"); }
@@ -595,7 +632,7 @@ export class Api {
   removeWorkflowKey(id: string) { return this.delete(`/workflows/${id}/key`); }
   // Every workflow in the workspace that holds copies, for any member.
   workflowKeys() { return this.get<WorkflowKeyEntry[]>("/workflows/keys"); }
-  deleteWorkflow(id: string) { return this.delete(`/workflows/${id}`); }
+  deleteWorkflow(id: string, keepalive = false) { return this.delete(`/workflows/${id}`, keepalive); }
   // The tools a workflow may run by itself, with no AI.
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run

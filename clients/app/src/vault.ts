@@ -16,15 +16,17 @@
 //   <vault>/.aquamarine/sections.json sidebar sections and the paths in each
 //   <vault>/.aquamarine/index.json    which file holds which page, the hash
 //                                     of what was written to it, and the
-//                                     body it was written from
+//                                     body it was written from, in plain
+//                                     text; which task each list line is
 //   <vault>/.aquamarine/adopted/      task lists that were in the folder
-//                                     before it joined the workspace
+//                                     before it joined the workspace or
+//                                     its index was lost
 //
 // Each workspace has its own folder. A folder that already has notes keeps
 // them: they become pages and stay at their paths.
 
-import { isNote, type Store } from "./store";
-import type { LocalFs } from "./platform";
+import { isLocal, isNote, type Store } from "./store";
+import type { DirEntry, LocalFs } from "./platform";
 import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 
@@ -37,6 +39,18 @@ const PRIORITY = ["", "🔽", "🔼", "⏫"];
 // Page bodies fetched at once on the first mirror of a workspace.
 const BODY_FETCHES = 6;
 const SCHEDULE_DELAY = 300;
+const TEMP_SUFFIX = ".aquamarine-tmp";
+// A note file read back with almost nothing of what was last written looks
+// cut off: emptied, or under this share of a body longer than CUT_MIN.
+const CUT_SHARE = 0.2;
+const CUT_MIN = 200;
+export const EARLIER_VERSION = " (earlier version)";
+export const FROM_FOLDER = " (from folder)";
+// Past this many differing files, or files that would become new notes,
+// none is kept as a new note unasked.
+const FROM_FOLDER_UNASKED = 5;
+// Past this many notes with no file in one run, none is archived unasked.
+const MISSING_UNASKED = 5;
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
   "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
@@ -48,7 +62,11 @@ const RESTORED_FIELDS = [
 // on, so a change made elsewhere since then is kept as a conflict copy.
 // `plain`: the file holds `body` as read, with no frontmatter but the id
 // added by the mirror.
-interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean }
+// `hash` "": pull matched the file to its note by its `aquamarine-id` line
+// alone, as after the index was lost, and has not compared them yet.
+// `held`: one of too many such files that differ from their notes, left as
+// they are until the person imports them.
+interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean; held?: boolean }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
 interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
@@ -56,11 +74,28 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // task lists in the folder are the ones this app wrote. `sections` is the
 // hash of the sections.json last written.
 // `files`: the name each attachment was written under, by id.
-interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string> }
+// `toldArchived`: the files of archived notes last said to be left alone.
+// `notices`: what the folder row in Settings lists until it is acted on or
+// dismissed. `dismissed`: by kind, the notes or files of a notice
+// dismissed, until they change.
+interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; toldArchived?: string; notices?: FolderNotice[]; dismissed?: Partial<Record<NoticeKind, string>> }
+// `ids`: the notes or files it is about, which an action on it works on.
+export interface FolderNotice { kind: NoticeKind; text: string; ids?: string[] }
+const noticeKey = (text: string, ids?: string[]) => (ids ? [...ids].sort().join("\n") : text);
+type NoticeKind = "differing" | "new" | "missing" | "gone" | "archived" | "earlier";
+export const NOTICE_ACTIONS: Partial<Record<NoticeKind, string>> = { differing: "Import as new notes", new: "Import as notes", missing: "Archive those notes", gone: "Remove those files" };
+// A folder's index for one workspace, with the index text and the hashes of
+// the other files as last written there. An unchanged file is not written
+// again: every write wakes the watcher, which would start another run.
+interface Held { root: string; account: string; index: Index; text: string | null; written: Map<string, string> }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
 // A task deleted from a list file, with the tasks of the lines around it
 // and the subtasks deleted with it.
 interface Deleted { task: Task; prev: string | null; next: string | null; subtasks: Task[] }
+// A task line as last recorded, and one as read now; `at` is its place
+// among the task lines of list `rel`.
+interface OldLine { id: string; text: string; rel: string; at: number; used?: boolean }
+interface NewLine { line: TaskLine; text: string; rel: string; at: number; id?: string }
 
 const pathKey = (account: string) => `vault_path:${account}`;
 
@@ -112,24 +147,40 @@ export function pageMarkdown(page: Page) {
 // A note file names its page with an `aquamarine-id` key in its frontmatter,
 // so a file renamed and rewritten in another app still finds its note. The
 // key is the folder's own: it is taken out before a body goes to the store.
-// A plain `id` key belongs to the note (Obsidian and Zettelkasten use it).
+// A plain `id` key belongs to the note (Obsidian and Zettelkasten use it),
+// unless it names a note of the workspace: versions before 2026-12-04 wrote
+// the folder's key as `id`. Such a line is taken out with the folder's own.
 const ID_KEY = "aquamarine-id";
 const ID_LINE = /^aquamarine-id:[ \t]*(\S*)[ \t]*$/;
+const LEGACY_ID_LINE = /^id:[ \t]*(\S*)[ \t]*$/;
+const NOTE_ID = /^(local-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function fileId(text: string) {
-  const block = FRONTMATTER.exec(text)?.[0];
-  for (const line of block?.split("\n") ?? []) {
+// `known`: whether an id is a note's of this workspace, for the legacy key.
+export function fileId(text: string, known?: (id: string) => boolean) {
+  const lines = FRONTMATTER.exec(text)?.[0].split("\n") ?? [];
+  for (const line of lines) {
     const id = ID_LINE.exec(line)?.[1];
     if (id) return id;
+  }
+  for (const line of lines) {
+    const id = LEGACY_ID_LINE.exec(line)?.[1];
+    if (id && known?.(id)) return id;
   }
   return null;
 }
 
-export function stripId(text: string) {
+// The note id in an `id` line an earlier version wrote. It held a UUID; any
+// other `id` is the person's own key.
+function legacyId(text: string) {
+  return FRONTMATTER.exec(text)?.[0].split("\n").map((line) => LEGACY_ID_LINE.exec(line)?.[1]).find((id) => id && NOTE_ID.test(id));
+}
+
+// `id`: the note's id, whose legacy `id` line goes too.
+export function stripId(text: string, id?: string) {
   const block = FRONTMATTER.exec(text)?.[0];
   if (!block) return text;
   const lines = block.split("\n");
-  const kept = lines.filter((line) => !ID_LINE.test(line));
+  const kept = lines.filter((line) => !ID_LINE.test(line) && !(id && LEGACY_ID_LINE.exec(line)?.[1] === id));
   if (kept.length === lines.length) return text;
   const rest = text.slice(block.length);
   // A block that held only our key was the folder's.
@@ -137,7 +188,7 @@ export function stripId(text: string) {
 }
 
 export function withId(text: string, id: string) {
-  const plain = stripId(text);
+  const plain = stripId(text, id);
   return FRONTMATTER.test(plain) ? plain.replace(/^---[ \t]*\n/, (open) => `${open}${ID_KEY}: ${id}\n`) : `---\n${ID_KEY}: ${id}\n---\n${plain}`;
 }
 
@@ -212,6 +263,44 @@ function sharedLines(a: string, b: string) {
   return shared / longer;
 }
 
+// Line endings and trailing newlines, which editors change on save.
+function normal(text: string) {
+  return text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+}
+
+// The front matter pageMarkdown writes holds only these lines.
+const MIRROR_LINE = /^(?:tags:|  - .*|icon: .*|category: .*|date: .*|updated: .*)$/;
+
+// A note file's text without its id line and without front matter the
+// mirror wrote, which may be out of date.
+function fileBody(text: string, id?: string) {
+  const body = stripId(text, id);
+  const block = FRONTMATTER.exec(body)?.[0];
+  if (!block) return body;
+  const inner = block.replace(/\n$/, "").split("\n").slice(1, -1);
+  return inner.every((line) => MIRROR_LINE.test(line)) ? body.slice(block.length) : body;
+}
+
+// Whether a file holds what the note holds, front matter and line endings aside.
+function sameText(text: string, page: Page) {
+  const body = normal(page.body ?? "");
+  return normal(stripId(text, page.id)) === body || normal(fileBody(text, page.id)) === body;
+}
+
+// Whether a file still holds what was last written to it: an editor that
+// only changed line endings or trailing newlines made no edit.
+function unchanged(text: string, entry: IndexEntry) {
+  if (!entry.hash) return false;
+  const lines = normal(text);
+  return [text, lines, `${lines}\n`].some((t) => hash(t) === entry.hash);
+}
+
+function cutOff(before: string, after: string) {
+  const was = before.trim().length;
+  const now = after.trim().length;
+  return was > 0 && (now === 0 || (was > CUT_MIN && now < was * CUT_SHARE));
+}
+
 export function hash(text: string) {
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
@@ -231,16 +320,33 @@ export class Vault extends EventTarget {
   // A failed run shows a note; the runs after it stay quiet until one works.
   private failing = false;
   private queued = false;
+  // Held files differing from their notes (IndexEntry.held): the paths the
+  // person asked to import.
+  private importDiffering: Set<string> | null = null;
+  // Files that would become new notes, past FROM_FOLDER_UNASKED: the paths
+  // the person asked to import.
+  private importNew: Set<string> | null = null;
+  // Notes with no file, past MISSING_UNASKED: the ids this session told the
+  // person about, and those they asked to archive.
+  private toldMissing = "";
+  private archiveMissing: Set<string> | null = null;
+  // Files of notes that are gone, past MISSING_UNASKED: those the person
+  // asked to remove.
+  private removeGone: Set<string> | null = null;
+  // The note pointing to the folder row is shown once per start.
+  private alerted = false;
+  private keptRoot: string | null = null;
+  private runGeneration = 0;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
-  private cached: Index | null = null;
+  // The index of the current folder and workspace, and the one the run
+  // going works on, which a workspace or folder change does not replace.
+  private held: Held | null = null;
+  private work: Held | null = null;
   // The folder changed since its notes were last read.
   private dirty = true;
-  // Hashes of the files outside the index last written, and the index as
-  // last written. An unchanged file is not written again: every write wakes
-  // the watcher, which would start another run.
-  private written = new Map<string, string>();
-  private writtenIndex: string | null = null;
+  // Each directory's entries as first listed in this run, for writeWhole.
+  private listed = new Map<string, Promise<DirEntry[]>>();
   // Task lists read back from the folder this run; the mirror rewrites them.
   private editedTasks = new Set<string>();
   // Set while this vault's own change event is out, so the store change it
@@ -295,33 +401,46 @@ export class Vault extends EventTarget {
     const owner = this.ownerOf(path);
     if (owner?.same) throw new Error(`That folder belongs to ${owner.account.name}. Each workspace needs its own folder.`);
     if (owner) throw new Error(`That folder is inside the folder of ${owner.account.name}, or holds it. Each workspace needs its own folder.`);
+    this.follow();
+    const old = this.path;
+    // Keeping the folder also opens its .aquamarine to the app, which the
+    // check below reads.
+    await this.fs!.keepFolder?.(path);
     // A folder synced from another device names the workspace that wrote
     // it. One no longer listed (deleted, or left) can be taken over.
     const writer = await this.fs!.readText(`${path.replace(/[\\/]+$/, "")}/${META}/index.json`)
       .then((text) => (JSON.parse(text) as Partial<Index>).account)
       .catch(() => undefined);
     const other = writer && writer !== this.store.accountId ? this.store.accounts.find((a) => a.id === writer) : null;
-    if (other) throw new Error(`That folder belongs to ${other.name}. Each workspace needs its own folder.`);
-    this.follow();
-    const old = this.path;
-    await this.fs!.keepFolder?.(path);
-    await this.fs!.mkdir(path);
+    // A folder refused is not kept for the next start; the grant this
+    // session made for it cannot be taken back.
+    try {
+      if (other) throw new Error(`That folder belongs to ${other.name}. Each workspace needs its own folder.`);
+      await this.fs!.mkdir(path);
+    } catch (e) {
+      if (path !== old) await this.fs!.forgetFolder?.(path).catch(() => {});
+      throw e;
+    }
     this.store.write(pathKey(this.account!), path);
-    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.reset();
+    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.changed();
     await this.run();
     this.watch();
   }
 
   private reset() {
-    this.cached = null;
+    this.held = null;
     this.error = null;
     this.notice = null;
     this.mirroredAt = null;
     this.dirty = true;
-    this.written.clear();
-    this.writtenIndex = null;
+    // An action pressed for another folder or workspace.
+    this.importDiffering = null;
+    this.importNew = null;
+    this.archiveMissing = null;
+    this.removeGone = null;
+    this.toldMissing = "";
   }
 
   // Picks up a workspace switch: the folder, index and watcher change with it.
@@ -351,33 +470,67 @@ export class Vault extends EventTarget {
   // Pull first so an edit in the folder is not overwritten by the mirror.
   // A workspace switch during the run stops it before it writes anything
   // more, so one workspace's records never land in another's folder.
+  // While this device cannot seal notes, edits in note files are not read
+  // in and no note file is written, so the files keep them; task lists,
+  // settings and attachments go on as usual.
   async run() {
     if (!this.enabled) return;
+    // The store's records are being cleared; the run after the leave reads
+    // the folder.
+    if (this.store.leaving) { this.dirty = true; return; }
     if (this.busy) { this.queued = true; return; }
     this.busy = true;
     this.error = this.watchError;
     this.root = this.path;
+    this.listed.clear();
     const generation = this.store.generation;
+    this.runGeneration = generation;
+    this.work = null;
+    const switched = () => this.stopped();
     try {
-      await this.adoptIds();
-      // Without a watcher there is no telling when the folder changed.
-      const pulled = this.dirty || !this.unwatch || !!this.watchError;
-      if (pulled) {
-        this.dirty = false;
-        try {
-          await this.pull();
-        } catch (e) {
-          this.dirty = true;
-          throw e;
-        }
+      // Once per start, so a folder an earlier version kept is kept by the
+      // path it is used by, through the same checks as a folder picked now.
+      if (this.keptRoot !== this.root) {
+        await this.fs!.keepFolder?.(this.root!);
+        this.keptRoot = this.root;
       }
-      if (this.store.stale(generation)) return;
-      // A task list's index record changes only in the mirror, so a second
-      // pull before it would add the list's new lines again.
-      await this.mirror(generation, pulled);
-      this.mirroredAt = new Date();
-      this.failing = false;
+      const work = this.work = await this.load();
+      // Each record in the index changes right after its own file write or
+      // removal, so the index written here, also after a run stopped or
+      // failed part way, describes the files as the run left them.
+      try {
+        this.followIds(work.index);
+        const blocked = await this.store.writeBlocked("pages");
+        if (switched()) return;
+        // Without a watcher there is no telling when the folder changed.
+        const pulled = this.dirty || !this.unwatch || !!this.watchError;
+        let read = true;
+        if (pulled) {
+          this.dirty = false;
+          try {
+            read = await this.pull(!blocked);
+            // The app may be closed before the run ends: what was applied
+            // from the folder is recorded first.
+            await this.writeIndex(work);
+          } catch (e) {
+            this.dirty = true;
+            throw e;
+          }
+        }
+        if (switched()) return;
+        // Note files not yet read are not written over.
+        await this.mirror(generation, pulled, !blocked && read);
+        if (blocked) {
+          this.dirty = true;
+          throw new Error(blocked);
+        }
+        this.mirroredAt = new Date();
+        this.failing = false;
+      } finally {
+        await this.writeIndex(work);
+      }
     } catch (e) {
+      if (switched()) return;
       this.error = (e as Error)?.message || String(e);
       if (!this.failing) {
         this.failing = true;
@@ -419,27 +572,42 @@ export class Vault extends EventTarget {
 
   file(rel: string) { return rel ? `${this.root}/${rel}` : this.root!; }
 
-  // An index written for another workspace, or none, means the folder's
-  // notes are not this workspace's yet: they are all adopted as new.
-  async index(): Promise<Index> {
-    if (this.cached) return this.cached;
+  // An index written for another workspace, or none, starts empty: pull
+  // matches the files that name a note of this workspace to it and adopts
+  // the rest as new. One held for another folder or workspace is not used,
+  // nor one whose file another writer changed or removed since.
+  private async load(): Promise<Held> {
+    const root = this.root!;
     const account = this.account!;
+    if (this.held?.root === root && this.held.account === account) {
+      const now = await this.readFile(`${META}/index.json`);
+      if (now === this.held.text) return this.held;
+      // A drive no longer mounted leaves neither its index nor its notes.
+      // The held index stays, so the next run finds the drive again.
+      if (now === null && Object.keys(this.held.index.pages).length && !(await this.notes("").catch(() => [])).length) {
+        throw new Error("The workspace folder has no notes in it. Nothing was changed.");
+      }
+    }
+    // The folder is read with it, also when the watcher saw no change.
+    this.dirty = true;
     let index: Index | null = null;
+    let text: string | null = null;
     try {
-      index = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
+      text = await this.fs!.readText(this.file(`${META}/index.json`));
+      index = JSON.parse(text);
     } catch {
       index = null;
     }
     if (!index || index.account !== account) index = { pages: {}, account };
     index.pages ||= {};
-    this.cached = index;
-    return index;
+    this.held = { root, account, index, text, written: new Map() };
+    this.alert(index);
+    return this.held;
   }
 
   // A note made from the folder has a local id until the store sends it;
   // the index follows the id the server gave it.
-  async adoptIds() {
-    const index = await this.index();
+  private followIds(index: Index) {
     for (const [id, entry] of Object.entries(index.pages)) {
       if (entry.parent) entry.parent = this.store.serverId(entry.parent);
       const real = this.store.serverId(id);
@@ -449,53 +617,157 @@ export class Vault extends EventTarget {
     }
   }
 
-  async writeIndex(index: Index) {
-    const text = JSON.stringify(index, null, 2);
-    if (text === this.writtenIndex) return;
-    await this.fs!.mkdir(this.file(META));
-    await this.fs!.writeText(this.file(`${META}/index.json`), text);
-    this.writtenIndex = text;
+  private async writeIndex(held: Held) {
+    const text = JSON.stringify(held.index, null, 2);
+    if (text === held.text) return;
+    await this.fs!.mkdir(`${held.root}/${META}`);
+    await this.writeWhole(`${held.root}/${META}/index.json`, text);
+    held.text = text;
+  }
+
+  // The workspace changed since the run started: what it read belongs to
+  // the last one, and the store holds the next one's records.
+  private stopped() {
+    const work = this.work;
+    return this.busy && !!work && (this.store.stale(this.runGeneration) || this.store.accountId !== work.account);
+  }
+
+  // Stops the run before its next file or store write, with nothing more
+  // written. `run` says nothing for it.
+  private stopIfSwitched() {
+    if (this.stopped()) throw new Error("The workspace changed during the run.");
+  }
+
+  get notices(): FolderNotice[] { return this.held?.index.notices ?? []; }
+
+  // Replaces the notice of this kind; it is written with the index.
+  // A notice dismissed for the same notes or files is not told again.
+  // `ids`: the notes or files it is about.
+  private tell(index: Index, kind: NoticeKind, text: string, ids?: string[]) {
+    if (index.dismissed?.[kind] === noticeKey(text, ids)) return;
+    index.notices = [...(index.notices ?? []).filter((n) => n.kind !== kind), { kind, text, ...(ids ? { ids } : {}) }];
+    this.alert(index);
+  }
+
+  // What the notice said is no longer so.
+  private untell(index: Index, kind: NoticeKind) {
+    if (index.notices?.some((n) => n.kind === kind)) index.notices = index.notices.filter((n) => n.kind !== kind);
+    if (!index.notices?.length) delete index.notices;
+    if (index.dismissed?.[kind] != null) delete index.dismissed[kind];
+    if (index.dismissed && !Object.keys(index.dismissed).length) delete index.dismissed;
+  }
+
+  private alert(index: Index) {
+    if (this.alerted || !index.notices?.length) return;
+    this.alerted = true;
+    note("Some files in the workspace folder weren't synced.", "warning", { label: "Show", run: () => { location.hash = "#/settings/members-and-folder"; } });
+  }
+
+  async act(kind: NoticeKind) {
+    const ids = new Set(this.notices.find((n) => n.kind === kind)?.ids ?? []);
+    if (kind === "differing") this.importDiffering = ids;
+    if (kind === "new") this.importNew = ids;
+    if (kind === "missing") this.archiveMissing = ids;
+    if (kind === "gone") this.removeGone = ids;
+    if (this.held) this.untell(this.held.index, kind);
+    this.dirty = true;
+    this.changed();
+    await this.run();
+  }
+
+  async dismiss(kind: NoticeKind) {
+    const held = this.held;
+    if (!held) return;
+    const notice = this.notices.find((n) => n.kind === kind);
+    this.untell(held.index, kind);
+    if (notice) held.index.dismissed = { ...held.index.dismissed, [kind]: noticeKey(notice.text, notice.ids) };
+    this.changed();
+    await this.writeIndex(held);
+  }
+
+  // Writes a copy beside `path` and renames it over, so a crash or a full
+  // disk mid-write leaves the old file instead of a cut-off one. The copy's
+  // name does not end in ".md", so it is never read as a note. The copy is
+  // made with the file's mode. A link is written through, since a rename
+  // would put a plain file in its place.
+  async writeWhole(path: string, text: string) {
+    const fs = this.fs!;
+    if (!fs.rename) return fs.writeText(path, text);
+    const slash = path.lastIndexOf("/");
+    const dir = path.slice(0, slash);
+    if (!this.listed.has(dir)) this.listed.set(dir, fs.readDir(dir).catch(() => []));
+    const entry = (await this.listed.get(dir)!).find((e) => e.name === path.slice(slash + 1));
+    if (entry?.isSymlink) return fs.writeText(path, text);
+    const mode = entry && fs.mode ? await fs.mode(path).catch(() => null) : null;
+    const temp = `${path}${TEMP_SUFFIX}`;
+    await fs.writeText(temp, text, mode ?? undefined);
+    try {
+      await fs.rename(temp, path);
+    } catch {
+      // Windows refuses to replace a file another program has open.
+      try {
+        await fs.writeText(path, text);
+      } finally {
+        await fs.remove(temp).catch(() => {});
+      }
+    }
   }
 
   // Writes a file when its content differs from the last write: the page's
   // index entry for a note, this session's last write for any other file.
   async put(rel: string, text: string, entry?: IndexEntry | null) {
+    this.stopIfSwitched();
+    const { written } = this.work!;
     const h = hash(text);
-    if (entry ? entry.hash === h : entry === undefined && this.written.get(rel) === h) return false;
+    if (entry ? entry.hash === h : entry === undefined && written.get(rel) === h) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
     if (dir) await this.fs!.mkdir(dir);
-    await this.fs!.writeText(this.file(rel), text);
-    if (entry === undefined) this.written.set(rel, h);
+    await this.writeWhole(this.file(rel), text);
+    if (entry === undefined) written.set(rel, h);
     return true;
   }
 
   // Store → folder ----------------------------------------------------------
 
-  // `pulled`: the folder was read back during this mirror already.
-  async mirror(generation = this.store.generation, pulled = false): Promise<void> {
+  // `pulled`: the folder was read back during this mirror already. `notes`
+  // false leaves the note files and sections.json as they are.
+  private async mirror(generation: number, pulled: boolean, notes = true): Promise<void> {
     const store = this.store;
+    const index = this.work!.index;
     // A create may have flushed since the run started.
-    await this.adoptIds();
-    const index = await this.index();
-    const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
+    this.followIds(index);
+    if (notes && !(await this.mirrorNotes(index, generation, pulled))) return;
+    if (store.stale(generation)) return;
+    // Lists written from records not loaded yet would be empty, and a copy
+    // on this device may hold none for the workspace.
+    if (index.tasks && store.syncedAt) await this.mirrorTasks(index);
+    const prefs = store.preferences;
+    await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
+    await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
+    await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
+    await this.mirrorFiles(index);
+  }
+
+  // Note files and sections.json. False when the run has to stop: the
+  // workspace switched, or a file edited meanwhile was read back and the
+  // mirror ran again.
+  private async mirrorNotes(index: Index, generation: number, pulled: boolean): Promise<boolean> {
+    const store = this.store;
     // The page list leaves bodies out; fetch the ones not seen yet. One that
     // can't be fetched (offline) keeps its file until a later run.
-    const missing = [...pages.values()].filter((p) => p.body == null && isNote(p));
+    const missing = [...store.pages.values()].filter((p) => !p.archived_at && p.body == null && isNote(p));
     const fetchNext = async () => {
       for (let page = missing.shift(); page; page = missing.shift()) {
-        let full;
-        try {
-          full = await store.api.page(page.id);
-        } catch {
-          continue;
-        }
+        await this.withBody(page);
         if (store.stale(generation)) return;
-        store.pages.set(page.id, { ...page, ...full });
-        pages.set(page.id, store.pages.get(page.id)!);
       }
     };
     await Promise.all(Array.from({ length: BODY_FETCHES }, fetchNext));
-    if (store.stale(generation)) return;
+    if (store.stale(generation)) return false;
+    // Read with no wait between them, so a create answered meanwhile can't
+    // give a page an id the index does not follow yet.
+    this.followIds(index);
+    const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
     // A page keeps its file while its title and parent are what they were
     // when the file was written, so adopted notes stay where they are and
     // no new page takes their path.
@@ -503,17 +775,50 @@ export class Vault extends EventTarget {
     const kept = new Map<string, string>();
     for (const page of pages.values()) {
       const old = index.pages[page.id];
-      if (old && old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)) kept.set(page.id, old.path);
+      if (old && (old.hash === "" || page.body == null || (old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)))) kept.set(page.id, old.path);
+    }
+    const next: Record<string, IndexEntry> = {};
+    const removals: IndexEntry[] = [];
+    // Until the workspace has synced, a page missing from the store may
+    // only not be loaded yet; its file stays. So does the file of a note
+    // made from the folder and lost before it was sent: pull reads it back.
+    // One dropped on purpose goes, unless it was edited since: pull then
+    // reads it back as a new note.
+    const keptPaths = new Set([...kept].filter(([id]) => isNote(pages.get(id)!)).map(([, path]) => path));
+    const gone: [string, IndexEntry][] = [];
+    for (const [id, old] of Object.entries(index.pages)) {
+      const page = pages.get(id);
+      if ((page && isNote(page)) || keptPaths.has(old.path)) continue;
+      const dropped = isLocal(id) && store.droppedNote(id);
+      if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) gone.push([id, old]);
+      else next[id] = old;
+    }
+    // The files of notes archived, or deleted on this device, go as usual.
+    // Past MISSING_UNASKED notes the store has no record of at all (a store
+    // loaded only in part), those files stay until the person asks.
+    const asked = this.removeGone ?? new Set<string>();
+    this.removeGone = null;
+    const unasked = gone.filter(([id]) => !store.pages.has(id) && !store.deletedPages.has(id) && !asked.has(id));
+    if (unasked.length > MISSING_UNASKED) {
+      for (const [id, old] of unasked) next[id] = old;
+      removals.push(...gone.filter(([id]) => !next[id]).map(([, old]) => old));
+      this.tell(index, "gone", unasked.length === 1 ? "1 file belongs to a note that is gone." : `${unasked.length} files belong to notes that are gone.`, unasked.map(([id]) => id));
+    } else {
+      this.untell(index, "gone");
+      removals.push(...gone.map(([, old]) => old));
     }
     // The task lists' files are never a page's, or a page "Unscheduled" under "Tasks" would overwrite one.
-    const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
+    // Nor is a file the index keeps for another note.
+    const taken = new Set([...kept.values(), ...Object.values(next).map((e) => e.path), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
-    const next: Record<string, IndexEntry> = {};
-    const writes: { id: string; path: string; text: string; old: IndexEntry | null }[] = [];
-    const removals: IndexEntry[] = [];
+    const writes: { id: string; page: Page; text: string; old: IndexEntry | null }[] = [];
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
-      if (page.body == null) {
+      // A file matched by its id alone is not written over before pull has
+      // compared it with the note's body, which is here now: pull next.
+      const unread = index.pages[page.id]?.hash === "";
+      if (page.body == null || unread) {
         if (index.pages[page.id]) next[page.id] = index.pages[page.id];
+        if (unread && page.body != null && !index.pages[page.id].held) { this.dirty = true; this.queued = true; }
         continue;
       }
       let path = kept.get(page.id);
@@ -528,117 +833,153 @@ export class Vault extends EventTarget {
       // only the id, not the rest of the frontmatter pageMarkdown adds.
       const plain = old?.path === path && !!old.plain && old.body === page.body;
       const text = withId(plain ? page.body : pageMarkdown(page), page.id);
-      if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, path, text, old: old?.path === path ? old : null });
+      if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, page, text, old: old?.path === path ? old : null });
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
-    }
-    // Until the workspace has synced, a page missing from the store may
-    // only not be loaded yet; its file stays.
-    const keptPaths = new Set(Object.values(next).map((e) => e.path));
-    for (const [id, old] of Object.entries(index.pages)) {
-      if (next[id] || keptPaths.has(old.path)) continue;
-      if (store.syncedAt) removals.push(old);
-      else next[id] = old;
     }
     // The watcher reports a folder edit only after it settles, so a file
     // about to be replaced or removed is read first; one edited since it was
     // written is read back into its page before anything is written.
     const replaced = writes.flatMap((w) => (w.old && w.old.hash !== hash(w.text) ? [w.old] : []));
     if (!pulled && await this.editedOnDisk([...replaced, ...removals])) {
-      await this.pull();
-      if (store.stale(generation)) return;
-      return this.mirror(generation, true);
+      if (await this.pull() && !store.stale(generation)) await this.mirror(generation, true);
+      return false;
     }
-    // A workspace switch stops the run between two files. The index then
-    // keeps what was done, so the next run does not take a file it wrote
-    // for a new note or one it removed for a deleted note.
+    // A workspace switch stops the run between two files.
+    // A file edited since it was written is never removed. Out of the index,
+    // the next pull reads it as a new note.
     for (const old of removals) {
-      if (store.stale(generation)) return this.writeIndex(index);
-      await this.fs!.remove(this.file(old.path));
+      if (await this.editedOnDisk([old])) this.dirty = true;
+      else {
+        this.stopIfSwitched();
+        await this.fs!.remove(this.file(old.path));
+      }
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
-    for (const { id, path, text, old } of writes) {
-      if (store.stale(generation)) return this.writeIndex(index);
+    // A file at a new path that the index does not track was made in the
+    // folder since the last pull: the note goes to the next free name, and
+    // the next pull reads that file as a note of its own. A file the index
+    // tracks is free only when it is the note's own, also under the local
+    // id it had before the server's came; another note's is never written.
+    const tracked = new Map(Object.entries(index.pages).map(([by, e]) => [e.path.toLowerCase(), by]));
+    for (const { id, page, text, old } of writes) {
+      this.stopIfSwitched();
+      let path = next[id].path;
+      const by = tracked.get(path.toLowerCase());
+      if (!old && (by ? store.serverId(by) !== store.serverId(id) : await this.otherFileAt(path, text))) {
+        while (taken.has(path.toLowerCase()) || await this.otherFileAt(path, text)) path = pagePath(page, pages, used);
+        taken.add(path.toLowerCase());
+        next[id] = { ...next[id], path };
+        this.dirty = true;
+      }
       await this.put(path, text, old);
       index.pages[id] = next[id];
     }
-    if (store.stale(generation)) return this.writeIndex(index);
+    if (store.stale(generation)) return false;
     index.pages = next;
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
     await this.put(`${META}/sections.json`, sections);
     index.sections = hash(sections);
+    return true;
+  }
 
-    const tasks = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-    const taskFiles: Record<string, TaskFile> = {};
+  private async mirrorTasks(index: Index) {
+    const tasks = [...this.store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const files = index.taskFiles ??= {};
     for (const [status, rel] of Object.entries(TASK_FILES)) {
-      const head = index.taskFiles?.[rel]?.head || [];
+      const head = files[rel]?.head || [];
       const lines = tasks.filter((t) => t.status === status).map((t) => ({ id: t.id, text: taskLine(t) }));
       const all = [...head, ...lines.map((l) => l.text)];
       const text = all.length ? all.join("\n") + "\n" : "";
       // A list edited in the folder is rewritten even when the result is
       // what was last written, so the file and the index agree again.
       const edited = this.editedTasks.has(rel);
-      if (edited || index.taskFiles?.[rel]?.hash !== hash(text)) await this.put(rel, text, edited ? null : undefined);
-      taskFiles[rel] = { hash: hash(text), lines, head };
+      if (edited || files[rel]?.hash !== hash(text)) await this.put(rel, text, edited ? null : undefined);
+      files[rel] = { hash: hash(text), lines, head };
+      this.editedTasks.delete(rel);
     }
-    this.editedTasks.clear();
-    index.taskFiles = taskFiles;
     index.tasks = true;
+    // Lines the app wrote are never read back as new tasks, even when the app
+    // is closed before the run ends.
+    await this.writeIndex(this.work!);
     await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
-    const prefs = store.preferences;
-    await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
-    await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
-    await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
-    await this.mirrorFiles(index, generation);
-    await this.writeIndex(index);
+  }
+
+  // Whether a file other than `text` is at `rel`.
+  private async otherFileAt(rel: string, text: string) {
+    const now = await this.readFile(rel);
+    return now !== null && now !== text;
+  }
+
+  // The file's text; null when there is no file. A file there that can't be
+  // read (a link to nothing, no permission) fails the run.
+  private async readFile(rel: string): Promise<string | null> {
+    try {
+      return await this.fs!.readText(this.file(rel));
+    } catch (e) {
+      const path = this.file(rel);
+      const slash = path.lastIndexOf("/");
+      const entries = await this.fs!.readDir(path.slice(0, slash)).catch(() => []);
+      if (!entries.some((entry) => entry.name === path.slice(slash + 1))) return null;
+      throw e;
+    }
+  }
+
+  // The page with its body, fetched when this device has none yet; null
+  // when it can't be fetched (offline, or the workspace switched).
+  private async withBody(page: Page): Promise<Page | null> {
+    if (page.body != null) return page;
+    try {
+      const full = { ...page, ...(await this.store.api.page(page.id)) };
+      if (this.stopped()) return null;
+      this.store.pages.set(page.id, full);
+      return full;
+    } catch {
+      return null;
+    }
   }
 
   // Attachments at the top of the folder by name, each downloaded once and
   // removed when it is deleted. Files added to the folder are not uploaded,
   // and a file there that this did not write is never replaced.
-  async mirrorFiles(index: Index, generation: number) {
+  private async mirrorFiles(index: Index) {
     const fs = this.fs!;
     const attachments = this.store.attachments;
     if (!fs.writeBytes || !attachments.loaded) return;
     const list = attachments.list();
-    // Some files could not be opened (keys locked): those not listed may
-    // still exist, so nothing is removed and what was written is kept.
-    const complete = attachments.complete;
+    const files = index.files ??= {};
     const notes = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
-    const mirrored = new Set(Object.values(index.files ?? {}).map((n) => n.toLowerCase()));
+    const mirrored = new Set(Object.values(files).map((n) => n.toLowerCase()));
     const onDisk = new Set((await fs.readDir(this.file("")).catch(() => [])).filter((e) => !e.isDirectory).map((e) => e.name.toLowerCase()));
-    const written: Record<string, string> = complete ? {} : { ...index.files };
     for (const a of list) {
-      if (this.store.stale(generation)) return;
+      this.stopIfSwitched();
       const lower = a.name.toLowerCase();
-      if (notes.has(lower) || TASK_PATHS.has(a.name)) continue;
-      if (index.files?.[a.id] === a.name) {
-        written[a.id] = a.name;
-        continue;
-      }
-      if (onDisk.has(lower) && !mirrored.has(lower)) continue;
+      // A note or task list is written at that path instead.
+      if (notes.has(lower) || TASK_PATHS.has(a.name)) { delete files[a.id]; continue; }
+      if (files[a.id] === a.name || (onDisk.has(lower) && !mirrored.has(lower))) continue;
       // One that can't be downloaded now (offline) is tried on a later run.
       try {
         await fs.writeBytes(this.file(a.name), await attachments.bytes(a));
-        written[a.id] = a.name;
+        files[a.id] = a.name;
       } catch { /* next run */ }
     }
-    if (complete) {
-      const live = new Set(list.map((a) => a.id));
-      for (const [id, name] of Object.entries(index.files ?? {})) {
-        if (!live.has(id) && !Object.values(written).includes(name)) await fs.remove(this.file(name));
-      }
+    // Some files could not be opened (keys locked): those not listed may
+    // still exist, so nothing is removed.
+    if (!attachments.complete) return;
+    const live = new Set(list.map((a) => a.id));
+    for (const [id, name] of Object.entries(files)) {
+      if (live.has(id)) continue;
+      this.stopIfSwitched();
+      if (!list.some((a) => files[a.id] === name)) await fs.remove(this.file(name));
+      delete files[id];
     }
-    index.files = written;
   }
 
   // Whether any of these files differs from what the index says was written.
-  // A file that can't be read is not counted.
   async editedOnDisk(entries: IndexEntry[]) {
     for (const entry of entries) {
-      let text: string;
-      try { text = await this.fs!.readText(this.file(entry.path)); } catch { continue; }
-      if (hash(text) !== entry.hash) return true;
+      const text = await this.readFile(entry.path);
+      if (text != null && !unchanged(text, entry)) return true;
     }
     return false;
   }
@@ -646,11 +987,9 @@ export class Vault extends EventTarget {
   // Folder → store ----------------------------------------------------------
 
   async readTaskFile(rel: string) {
-    try {
-      return await this.fs!.readText(this.file(rel));
-    } catch {
-      return null;
-    }
+    const text = await this.readFile(rel);
+    this.stopIfSwitched();
+    return text;
   }
 
   // The lines of a task list that aren't tasks, without trailing blanks.
@@ -666,27 +1005,68 @@ export class Vault extends EventTarget {
       ...(line.scheduled_on ? { scheduled_at: line.scheduled_on, status: "planned" } : {})
     });
     if (line.done) await this.store.completeTask(task.id);
+    return task.id;
   }
 
-  // Task lists that were in the folder before it joined the workspace: their
-  // tasks are added, and the files are copied under .aquamarine/adopted
-  // before the mirror rewrites them.
+  // Task lists in a folder with no index for this workspace (it joined the
+  // workspace, or its index was lost). The lists have the names this app
+  // writes, so they are taken as an earlier copy of its own: no line is
+  // applied, since one may be a task renamed, completed or deleted since.
+  // The files are copied under .aquamarine/adopted and written again from
+  // the tasks; a list with a line that matches no task, or whose tick
+  // differs from its task's, is first kept as a note "<list> (earlier
+  // version)".
   async adoptTasks(index: Index) {
     if (index.tasks) return;
-    index.taskFiles = {};
+    if (!this.store.syncedAt) { this.dirty = true; return; }
+    const found: [string, string][] = [];
     for (const rel of Object.values(TASK_FILES)) {
       const text = await this.readTaskFile(rel);
-      if (text == null) continue;
-      await this.put(`${META}/adopted/${rel}`, text);
-      for (const line of text.split("\n")) {
-        const task = parseTaskLine(line);
-        if (task) await this.addTask(task);
-      }
-      index.taskFiles[rel] = { hash: hash(text), lines: [], head: Vault.head(text) };
-      this.editedTasks.add(rel);
+      if (text != null) found.push([rel, text]);
     }
-    index.tasks = true;
-    await this.writeIndex(index);
+    // An earlier version note cannot be made while notes cannot be written;
+    // a folder with no lists needs none.
+    if (found.length && this.store.writeBlockedNow("pages")) {
+      this.dirty = true;
+      return;
+    }
+    const tasks = [...this.store.tasks.values()];
+    const used = new Set<string>();
+    const take = (match: (task: Task) => boolean) => {
+      const task = tasks.find((t) => !used.has(t.id) && match(t));
+      if (task) used.add(task.id);
+      return task?.id;
+    };
+    const read: [string, string, { raw: string; title: string; done: boolean }[]][] = [];
+    for (const [rel, text] of found) {
+      // An adoption that stopped may have rewritten the list already: the
+      // copy made then holds the person's text.
+      if ((await this.readFile(`${META}/adopted/${rel}`)) == null) await this.put(`${META}/adopted/${rel}`, text);
+      read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title, done: line.done }] : []; })]);
+    }
+    const ids = new Map<{ raw: string }, string | undefined>();
+    for (const [, , lines] of read) for (const line of lines) ids.set(line, take((t) => taskLine(t) === line.raw));
+    for (const [, , lines] of read) for (const line of lines) if (!ids.get(line)) ids.set(line, take((t) => t.title === line.title));
+    const matches = (l: { raw: string; done: boolean }) => {
+      const task = this.store.tasks.get(ids.get(l) ?? "");
+      return !!task && l.done === (task.status === "done");
+    };
+    this.stopIfSwitched();
+    index.taskFiles = {};
+    const kept: string[] = [];
+    for (const [rel, text, lines] of read) {
+      index.taskFiles[rel] = { hash: "", lines: [], head: Vault.head(text) };
+      this.editedTasks.add(rel);
+      if (lines.every(matches)) continue;
+      const title = `${titleFromPath(rel)}${EARLIER_VERSION}`;
+      // A run that stopped before writing the index may have made it already.
+      if (![...this.store.pages.values()].some((p) => p.title === title && p.body === text)) this.store.createPage(title, text);
+      kept.push(`"${title}"`);
+    }
+    if (kept.length) this.tell(index, "earlier", `Task lines that match no task were kept as ${kept.join(", ")}.`);
+    // The lists are written from the tasks before `tasks` is set, so no line
+    // of the old lists can ever be read as a new task.
+    await this.mirrorTasks(index);
   }
 
   // Task lists edited in the folder. A line still as written is left alone;
@@ -696,12 +1076,14 @@ export class Vault extends EventTarget {
   // missing is left for the mirror to write again. A list file left empty
   // reads as cut off: none of its tasks are deleted, and the mirror writes
   // them back. One that keeps a heading or other text was emptied on purpose.
+  // Each list's record is updated with what was applied before this returns
+  // or throws, so no line is applied twice, whether or not the mirror runs.
   async pullTasks(index: Index) {
     const files = index.taskFiles;
-    if (!files) return;
-    type Old = { id: string; text: string; rel: string; at: number; used?: boolean };
-    const before: Old[] = [];
-    const now: { line: TaskLine; text: string; rel: string; at: number }[] = [];
+    if (!index.tasks || !files) return;
+    const before: OldLine[] = [];
+    const now: NewLine[] = [];
+    const read = new Map<string, string>();
     const cutOff: string[] = [];
     for (const rel of Object.values(TASK_FILES)) {
       const record = files[rel];
@@ -714,26 +1096,50 @@ export class Vault extends EventTarget {
         return line ? [{ line, text: raw.trim(), rel }] : [];
       });
       if (record.lines.length && !text.trim()) { cutOff.push(rel); continue; }
-      record.head = Vault.head(text);
+      read.set(rel, text);
       now.push(...lines.map((l, at) => ({ ...l, at })));
     }
-    if (!this.editedTasks.size) return;
-    const take = (match: (b: Old) => boolean) => {
+    if (!read.size && !cutOff.length) return;
+    let done = false;
+    try {
+      await this.applyTasks(files, before, now, cutOff);
+      done = true;
+    } finally {
+      // Stopped part way: the lines applied are recorded as they are now and
+      // the rest as they were, and the file is read again.
+      const applied = new Set(now.flatMap((n) => (n.id ? [n.id] : [])));
+      for (const [rel, text] of read) {
+        const lines = now.flatMap((n) => (n.rel === rel && n.id ? [{ id: n.id, text: n.text }] : []));
+        if (!done) lines.push(...before.flatMap((b) => (b.rel === rel && !applied.has(b.id) ? [{ id: b.id, text: b.text }] : [])));
+        files[rel].lines = lines;
+        files[rel].head = Vault.head(text);
+        if (done) files[rel].hash = hash(text);
+      }
+    }
+  }
+
+  // Sets the `id` of each line in `now` as it is applied.
+  private async applyTasks(files: Record<string, TaskFile>, before: OldLine[], now: NewLine[], cutOff: string[]) {
+    const take = (match: (b: OldLine) => boolean) => {
       const found = before.find((b) => !b.used && match(b));
       if (found) found.used = true;
       return found;
     };
     // Lines left as written, then lines whose title is unchanged, then a
     // line edited in place: same list, same position.
-    let rest = now.filter((n) => !take((b) => b.text === n.text));
-    const changed: { line: TaskLine; id: string }[] = [];
+    let rest = now.filter((n) => {
+      const found = take((b) => b.text === n.text);
+      if (found) n.id = found.id;
+      return !found;
+    });
+    const changed: [NewLine, string][] = [];
     for (const match of [
-      (n: typeof now[0]) => (b: Old) => parseTaskLine(b.text)?.title === n.line.title,
-      (n: typeof now[0]) => (b: Old) => b.rel === n.rel && b.at === n.at
+      (n: NewLine) => (b: OldLine) => parseTaskLine(b.text)?.title === n.line.title,
+      (n: NewLine) => (b: OldLine) => b.rel === n.rel && b.at === n.at
     ]) {
       rest = rest.filter((n) => {
         const found = take(match(n));
-        if (found) changed.push({ line: n.line, id: found.id });
+        if (found) changed.push([n, found.id]);
         return !found;
       });
     }
@@ -742,9 +1148,15 @@ export class Vault extends EventTarget {
     const lost = cutOff.filter((rel) => before.some((b) => !b.used && b.rel === rel));
     this.notice = lost.length ? `${lost.join(", ")} ${lost.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${lost.length > 1 ? "them" : "it"}.` : null;
     if (this.notice) note(this.notice, "warning");
-    const added = rest.map((n) => n.line);
-    for (const { line, id } of changed) await this.updateTask(this.store.serverId(id), line);
-    for (const line of added) await this.addTask(line);
+    for (const [n, id] of changed) {
+      this.stopIfSwitched();
+      await this.updateTask(this.store.serverId(id), n.line);
+      n.id = id;
+    }
+    for (const n of rest) {
+      this.stopIfSwitched();
+      n.id = await this.addTask(n.line);
+    }
     // Every deleted task and its subtasks are read before any is deleted:
     // the server deletes a task's subtasks with it.
     const deleted: Deleted[] = [];
@@ -756,7 +1168,10 @@ export class Vault extends EventTarget {
       deleted.push({ task, prev: lines[gone.at - 1]?.id ?? null, next: lines[gone.at + 1]?.id ?? null, subtasks: await this.subtasksOf(task) });
       from.add(gone.rel);
     }
-    for (const { task } of deleted) await this.store.deleteTask(task.id);
+    for (const { task } of deleted) {
+      this.stopIfSwitched();
+      await this.store.deleteTask(task.id);
+    }
     if (deleted.length) {
       undoNote(`Deleted ${deleted.length} ${deleted.length === 1 ? "task" : "tasks"} from ${[...from].join(", ")}`, () => this.restoreTasks(deleted));
     }
@@ -822,84 +1237,251 @@ export class Vault extends EventTarget {
   // renamed renames and moves its note; a deleted file puts its note in the
   // trash; an unknown file becomes a note under the page its directory is
   // named after, made as a folder when there is none.
-  async pull() {
+  // `notes` false reads only the task lists.
+  // A folder with no index of this workspace is matched to the notes and
+  // tasks only once the workspace has synced, never against a store that
+  // is empty or partly loaded: until then this answers false and the folder
+  // stays to be read.
+  private async pull(notes = true): Promise<boolean> {
     const store = this.store;
-    const index = await this.index();
-    await this.adoptTasks(index);
-    await this.pullTasks(index);
-    const files = await this.notes("");
+    const index = this.work!.index;
+    if (!index.tasks && !Object.keys(index.pages).length && !store.syncedAt) {
+      this.dirty = true;
+      return false;
+    }
+    // Every note file is read before anything is applied, so a file that
+    // can't be read fails the run with nothing changed.
+    const texts = new Map<string, string>();
+    for (const rel of notes ? await this.notes("") : []) {
+      const text = await this.readFile(rel);
+      if (text != null) texts.set(rel, text);
+    }
+    this.stopIfSwitched();
     // A folder whose disk is not mounted reads as empty; archiving every
     // note then would empty the workspace.
-    if (!files.length && Object.keys(index.pages).length) throw new Error("The workspace folder has no notes in it. Nothing was changed.");
-    let touched = false;
-    const onDisk = new Set(files);
+    if (notes && !texts.size && Object.keys(index.pages).length) throw new Error("The workspace folder has no notes in it. Nothing was changed.");
+    await this.adoptTasks(index);
+    await this.pullTasks(index);
+    if (!notes) return true;
+    const onDisk = new Set(texts.keys());
     const known = new Set(Object.values(index.pages).map((e) => e.path));
+    // A file matched by id alone (hash "") was never applied to its note, so
+    // its removal says nothing about the note: only the entry goes.
+    for (const [id, e] of Object.entries(index.pages)) {
+      if (e.hash === "" && !onDisk.has(e.path)) delete index.pages[id];
+    }
     const missing = Object.keys(index.pages).filter((id) => !onDisk.has(index.pages[id].path));
-    const relocated: string[] = [];
+    const relocated: [string, string][] = [];
     const added: [string, string][] = [];
-    for (const rel of files) {
+    const archived: string[] = [];
+    for (const [rel, text] of texts) {
       if (known.has(rel)) continue;
-      const text = await this.fs!.readText(this.file(rel));
       // A moved file names its note in its frontmatter. One whose id line
       // was deleted still holds what was last written to its old path, or
       // was moved to another folder and then edited before this read: it
       // kept its name and most of its lines. A second copy of a file finds
       // its note taken and becomes a note of its own.
-      const named = fileId(text);
+      const named = fileId(text, (id) => store.pages.has(store.serverId(id)));
       let at = named ? missing.indexOf(store.serverId(named)) : -1;
       if (at < 0) at = missing.findIndex((m) => index.pages[m].hash === hash(text));
       if (at < 0) at = this.renamedFrom(rel, text, missing, index);
+      // A lost or unreadable index: a file that names a note of this
+      // workspace the index does not list is that note's again. It has no
+      // base, so below it is only compared with the note, never applied, and
+      // the mirror leaves it alone until then (an empty hash). The file of
+      // an archived note is left as it is.
+      const owner = at < 0 && named ? store.pages.get(store.serverId(named)) : undefined;
+      if (owner?.archived_at && isNote(owner)) { archived.push(rel); continue; }
+      if (owner && isNote(owner) && !index.pages[owner.id]) {
+        index.pages[owner.id] = { path: rel, hash: "", title: owner.title, parent: owner.parent_id ?? null };
+        continue;
+      }
+      // Before the first sync, the note a file names may only not be loaded yet.
+      if (at < 0 && (named || legacyId(text)) && !owner && !store.syncedAt) { this.dirty = true; continue; }
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
-      index.pages[id].path = rel;
-      relocated.push(id);
+      relocated.push([id, rel]);
     }
-    for (const id of missing) {
+    const toldArchived = archived.sort().join("\n");
+    if (toldArchived !== (index.toldArchived ?? "")) {
+      if (archived.length) this.tell(index, "archived", `${archived.length === 1 ? "1 file belongs to an archived note and was" : `${archived.length} files belong to archived notes and were`} left alone.`);
+      else this.untell(index, "archived");
+      index.toldArchived = toldArchived || undefined;
+    }
+    // Many files gone at once are more likely not here yet (a sync tool that
+    // brought the index first, a partial restore) than deleted: past
+    // MISSING_UNASKED, those notes and their entries stay until the person
+    // asks to archive them.
+    const active = (id: string) => { const page = store.pages.get(id); return !!page && !page.archived_at; };
+    const asked = this.archiveMissing ?? new Set<string>();
+    this.archiveMissing = null;
+    const unasked = missing.filter((id) => active(id) && !asked.has(id));
+    const hold = unasked.length > MISSING_UNASKED ? new Set(unasked) : new Set<string>();
+    // Notes not loaded since the workspace changed are not archived.
+    for (const id of store.syncedAt ? missing : []) {
+      if (hold.has(id)) continue;
+      this.stopIfSwitched();
+      if (active(id)) await store.archivePage(id);
       delete index.pages[id];
-      const page = store.pages.get(id);
-      if (page && !page.archived_at) await store.archivePage(id);
-      touched = true;
+    }
+    const told = [...hold].sort().join("\n");
+    if (hold.size && told !== this.toldMissing) {
+      this.toldMissing = told;
+      this.tell(index, "missing", hold.size === 1 ? "1 note has no file in the folder." : `${hold.size} notes have no file in the folder.`, [...hold]);
+    } else if (!hold.size) {
+      this.untell(index, "missing");
     }
     const dirs = this.dirs();
-    for (const id of relocated) {
+    for (const [id, rel] of relocated) {
+      this.stopIfSwitched();
       const entry = index.pages[id];
       const page = store.pages.get(id);
-      touched = true;
-      if (!page) continue;
-      const title = titleFromPath(entry.path);
-      const parent = this.parentFor(dirOf(entry.path), dirs);
-      // A file name cannot hold every title ("Meeting: Q4" is "Meeting- Q4.md"),
-      // so a move that kept the name keeps the title.
-      if (titleFromPath(`${fileName(page.title)}.md`) !== title) await store.updatePage(id, { title });
-      if ((page.parent_id ?? null) !== parent) store.movePage(id, parent);
-      const now = store.pages.get(id)!;
-      entry.title = now.title;
-      entry.parent = now.parent_id ?? null;
+      if (page) {
+        const title = titleFromPath(rel);
+        const parent = this.parentFor(dirOf(rel), dirs);
+        // A file name cannot hold every title ("Meeting: Q4" is "Meeting- Q4.md"),
+        // so a move that kept the name keeps the title.
+        if (titleFromPath(`${fileName(page.title)}.md`) !== title) await store.updatePage(id, { title });
+        if ((page.parent_id ?? null) !== parent) store.movePage(id, parent);
+        const now = store.pages.get(id)!;
+        entry.title = now.title;
+        entry.parent = now.parent_id ?? null;
+      }
+      entry.path = rel;
     }
-    for (const [rel, text] of added) {
+    // The file of a note that is gone: a note made from the folder that this
+    // device lost before sending it, or one deleted elsewhere whose file was
+    // edited since it was written, becomes a new note. Until the workspace
+    // has synced, a note with a server id may only not be loaded yet.
+    // A note made on this device and then dropped on purpose (discarded, or
+    // refused by the server) is not read back: the mirror removes its file.
+    // A file edited since is the person's text, so it becomes a new note.
+    // A local id the store no longer maps to the server's (it was sent, and
+    // the workspace switched or the app restarted before the index followed)
+    // is first looked for among the notes: once the workspace has synced, a
+    // note with the file's title and text and no file of its own is it.
+    for (const [id, e] of Object.entries(index.pages)) {
+      if (store.pages.has(id) || !onDisk.has(e.path) || !store.syncedAt) continue;
+      const text = texts.get(e.path)!;
+      const dropped = isLocal(id) && store.droppedNote(id);
+      if ((!isLocal(id) || dropped) && unchanged(text, e)) continue;
+      if (isLocal(id) && !dropped) {
+        const sent = await this.sentAs(e, text, index);
+        if (sent === undefined) { this.dirty = true; continue; }
+        if (sent) {
+          delete index.pages[id];
+          index.pages[sent.id] = { ...e, parent: sent.parent_id ?? null };
+          continue;
+        }
+      }
+      delete index.pages[id];
+      added.push([e.path, text]);
+    }
+    // Past FROM_FOLDER_UNASKED such files (a folder with many notes joining
+    // the workspace, many files dropped in at once), none becomes a note or
+    // gets a folder page until the person asks; the mirror leaves them, as
+    // files the index does not track.
+    const toAdd = this.importNew ?? new Set<string>();
+    this.importNew = null;
+    const unaskedNew = added.filter(([rel]) => !toAdd.has(rel));
+    const holdNew = unaskedNew.length > FROM_FOLDER_UNASKED;
+    if (holdNew) this.tell(index, "new", `${unaskedNew.length} files in the folder aren't notes yet.`, unaskedNew.map(([rel]) => rel));
+    else this.untell(index, "new");
+    for (const [rel, text] of added.filter(([rel]) => !holdNew || toAdd.has(rel))) {
+      this.stopIfSwitched();
       const parent = this.parentFor(dirOf(rel), dirs);
-      const body = stripId(text);
+      // An `id` line an earlier version wrote names a note that is gone.
+      const body = stripId(text, legacyId(text));
       const page = store.createPage(titleFromPath(rel), body, parent);
       index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
-      touched = true;
+    }
+    // Files matched to their notes by id alone, as when the index was lost:
+    // nothing tells an edit from an older copy (a backup, a clone), so such
+    // a file is never applied to its note. One that holds what the note
+    // holds becomes its file; one that differs is kept as a note of its
+    // own, and the note's text then replaces it. Past FROM_FOLDER_UNASKED
+    // differing files, and while any is held, nothing changes until the
+    // person asks for the copies.
+    const differing: [IndexEntry, Page, string][] = [];
+    for (const [id, e] of Object.entries(index.pages)) {
+      const page = store.pages.get(id);
+      if (e.hash !== "" || !onDisk.has(e.path) || page?.body == null) continue;
+      const text = texts.get(e.path)!;
+      if (sameText(text, page)) {
+        Object.assign(e, { hash: hash(text), body: page.body, plain: normal(stripId(text, id)) === normal(page.body) });
+        delete e.held;
+      } else {
+        differing.push([e, page, text]);
+      }
+    }
+    let fromFolder = 0;
+    const toImport = this.importDiffering ?? new Set<string>();
+    this.importDiffering = null;
+    const unaskedFiles = differing.filter(([e]) => !toImport.has(e.path));
+    if (unaskedFiles.length > FROM_FOLDER_UNASKED || unaskedFiles.some(([e]) => e.held)) {
+      const fresh = unaskedFiles.some(([e]) => !e.held);
+      for (const [e] of unaskedFiles) e.held = true;
+      // Held files were told about when they were held: a dismissed notice
+      // stays dismissed until another file differs.
+      if (fresh) this.tell(index, "differing", unaskedFiles.length === 1 ? "1 file differs from your notes." : `${unaskedFiles.length} files differ from your notes.`, unaskedFiles.map(([e]) => e.path));
+    } else {
+      this.untell(index, "differing");
+    }
+    for (const [e, page, text] of differing.filter(([e]) => !e.held || toImport.has(e.path))) {
+      this.stopIfSwitched();
+      const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
+      const body = fileBody(text, page.id);
+      // A run that stopped before writing the index may have queued it already.
+      if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(body))) {
+        store.createPage(title, body, page.parent_id ?? null);
+      }
+      Object.assign(e, { hash: hash(text), body: page.body, plain: false });
+      delete e.held;
+      fromFolder++;
     }
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
-      if (!onDisk.has(e.path) || !page) continue;
-      const text = await this.fs!.readText(this.file(e.path));
-      if (e.hash === hash(text)) continue;
-      e.hash = hash(text);
-      touched = true;
+      if (!onDisk.has(e.path) || !page || e.hash === "") continue;
+      const text = texts.get(e.path)!;
+      if (unchanged(text, e)) continue;
+      this.stopIfSwitched();
+      const body = stripId(text, id);
       // A file that differs only by its id line, or by the frontmatter the
       // mirror made for it, has no edit to send.
-      const body = stripId(text);
-      if (e.body != null && (body === e.body || body === pageMarkdown({ ...page, body: e.body }))) continue;
-      await store.updatePage(id, { body }, e.body != null ? { base: e.body } : {});
-      e.body = body;
-      e.plain = true;
+      if (e.body != null && [e.body, pageMarkdown({ ...page, body: e.body })].some((was) => normal(was) === normal(body))) {
+        e.hash = hash(text);
+        continue;
+      }
+      // The edit still goes on the note; what it held is kept as a note of
+      // its own.
+      const before = page.body ?? e.body;
+      if (before != null && cutOff(before, body)) {
+        const copy = `${page.title || "Untitled"}${EARLIER_VERSION}`;
+        store.createPage(copy, before);
+        note(`${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".`, "warning");
+      }
+      await store.updatePage(id, { body }, { base: e.body ?? page.body });
+      Object.assign(e, { hash: hash(text), body, plain: true });
     }
-    if (await this.pullSections(index)) touched = true;
-    if (touched) await this.writeIndex(index);
+    if (fromFolder) {
+      note(`${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".`, "warning");
+    }
+    await this.pullSections(index);
+    return true;
+  }
+
+  // The note a file made from the folder became on the server: one with the
+  // entry's title and the file's text that has no file of its own. Null when
+  // there is none; undefined when a candidate's text can't be fetched yet.
+  async sentAs(entry: IndexEntry, text: string, index: Index): Promise<Page | null | undefined> {
+    const title = entry.title ?? titleFromPath(entry.path);
+    const candidates = [...this.store.pages.values()].filter((p) => p.title === title && !p.archived_at && isNote(p) && !isLocal(p.id) && !index.pages[p.id]);
+    for (const candidate of candidates) {
+      const page = await this.withBody(candidate);
+      if (!page) return undefined;
+      if (sameText(text, page)) return page;
+    }
+    return null;
   }
 
   // The position in `missing` of the page whose file `rel` most likely is:
@@ -1008,6 +1590,8 @@ export class Vault extends EventTarget {
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.isDirectory) out.push(...await this.notes(rel));
       else if (entry.name.endsWith(".md") && !TASK_PATHS.has(rel)) out.push(rel);
+      // Left by a write cut short before its rename; the file it was for is whole.
+      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) await this.fs!.remove(this.file(rel)).catch(() => {});
     }
     return out;
   }

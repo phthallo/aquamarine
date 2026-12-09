@@ -118,6 +118,86 @@ pub struct AiSettings {
     /// The kinds of trigger a workflow may have on this server.
     #[serde(default)]
     pub workflow_triggers: Vec<String>,
+    /// The record kinds, actions and condition kinds a workflow's starts and
+    /// conditions may name on this server.
+    #[serde(default)]
+    pub workflow_blocks: WorkflowBlocks,
+}
+
+/// `workflow_blocks` of `GET /ai/settings`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct WorkflowBlocks {
+    pub records: Vec<WorkflowRecord>,
+    /// The kinds of condition the server checks.
+    pub conditions: Vec<WorkflowCondition>,
+}
+
+/// A kind of condition a workflow may have.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkflowCondition {
+    /// As a condition's `kind` names it, such as `tag`.
+    pub kind: String,
+    /// `clock`, checked whatever started the workflow; `maker`, checked for
+    /// each change; or `record`, checked for each changed record.
+    pub group: String,
+    /// The record kinds it is checked for; every kind for `maker`, none for
+    /// `clock`.
+    pub records: Vec<String>,
+    /// It reads the record's title, so it is refused for a record kind whose
+    /// collection is end-to-end encrypted.
+    pub reads_text: bool,
+    pub fields: Vec<WorkflowConditionField>,
+}
+
+/// A field a condition is sent with.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkflowConditionField {
+    pub field: String,
+    /// `time` (`HH:MM`), `days` (a list of `mon` to `sun`), `choice` (one of
+    /// `values`), `number` (a whole number from `min` to `max`), `bool`,
+    /// `text`, `tag` (a tag's name), `project` or `note` (an id).
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub optional: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
+}
+
+/// A kind of record whose changes may start a workflow.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkflowRecord {
+    /// As `changes.record_type` names it: `Task`, `CalendarEvent`, `Page`,
+    /// or `ExtensionRecord` once per installed extension's collection.
+    pub record: String,
+    pub label: String,
+    /// What may happen to it: `created`, `updated`, `deleted`, and
+    /// `completed` for a task.
+    pub actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    /// The kind's collection is end-to-end encrypted in this workspace.
+    pub sealed: bool,
+    /// An extension collection's fields that `record_field` may test; none
+    /// while it is end-to-end encrypted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<WorkflowRecordField>>,
+}
+
+/// A field of an extension collection's declared schema.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkflowRecordField {
+    pub field: String,
+    /// The schema's `title`, else the field's name.
+    pub label: String,
+    /// `text`, `number`, `bool` or `date`.
+    #[serde(rename = "type")]
+    pub kind: String,
 }
 
 fn system_one() -> String {

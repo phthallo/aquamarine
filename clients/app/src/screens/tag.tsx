@@ -3,7 +3,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { CalendarEvent, TagUse } from "../types";
-import { attempt } from "../notify";
+import { attempt, deleteNote } from "../notify";
 import { CalendarDays, FileText } from "lucide-solid";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
@@ -56,7 +56,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
       return;
     }
     const ok = await attempt(async () => {
-      const next = await props.store.api.updateTag(t.id, { name });
+      const next = await props.store.renameTag(t, name);
       props.store.setTagColor(t.name, null);
       props.store.setTagColor(next.name, next.color);
       await props.store.refresh();
@@ -64,14 +64,11 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     });
     if (!ok) input.value = t.name;
   }
+  // The delete is sent once its Undo window ends (Store.holdTagDelete).
   async function remove(t: TagUse) {
     if (!(await confirmTagDelete(t))) return;
-    await attempt(async () => {
-      await props.store.api.deleteTag(t.id);
-      props.store.setTagColor(t.name, null);
-      await props.store.refresh();
-      props.nav.go("today");
-    });
+    deleteNote(`Deleted #${t.name}`, props.store.holdTagDelete(t));
+    props.nav.go("today");
   }
 
   const openEvent = (event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
@@ -95,7 +92,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
         <div class="row tag-edit">
           <input type="text" maxlength={40} aria-label="Name" value={t().name} onChange={(e) => rename(t(), e.currentTarget)} />
           <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={(c) => recolor(t(), c)} />
-          <Button size="sm" variant="ghost" class="ml-auto" onClick={() => remove(t())}>Delete tag</Button>
+          <Button size="sm" variant="danger-quiet" class="ml-auto" onClick={() => remove(t())}>Delete tag</Button>
         </div>
       )}</Show>
       <Show when={total() === 0 && !events.loading && !records.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>

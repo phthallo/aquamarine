@@ -52,6 +52,7 @@ const NO_TOOL: &str = "A workflow that runs one tool can't read encrypted data."
 const NOT_A_DESKTOP: &str = "Only the app on a desktop that holds the whole account key can give \
     the server a key.";
 const SHARED: &str = "Ask an owner or admin: this gives the server a key to everyone's notes.";
+const PROPOSED: &str = "A proposed workflow can't hold a key copy. Review and save it first.";
 const NO_HOLDER: &str = "This server has no encryption key of its own \
     (AQUAMARINE_ENCRYPTION_PRIMARY_KEY), so it can't hold a key for a workflow.";
 const CHANGED: &str = "This workflow's Changes setting changed since you confirmed. Confirm again.";
@@ -455,7 +456,8 @@ pub(crate) async fn verdict(
     }))
 }
 
-/// The keys of a keyed run's context: exactly those `begin` writes.
+/// The keys of a keyed run's context: exactly those `begin` writes, and
+/// `read_encrypted`, which `agent` adds once a keyed read opened a copy.
 const RUN_CONTEXT: &[&str] = &[
     "unattended",
     "saves",
@@ -463,6 +465,9 @@ const RUN_CONTEXT: &[&str] = &[
     "fetches",
     "keyed",
     "ran_on",
+    "started_by_client",
+    "budget",
+    "read_encrypted",
     "notes_through",
 ];
 
@@ -1001,9 +1006,9 @@ async fn update_once(
 /// Checks and stores a grant for `workflow`, which the caller has locked,
 /// after the workspace, in this transaction. `body` is the `PUT` body, or
 /// `key` of a `PATCH` that edits the workflow in the same request.
-pub(crate) async fn grant(
+pub(crate) async fn grant<C>(
     conn: &mut PgConnection,
-    ctx: &Ctx<WorkflowsController>,
+    ctx: &Ctx<C>,
     workflow: Uuid,
     definition: &Definition<'_>,
     body: &Value,
@@ -1016,6 +1021,14 @@ pub(crate) async fn grant(
         || session.key_token()
     {
         return Err(ApiError::forbidden(NOT_A_DESKTOP));
+    }
+    let proposed: bool =
+        sqlx::query_scalar("SELECT proposed_by IS NOT NULL FROM workflows WHERE id = $1")
+            .bind(workflow)
+            .fetch_one(&mut *conn)
+            .await?;
+    if proposed {
+        return Err(params::invalid(&[PROPOSED.to_string()]));
     }
     // A reset of the account key waits for this grant, then deletes it.
     sqlx::query("SELECT 1 FROM identities WHERE id = $1 FOR SHARE")
@@ -1291,9 +1304,9 @@ pub(crate) async fn grant(
 
 /// Tells every other member of the workspace that the server holds a key
 /// for the workflow.
-async fn tell_members(
+async fn tell_members<C>(
     conn: &mut PgConnection,
-    ctx: &Ctx<WorkflowsController>,
+    ctx: &Ctx<C>,
     workflow: Uuid,
     expires_at: NaiveDateTime,
 ) -> Result<(), ApiError> {

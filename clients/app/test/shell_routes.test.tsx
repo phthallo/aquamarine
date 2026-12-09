@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
+import { encryptPages } from "./account_key_fixture";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -88,5 +89,61 @@ describe("the Calendar widget", () => {
     expect(location.hash).toBe("#/calendar");
     expect(shown()).toEqual(later);
     dispose();
+  });
+});
+
+describe("a tag chip in the shell", () => {
+  it("opens the tag's page, but not while the tag's delete is held", async () => {
+    const server = fakeServer({ tasks: [{ id: "a", title: "Water the plants", status: "inbox", position: 1, tags: ["home"] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/tasks/list";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const chip = () => root.querySelector<HTMLElement>('[data-tag="home"]')!;
+
+    const held = store.holdTagDelete({ id: "tg1", name: "home" }, new Promise(() => {}));
+    chip().click();
+    await wait(30);
+    expect(location.hash).toBe("#/tasks/list");
+    expect(document.getElementById("note")!.textContent).toBe("#home was deleted.");
+
+    held.undo();
+    chip().click();
+    await wait(30);
+    expect(location.hash).toBe("#/tag/home");
+    dispose();
+  });
+});
+
+describe("the offline note in the shell", () => {
+  it.each([
+    ["kept on this device", false, "Can't reach the server. Changes are saved on this device and sync once you're back online."],
+    ["held only in memory", true, "Can't reach the server. Some changes aren't saved on this device yet. Keep the app open until you're back online."]
+  ])("says what happens to changes %s", async (_name, encrypted, text) => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    if (encrypted) await encryptPages(server, first, "Lunch with Anna");
+    await first.saveNow();
+    first.stop();
+    // Restarted with no network: the keys of an encrypted workspace cannot load.
+    server.state.down = true;
+    const store = Store.load(storage, { fetch: server.fetch });
+    store.createPage("Plans", "Dinner with Bob");
+    await store.saveNow();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await store.sync();
+    await wait(30);
+    expect(store.offline).toBe(true);
+    expect(document.getElementById("note")?.textContent).toBe(text);
+    dispose();
+    store.stop();
   });
 });

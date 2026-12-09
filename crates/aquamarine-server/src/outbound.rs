@@ -2,19 +2,31 @@
 //! `OutboundUrl`): webhooks, model providers and web search, and the URLs a
 //! workflow's `web_fetch` requests. Loopback,
 //! private and link-local addresses are refused unless
-//! `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true, and a request connects to
+//! `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true (webhooks:
+//! `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS`), and a request connects to
 //! the addresses that passed the check, so the name cannot resolve
 //! somewhere else in between. A URL a model chose ([`chosen`]) is checked
-//! whatever that variable says.
+//! whatever either variable says.
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 use serde_json::Value;
 
 /// `OutboundUrl.private_hosts_allowed?`: `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`
-/// cast as an ActiveModel boolean. Unset means production here, so off.
+/// cast as an ActiveModel boolean, for model providers, web search, MCP
+/// servers and integrations. Unset means off.
 pub fn private_hosts_allowed() -> bool {
-    std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+    flag("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+}
+
+/// Whether webhooks may be saved for and delivered to private and local
+/// addresses: `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS`, off when unset.
+pub fn webhook_private_hosts_allowed() -> bool {
+    flag("AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS")
+}
+
+fn flag(name: &str) -> bool {
+    std::env::var(name)
         .ok()
         .and_then(|v| crate::params::boolean(&Value::String(v)))
         .unwrap_or(false)

@@ -129,6 +129,8 @@
   --ink-2: #b8bdc7;
   --ink-3: #9ba1ad;
   --danger: #f08a90;
+  /* 7.4:1 on --danger; white is 2.3:1. */
+  --danger-ink: #15181f;
   --danger-bg: #382427;
   --ok: #7ccf9c;
   --ok-bg: #1b2f28;
@@ -152,6 +154,7 @@
     --ink-2: #b8bdc7;
     --ink-3: #9ba1ad;
     --danger: #f08a90;
+    --danger-ink: #15181f;
     --danger-bg: #382427;
     --ok: #7ccf9c;
     --ok-bg: #1b2f28;
@@ -409,6 +412,7 @@ select { appearance: auto; }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
+.chip.agent.workflow { border: 1px dashed var(--line-strong); }
 .chip.tag::before { content: "#"; opacity: 0.6; }
 /* Chip in src/ui/chip.tsx sets data-tone and data-size; the class names are
    for markup outside Solid. */
@@ -479,6 +483,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard .vtitle { font-size: var(--text-base); line-height: 1.35; display: flex; gap: 6px; align-items: baseline; }
 .vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
 .vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
+/* A long project name is cut to the card; the chip's title has it whole. */
+.vcard .vmeta .chip.proj { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .vcard .late { color: var(--ink); font-weight: 600; }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
 .vcard.compact .check-btn { width: 14px; height: 14px; font-size: calc(var(--text-2xs) - 2px); margin-top: 3px; }
@@ -554,6 +560,16 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .week .col.over { background: var(--accent-soft); }
 .week .allday { min-height: 22px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 2px 3px; display: flex; flex-direction: column; gap: 2px; }
 .week .allday .block { position: static; height: auto; }
+/* One line each; past three, "+N more" opens the day's full list. */
+.week .allday button.block { flex: none; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.week .allday .allday-more { align-self: flex-start; padding: 0 6px; border: 0; background: none; color: var(--ink-2); font-size: var(--text-xs); line-height: 1.3; cursor: pointer; border-radius: var(--radius-sm); }
+@media (hover: hover) and (pointer: fine) { .week .allday .allday-more:hover { background: var(--state-hover); color: var(--ink); } }
+.allday-list { display: flex; flex-direction: column; gap: 2px; width: 16rem; padding: 8px; }
+.allday-list h3 { margin: 0 0 4px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-2); }
+.allday-list .block { display: block; width: 100%; min-width: 0; padding: 2px 6px; border: 0; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-text); font-size: var(--text-xs); line-height: 1.3; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.allday-list .block.event { background: var(--surface-2); color: var(--ink); }
+.allday-list .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); }
+.allday-list .block.proposed { display: flex; align-items: center; gap: 4px; }
 .unscheduled { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .unscheduled .kcard { cursor: grab; padding: 4px 10px; }
 :is([data-tile="compact"], [data-tile="medium"]) { .week { grid-template-columns: 36px repeat(7, minmax(80px, 1fr)); overflow-x: auto; } .week-wrap { overflow-x: auto; } }
@@ -720,11 +736,10 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .wtab { padding-right: 46px; }
   :root :is(.side nav a, .side nav button.nav) { min-height: var(--row); }
   :root .tl-head .q-chip { min-width: 44px; min-height: 44px; }
-  :root :is(.task-editor, .event-editor) .te-add button { min-height: 44px; }
   :root :is(.task-editor, .event-editor) :is(input:not([type="checkbox"], [type="radio"]), select, .tz-trigger) { min-height: 44px; }
   /* Without :root, so a component that sizes its own inline fields keeps them. */
   input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select { min-height: 44px; }
-  :root :is(.tz-trigger, .row.subpage-link, .preset) { min-height: 44px; }
+  :root :is(.tz-trigger, .preset) { min-height: 44px; }
   :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }
   :root .tag-menu .open { min-height: 44px; }
@@ -750,6 +765,43 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .block-handle::after { content: ""; position: absolute; inset: -10px -4px -10px -12px; }
   :root .column-grip::before { content: ""; position: absolute; inset: 0 -8px; }
   :root .sg-row[data-compact]::after { content: ""; position: absolute; inset: calc(50% - 22px); }
+  /* Inline text buttons and small pills keep their drawn size; an invisible
+     area grows each side under 44px to 44px and never shrinks a larger one.
+     Only where nothing else sits within 12px above or below. */
+  :root :is(button.link, a.link, .tl-fold, .notif .meta button, .suggest-line-action, .composer button[type="submit"]) { position: relative; }
+  :root :is(button.link, a.link, .tl-fold, .notif .meta button, .suggest-line-action, .composer button[type="submit"])::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  /* The tray's status line sits right under its words: room for the area. */
+  :root .tray-entry > .tray-meta:has(> *) { min-height: 44px; }
+  :root .tl-fold { margin-block: 4px; }
+  /* Records an answer lists sit one under another, too close for an area. */
+  :root .ai-records .ai-ref { min-height: 44px; }
+  /* The AI panel's last row sits on the phone's bottom bar. */
+  :root .ai-context button.link { min-height: 44px; }
+  /* Targets closer together than 44px take real size instead, or spacing
+     that leaves room for the area. */
+  :root .color-pick { gap: 12px; }
+  :root .color-pick button { position: relative; width: 32px; height: 32px; }
+  :root .color-pick button::after { content: ""; position: absolute; inset: -6px; }
+  :root .project-bar .chip { position: relative; min-height: 38px; min-width: 44px; justify-content: center; }
+  :root .project-bar .chip::after { content: ""; position: absolute; inset: -3px 0; }
+  :root .search-filters .chip { min-height: 44px; }
+  :root .vfilter :is(input, select) { min-height: 44px; }
+  :root .search-filters .chip button { align-self: stretch; }
+  :root .palette li { min-height: 44px; }
+  :root :is(.task-editor, .event-editor) .te-add button { min-height: 44px; }
+  :root :is(.vselect, .page > header .vselect) { min-height: 44px; }
+  :root .segment button { min-width: 44px; }
+  :root .sg-chip { height: 44px; }
+  :root .sg-btn.sg-more { min-width: 44px; }
+  :root .side button.workspace { min-height: 44px; }
+  :root .doc .props-editor :is(.field input, .pick .box, .date-shown) { height: auto; min-height: 44px; }
+  :root .doc .props-editor .field { align-items: center; }
+  :root .settings .row .more { min-width: 44px; }
+  :root .settings .subpage-link { min-height: 44px; }
+  :root .settings form :is(input[type="text"], select) { min-height: 44px; }
+  :root .wf-card :is(select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
+  :root .wf-card .checks label { min-height: 44px; min-width: 44px; }
+  :root :is(.settings label.check, .settings form label.row:has(> input:is([type="checkbox"], [type="radio"]))) { min-height: 44px; }
 }
 
 .badge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); padding: 0 5px; }

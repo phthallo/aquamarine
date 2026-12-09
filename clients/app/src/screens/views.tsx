@@ -9,12 +9,14 @@ import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
+import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { EmptyState } from "~/ui/empty-state";
+import { COMPACT_SCREEN_WIDTH, useBox } from "~/ui/responsive";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -130,13 +132,24 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
     return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...filter(), status: "done" }, store().pref("timezone")), 30)];
   });
   const projects = () => store().projectList;
+  // The width of the pane holding the page, read again whenever the page
+  // resizes; app.css keys the same narrow pane off the `pane` container.
+  // A pane that narrow shows the list.
+  let head: HTMLElement | undefined;
+  const page = useBox(() => head?.parentElement ?? undefined);
+  const narrow = createMemo(() => {
+    if (!page().width) return false;
+    const pane = Math.floor(head?.closest(".leaf-body")?.getBoundingClientRect().width ?? 0);
+    return pane > 0 && pane <= COMPACT_SCREEN_WIDTH;
+  });
+  const shownView = () => (narrow() ? "list" : view());
   return (
     <>
       <Show when={!props.compact}>
-        <header>
+        <header ref={head}>
           <h1>{props.title || "Lists"}</h1>
           <div class="actions">
-            <ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} />
+            <Show when={!narrow()}><ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} /></Show>
             <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
               <ListFilter size={14} aria-hidden="true" />
               <span class="label">Filter</span>
@@ -159,7 +172,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         </button>
       </Show>
       <Show when={showFilter()}>
-        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
+        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} />
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
       <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
@@ -174,7 +187,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         </EmptyState>
       }>
       <TaskView
-        view={view()}
+        view={shownView()}
         tasks={drawn()}
         filtered={filterActive(filter())}
         today={store().today?.date}
@@ -191,6 +204,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
         cardExtra={(task) => <TaskChanges store={props.store} task={task} />}
+        cardNotice={(task) => <DraftNotice store={props.store} id={task.id} />}
         pageTitle={(id) => store().pages.get(id)?.title}
         onSource={(task) => openJournalEntry((route) => props.nav.go(route), task.page_id!, task.source_anchor)}
       />

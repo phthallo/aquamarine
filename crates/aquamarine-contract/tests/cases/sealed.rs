@@ -315,6 +315,13 @@ fn pages(env: &Env) -> Outcome {
             json!({ "id": id, "ciphertext": keys::blob()?, "key_version": 1 }),
         )?
         .refused(422, "Ciphertext is only for end-to-end encrypted pages")?;
+    // A key version past what the column holds is a bad request.
+    plain
+        .post(
+            "/pages",
+            json!({ "id": id, "ciphertext": keys::blob()?, "key_version": 2_147_483_648_i64 }),
+        )?
+        .status(400)?;
 
     let Sealed { ws, pages: key, .. } = sealed_workspace(env)?;
     let ciphertext = seal(

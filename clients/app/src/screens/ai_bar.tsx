@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { CalendarDays, ChevronRight, FileText, SquareCheckBig } from "lucide-solid";
 import type { Store } from "../store";
 import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
@@ -9,11 +9,12 @@ import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
 import { acceptVerb, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
-import { Decide, ProposalRow } from "~/ui/proposal-row";
+import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
 import { Chip } from "~/ui/chip";
+import { BodyClass } from "~/ui/body-class";
 
 const SELECTION_LIMIT = 8000;
 const REFS_LIMIT = 20;
@@ -53,10 +54,10 @@ export function describe(context: AiContext) {
   const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   return [
     context.selection ? "selected text" : null,
-    context.page_id ? "this page" : null,
+    context.page_id ? "this note" : null,
     count(context.task_ids?.length, "task"),
     count(context.event_ids?.length, "event"),
-    count(context.page_ids?.length, "page")
+    count(context.page_ids?.length, "note")
   ].filter(Boolean).join(", ");
 }
 
@@ -113,6 +114,8 @@ const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Don
 // What became of a change in a past run. A write to an encrypted note that
 // a device applies without asking says which side of that it is on.
 function outcome(action: AiAction) {
+  const held = heldReason(action);
+  if (held) return held;
   if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
   if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
   return STATUS[action.status];
@@ -123,12 +126,14 @@ function outcome(action: AiAction) {
 // that can be undone gets an Undo button. With `store`, each change shows
 // as the AI session now has it, with Accept, Dismiss and Undo. `when` is
 // shown in place of the prompt, for a run nobody typed a prompt for.
-export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string }) {
+// `detail`: a line after the reply, such as whose access a limited run had.
+export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element }) {
   const session = props.store && useStore(props.store);
   return (
     <div class="ai-run">
       <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop" })} />}</Show>
+      {props.detail}
       <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
       <Show when={props.run.status === "cancelled"}><p class="muted">Stopped</p></Show>
       <Show when={props.run.actions.length}>
@@ -411,6 +416,38 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
   );
 }
 
+// A failed run's reason; `retry`, given for the latest run only, sends its
+// message again.
+export function RunError(props: { run: AiRun; retry?: () => void }) {
+  return (
+    <Show when={props.run.status === "failed" && props.run.error}>
+      <p class="ai-error" role="alert">
+        {props.run.error}
+        <Show when={props.retry}>{(retry) => <> <button type="button" class="link ai-link" onClick={() => retry()()}>Try again</button></>}</Show>
+      </p>
+    </Show>
+  );
+}
+
+// Reads out the latest answer once it finishes, so a screen reader hears
+// each answer once rather than every streamed word or the whole thread.
+export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
+  const [text, setText] = createSignal("");
+  // What showed when the region was drawn is not read out.
+  let seen: string | undefined;
+  let first = true;
+  createEffect(() => {
+    const run = props.run();
+    const key = run && `${run.id}:${run.status}`;
+    if (key === seen && !first) return;
+    const ended = !first && run?.status === "done";
+    seen = key;
+    first = false;
+    if (ended) setText(run.question?.text || run.reply || (run.actions.length ? `${run.actions.length} ${run.actions.length === 1 ? "change" : "changes"} proposed` : "Answered"));
+  });
+  return <p class="sr-only" aria-live="polite">{text()}</p>;
+}
+
 // A run's answer in the order the server gives: the reply, record lists,
 // its proposed changes as one card, then the next steps it offers, which
 // show only under the latest answer. A run from before answers had blocks
@@ -528,6 +565,10 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
     if (sent && typed) setPrompt("");
     if (!typed) input.focus();
   }
+  async function retry(run: AiRun) {
+    if (await props.store.ai.retry(run, context(), ai().id, parts.off())) parts.reset();
+    input.focus();
+  }
   const last = () => runs().at(-1);
   const question = () => (!ai().busy && last()?.status === "done" ? last()!.question : null);
 
@@ -545,13 +586,15 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
 
   return (
     <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
+      <BodyClass name="capture-hidden" />
+      <AnswerAnnouncer run={last} />
       <Show when={runs().length || ai().queued.length}>
         <div class="ai-thread" ref={thread} onScroll={follow.onScroll}>
           <For each={runs()}>{(run) => (
             <div class="ai-run">
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
               <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} other={() => input.focus()} />
-              <Show when={run.status === "failed" && run.error}><p class="ai-error" role="alert">{run.error}</p></Show>
+              <RunError run={run} retry={run === last() && !ai().busy ? () => retry(run) : undefined} />
               <Show when={run.status === "cancelled"}><p class="muted">Stopped</p></Show>
             </div>
           )}</For>
