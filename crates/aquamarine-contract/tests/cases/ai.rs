@@ -116,7 +116,8 @@ pub const CASES: &[Case] = &[
 /// the run, offers its tools, answers its tool calls as it does a server
 /// run's and ends it when the device finishes, keeping no transcript. A run
 /// whose device vanished is failed by the job. Only the member's own full
-/// session reads their provider's key.
+/// session reads their provider's key. Where notes are plain, its changes
+/// save at once; where they are encrypted, see [`device_loop_after_read`].
 fn workflow_device_loop(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let lee = other_member(&ws)?;
@@ -270,6 +271,7 @@ fn workflow_device_loop(env: &Env) -> Outcome {
     run_workflows_job(env)?;
     ws.get(&format!("/ai/runs/{vanished}"))?
         .same("/status", json!("failed"))?;
+    device_loop_after_read(env)?;
 
     let key = format!("/ai/providers/{provider}/key");
     ws.get(&key)?.same(
@@ -281,6 +283,142 @@ fn workflow_device_loop(env: &Env) -> Outcome {
     let token = ws.scoped(&["read:settings", "write:settings"])?;
     env.call("GET", &key, Some(&token), Some(&ws.account()), Body::None)?
         .refused(403, "this token cannot use ai/providers")
+}
+
+/// Where notes are end-to-end encrypted, a run its device drives counts as
+/// having read them: in "Save at once" a new task waits for the member,
+/// unless the workflow has "save after read", which saves it and tells the
+/// owner once per run, across the device's requests. A change to a
+/// published note waits either way.
+fn device_loop_after_read(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    super::keys::encrypt_pages(env, &ws)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
+    )?;
+    let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
+    let start = || -> Result<(String, String), String> {
+        let started = ws.post(
+            &format!("/workflows/{workflow}/run"),
+            json!({ "loop": "device" }),
+        )?;
+        started.status(201)?;
+        let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+        let system = started.at("/system_prompt").as_str().unwrap_or_default();
+        Ok((run.to_string(), system.to_string()))
+    };
+    let create = |run: &str, title: &str| -> Result<String, String> {
+        let answered = ws.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": [{ "id": "t", "name": "tasks_create", "arguments": { "title": title } }] }),
+        )?;
+        answered.same("/results/0/is_error", json!(false))?;
+        Ok(answered
+            .at("/results/0/content")
+            .as_str()
+            .unwrap_or_default()
+            .to_string())
+    };
+    let statuses = |run: &str| -> Result<String, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(string_agg(status || ' ' || (arguments->>'title'), ', ' \
+                 ORDER BY created_at), '') FROM ai_actions WHERE ai_run_id = $1",
+            )
+            .bind(uuid(run)?),
+        )
+    };
+    let finish = |run: &str| {
+        ws.post(
+            &format!("/ai/runs/{run}/finish"),
+            json!({ "reply": "Tidied." }),
+        )?
+        .same("/status", json!("done"))
+    };
+
+    let (held, system) = start()?;
+    if !system.contains("This run has read encrypted data") {
+        return Err(format!("the device was not told its saves wait: {system}"));
+    }
+    let told = create(&held, "MARK-HELD")?;
+    if !told.contains("It waits for the person") {
+        return Err(format!("the held change was answered {told:?}"));
+    }
+    if statuses(&held)? != "proposed MARK-HELD" {
+        return Err(format!("the held change stands as {:?}", statuses(&held)?));
+    }
+    let tasks: i64 = env.scalar(
+        sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE account_id = $1").bind(ws.account_id),
+    )?;
+    if tasks != 0 {
+        return Err(format!("a held change made {tasks} tasks"));
+    }
+    finish(&held)?;
+
+    let path = format!("/workflows/{workflow}");
+    ws.patch(&path, json!({ "save_after_read": "yes" }))?
+        .status(422)?;
+    ws.patch(&path, json!({ "save_after_read": true }))?
+        .same("/save_after_read", json!(true))?;
+    let (saving, system) = start()?;
+    if system.contains("This run has read encrypted data") {
+        return Err(format!("the device was told its saves wait: {system}"));
+    }
+    create(&saving, "MARK-SAVED-1")?;
+    create(&saving, "MARK-SAVED-2")?;
+    if statuses(&saving)? != "applied MARK-SAVED-1, applied MARK-SAVED-2" {
+        return Err(format!(
+            "the permitted changes stand as {:?}",
+            statuses(&saving)?
+        ));
+    }
+    // A change to a published note still waits for the member.
+    let published = Uuid::new_v4();
+    ws.post(
+        "/pages",
+        json!({ "id": published.to_string(), "ciphertext": super::keys::blob()?, "key_version": 1 }),
+    )?
+    .status(201)?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO publications (account_id, page_id, slug, author_name, edited_at, \
+             published_at, created_at, updated_at) VALUES ($1, $2, 'plans', 'Kim', \
+             now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', \
+             now() AT TIME ZONE 'UTC')",
+        )
+        .bind(ws.account_id)
+        .bind(published),
+    )?;
+    ws.post(
+        &format!("/ai/runs/{saving}/tool_calls"),
+        json!({ "calls": [{ "id": "p", "name": "notes_append", "arguments": { "id": published.to_string(), "text": "MARK-PUBLIC" } }] }),
+    )?
+    .same("/results/0/is_error", json!(false))?;
+    let waits: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT waits_for_member FROM ai_actions WHERE ai_run_id = $1 AND tool = 'notes_append'",
+        )
+        .bind(uuid(&saving)?),
+    )?;
+    if !waits {
+        return Err("a change to a published note did not wait".into());
+    }
+    finish(&saving)?;
+    let notices = notified(&ws, &ws.token, "workflow_key_saved")?;
+    let titles: Vec<&Value> = notices.iter().map(|n| &n["title"]).collect();
+    if titles
+        != [&json!(
+            "Tidy saved 2 changes outside encrypted data after reading it"
+        )]
+    {
+        return Err(format!("the owner was told {titles:?}"));
+    }
+    Ok(())
 }
 
 /// The newest run of a workflow once it has ended, when the workflow has
@@ -4010,8 +4148,8 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "trigger": "manual", "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
-        "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "due": false,
-        "extension": null, "device_context": null,
+        "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "save_after_read": false,
+        "due": false, "extension": null, "device_context": null,
     })
 }
 
@@ -4230,6 +4368,9 @@ fn workflow_extension_steps(
 /// those only, as far as the extension's scopes reach; the device seals the
 /// edit on accept. People are not sent to a workflow whose scopes don't
 /// reach them. When the run ends, the server keeps none of what was sent.
+/// A run its device drives sends the same context without text, gets the
+/// same tools, and an edit of a note saved since the device read it is
+/// refused when it is made.
 fn workflow_device_context(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -4416,6 +4557,81 @@ fn workflow_device_context(env: &Env) -> Outcome {
         applied.same("/status", json!("applied"))?;
         applied.same("/arguments", json!({ "id": page }))?;
         ws.get("/workflows")?.same("/0/waiting", json!(0))?;
+
+        // A run its device drives sends the context by id and time only:
+        // it gets the same tools, and an edit of a note saved since is
+        // refused when it is made.
+        let read = ws.get(&format!("/pages/{page}"))?.at("/updated_at").clone();
+        let run_loop = |note: Value| {
+            ws.post(
+                &format!("/workflows/{id}/run"),
+                json!({ "loop": "device", "context": { "notes": [note] } }),
+            )
+        };
+        run_loop(json!({ "id": page, "title": "Health", "updated_at": read }))?.refused(
+            422,
+            "A run its device drives is sent no record text: send each context item's id, updated_at and cut only",
+        )?;
+        let started = run_loop(json!({ "id": page, "cut": false, "updated_at": read }))?;
+        started.status(201)?;
+        let offered: Vec<&str> = started
+            .at("/tools")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        if !offered.contains(&"notes_replace_section") {
+            return Err(format!("the device's run was offered {offered:?}"));
+        }
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("no run_id")?
+            .to_string();
+        let edit = |text: &str| {
+            ws.post(
+                &format!("/ai/runs/{run}/tool_calls"),
+                json!({ "calls": [{ "id": "e", "name": "notes_replace_section", "arguments": { "id": page, "heading": "Health", "text": text } }] }),
+            )
+        };
+        edit("MARK-LOOP")?.same("/results/0/is_error", json!(false))?;
+        let proposed: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT string_agg(status || ' ' || read_on_device::text, ', ') FROM ai_actions \
+                 WHERE ai_run_id = $1",
+            )
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if proposed != "proposed true" {
+            return Err(format!("the device's edit stands as {proposed:?}"));
+        }
+        shift("+")?;
+        let stale = edit("MARK-STALE")?;
+        stale.same("/results/0/is_error", json!(true))?;
+        if !stale
+            .at("/results/0/content")
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("This note changed after the update read it.")
+        {
+            return Err(format!(
+                "a stale edit was answered {}",
+                stale.at("/results/0")
+            ));
+        }
+        ws.post(
+            &format!("/ai/runs/{run}/finish"),
+            json!({ "reply": "Done." }),
+        )?
+        .same("/status", json!("done"))?;
+        let kept: Value = env.scalar(
+            sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+                .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if kept.get("device_context").is_some() {
+            return Err(format!("the run kept its device's context: {kept}"));
+        }
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);

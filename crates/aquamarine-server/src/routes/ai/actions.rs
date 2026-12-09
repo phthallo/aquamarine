@@ -543,6 +543,41 @@ async fn read_on_device_stale(
     }))
 }
 
+/// For a device run's change to `record`, which its device read as saved at
+/// `read`: why it is refused before it is proposed, when the record was
+/// saved since. Not when one of the run's own changes to it was saved
+/// meanwhile, which moves the others' base (`carry_siblings`); accepting
+/// still checks those.
+pub(super) async fn device_edit_stale(
+    conn: &mut PgConnection,
+    account: Uuid,
+    run: Uuid,
+    record: Uuid,
+    read: NaiveDateTime,
+    note: bool,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let millis = |at: NaiveDateTime| at.and_utc().timestamp_millis();
+    let Some(now) = record_updated_at(conn, account, record).await? else {
+        return Ok(None);
+    };
+    if millis(now) == millis(read) {
+        return Ok(None);
+    }
+    let own: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE ai_run_id = $1 AND status = 'applied' \
+         AND lower(trim(arguments->>'id')) = $2)",
+    )
+    .bind(run)
+    .bind(record.to_string())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok((!own).then_some(if note {
+        NOTE_READ_STALE
+    } else {
+        RECORD_READ_STALE
+    }))
+}
+
 /// The note or record an action's `id` argument names.
 fn page_of(action: &Action) -> Option<Uuid> {
     action
