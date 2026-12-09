@@ -113,13 +113,20 @@ function deleteAccount(store: Store) {
               <Show when={takedown()}><p>{takedown()}</p></Show>
               <Show when={unopened()}><p role="alert">{unopened()}</p></Show>
               <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-              {/* After that warning, going ahead is the quiet choice. */}
-              <div class="form-actions">
-                <Button type={unopened() ? "button" : "submit"} variant={unopened() ? "danger-quiet" : "destructive"} disabled={busy() || !code().trim()}
-                  onClick={() => { if (unopened()) void confirmDelete(); }}>{busy() ? "Deleting" : unopened() ? "Delete anyway" : "Delete account"}</Button>
-                <Button ref={cancel} variant="outline" onClick={() => close()}>Cancel</Button>
-                <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
-              </div>
+              {/* After that warning, going ahead is the quiet choice, last, as in confirm's quiet dialogs. */}
+              <Show when={unopened()} fallback={
+                <div class="form-actions">
+                  <Button type="submit" variant="destructive" disabled={busy() || !code().trim()}>{busy() ? "Deleting" : "Delete account"}</Button>
+                  <Button ref={cancel} variant="outline" onClick={() => close()}>Cancel</Button>
+                  <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
+                </div>
+              }>
+                <div class="form-actions">
+                  <Button ref={cancel} variant="outline" onClick={() => close()}>Cancel</Button>
+                  <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
+                  <Button variant="danger-quiet" disabled={busy() || !code().trim()} onClick={() => void confirmDelete()}>{busy() ? "Deleting" : "Delete anyway"}</Button>
+                </div>
+              </Show>
             </form>
           </Show>
         </DialogContent>

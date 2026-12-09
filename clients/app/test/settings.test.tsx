@@ -265,10 +265,9 @@ describe("settings", () => {
       typeCode(SIGN_IN_CODE);
       dialogButton("Delete account").click();
       await vi.waitFor(() => expect(dialog()?.querySelector("p[role=alert]")?.textContent).toBe("2 encrypted collections have a key you shared that other members haven't opened yet. If you go now, they lose access to those collections until someone shares the key again."));
-      expect(dialogButton("Delete account")).toBeUndefined();
+      expect([...dialog()!.querySelectorAll(".form-actions button")].map((b) => b.textContent)).toEqual(["Cancel", "Send a new code", "Delete anyway"]);
       expect(dialogButton("Delete anyway").dataset.variant).toBe("danger-quiet");
       expect(document.activeElement).toBe(dialogButton("Cancel"));
-      expect(dialogButton("Send a new code")).toBeDefined();
       dialog()!.querySelector("form")!.requestSubmit();
       await tick();
       expect(deletes(server)).toHaveLength(1);
