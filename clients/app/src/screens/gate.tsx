@@ -134,7 +134,7 @@ type SignInStep = "probe" | "start" | "github" | "email" | "code";
 // The link in a sign-in email, `<server>/session/magic_link/<code>?email=…&proof=…`:
 // the server takes its proof in place of the token of the request that asked
 // for the code, so the link works where that request was refused or made elsewhere.
-export function signInLink(text: string): { code: string; email: string; proof: string } | null {
+export function signInLink(text: string): { code: string; email: string; proof: string; origin: string } | null {
   let url: URL;
   try {
     url = new URL(text.trim());
@@ -144,8 +144,16 @@ export function signInLink(text: string): { code: string; email: string; proof: 
   const code = url.pathname.match(/\/session\/magic_link\/([A-Za-z0-9]+)$/)?.[1];
   const email = url.searchParams.get("email");
   const proof = url.searchParams.get("proof");
-  return code && code !== "new" && email && proof ? { code, email, proof } : null;
+  return code && code !== "new" && email && proof ? { code, email, proof, origin: url.origin } : null;
 }
+
+const originOf = (server: string | null) => {
+  try {
+    return server ? new URL(server).origin : null;
+  } catch {
+    return null;
+  }
+};
 
 // A GitHub sign-in under way: in the system browser, polled with the code the
 // server gave, or GitHub's device flow with a code the person types in.
@@ -307,6 +315,8 @@ export function SignIn(props: { store: Store }) {
     const value = code().trim();
     if (!value) return setError("Enter the code from the email.");
     const link = signInLink(value);
+    // Its proof would go to the server the app is set to.
+    if (link && link.origin !== originOf(props.store.server)) return setError("That link is for another server.");
     if (link) return request(() => props.store.redeemCode(link.email, link.code, link.proof));
     // A code works only with the token of the request that sent it.
     if (!token()) return setError("Paste the link from the email, not the code.");
