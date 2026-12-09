@@ -112,7 +112,8 @@ jobs:
       # The runner case runs target/debug/aquamarine-runner.
       - name: Build the server, the runner and the contract suite
         run: |
-          cargo build -p aquamarine-server --bin aquamarine-server -p aquamarine-runner
+          cargo build -p aquamarine-server --bin aquamarine-server
+          cargo build -p aquamarine-runner --bin aquamarine-runner
           cargo test -p aquamarine-contract --test contract --no-run
 
       # The server creates the schema in the empty database when it starts
