@@ -1,11 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "default",
-  "description": "The main window may open links in the system browser, read and write only the folders and files the person picked in a dialog, make, keep and drop the workspace folder, show it in the file manager, and close itself once its last changes are saved.",
+  "description": "The main window may open links in the system browser, read and write only the folders and files the person picked in a dialog, make, keep and drop the workspace folder, show it in the file manager, end the app from the tray's Quit once its last changes are saved, and turn starting on login on or off.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-destroy",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled",
     "opener:allow-open-url",
     "opener:allow-default-urls",
     "dialog:allow-open",

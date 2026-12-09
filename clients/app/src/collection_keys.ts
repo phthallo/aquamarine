@@ -46,6 +46,9 @@ const PAGE = 500;
 // The app's own install: pages and calendar events encrypt under its keys.
 export const CORE = "aquamarine";
 
+// A workflow key request as the screens make it; the server, workspace and key versions are filled in here.
+export type WorkflowKeyAsk = Omit<WorkflowKeyRequest, "server" | "account_id" | "collections"> & { collections: [string, string][] };
+
 export const LOST_DEVICE_KEY = "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here.";
 const NO_WORKSPACE = "No workspace is open. Open one, then try again.";
 
@@ -394,13 +397,22 @@ export class CollectionKeys {
 
   // Asks in a native dialog, then answers the grant for a workflow, with the
   // collections' current key versions.
-  async workflowKey(request: Omit<WorkflowKeyRequest, "server" | "account_id" | "collections"> & { collections: [string, string][] }) {
+  async workflowKey(request: WorkflowKeyAsk) {
+    return this.backend.workflowKey(this.workflowKeyRequest(request));
+  }
+
+  // As workflowKey for several workflows, asked in one dialog.
+  async workflowKeys(requests: WorkflowKeyAsk[]) {
+    return this.backend.workflowKeys(requests.map((r) => this.workflowKeyRequest(r)));
+  }
+
+  private workflowKeyRequest(request: WorkflowKeyAsk): WorkflowKeyRequest {
     const collections = request.collections.map(([extensionId, collection]): [string, string, number] => {
       const version = this.version(extensionId, collection);
       if (version == null) throw new Error(`${extensionId}'s ${collection} are not end-to-end encrypted`);
       return [extensionId, collection, version];
     });
-    return this.backend.workflowKey({ ...request, server: new URL(this.api.server).origin, account_id: this.accountId(), collections });
+    return { ...request, server: new URL(this.api.server).origin, account_id: this.accountId(), collections };
   }
 
   encryptedCollections(): [string, string][] {

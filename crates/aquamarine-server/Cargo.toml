@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-aquamarine-core = { path = "../aquamarine-core" }
+aquamarine-core = { path = "../aquamarine-core", features = ["agent"] }
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing"] }
 base64 = "0.22.1"

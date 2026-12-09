@@ -137,6 +137,8 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
  "comrak",
  "getrandom 0.4.3",
  "hkdf 0.12.4",
@@ -145,6 +147,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
+name = "aquamarine-runner"
+version = "0.1.0"
+dependencies = [
+ "aquamarine-core",
+ "chrono",
+ "chrono-tz",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
  "zeroize",
 ]
 

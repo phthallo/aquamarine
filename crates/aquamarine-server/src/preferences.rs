@@ -29,6 +29,7 @@ const MEMBER_KEYS: &[&str] = &[
     "weekly_report_email",
     "sidebar",
     "extensions",
+    "workflow_fallback",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -102,12 +103,13 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
     ("themes", None),
     ("sidebar", None),
     ("extensions", None),
+    ("workflow_fallback", None),
 ];
 
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 36] {
+fn defaults() -> [(&'static str, Value); 37] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -155,6 +157,9 @@ fn defaults() -> [(&'static str, Value); 36] {
         // mentions, and the last entry it listed them for.
         ("journal_sweep", json!("18:00")),
         ("journal_swept_on", json!("")),
+        // "Run workflows while my devices are off", by
+        // "<extension_id>|<collection>": false when off, missing when on.
+        ("workflow_fallback", json!({})),
     ]
 }
 
@@ -348,6 +353,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("themes", 200_000),
         ("sidebar", 10_000),
         ("extensions", 20_000),
+        ("workflow_fallback", 2_000),
     ] {
         if prefs.get(key).map_or(0, json_bytes) > max {
             add(key, "is too large");
@@ -445,7 +451,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 36);
+        assert_eq!(prefs.len(), 37);
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);

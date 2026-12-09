@@ -1,0 +1,9 @@
+# Used by docker/runner.Dockerfile instead of the root .dockerignore.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+
+**/target
+**/.claude

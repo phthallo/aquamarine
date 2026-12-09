@@ -118,6 +118,14 @@
         },
         {
           "verbs": [
+            "PUT"
+          ],
+          "path": "/session/capabilities",
+          "scope": "none",
+          "description": "Records what the device signed in with this token can do: `runs_workflows` and `background` (true or false) and `platform` (`desktop`, `browser` or `runner`), all three required. Answers 204."
+        },
+        {
+          "verbs": [
             "POST"
           ],
           "path": "/session",
@@ -1379,6 +1387,14 @@
           "verbs": [
             "GET"
           ],
+          "path": "/ai/providers/:id/key",
+          "scope": "full",
+          "description": "The provider's `kind`, `base_url`, `model` and `api_key`, for a device that runs a workflow's loop and calls the provider itself. Only the provider's owner, signed in with a full session; other tokens answer 403."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
           "path": "/ai/providers",
           "scope": "full",
           "description": "The signed-in user's AI providers. Keys are never returned, only whether one is set."
@@ -1552,6 +1568,30 @@
           "path": "/ai/runs/:id/cancel",
           "scope": "full",
           "description": "Stops a running run, with status `cancelled`. The run stops between pieces of the model's reply or before its next tool call. Changes it already proposed or saved stay. A run that has ended is answered as it is."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/runs/:id/forget_reply",
+          "scope": "full",
+          "description": "Clears the reply of an \"Ask about this\" run that has ended, with the record lists and buttons beside it, once the app has saved the answer elsewhere. Answers 204; 422 for another kind of run or one still running."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/runs/:id/tool_calls",
+          "scope": "full",
+          "description": "For a workflow run a device drives (`loop: \"device\"`): `calls`, 1 to 20 of `{ id, name, arguments }`, run as the server runs a model's tool calls, with the same proposals, scopes and Undo. Answers `results`, each `{ id, content, is_error }`; a tool the run was not offered is an `is_error` result. Each request is one of the run's 10 steps; 409 once the run has ended, 422 for another kind of run or past its steps."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/runs/:id/finish",
+          "scope": "full",
+          "description": "Ends a workflow run a device drives with `reply` (at most 20,000 characters), or with `failed: true` and `error` (at most 500). Answers the run as `GET /ai/runs/:id` does; 409 once it has ended. Such a run that gets no request for 15 minutes is failed."
         }
       ]
     },
@@ -1633,7 +1673,7 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `trigger` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\" or \"Page\") is `on_action` (\"created\", \"updated\" or \"deleted\"). The fields of the other kinds are saved as null. A member has at most 20 in a workspace. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI."
+          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `trigger` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\" or \"Page\") is `on_action` (\"created\", \"updated\" or \"deleted\"). The fields of the other kinds are saved as null. Where notes are end-to-end encrypted, a run one of the member's devices runs counts as having read encrypted data, so in \"Save at once\" its changes outside encrypted collections wait for the member; `save_after_read` (false when absent) saves them at once instead, and the owner is notified once per run that does (`workflow_key_saved`). A key copy has its own `save_after_read`. A change to a published note waits either way. A member has at most 20 in a workspace. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI."
         },
         {
           "verbs": [
@@ -1657,7 +1697,7 @@
           ],
           "path": "/workflows/:id",
           "scope": "full",
-          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing."
+          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing. Only the member sets `save_after_read`, also on an extension's workflow; a manifest cannot."
         },
         {
           "verbs": [
@@ -1673,7 +1713,7 @@
           ],
           "path": "/workflows/:id/run",
           "scope": "full",
-          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 429 past 30 runs a minute, and 422 when a run of the workflow is still running. A workflow with `instructions` answers 403 with AI off, and without an AI model 422 with the `run_id` of a run saved as failed; one with a `tool` needs neither."
+          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 429 past 30 runs a minute, and 422 when a run of the workflow is still running. A workflow with `instructions` answers 403 with AI off, and without an AI model 422 with the `run_id` of a run saved as failed; one with a `tool` needs neither. A device starts a run of a workflow that runs on it, whose loop it runs itself, with `loop: \"device\"` and optionally `memory_notes` (the ids of notes titled \"memory\"), `through`, `more` and, for an extension's workflow, `context`: `{ notes: [{ id, updated_at, cut }], people: [{ id, updated_at }] }`, the records the device put in its own prompt, with no text (a `title`, `body`, `name` or `close` answers 422). The run is then offered the tools that change those records, and a change to one saved after `updated_at` is refused when the model makes it. It answers 201 with `run_id`, `instructions`, `system_prompt`, `provider_id` and `tools`, each as `{ name, description, input_schema }`."
         },
         {
           "verbs": [
@@ -1681,7 +1721,7 @@
           ],
           "path": "/workflows/:id/runs",
           "scope": "full",
-          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions and `keyed`, true for a run that read encrypted data with the workflow's key copy."
+          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions, `keyed`, true for a run that read encrypted data with the workflow's key copy, and `ran_on`: `{ kind: \"device\", session_id, device_name }` for a run a device started with its notes or ran itself, `{ kind: \"server\" }` otherwise, null for runs made before it was recorded."
         },
         {
           "verbs": [

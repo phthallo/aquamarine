@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("ai/server-oauth-sign-in", server_oauth_sign_in),
     case("ai/server-oauth-refresh", server_oauth_refresh),
     case("ai/runs", runs),
+    case("ai/runs-forget-reply", runs_forget_reply),
     case("ai/actions", actions),
     case("ai/events-applied-in-a-row", events_in_a_row),
     case("ai/repeating-event-delete-and-undo", repeating_event_delete),
@@ -101,13 +102,324 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-key-bound", workflow_key_bound),
     case("ai/workflows-key-text", workflow_key_text),
     case("ai/workflows-key-after-read", workflow_key_after_read),
+    case("ai/workflows-device-first", workflow_device_first),
     case("ai/workflows-fixed-step", workflow_fixed_step),
     case("ai/workflows-agent-origin", workflow_agent_origin),
     case("ai/workflows-sync-echo", workflow_sync_echo),
     case("ai/workflows-change-kinds", workflow_change_kinds),
     case("ai/workflows-start-failures", workflow_start_failures),
     case("ai/workflows-daily-limit", workflow_daily_limit),
+    case("ai/workflows-device-loop", workflow_device_loop),
 ];
+
+/// A device that claimed a workflow runs its loop itself: the server makes
+/// the run, offers its tools, answers its tool calls as it does a server
+/// run's and ends it when the device finishes, keeping no transcript. A run
+/// whose device vanished is failed by the job. Only the member's own full
+/// session reads their provider's key. Where notes are plain, its changes
+/// save at once; where they are encrypted, see [`device_loop_after_read`].
+fn workflow_device_loop(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let lee = other_member(&ws)?;
+    let provider = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "api_key": "sk-SECRET" }),
+    )?;
+    ws.patch(
+        "/ai/web_search",
+        json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3963", "api_key": "" }),
+    )?
+    .ok()?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
+    )?;
+    let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
+    ws.patch(
+        &format!("/workflows/{workflow}"),
+        json!({ "trigger": "interval", "every_hours": 1 }),
+    )?
+    .ok()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE id = $1",
+        )
+        .bind(uuid(&workflow)?),
+    )?;
+    ws.post(&format!("/workflows/{workflow}/claim"), json!({}))?
+        .status(200)?;
+    let started = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "loop": "device" }),
+    )?;
+    started.status(201)?;
+    started.same("/instructions", json!("Tidy up."))?;
+    started.same("/provider_id", json!(provider))?;
+    let system = started.at("/system_prompt").as_str().unwrap_or_default();
+    if !system.contains("Nobody is watching this run.") {
+        return Err(format!(
+            "the device was not given the unattended system prompt: {system}"
+        ));
+    }
+    let offered: Vec<&str> = started
+        .at("/tools")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    if !offered.contains(&"tasks_create") || offered.contains(&"web_search") {
+        return Err(format!("the device's run was offered {offered:?}"));
+    }
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .ok_or("the answer has no run_id")?
+        .to_string();
+
+    let calls = format!("/ai/runs/{run}/tool_calls");
+    let answered = ws.post(
+        &calls,
+        json!({ "calls": [
+            { "id": "a", "name": "tasks_create", "arguments": { "title": "MARK-TASK" } },
+            { "id": "b", "name": "web_search", "arguments": { "query": "MARK" } },
+        ] }),
+    )?;
+    answered.status(200)?;
+    answered.same("/results/0/id", json!("a"))?;
+    answered.same("/results/0/is_error", json!(false))?;
+    answered.same("/results/1/is_error", json!(true))?;
+    let saved: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT string_agg(a.status || ' ' || t.title, ', ') FROM ai_actions a \
+             JOIN tasks t ON t.id = (a.result->>'id')::uuid WHERE a.ai_run_id = $1",
+        )
+        .bind(uuid(&run)?),
+    )?;
+    if saved != "applied MARK-TASK" {
+        return Err(format!("the change was recorded as {saved:?}"));
+    }
+
+    let as_lee = |path: &str, body: Value| {
+        env.call(
+            "POST",
+            path,
+            Some(&lee),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    as_lee(
+        &calls,
+        json!({ "calls": [{ "id": "c", "name": "tasks_list" }] }),
+    )?
+    .refused(404, "not found")?;
+    let finish = format!("/ai/runs/{run}/finish");
+    as_lee(&finish, json!({ "reply": "Mine" }))?.refused(404, "not found")?;
+    let done = ws.post(&finish, json!({ "reply": "Tidied.", "failed": false }))?;
+    done.status(200)?;
+    done.same("/status", json!("done"))?;
+    done.same("/reply", json!("Tidied."))?;
+    let transcript: Value = env.scalar(
+        sqlx::query_scalar("SELECT transcript FROM ai_runs WHERE id = $1").bind(uuid(&run)?),
+    )?;
+    if transcript != json!([]) {
+        return Err(format!("the run kept a transcript: {transcript}"));
+    }
+    ws.post(&finish, json!({ "reply": "Again" }))?
+        .refused(409, "This run has ended.")?;
+    ws.post(
+        &calls,
+        json!({ "calls": [{ "id": "d", "name": "tasks_list" }] }),
+    )?
+    .refused(409, "This run has ended.")?;
+    let listed = ws.get(&format!("/workflows/{workflow}/runs"))?;
+    listed.same("/0/ran_on/kind", json!("device"))?;
+    if !listed.at("/0/ran_on/session_id").is_string() {
+        return Err(format!(
+            "the run does not name its device: {}",
+            listed.at("/0")
+        ));
+    }
+
+    // Started by hand, then its device is gone.
+    let vanished = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "loop": "device" }),
+    )?;
+    vanished.status(201)?;
+    let vanished = vanished
+        .at("/run_id")
+        .as_str()
+        .ok_or("the answer has no run_id")?
+        .to_string();
+    // Its time counts from its last request, not from when it started.
+    let idle = |column: &str| {
+        env.exec(
+            sqlx::query(&format!(
+                "UPDATE ai_runs SET {column} = {column} - interval '1 hour' WHERE id = $1"
+            ))
+            .bind(Uuid::parse_str(&vanished).unwrap_or_default()),
+        )
+    };
+    idle("created_at")?;
+    run_workflows_job(env)?;
+    ws.get(&format!("/ai/runs/{vanished}"))?
+        .same("/status", json!("running"))?;
+    idle("updated_at")?;
+    run_workflows_job(env)?;
+    ws.get(&format!("/ai/runs/{vanished}"))?
+        .same("/status", json!("failed"))?;
+    device_loop_after_read(env)?;
+
+    let key = format!("/ai/providers/{provider}/key");
+    ws.get(&key)?.same(
+        "",
+        json!({ "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "api_key": "sk-SECRET" }),
+    )?;
+    env.call("GET", &key, Some(&lee), Some(&ws.account()), Body::None)?
+        .refused(404, "not found")?;
+    let token = ws.scoped(&["read:settings", "write:settings"])?;
+    env.call("GET", &key, Some(&token), Some(&ws.account()), Body::None)?
+        .refused(403, "this token cannot use ai/providers")
+}
+
+/// Where notes are end-to-end encrypted, a run its device drives counts as
+/// having read them: in "Save at once" a new task waits for the member,
+/// unless the workflow has "save after read", which saves it and tells the
+/// owner once per run, across the device's requests. A change to a
+/// published note waits either way.
+fn device_loop_after_read(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    super::keys::encrypt_pages(env, &ws)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
+    )?;
+    let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
+    let start = || -> Result<(String, String), String> {
+        let started = ws.post(
+            &format!("/workflows/{workflow}/run"),
+            json!({ "loop": "device" }),
+        )?;
+        started.status(201)?;
+        let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+        let system = started.at("/system_prompt").as_str().unwrap_or_default();
+        Ok((run.to_string(), system.to_string()))
+    };
+    let create = |run: &str, title: &str| -> Result<String, String> {
+        let answered = ws.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": [{ "id": "t", "name": "tasks_create", "arguments": { "title": title } }] }),
+        )?;
+        answered.same("/results/0/is_error", json!(false))?;
+        Ok(answered
+            .at("/results/0/content")
+            .as_str()
+            .unwrap_or_default()
+            .to_string())
+    };
+    let statuses = |run: &str| -> Result<String, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(string_agg(status || ' ' || (arguments->>'title'), ', ' \
+                 ORDER BY created_at), '') FROM ai_actions WHERE ai_run_id = $1",
+            )
+            .bind(uuid(run)?),
+        )
+    };
+    let finish = |run: &str| {
+        ws.post(
+            &format!("/ai/runs/{run}/finish"),
+            json!({ "reply": "Tidied." }),
+        )?
+        .same("/status", json!("done"))
+    };
+
+    let (held, system) = start()?;
+    if !system.contains("This run has read encrypted data") {
+        return Err(format!("the device was not told its saves wait: {system}"));
+    }
+    let told = create(&held, "MARK-HELD")?;
+    if !told.contains("It waits for the person") {
+        return Err(format!("the held change was answered {told:?}"));
+    }
+    if statuses(&held)? != "proposed MARK-HELD" {
+        return Err(format!("the held change stands as {:?}", statuses(&held)?));
+    }
+    let tasks: i64 = env.scalar(
+        sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE account_id = $1").bind(ws.account_id),
+    )?;
+    if tasks != 0 {
+        return Err(format!("a held change made {tasks} tasks"));
+    }
+    finish(&held)?;
+
+    let path = format!("/workflows/{workflow}");
+    ws.patch(&path, json!({ "save_after_read": "yes" }))?
+        .status(422)?;
+    ws.patch(&path, json!({ "save_after_read": true }))?
+        .same("/save_after_read", json!(true))?;
+    let (saving, system) = start()?;
+    if system.contains("This run has read encrypted data") {
+        return Err(format!("the device was told its saves wait: {system}"));
+    }
+    create(&saving, "MARK-SAVED-1")?;
+    create(&saving, "MARK-SAVED-2")?;
+    if statuses(&saving)? != "applied MARK-SAVED-1, applied MARK-SAVED-2" {
+        return Err(format!(
+            "the permitted changes stand as {:?}",
+            statuses(&saving)?
+        ));
+    }
+    // A change to a published note still waits for the member.
+    let published = Uuid::new_v4();
+    ws.post(
+        "/pages",
+        json!({ "id": published.to_string(), "ciphertext": super::keys::blob()?, "key_version": 1 }),
+    )?
+    .status(201)?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO publications (account_id, page_id, slug, author_name, edited_at, \
+             published_at, created_at, updated_at) VALUES ($1, $2, 'plans', 'Kim', \
+             now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', \
+             now() AT TIME ZONE 'UTC')",
+        )
+        .bind(ws.account_id)
+        .bind(published),
+    )?;
+    ws.post(
+        &format!("/ai/runs/{saving}/tool_calls"),
+        json!({ "calls": [{ "id": "p", "name": "notes_append", "arguments": { "id": published.to_string(), "text": "MARK-PUBLIC" } }] }),
+    )?
+    .same("/results/0/is_error", json!(false))?;
+    let waits: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT waits_for_member FROM ai_actions WHERE ai_run_id = $1 AND tool = 'notes_append'",
+        )
+        .bind(uuid(&saving)?),
+    )?;
+    if !waits {
+        return Err("a change to a published note did not wait".into());
+    }
+    finish(&saving)?;
+    let notices = notified(&ws, &ws.token, "workflow_key_saved")?;
+    let titles: Vec<&Value> = notices.iter().map(|n| &n["title"]).collect();
+    if titles
+        != [&json!(
+            "Tidy saved 2 changes outside encrypted data after reading it"
+        )]
+    {
+        return Err(format!("the owner was told {titles:?}"));
+    }
+    Ok(())
+}
 
 /// The newest run of a workflow once it has ended, when the workflow has
 /// `count` runs. It is read from the workflow's runs, which a member with AI
@@ -3836,8 +4148,8 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "trigger": "manual", "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "tool": null, "tool_arguments": null,
         "next_run_at": null, "failures": 0, "may_loop": null, "last_run": null, "key": null,
-        "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "due": false,
-        "extension": null, "device_context": null,
+        "waiting": 0, "waiting_for_device": 0, "runs_on": "server", "save_after_read": false,
+        "due": false, "extension": null, "device_context": null,
     })
 }
 
@@ -4056,6 +4368,9 @@ fn workflow_extension_steps(
 /// those only, as far as the extension's scopes reach; the device seals the
 /// edit on accept. People are not sent to a workflow whose scopes don't
 /// reach them. When the run ends, the server keeps none of what was sent.
+/// A run its device drives sends the same context without text, gets the
+/// same tools, and an edit of a note saved since the device read it is
+/// refused when it is made.
 fn workflow_device_context(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -4242,6 +4557,81 @@ fn workflow_device_context(env: &Env) -> Outcome {
         applied.same("/status", json!("applied"))?;
         applied.same("/arguments", json!({ "id": page }))?;
         ws.get("/workflows")?.same("/0/waiting", json!(0))?;
+
+        // A run its device drives sends the context by id and time only:
+        // it gets the same tools, and an edit of a note saved since is
+        // refused when it is made.
+        let read = ws.get(&format!("/pages/{page}"))?.at("/updated_at").clone();
+        let run_loop = |note: Value| {
+            ws.post(
+                &format!("/workflows/{id}/run"),
+                json!({ "loop": "device", "context": { "notes": [note] } }),
+            )
+        };
+        run_loop(json!({ "id": page, "title": "Health", "updated_at": read }))?.refused(
+            422,
+            "A run its device drives is sent no record text: send each context item's id, updated_at and cut only",
+        )?;
+        let started = run_loop(json!({ "id": page, "cut": false, "updated_at": read }))?;
+        started.status(201)?;
+        let offered: Vec<&str> = started
+            .at("/tools")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        if !offered.contains(&"notes_replace_section") {
+            return Err(format!("the device's run was offered {offered:?}"));
+        }
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("no run_id")?
+            .to_string();
+        let edit = |text: &str| {
+            ws.post(
+                &format!("/ai/runs/{run}/tool_calls"),
+                json!({ "calls": [{ "id": "e", "name": "notes_replace_section", "arguments": { "id": page, "heading": "Health", "text": text } }] }),
+            )
+        };
+        edit("MARK-LOOP")?.same("/results/0/is_error", json!(false))?;
+        let proposed: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT string_agg(status || ' ' || read_on_device::text, ', ') FROM ai_actions \
+                 WHERE ai_run_id = $1",
+            )
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if proposed != "proposed true" {
+            return Err(format!("the device's edit stands as {proposed:?}"));
+        }
+        shift("+")?;
+        let stale = edit("MARK-STALE")?;
+        stale.same("/results/0/is_error", json!(true))?;
+        if !stale
+            .at("/results/0/content")
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("This note changed after the update read it.")
+        {
+            return Err(format!(
+                "a stale edit was answered {}",
+                stale.at("/results/0")
+            ));
+        }
+        ws.post(
+            &format!("/ai/runs/{run}/finish"),
+            json!({ "reply": "Done." }),
+        )?
+        .same("/status", json!("done"))?;
+        let kept: Value = env.scalar(
+            sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+                .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if kept.get("device_context").is_some() {
+            return Err(format!("the run kept its device's context: {kept}"));
+        }
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
@@ -7038,6 +7428,210 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         let _ = model.join();
     }
     result
+}
+
+/// Runs the workflows job once and waits until it has finished.
+fn run_workflows_job(env: &Env) -> Outcome {
+    let job: i64 = env.scalar(sqlx::query_scalar(
+        "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+         VALUES ('WorkflowsDueJob', '{}'::jsonb, now() AT TIME ZONE 'UTC', 1, \
+         now() AT TIME ZONE 'UTC') RETURNING id",
+    ))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let state: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE((SELECT CASE WHEN failed_at IS NULL THEN 'waiting' \
+                 ELSE 'failed: ' || COALESCE(last_error, '') END FROM queue_jobs WHERE id = $1), 'done')",
+            )
+            .bind(job),
+        )?;
+        match state.as_str() {
+            "done" => return Ok(()),
+            "waiting" if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            _ => return Err(format!("the workflows job did not finish: {state}")),
+        }
+    }
+}
+
+/// A device workflow with a key copy goes to a device first. While one of
+/// its owner's devices that runs workflows was used in the last 30 minutes,
+/// the job leaves it for 10 minutes and the device claims it. Left longer,
+/// or with no such device seen, the server runs it with the copy, and a
+/// device that claims it after that is refused.
+fn workflow_device_first(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model = listen_in_turn(3966, requests, stop.clone(), REPLY)?;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 3966, false)?;
+        let ws = &keyed.ws;
+        let workflow = &keyed.workflow;
+        let id = Uuid::parse_str(workflow).map_err(|e| e.to_string())?;
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "trigger": "interval", "every_hours": 1, "runs_on": "device" }),
+        )?
+        .ok()?;
+        keyed.give(&keyed.given(false))?;
+        let laptop = env.session(ws.identity_id, None, None)?;
+        let as_laptop = |method: &str, path: &str, body: Value| {
+            env.call(
+                method,
+                path,
+                Some(&laptop),
+                Some(&ws.account()),
+                Body::Json(&body),
+            )
+        };
+        let capabilities = "/session/capabilities";
+        as_laptop(
+            "PUT",
+            capabilities,
+            json!({ "runs_workflows": true, "background": true, "platform": "phone" }),
+        )?
+        .status(422)?;
+        as_laptop(
+            "PUT",
+            capabilities,
+            json!({ "runs_workflows": true, "background": true, "platform": "desktop", "os": "linux" }),
+        )?
+        .status(422)?;
+        as_laptop(
+            "PUT",
+            capabilities,
+            json!({ "runs_workflows": true, "background": true, "platform": "desktop" }),
+        )?
+        .status(204)?;
+        let overdue = |minutes: i32| {
+            env.exec(
+                sqlx::query(
+                    "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - \
+                     make_interval(mins => $2), claimed_until = NULL, claimed_by = NULL \
+                     WHERE id = $1",
+                )
+                .bind(id)
+                .bind(minutes),
+            )
+        };
+        let claim = format!("/workflows/{workflow}/claim");
+
+        // Due 5 minutes ago, with the laptop just used: the job leaves it.
+        overdue(5)?;
+        run_workflows_job(env)?;
+        if !workflow_runs(ws, workflow)?.is_empty() {
+            return Err("the server ran it while a device could still claim it".into());
+        }
+        as_laptop("POST", &claim, json!({}))?.status(200)?;
+
+        // Unclaimed for 10 minutes: the server runs it with the copy.
+        overdue(11)?;
+        run_workflows_job(env)?;
+        let ran_keyed = |count: usize| -> Outcome {
+            let run = step_run(ws, workflow, count)?;
+            if run["status"] != json!("done")
+                || run["keyed"] != json!(true)
+                || run["ran_on"] != json!({ "kind": "server" })
+            {
+                return Err(format!(
+                    "the server's run is not a finished keyed one: {run}"
+                ));
+            }
+            Ok(())
+        };
+        ran_keyed(1)?;
+        as_laptop("POST", &claim, json!({}))?.status(409)?;
+        let told = || notified(ws, &ws.token, "workflow_fallback").map(|n| n.len());
+        if told()? != 1 {
+            return Err("the first run on the server was not told".into());
+        }
+
+        // No device that runs workflows used in 30 minutes: the server runs
+        // it at once. The laptop is not used again, which would mark it used.
+        env.exec(
+            sqlx::query(
+                "UPDATE sessions SET last_used_at = now() AT TIME ZONE 'UTC' - interval '31 minutes' \
+                 WHERE token = $1",
+            )
+            .bind(aquamarine_contract::token_digest(&laptop)),
+        )?;
+        overdue(1)?;
+        run_workflows_job(env)?;
+        ran_keyed(2)?;
+        match told()? {
+            1 => Ok(()),
+            n => Err(format!("{n} notices of runs on the server, not 1")),
+        }
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// Once the app has saved the answer of "Ask about this" in a sealed
+/// comment, the server forgets the reply and what was shown beside it. Only
+/// the asker's own light run that has ended may be cleared.
+fn runs_forget_reply(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let seed = |context: Value, status: &str| -> Result<Uuid, String> {
+        let run = Uuid::new_v4();
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, \
+                 reply, blocks, status, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $1, 'What does this mean?', $4, 'SECRET-ANSWER', $5, $6, now(), now())",
+            )
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(context)
+            .bind(json!([{ "type": "suggest_actions", "actions": [{ "label": "SECRET-LABEL" }] }]))
+            .bind(status.to_string()),
+        )?;
+        Ok(run)
+    };
+    let light = || json!({ "light": true, "page_id": Uuid::new_v4().to_string() });
+    let kept = |run: Uuid| -> Result<String, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT concat_ws(' ', reply, blocks::text) FROM ai_runs WHERE id = $1",
+            )
+            .bind(run),
+        )
+    };
+    let forget = |run: Uuid| ws.post(&format!("/ai/runs/{run}/forget_reply"), json!({}));
+
+    let asked = seed(light(), "done")?;
+    let lee = other_member(&ws)?;
+    env.call(
+        "POST",
+        &format!("/ai/runs/{asked}/forget_reply"),
+        Some(&lee),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(404)?;
+    forget(asked)?.status(204)?;
+    let left = kept(asked)?;
+    if left != "[]" {
+        return Err(format!("the reply was kept: {left}"));
+    }
+
+    let running = seed(light(), "running")?;
+    forget(running)?.refused(422, "This run is still going")?;
+    let captured = seed(json!({ "capture": true }), "done")?;
+    forget(captured)?.refused(422, "Only an Ask about this run's reply can be forgotten")?;
+    for run in [running, captured] {
+        if !kept(run)?.contains("SECRET-ANSWER") {
+            return Err("a refused run lost its reply".into());
+        }
+    }
+    Ok(())
 }
 
 /// Kim's workspace with sealed notes, a note "SECRET-NOTE" sealed with the

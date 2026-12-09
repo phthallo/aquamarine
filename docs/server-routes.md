@@ -137,6 +137,7 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/token (calls GitHub)
 - [x] POST /api/v1/session/github/web
 - [x] POST /api/v1/session/github/web/token
+- [x] PUT /api/v1/session/capabilities (Rust only: `runs_workflows`, `background`, `platform`; case `ai/workflows-device-first`)
 - [x] POST /api/v1/profile
 - [x] POST /api/v1/accounts
 - [x] DELETE /api/v1/accounts/:id
@@ -509,6 +510,7 @@ are ported.
 - [x] PATCH /api/v1/ai/providers/:id
 - [x] DELETE /api/v1/ai/providers/:id
 - [x] POST /api/v1/ai/providers/:id/test (sends one request to the provider: Anthropic or an OpenAI-compatible endpoint)
+- [x] GET /api/v1/ai/providers/:id/key (Rust only: the provider's kind, address, model and API key, to the member's own full session or one of their runners (Unit 28) only; case `ai/workflows-device-loop`)
 - [x] PATCH /api/v1/ai/web_search
 - [x] DELETE /api/v1/ai/web_search
 - [x] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
@@ -625,6 +627,9 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
+- [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
+- [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)
 - [x] POST /api/v1/ai/actions/batch (Rust only)
@@ -1653,10 +1658,10 @@ logged with origin `agent`, so it starts no workflow.
 - [x] GET /api/v1/workflows
 - [x] GET /api/v1/workflows/tools
 - [x] GET /api/v1/workflows/writers
-- [x] POST /api/v1/workflows
-- [x] PATCH /api/v1/workflows/:id
+- [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also in "Save at once"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
+- [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
-- [x] POST /api/v1/workflows/:id/run
+- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/workflows/:id/runs
 - [x] GET /api/v1/workflows/key_holder
 - [x] GET /api/v1/workflows/keys
@@ -1763,7 +1768,8 @@ Notifications of key copies, each with `user_id` set:
   after reading encrypted data under `search_after_read`, before the query
   is sent: "<name> searched the web after reading encrypted data".
 - `workflow_key_saved`, to the owner once per run that saves changes outside
-  encrypted collections after reading under `save_after_read`, in the
+  encrypted collections after reading under `save_after_read` (the key
+  copy's for a keyed run, the workflow's for a device run), in the
   transaction that saves the first one and retitled for each later one:
   "<name> saved <n> change(s) outside encrypted data after reading it".
 
@@ -1771,6 +1777,33 @@ Notifications of key copies, each with `user_id` set:
   where editing the workflow can turn this permission off." and the path
   `/<account>/settings/ai?workflow=<id>`, and hold neither the query nor any
   record's text.
+
+### Unit 28: Self-hosted runners (new in Rust)
+
+Cases: `runner/refused-outside-its-routes`, `runner/runs-a-device-workflow`.
+A runner is a session of kind `runner` that runs the member's device
+workflows on a machine they control (`crates/aquamarine-runner`; privacy
+model 4.4). Only the app on a desktop that holds the whole account key makes
+one. It has no scopes and reaches only the routes whose controller sets
+`RUNNER_READ` or `RUNNER_WRITE`; anything else answers 403 "a runner cannot
+use <controller path>", and `/mcp` answers 403 "a runner cannot use mcp".
+
+- [x] GET /api/v1/settings/runners (`[{ id, name, registered, approved, created_at, last_used_at, runs_workflows }]`, oldest first; `registered` once it sent a device key, `approved` once a desktop granted it the account key)
+- [x] POST /api/v1/settings/runners (`{ name }`, at most 100 characters; answers 201 `{ runner, token }`, the token shown only here; 403 unless the session is the app on a desktop that holds the whole account key)
+- [x] DELETE /api/v1/settings/runners/:id (204; signs the runner out. An approved runner holds the decrypting half of the account key, so the app revokes it with `PUT /identity_key/rotate` and `revoke_session_ids` instead)
+
+What a runner reaches:
+
+- `PUT /collection_keys/device`, `GET /identity_key`, `GET /collection_keys`. It is listed in `GET /identity_key` `devices` with kind `runner`, for a desktop to approve; `POST /identity_key/grants` with a `wrapped_signing_key` for it answers 422 "A runner gets only the decrypting half of the account key".
+- `PUT /session/capabilities`, where `platform` must be `runner` (422 "a runner's platform is runner").
+- `GET /workflows/due`, `POST /workflows/:id/claim`, and `POST /workflows/:id/run` with `loop: "device"` for a workflow it claimed (else 403 "a runner runs only a device workflow it claimed, with loop: device"). The run's `ran_on` gets `platform: "runner"`.
+- `GET /ai/providers/:id/key`.
+- `POST /ai/runs/:id/tool_calls` and `POST /ai/runs/:id/finish` for runs it started; another run answers 404.
+- `GET /pages`, `GET /pages/:id` and `GET /extensions/aquamarine/encryption/pages/records`. `GET /pages/daily` is refused, since it can make a note.
+- `GET /extensions/:extension_id/records/:collection` for a collection that is end-to-end encrypted (else 403 "a runner reads only end-to-end encrypted records"), without an extension data scope. The runner reads People this way to send them as `context`.
+- `GET /ai/actions?auto_apply=1`, and `POST /ai/actions/:id/apply` with `sealed` or `POST /ai/actions/:id/reject` for a proposed action that waits for a device to seal it. Anything else on `/ai/actions` answers 403 "a runner decides only the note writes that wait for a device". The runner seals these note writes as the app does, with the text helpers in `aquamarine_core::note_write`. It does not make the "Daily notes" folder: a write to a missing day's note waits until the folder exists.
+
+`runner/runs-a-device-workflow` runs the `aquamarine-runner` binary from the contract test's target directory, or `CONTRACT_RUNNER_BIN`, so build it first (`cargo build -p aquamarine-runner`). It uses port 3975 for its stand-in provider.
 
 ## Not yet covered by contract cases
 

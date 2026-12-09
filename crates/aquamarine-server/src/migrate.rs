@@ -184,6 +184,20 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261208200100",
         include_str!("../migrations/20261208200100_add_extension_scopes_to_workflows.sql"),
     ),
+    (
+        "20261209100000",
+        include_str!("../migrations/20261209100000_add_capabilities_to_sessions.sql"),
+    ),
+    (
+        "20261209120000",
+        include_str!(
+            "../migrations/20261209120000_add_workflow_fallback_notified_at_to_memberships.sql"
+        ),
+    ),
+    (
+        "20261209140000",
+        include_str!("../migrations/20261209140000_add_save_after_read_to_workflows.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

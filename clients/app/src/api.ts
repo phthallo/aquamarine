@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContext, DeviceContextReach, DeviceNote, DueWorkflow } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
@@ -364,9 +364,12 @@ export class Api {
   deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
   aiComments(pageId: string) { return this.get<NoteComment[]>(`/pages/${pageId}/ai_comments`); }
   // The device picks the id, which a sealed answer's ciphertext is bound to.
+  // `sealed`: the data went with the pages key.
   async saveAiComment(pageId: string, id: string, data: NoteCommentData, exists: boolean) {
-    const body = this.sealing && (await this.sealing.encrypts("pages")) ? await this.sealing.wrapped(id, data) : { data };
-    return exists ? this.patch<NoteComment>(`/pages/${pageId}/ai_comments/${id}`, body) : this.post<NoteComment>(`/pages/${pageId}/ai_comments`, { ...body, id });
+    const sealed = !!this.sealing && (await this.sealing.encrypts("pages"));
+    const body = sealed ? await this.sealing!.wrapped(id, data) : { data };
+    const comment = await (exists ? this.patch<NoteComment>(`/pages/${pageId}/ai_comments/${id}`, body) : this.post<NoteComment>(`/pages/${pageId}/ai_comments`, { ...body, id }));
+    return { comment, sealed };
   }
   deleteAiComment(pageId: string, id: string) { return this.delete(`/pages/${pageId}/ai_comments/${id}`); }
   suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number }>>("/suggestion_decisions/counts"); }
@@ -478,6 +481,11 @@ export class Api {
   // The token is in this answer only. Without scopes it has full access.
   createDevice(name: string, scopes?: string[]) { return this.post<Device>("/settings/devices", { name, scopes }); }
   deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
+  runners() { return this.get<Runner[]>("/settings/runners"); }
+  // The token is in this answer only. Refused unless this desktop holds the whole account key.
+  createRunner(name: string) { return this.post<{ runner: Runner; token: string }>("/settings/runners", { name }); }
+  // An approved runner is revoked with the account key's rotation instead.
+  deleteRunner(id: string) { return this.delete(`/settings/runners/${id}`); }
   webhooks() { return this.get<Webhook[]>("/settings/webhooks"); }
   // The secret is in this answer only.
   createWebhook(url: string, events: string[]) { return this.post<Webhook>("/settings/webhooks", { url, events }); }
@@ -561,9 +569,16 @@ export class Api {
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.
   cancelAiRun(id: string) { return this.post<AiRun>(`/ai/runs/${id}/cancel`); }
+  // Clears a finished run's plain reply once its answer is kept sealed.
+  forgetAiReply(id: string) { return this.post<null>(`/ai/runs/${id}/forget_reply`); }
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
+  // What this device can do for workflows. The server waits for such a
+  // device, seen recently, before it runs a workflow with a key copy.
+  reportCapabilities(capabilities: { runs_workflows: boolean; background: boolean; platform: "desktop" | "browser" | "runner" }) {
+    return this.put<null>("/session/capabilities", capabilities);
+  }
   // The member's own workflows in this workspace.
   workflows() { return this.get<Workflow[]>("/workflows"); }
   createWorkflow(attrs: WorkflowAttrs) { return this.post<Workflow>("/workflows", attrs); }
@@ -585,9 +600,17 @@ export class Api {
   workflowTools() { return this.get<WorkflowTool[]>("/workflows/tools"); }
   // Refused with 422 while a run of it has not finished, and when the run
   // could not start; that failed run is saved.
-  // A device workflow's run takes the notes this device decrypted; with the
-  // workflow claimed, it is its due start.
-  runWorkflow(id: string, notes?: { notes: DeviceNote[]; since: string | null; through: string | null; more: boolean; context?: DeviceContext }) { return this.post<{ run_id: string }>(`/workflows/${id}/run`, notes); }
+  runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
+  // A device workflow's run whose loop this device drives; with the
+  // workflow claimed, it is its due start. No note text is sent.
+  startDeviceLoop(id: string, attrs: { memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds }) {
+    return this.post<DeviceLoopOffer>(`/workflows/${id}/run`, { loop: "device", ...attrs });
+  }
+  // The member's own provider settings with the key, for a run this device drives.
+  aiProviderKey(id: string) { return this.get<ProviderKey>(`/ai/providers/${id}/key`); }
+  // 409 once the run has ended.
+  deviceToolCalls(runId: string, calls: DeviceToolCall[]) { return this.post<{ results: DeviceToolResult[] }>(`/ai/runs/${runId}/tool_calls`, { calls }); }
+  finishDeviceRun(runId: string, end: { reply: string | null; failed: boolean; error: string | null }) { return this.post<AiRun>(`/ai/runs/${runId}/finish`, end); }
   // Sets up the workflow an extension's manifest declares, or resumes it.
   // `scopes`: those of the scope option this member picked, which the member's runs of the extension's workflows get.
   ensureWorkflow(extensionId: string, key: string, scopes: string[]) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, { scopes }); }

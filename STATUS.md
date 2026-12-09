@@ -241,8 +241,10 @@ update.
   `publish:notes` (`crates/aquamarine-server/src/auth.rs`). Existing device
   tokens keep full access. A scoped token is bound to the workspace it was minted in.
   Every API route checks its scope and answers 403 with the scopes it
-  wanted. A token that can read encrypted data cannot write plain copies.
-  Settings writes need a manager.
+  wanted. While notes are end-to-end encrypted, an extension token or key
+  token with `read:notes` cannot write to plain stores through the REST
+  routes. A key token on `/mcp` may write plain tasks and events (owner
+  decision, 2026-11-17). Settings writes need a manager.
 - Extensions: an extension is a folder with `manifest.json` and a
   JavaScript entry. The app installs from `.aquamarine/extensions/` in the
   workspace folder or from the community index (`community/index.json`,

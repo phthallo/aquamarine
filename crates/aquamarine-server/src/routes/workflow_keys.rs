@@ -456,7 +456,14 @@ pub(crate) async fn verdict(
 }
 
 /// The keys of a keyed run's context: exactly those `begin` writes.
-const RUN_CONTEXT: &[&str] = &["unattended", "saves", "remote_servers", "fetches", "keyed"];
+const RUN_CONTEXT: &[&str] = &[
+    "unattended",
+    "saves",
+    "remote_servers",
+    "fetches",
+    "keyed",
+    "ran_on",
+];
 
 /// The row of a keyed run, as `drive` read it.
 pub(crate) struct KeyedRun<'a> {
@@ -766,8 +773,8 @@ async fn run_workflow(
 const AFTER_READ_BODY: &str = "Its runs are listed in Settings > Models and tools, where editing \
     the workflow can turn this permission off.";
 
-/// The title of the notice that a keyed run saved `count` changes outside
-/// encrypted collections after it read encrypted data.
+/// The title of the notice that a keyed or device run saved `count` changes
+/// outside encrypted collections after it read encrypted data.
 pub(crate) fn saved_after_read_title(name: &str, count: usize) -> String {
     let changes = if count == 1 {
         "1 change".to_string()
@@ -803,9 +810,10 @@ pub(crate) async fn searched_after_read(
     tx.commit().await
 }
 
-/// Tells the owner of the keyed run `run`'s workflow that it saved `count`
-/// changes outside encrypted collections after reading encrypted data: a
-/// new notice for the run's first, `notice` retitled for each one after.
+/// Tells the owner of the keyed or device run `run`'s workflow that it saved
+/// `count` changes outside encrypted collections after reading encrypted
+/// data: a new notice for the run's first, `notice` retitled for each one
+/// after.
 /// Answers the notice.
 pub(crate) async fn saved_after_read(
     conn: &mut PgConnection,

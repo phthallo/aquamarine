@@ -79,7 +79,7 @@ describe("saving on close", () => {
     expect(keptOutbox(store.read(OUTBOX))).toEqual([expect.objectContaining({ kind: "page.create" })]);
   });
 
-  it("closes the desktop window after the edit is stored sealed", async () => {
+  it("saves on closing the desktop window and keeps the app running, then ends it on Quit after the edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
     let closedWith: string | null | undefined;
     mockWindows("main");
@@ -88,12 +88,16 @@ describe("saving on close", () => {
 
     await store.updatePage(id, { body: "Dinner with Bob" });
     await emit("tauri://close-requested");
+    await vi.waitFor(() => expect(store.unsaved).toBe(false));
+    expect(closedWith).toBeUndefined();
+
+    await emit("quit-requested");
     await vi.waitFor(() => expect(closedWith).toBeDefined());
     expect(store.unsaved).toBe(false);
     expect(keptOutbox(closedWith)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
 
-  it("closes the desktop window after three seconds when sealing hangs", async () => {
+  it("ends the desktop app on Quit after three seconds when sealing hangs", async () => {
     const { store, id } = await sealedWorkspace();
     let closed = false;
     mockWindows("main");
@@ -103,7 +107,7 @@ describe("saving on close", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
 
     await store.updatePage(id, { body: "Dinner with Bob" });
-    await emit("tauri://close-requested");
+    await emit("quit-requested");
     await vi.advanceTimersByTimeAsync(2900);
     expect(closed).toBe(false);
     await vi.advanceTimersByTimeAsync(200);

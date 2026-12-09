@@ -7,7 +7,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { Row } from "./row";
-import { ServerKeyCopies } from "./workflow_keys";
+import { collectionHint, FALLBACK_NOTICE, ServerKeyCopies } from "./workflow_keys";
 import type { WorkflowKeyEntry } from "../../types";
 
 // Per collection: turn on end-to-end encryption. The records are
@@ -22,7 +22,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
 
   async function encrypt(state: ExtensionState, collection: string) {
     const ok = await confirm(`Encrypt ${state.manifest.name}'s ${collection} end to end?`, {
-      body: "Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key, and devices you approved under Account key can open the records.",
+      body: `Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key, and devices you approved under Account key can open the records. ${FALLBACK_NOTICE}`,
       action: "Encrypt"
     });
     if (ok) await move(state, collection);
@@ -53,9 +53,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
     if (loaded.loading) return "Loading";
     const state = loaded();
     if (state !== true) return state || UNREACHABLE;
-    const version = keys().version(id, collection);
-    if (version == null) return "Encrypted on the server";
-    return keys().holds(id, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}. This device has no key`;
+    return collectionHint(keys(), props.copies, id, collection, "Encrypted on the server");
   };
 
   return (

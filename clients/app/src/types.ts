@@ -403,7 +403,7 @@ export interface GithubWebStart {
 // A session of the signed-in identity. `token` comes with a new device only.
 export interface Device {
   id: string;
-  kind: "device" | "browser" | "extension";
+  kind: "device" | "browser" | "extension" | "runner";
   name: string | null;
   user_agent: string | null;
   ip_address: string | null;
@@ -418,6 +418,18 @@ export interface Device {
   collection_keys?: { extension_id: string; collection: string; key_version: number }[];
   current: boolean;
   token?: string;
+}
+
+// A self-hosted runner. `registered`: it sent its device key; `approved`:
+// a desktop granted it the decrypting half of the account key.
+export interface Runner {
+  id: string;
+  name: string;
+  registered: boolean;
+  approved: boolean;
+  created_at: string;
+  last_used_at: string | null;
+  runs_workflows: boolean;
 }
 
 // `secret` comes with a new webhook only.
@@ -711,6 +723,7 @@ export interface AiRun {
   created_at: string;
   // A workflow run that read with the server's copy of a collection key.
   keyed?: boolean;
+  ran_on?: RanOn | null;
 }
 
 export interface AiRecordItem {
@@ -764,9 +777,12 @@ export interface WorkflowAttrs {
   on_record: string | null;
   // change: "created", "updated" or "deleted".
   on_action: string | null;
-  // "device": one of the member's open apps starts it, with the notes it
-  // decrypted. An older server leaves it out.
+  // "device": one of the member's devices runs it, reading the notes it
+  // decrypts. An older server leaves it out.
   runs_on?: "server" | "device";
+  // With "Save at once", tasks and events are still saved without asking
+  // after the run read encrypted notes. An older server leaves it out.
+  save_after_read?: boolean;
 }
 
 // One property of a tool's `input_schema`, as far as the workflow form reads it.
@@ -831,10 +847,26 @@ export interface Workflow extends WorkflowAttrs {
 // and People's people, as far as the extension's scopes reach.
 export interface DeviceContextReach { extension: string; notes: boolean; people: boolean }
 
+// A tool as the server offers it, in Anthropic's format.
+export interface DeviceTool { name: string; description: string; input_schema: Record<string, unknown> }
+
+// POST /workflows/:id/run with `loop: "device"`: what the device needs to
+// drive the run itself.
+export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[] }
+
+export interface DeviceToolCall { id: string; name: string; arguments: unknown }
+export interface DeviceToolResult { id: string; content: unknown; is_error: boolean }
+
+// GET /ai/providers/:id/key. Held in memory for one run only.
+export interface ProviderKey { kind: "anthropic" | "openai"; base_url: string; model: string; api_key: string | null }
+
+// Where a workflow run happened; null for runs from before this was recorded.
+export type RanOn = { kind: "device"; session_id: string; device_name: string | null; platform?: "runner" } | { kind: "server" };
+
 // What `aquamarine.workflows.status` answers an extension.
 export interface ExtensionWorkflowStatus {
   enabled: boolean;
-  // Where its runs happen now: a server key copy makes a device workflow run on the server.
+  // "device": the member's devices run it first; with a key copy the server runs it when none does.
   runs_on: "server" | "device";
   due: boolean;
   last_run: { at: string; status: AiRun["status"]; error: string | null } | null;
@@ -845,14 +877,20 @@ export interface ExtensionWorkflowStatus {
 // GET /workflows/due: a device workflow an open app may claim and run.
 export interface DueWorkflow { id: string; name: string; since: string | null }
 
-// A note a device decrypted and sends with a device workflow's run.
+// A note a device decrypted for a device workflow's run.
 export interface DeviceNote { id: string; title: string; body: string; updated_at: string | null }
 
-// What else a device sends with an extension workflow's run. `cut`: the
-// body was longer than was sent.
+// What else a device reads for an extension workflow's run. `cut`: the
+// body was longer than was kept.
 export interface DeviceContext {
   notes?: { id: string; title: string; body: string; cut: boolean; updated_at: string }[];
   people?: { id: string; name: string; close: Record<string, unknown> | null; updated_at: string }[];
+}
+
+// A DeviceContext without its text, for a run this device drives.
+export interface DeviceContextIds {
+  notes?: { id: string; cut: boolean; updated_at: string }[];
+  people?: { id: string; updated_at: string }[];
 }
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the

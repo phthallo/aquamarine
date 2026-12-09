@@ -302,6 +302,9 @@ async fn create(
 async fn sign_in(parts: &Parts, state: AppState) -> Result<Caller, ApiError> {
     auth::refuse_token_in_query(parts)?;
     let session = auth::authenticate(parts, &state, auth::remote_ip(parts)).await?;
+    if session.runner() {
+        return Err(ApiError::forbidden("a runner cannot use mcp"));
+    }
     let (_, user) = auth::identity_user(&state.pool, session.identity_id).await?;
     let user = user.ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
     let requested = auth::requested_account(parts);

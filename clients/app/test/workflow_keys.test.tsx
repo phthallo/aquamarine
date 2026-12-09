@@ -5,6 +5,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
 import { CORE, keysFor } from "../src/collection_keys";
 import { KeyError, type KeyBackend, type WorkflowKeyGrant, type WorkflowKeyRequest } from "../src/account_keys";
+import { askForCopies, setFallback } from "../src/workflow_fallback";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
@@ -43,10 +44,13 @@ async function open(options: Record<string, unknown> & { desktop?: boolean; dial
   const keys = keysFor(store);
   const backend = (keys as unknown as { backend: KeyBackend }).backend;
   const command = vi.fn(dialog ?? (async (r: WorkflowKeyRequest) => wrapped(r)));
+  // The dialog for several workflows at once.
+  const batch = vi.fn(async (rs: WorkflowKeyRequest[]) => rs.map(wrapped));
   if (desktop) {
     vi.spyOn(keys, "holds").mockImplementation((_e: string, c: string) => !held || held.includes(c));
     vi.spyOn(keys, "grantsWorkflowKeys", "get").mockReturnValue(true);
     backend.workflowKey = command;
+    backend.workflowKeys = batch;
   }
   const el = settingsScreen(store, section).el;
   document.body.append(el);
@@ -81,7 +85,7 @@ async function open(options: Record<string, unknown> & { desktop?: boolean; dial
     button(ask, action).click();
     await wait();
   };
-  return { server, store, el, form, box, sent, section: section_, type, submit, edit, pick, answer, command };
+  return { server, store, el, form, box, sent, section: section_, type, submit, edit, pick, answer, command, batch };
 }
 
 describe("a workflow's key to encrypted data", () => {
@@ -213,12 +217,16 @@ describe("a workflow's key to encrypted data", () => {
       ["The server holds a copy of this key for the workflow \"Morning news\" until 6 Jan 2027.", true],
       ["The server's copy of this key for Bob's workflow \"Team digest\" ended on 1 Dec 2026.", false]
     ]);
+    const hint = (label: string) => rowOf(el, label).querySelector(".hint")!.textContent;
+    expect([hint("Notes"), hint("Calendar event text")]).toEqual(["End-to-end encrypted, key 1. The server can read it for workflows. This device has no key", "Not end-to-end encrypted"]);
     button(lines()[0], "Remove").click();
     await wait();
     await answer("Remove");
     await wait();
     expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/workflows/w1/key"]);
     expect(lines()).toHaveLength(1);
+    // The expired copy left does not count.
+    expect(hint("Notes")).toBe("End-to-end encrypted, key 1. This device has no key");
   });
 
   it("in the browser says the desktop app is needed, shows the copy and still offers Turn off", async () => {
@@ -284,6 +292,112 @@ describe("a workflow's key to encrypted data", () => {
     await submit();
     expect(server.state.workflows.map((w: { name: string; key?: unknown }) => [w.name, w.key ?? null])).toEqual([["Morning news", null]]);
     expect(document.body.textContent).toContain("Created Morning news. It can't read encrypted data: This workflow's Changes setting changed since you confirmed. Confirm again.");
+  });
+
+  it("on saving a device workflow, opens the dialog for 90 days with the held collections whose switch is on, and not once every switch is off", async () => {
+    const { el, store, box, type, submit, edit, sent, command } = await open({ desktop: true, calendar: true });
+    setFallback(store, CORE, "calendar_events", false);
+    button(el, "Add workflow").click();
+    await wait();
+    type("#workflow-name", "Diary");
+    type("textarea", "Summarise yesterday's notes");
+    box("Run on this device when the app is open")!.click();
+    await wait();
+    // Calendar, switched off, is not offered at all.
+    expect([box("Notes")!.checked, box("Calendar")]).toEqual([true, null]);
+    await submit();
+    expect(command.mock.calls.map(([r]) => r)).toEqual([expect.objectContaining({
+      workflow_name: "Diary", collections: [[CORE, "pages", 1]], days: 90, web_search: false, search_after_read: false, save_after_read: false
+    })]);
+    expect(sent("PUT", "/workflows/w1/key")).toHaveLength(1);
+    // The server also runs it now, so the row does not say it runs only when the app is open.
+    expect(rowOf(el, "Diary").querySelector(".hint")!.textContent).toMatch(/^Only when you run it · reads encrypted Notes until \d+ \w{3} \d{4}$/);
+
+    // An edit that needs a new copy asks nothing once the switch is off, and the copy goes.
+    setFallback(store, CORE, "pages", false);
+    await edit("Diary");
+    type("textarea", "Summarise this week's notes");
+    await submit();
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(sent("PATCH", "/workflows/w1")[0].key).toBeUndefined();
+  });
+
+  it("offers a device workflow that saves at once to save tasks and events after reading encrypted notes, off at first, and sends the choice with the workflow and the copy", async () => {
+    const { el, box, type, submit, sent, command } = await open({ desktop: true });
+    const label = "Save tasks and events without asking after reading encrypted notes";
+    button(el, "Add workflow").click();
+    await wait();
+    type("#workflow-name", "Diary");
+    type("textarea", "Summarise yesterday's notes");
+    box("Save at once")!.click();
+    await wait();
+    expect(box(label)).toBeNull();
+    box("Run on this device when the app is open")!.click();
+    await wait();
+    expect(box(label)!.checked).toBe(false);
+    box(label)!.click();
+    await submit();
+    expect(sent("POST", "/workflows")[0]).toMatchObject({ runs_on: "device", saves: true, save_after_read: true });
+    expect(command.mock.calls.map(([r]) => r.save_after_read)).toEqual([true]);
+  });
+
+  it("on a desktop that holds the whole key, asks once in one dialog for the workflows saved elsewhere and the copies that end within 14 days", async () => {
+    const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+    const { server, store, sent, batch } = await open({
+      desktop: true, section: "encryption",
+      workflows: [
+        { ...saved, id: "w1", name: "Diary", runs_on: "device" },
+        { ...saved, id: "w2", name: "News", key: notesKey(inDays(5)) },
+        { ...saved, id: "w3", name: "Later", key: notesKey(inDays(60)) },
+        { ...saved, id: "w4", name: "Fetcher", runs_on: "device", fetches: true }
+      ]
+    });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    await askForCopies(store);
+    await askForCopies(store);
+    expect(batch.mock.calls.map(([rs]) => rs.map((r) => [r.workflow_name, r.days, r.collections]))).toEqual([[
+      ["Diary", 90, [[CORE, "pages", 1]]], ["News", 90, [[CORE, "pages", 1]]]
+    ]]);
+    expect(["w1", "w2", "w3", "w4"].map((id) => sent("PUT", `/workflows/${id}/key`).length)).toEqual([1, 1, 0, 0]);
+  });
+
+  it("in the browser says a device workflow runs on the member's devices until a desktop app gives the server a key", async () => {
+    const { el } = await open({ workflows: [{ ...saved, id: "w1", name: "Diary", runs_on: "device" }] });
+    expect(rowOf(el, "Diary").querySelector(".hint")!.textContent).toBe("Only when you run it. Runs on your devices until your desktop app is next open.");
+  });
+
+  it("turns off running workflows on the server for a collection: asks, then deletes the copies this member may remove", async () => {
+    const key = notesKey("2027-01-06T11:00:00.000+11:00");
+    const { el, store, server, answer } = await open({
+      section: "encryption",
+      workflows: [{ ...saved, id: "w1", name: "Morning news", key }],
+      otherWorkflowKeys: [{ workflow_id: "w9", workflow_name: "Team digest", owner_name: "Bob", ...key, removable: false }],
+      runners: [
+        { id: "r1", name: "Home server", registered: true, approved: true, created_at: "2026-12-01T10:00:00Z", last_used_at: null, runs_workflows: true },
+        { id: "r2", name: "Old box", registered: true, approved: false, created_at: "2026-12-01T10:00:00Z", last_used_at: null, runs_workflows: false }
+      ]
+    });
+    const toggle = () => el.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Run workflows while my devices are off"]')!;
+    expect(toggle().checked).toBe(true);
+    expect(toggle().closest(".row")!.parentElement!.textContent).toContain("Your runner Home server runs workflows when your other devices are off.");
+
+    el.querySelector<HTMLButtonElement>('[aria-label="About running workflows while your devices are off"]')!.click();
+    await wait();
+    expect(document.querySelector(".fallback-info")!.textContent).toContain("are decrypted in the server's memory and sent to your AI model at api.anthropic.com. They are not stored.");
+    document.querySelector(".fallback-info")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await wait();
+
+    toggle().click();
+    await wait();
+    expect(document.querySelector(".confirm")!.textContent).toContain("The server's key copy for \"Morning news\" is deleted");
+    await answer("Turn off");
+    await wait();
+    expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/workflows/w1/key"]);
+    expect(toggle().checked).toBe(false);
+    // The switch is a member preference, so the member's other devices see it off.
+    await store.flush();
+    expect(server.me.account.preferences.workflow_fallback).toEqual({ [`${CORE}|pages`]: false });
   });
 
   it("says on delete that changes waiting for a device are discarded", async () => {

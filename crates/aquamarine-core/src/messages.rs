@@ -51,6 +51,12 @@ pub fn collection_grant(
     )
 }
 
+/// What a part of the account key wrapped to a device is bound to. `part`
+/// is "encryption" or "signing".
+pub fn identity_grant_aad(public_key: &str, identity_id: &str, version: u32, part: &str) -> String {
+    format!("identity|{public_key}|{identity_id}|{version}|{part}")
+}
+
 pub fn collection_grant_aad(
     public_key: &str,
     extension_id: &str,

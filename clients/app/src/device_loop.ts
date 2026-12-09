@@ -1,0 +1,234 @@
+// The agent loop of a workflow run that this device drives: it calls the
+// member's AI provider itself, and sends each tool call to the server's
+// run-bound endpoint, which applies the same tools and limits as a server
+// run. Ported from `aquamarine-core/src/agent.rs` (`request_body`,
+// `anthropic_turn`, `openai_turn`, `tool_result_messages`), which the
+// server and the runner use and this must keep matching.
+import { ApiError, type Api } from "./api";
+import { inTauri } from "./platform";
+import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey } from "./types";
+
+// `agent::MAX_STEPS`: the server refuses tool calls after this many requests.
+const MAX_STEPS = 10;
+// Tool calls the server takes in one request.
+const CALLS_PER_REQUEST = 20;
+const MAX_TOKENS = 16_000;
+const ERROR_CHARS = 500;
+// Under the 15 minutes after which the server fails an idle run.
+const PROVIDER_TIMEOUT_MS = 5 * 60_000;
+const RETRY_MS = 500;
+
+type Kind = ProviderKey["kind"];
+type Message = Record<string, unknown>;
+interface Turn { text: string; calls: DeviceToolCall[]; message: Message; truncated: boolean }
+interface Result { id: unknown; content: unknown; error: boolean }
+
+// An error to finish the run with. Its message never holds note text or
+// the key. `unreachable`: the request failed before any response, as a
+// refused cross-origin request or a lost network does.
+class ProviderError extends Error {
+  unreachable: boolean;
+  constructor(message: string, unreachable = false) {
+    super(message);
+    this.unreachable = unreachable;
+  }
+}
+
+const blank = (text: unknown) => typeof text !== "string" || !text.trim();
+const asText = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value));
+
+// "\n\nNow is Sunday 15 November 2026, 13:40.", as `agent::now_line`.
+export function nowLine(timeZone: string | undefined, at = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+  }).formatToParts(at).map((p) => [p.type, p.value]));
+  return `\n\nNow is ${parts.weekday} ${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}.`;
+}
+
+// The last message's last block carries a cache mark, as on the server.
+function marked(transcript: Message[], mark: object): Message[] {
+  const messages = transcript.slice();
+  const last = messages.at(-1);
+  if (!last) return messages;
+  if (typeof last.content === "string") messages[messages.length - 1] = { ...last, content: [{ type: "text", text: last.content, cache_control: mark }] };
+  else if (Array.isArray(last.content) && last.content.length) {
+    const blocks = last.content.slice();
+    blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: mark };
+    messages[messages.length - 1] = { ...last, content: blocks };
+  }
+  return messages;
+}
+
+function requestBody(kind: Kind, model: string, system: string, transcript: Message[], tools: DeviceTool[]) {
+  const cached = { type: "ephemeral" };
+  if (kind === "anthropic") {
+    const body: Message = { model, max_tokens: MAX_TOKENS, system: [{ type: "text", text: system, cache_control: cached }], messages: marked(transcript, cached) };
+    if (tools.length) body.tools = tools.map((t, i) => (i === tools.length - 1 ? { ...t, cache_control: cached } : t));
+    return body;
+  }
+  const body: Message = { model, max_tokens: MAX_TOKENS, messages: [{ role: "system", content: system }, ...transcript] };
+  if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+  return body;
+}
+
+function anthropicTurn(message: Message): Turn {
+  const stop = message.stop_reason;
+  if (stop === "refusal") throw new ProviderError("The model declined to do that.");
+  const content = (Array.isArray(message.content) ? message.content : []).map((block) =>
+    block && typeof block === "object" && !Array.isArray(block) ? Object.fromEntries(Object.entries(block).filter(([, v]) => v != null)) : block
+  ) as Message[];
+  const calls = content.filter((b) => b.type === "tool_use").map((b) => ({ id: asText(b.id), name: asText(b.name), arguments: b.input ?? {} }));
+  const text = content.filter((b) => b.type === "text").map((b) => asText(b.text)).join("\n");
+  return { text, calls, message: { role: "assistant", content }, truncated: stop === "max_tokens" };
+}
+
+// Arguments that are not JSON go to the server as `_unparsed`, which tells the model.
+function openaiArguments(args: unknown) {
+  if (typeof args !== "string") return args ?? {};
+  try {
+    return JSON.parse(blank(args) ? "{}" : args);
+  } catch {
+    return { _unparsed: args };
+  }
+}
+
+function openaiTurn(name: string, answer: Message): Turn {
+  const choice = Array.isArray(answer.choices) ? answer.choices[0] : null;
+  if (!choice) throw new ProviderError(`${name} sent an empty answer.`);
+  const message = (choice.message && typeof choice.message === "object" ? choice.message : {}) as Message;
+  const calls = (Array.isArray(message.tool_calls) ? message.tool_calls : []).map((call: Message) => {
+    const fn = (call.function ?? {}) as Message;
+    return { id: asText(call.id), name: asText(fn.name), arguments: openaiArguments(fn.arguments) };
+  });
+  const kept: Message = { role: "assistant" };
+  for (const key of ["content", "tool_calls"]) if (key in message) kept[key] = message[key];
+  return { text: asText(message.content), calls, message: kept, truncated: choice.finish_reason === "length" };
+}
+
+function toolResultMessages(kind: Kind, results: Result[]): Message[] {
+  if (kind === "anthropic") {
+    return [{ role: "user", content: results.map((r) => ({ type: "tool_result", tool_use_id: r.id, content: r.content, is_error: r.error })) }];
+  }
+  return results.map((r) => ({ role: "tool", tool_call_id: r.id, content: r.error ? `Error: ${asText(r.content)}` : r.content }));
+}
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+type ProviderFetch = (url: string, init: RequestInit & { headers: Record<string, string> }) => Promise<Response>;
+
+// A redirect is refused, as on the server, so the key goes to no other host;
+// with no redirects followed the desktop answers a redirect as an error status.
+// On the desktop the app sends the request instead of the webview, so an
+// endpoint that sends no CORS headers, such as a local server, answers too.
+// An empty Origin makes the plugin send none: Ollama refuses the Windows
+// webview's origin, http://tauri.localhost, by default.
+async function providerFetch(api: Api): Promise<ProviderFetch> {
+  if (!inTauri()) return (url, init) => api.fetch(url, { ...init, redirect: "error" });
+  const { fetch } = await import("@tauri-apps/plugin-http");
+  return (url, init) => fetch(url, { ...init, headers: { ...init.headers, Origin: "" }, maxRedirections: 0 });
+}
+
+// One request, retried once on a failed connection, 408, 409, 429 or 5xx.
+// Errors name the status only: a provider's error body can quote the prompt.
+async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Message): Promise<Turn> {
+  const base = key.base_url.replace(/\/+$/, "");
+  let name: string;
+  try {
+    name = new URL(base).host;
+  } catch {
+    throw new ProviderError("The AI provider's base URL is not valid.");
+  }
+  const anthropic = key.kind === "anthropic";
+  const url = anthropic ? `${base}/v1/messages` : `${base}/chat/completions`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (anthropic) Object.assign(headers, { "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true" });
+  if (!blank(key.api_key)) headers.Authorization = `Bearer ${key.api_key}`;
+  let response: Response | null = null;
+  for (let attempt = 0; ; attempt++) {
+    // The desktop's fetch rejects a timed-out request with its own error.
+    const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
+    try {
+      response = await fetchFn(url, { method: "POST", headers, body: JSON.stringify(body), signal });
+    } catch {
+      response = null;
+    }
+    const timedOut = !response && signal.aborted;
+    const retry = !response || [408, 409, 429].includes(response.status) || response.status >= 500;
+    if (retry && attempt === 0 && !timedOut) {
+      await sleep(RETRY_MS);
+      continue;
+    }
+    if (!response) throw new ProviderError(timedOut ? `${name} took too long to answer.` : `Could not reach ${name}.`, !timedOut);
+    break;
+  }
+  const status = response.status;
+  if (status === 401 || status === 403) throw new ProviderError(`${name} rejected the key. Check it in Settings > Models and tools.`);
+  if (status === 404) throw new ProviderError(anthropic ? `${name} does not know the model ${key.model}.` : `${name} does not know the model ${key.model}, or the base URL is wrong.`);
+  if (status === 429) throw new ProviderError(`${name} is rate limiting requests. Try again in a minute.`);
+  if (status < 200 || status > 299) throw new ProviderError(`${name} returned an error (${status}).`);
+  let answer: Message;
+  try {
+    answer = await response.json();
+  } catch {
+    throw new ProviderError(`${name} sent an answer that could not be read.`);
+  }
+  return anthropic ? anthropicTurn(answer) : openaiTurn(name, answer);
+}
+
+// Text for a failed run: only messages written for that purpose.
+function errorText(e: unknown) {
+  const text = e instanceof ProviderError || e instanceof ApiError ? e.message : "The run stopped on this device.";
+  return Array.from(text).slice(0, ERROR_CHARS).join("");
+}
+
+const ended = (e: unknown) => e instanceof ApiError && e.status === 409;
+
+// The loop of a started run, to its end. `userText` is the first user
+// message. `unreachable`: the provider's base URL, when no request to it
+// got a response.
+export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText: string): Promise<{ unreachable: string | null }> {
+  const used = { endpoint: "" };
+  let unreachable: string | null = null;
+  let end: { reply: string | null; failed: boolean; error: string | null };
+  try {
+    end = await loop(api, offer, userText, used);
+  } catch (e) {
+    // Stopped by the member, or failed by the server.
+    if (ended(e)) return { unreachable };
+    end = { reply: null, failed: true, error: errorText(e) };
+    if (e instanceof ProviderError && e.unreachable) unreachable = used.endpoint;
+  }
+  await api.finishDeviceRun(offer.run_id, end).catch(() => {
+    // Already ended, or the server fails it after 15 idle minutes.
+  });
+  return { unreachable };
+}
+
+async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { endpoint: string }) {
+  if (!offer.provider_id) throw new ProviderError("No AI model is set up. Add one in Settings > Models and tools.");
+  const key = await api.aiProviderKey(offer.provider_id);
+  used.endpoint = key.base_url.replace(/\/+$/, "");
+  const fetchFn = await providerFetch(api);
+  const transcript: Message[] = [{ role: "user", content: userText }];
+  let said = "";
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const turn = await providerTurn(fetchFn, key, requestBody(key.kind, key.model, offer.system_prompt, transcript, offer.tools));
+    if (!turn.calls.length) {
+      let reply = blank(turn.text) ? said : turn.text;
+      if (turn.truncated) reply += "\n\n(The reply was cut off at the length limit.)";
+      return { reply: blank(reply) ? null : reply, failed: false, error: null };
+    }
+    transcript.push(turn.message);
+    if (!blank(turn.text)) said = turn.text;
+    const sent = turn.calls.slice(0, CALLS_PER_REQUEST);
+    const { results } = await api.deviceToolCalls(offer.run_id, sent);
+    const byId = new Map(results.map((r: DeviceToolResult) => [r.id, r]));
+    const answered: Result[] = turn.calls.map((call, i) => {
+      const r = i < CALLS_PER_REQUEST ? byId.get(call.id) : undefined;
+      if (r) return { id: call.id, content: r.content, error: !!r.is_error };
+      return { id: call.id, content: i < CALLS_PER_REQUEST ? "This call was not answered." : `Make at most ${CALLS_PER_REQUEST} tool calls at a time.`, error: true };
+    });
+    transcript.push(...toolResultMessages(key.kind, answered));
+  }
+  throw new ProviderError(`Stopped after ${MAX_STEPS} steps without finishing.`);
+}
