@@ -761,14 +761,43 @@ export class Vault extends EventTarget {
     const kept = new Map<string, string>();
     for (const page of pages.values()) {
       const old = index.pages[page.id];
-      if (old && (old.hash === "" || (old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)))) kept.set(page.id, old.path);
+      if (old && (old.hash === "" || page.body == null || (old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)))) kept.set(page.id, old.path);
+    }
+    const next: Record<string, IndexEntry> = {};
+    const removals: IndexEntry[] = [];
+    // Until the workspace has synced, a page missing from the store may
+    // only not be loaded yet; its file stays. So does the file of a note
+    // made from the folder and lost before it was sent: pull reads it back.
+    // One dropped on purpose goes, unless it was edited since: pull then
+    // reads it back as a new note.
+    const keptPaths = new Set([...kept].filter(([id]) => isNote(pages.get(id)!)).map(([, path]) => path));
+    const gone: [string, IndexEntry][] = [];
+    for (const [id, old] of Object.entries(index.pages)) {
+      const page = pages.get(id);
+      if ((page && isNote(page)) || keptPaths.has(old.path)) continue;
+      const dropped = isLocal(id) && store.droppedNote(id);
+      if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) gone.push([id, old]);
+      else next[id] = old;
+    }
+    // The files of notes archived, or deleted on this device, go as usual.
+    // Past MISSING_UNASKED notes the store has no record of at all (a store
+    // loaded only in part), those files stay until the person asks.
+    const asked = this.removeGone ?? new Set<string>();
+    this.removeGone = null;
+    const unasked = gone.filter(([id]) => !store.pages.has(id) && !store.deletedPages.has(id) && !asked.has(id));
+    if (unasked.length > MISSING_UNASKED) {
+      for (const [id, old] of unasked) next[id] = old;
+      removals.push(...gone.filter(([id]) => !next[id]).map(([, old]) => old));
+      this.tell(index, "gone", `${unasked.length} files belong to notes that are gone. Nothing was changed.`, unasked.map(([id]) => id));
+    } else {
+      this.untell(index, "gone");
+      removals.push(...gone.map(([, old]) => old));
     }
     // The task lists' files are never a page's, or a page "Unscheduled" under "Tasks" would overwrite one.
-    const taken = new Set([...kept.values(), ...TASK_PATHS].map((p) => p.toLowerCase()));
+    // Nor is a file the index keeps for another note.
+    const taken = new Set([...kept.values(), ...Object.values(next).map((e) => e.path), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
-    const next: Record<string, IndexEntry> = {};
     const writes: { id: string; page: Page; text: string; old: IndexEntry | null }[] = [];
-    const removals: IndexEntry[] = [];
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
       // A file matched by its id alone is not written over before pull has
       // compared it with the note's body, which is here now: pull next.
@@ -793,33 +822,6 @@ export class Vault extends EventTarget {
       if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, page, text, old: old?.path === path ? old : null });
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
     }
-    // Until the workspace has synced, a page missing from the store may
-    // only not be loaded yet; its file stays. So does the file of a note
-    // made from the folder and lost before it was sent: pull reads it back.
-    // One dropped on purpose goes, unless it was edited since: pull then
-    // reads it back as a new note.
-    const keptPaths = new Set(Object.values(next).map((e) => e.path));
-    const gone: [string, IndexEntry][] = [];
-    for (const [id, old] of Object.entries(index.pages)) {
-      if (next[id] || keptPaths.has(old.path)) continue;
-      const dropped = isLocal(id) && store.droppedNote(id);
-      if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) gone.push([id, old]);
-      else next[id] = old;
-    }
-    // The files of notes archived, or deleted on this device, go as usual.
-    // Past MISSING_UNASKED notes the store has no record of at all (a store
-    // loaded only in part), those files stay until the person asks.
-    const asked = this.removeGone ?? new Set<string>();
-    this.removeGone = null;
-    const unasked = gone.filter(([id]) => !store.pages.has(id) && !store.deletedPages.has(id) && !asked.has(id));
-    if (unasked.length > MISSING_UNASKED) {
-      for (const [id, old] of unasked) next[id] = old;
-      removals.push(...gone.filter(([id]) => !next[id]).map(([, old]) => old));
-      this.tell(index, "gone", `${unasked.length} files belong to notes that are gone. Nothing was changed.`, unasked.map(([id]) => id));
-    } else {
-      this.untell(index, "gone");
-      removals.push(...gone.map(([, old]) => old));
-    }
     // The watcher reports a folder edit only after it settles, so a file
     // about to be replaced or removed is read first; one edited since it was
     // written is read back into its page before anything is written.
@@ -841,13 +843,15 @@ export class Vault extends EventTarget {
     }
     // A file at a new path that the index does not track was made in the
     // folder since the last pull: the note goes to the next free name, and
-    // the next pull reads that file as a note of its own. A tracked one is
-    // the note's own under the local id it had before the server's came.
-    const tracked = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
+    // the next pull reads that file as a note of its own. A file the index
+    // tracks is free only when it is the note's own, also under the local
+    // id it had before the server's came; another note's is never written.
+    const tracked = new Map(Object.entries(index.pages).map(([by, e]) => [e.path.toLowerCase(), by]));
     for (const { id, page, text, old } of writes) {
       this.stopIfSwitched();
       let path = next[id].path;
-      if (!old && !tracked.has(path.toLowerCase()) && await this.otherFileAt(path, text)) {
+      const by = tracked.get(path.toLowerCase());
+      if (!old && (by ? store.serverId(by) !== store.serverId(id) : await this.otherFileAt(path, text))) {
         while (taken.has(path.toLowerCase()) || await this.otherFileAt(path, text)) path = pagePath(page, pages, used);
         taken.add(path.toLowerCase());
         next[id] = { ...next[id], path };

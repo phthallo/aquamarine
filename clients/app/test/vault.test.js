@@ -1528,6 +1528,51 @@ describe("vault", () => {
     expect(fs.files.get("/v/Ideas (2).md")).toContain("From the app\n");
   });
 
+  it("never writes a new note over the file of a renamed note whose text can't be fetched", async () => {
+    const { server, store, fs, vault } = await setup();
+    server.state.pages.push({ id: "x1", title: "Meeting", body: "Agenda\n", updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    const before = fs.files.get("/v/Meeting.md");
+    // On the web: the note is renamed and a new one takes its old title.
+    Object.assign(server.state.pages.find((p) => p.id === "x1"), { title: "Meeting 1", updated_at: "2026-11-05T10:00:00Z" });
+    server.state.pages.push({ id: "y1", title: "Meeting", body: "Minutes\n", updated_at: "2026-11-05T10:00:00Z" });
+    await store.refresh();
+    expect([store.pages.get("x1").body ?? null, store.pages.get("y1").body ?? null]).toEqual([null, null]);
+    const page = store.api.page.bind(store.api);
+    store.api.page = async (id) => { if (id === "x1") throw new TypeError("fetch failed"); return page(id); };
+    for (let i = 0; i < 3; i++) {
+      await vault.run();
+      await store.flush();
+    }
+    expect(fs.files.get("/v/Meeting.md")).toBe(before);
+    expect(fs.files.get("/v/Meeting (2).md")).toContain("Minutes\n");
+    expect(server.state.pages.find((p) => p.id === "x1").body).toBe("Agenda\n");
+    store.api.page = page;
+    await expectCleanRun({ server, store, fs, vault });
+    expect(server.state.pages.find((p) => p.id === "x1").body).toBe("Agenda\n");
+  });
+
+  it("never writes a new note over the file of a note that is gone while that file is held", async () => {
+    const { server, store, fs, vault } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    const before = fs.files.get("/v/Day 1.md");
+    server.state.pages = server.state.pages.filter((p) => !p.id.startsWith("n"));
+    server.state.pages.push({ id: "y1", title: "Day 1", body: "New day\n", updated_at: "2026-11-05T10:00:00Z" });
+    await store.refresh();
+    for (let i = 0; i < 3; i++) {
+      await vault.run();
+      await store.flush();
+    }
+    expect(fs.files.get("/v/Day 1.md")).toBe(before);
+    expect(fs.files.get("/v/Day 1 (2).md")).toContain("New day\n");
+    expect(vault.notices.map((n) => n.text)).toEqual(["6 files belong to notes that are gone. Nothing was changed."]);
+    await expectCleanRun({ server, store, fs, vault });
+    expect(server.state.pages.find((p) => p.id === "y1").body).toBe("New day\n");
+  });
+
   it("removes the file of a page that is gone", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
