@@ -456,7 +456,8 @@ pub(crate) async fn verdict(
     }))
 }
 
-/// The keys of a keyed run's context: exactly those `begin` writes.
+/// The keys of a keyed run's context: exactly those `begin` writes, and
+/// `read_encrypted`, which `agent` adds once a keyed read opened a copy.
 const RUN_CONTEXT: &[&str] = &[
     "unattended",
     "saves",
@@ -464,6 +465,8 @@ const RUN_CONTEXT: &[&str] = &[
     "fetches",
     "keyed",
     "ran_on",
+    "started_by_client",
+    "read_encrypted",
 ];
 
 /// The row of a keyed run, as `drive` read it.

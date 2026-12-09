@@ -131,6 +131,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-interval-keeps-phase", workflow_interval_phase),
     case("ai/workflows-key-change-starts", workflow_key_change_starts),
     case(
+        "ai/workflows-key-full-access-client",
+        workflow_key_full_access_client,
+    ),
+    case(
         "ai/workflows-key-extension-scopes",
         workflow_key_extension_scopes,
     ),
@@ -10407,6 +10411,78 @@ fn workflow_key_change_starts(env: &Env) -> Outcome {
         let sent = requests.lock().map_err(|e| e.to_string())?;
         if sent.is_empty() || sent.iter().any(|r| r.body.contains("SECRET-NOTE")) {
             return Err("the limited run read the sealed note with the copy".into());
+        }
+        drop(sent);
+        ws.delete(&path)?.status(204)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A keyed workflow started by a client the member gave full access runs
+/// keyed and ends well: the run names the client, and after it reads the
+/// sealed note its next turn still passes the check that the server made
+/// its row.
+fn workflow_key_full_access_client(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let keyed = keyed_workflow(env, 4011, true)?;
+        let ws = &keyed.ws;
+        let read = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_read", "type": "function", "function": { "name": "notes_get", "arguments": json!({ "id": keyed.note }).to_string() } },
+        ] } }] });
+        let read: &'static str = Box::leak(read.to_string().into_boxed_str());
+        let done = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Read it."}}]}"#;
+        model = Some(listen_with(
+            4011,
+            requests.clone(),
+            stop.clone(),
+            move |request, _| {
+                if request.body.contains("\"role\":\"tool\"") {
+                    (200, done)
+                } else {
+                    (200, read)
+                }
+            },
+        )?);
+        keyed.give(&keyed.given(true))?;
+        let path = format!("/workflows/{}", keyed.workflow);
+        ws.patch(
+            &path,
+            json!({ "starts": [change_start("Task", "created")] }),
+        )?
+        .same("/key/expired", json!(false))?;
+        let client = ws.scoped(&["read:tasks", "write:tasks"])?;
+        let client_id = session_of(env, &client)?;
+        ws.put(
+            &format!("{path}/clients/{client_id}"),
+            json!({ "access": "full" }),
+        )?
+        .status(200)?;
+        env.call(
+            "POST",
+            "/tasks",
+            Some(&client),
+            Some(&ws.account()),
+            Body::Json(&json!({ "title": "Plan the week" })),
+        )?
+        .status(201)?;
+        workflows_job(env)?;
+        newest_run(ws, &keyed.workflow, 1)?.same("/reply", json!("Read it."))?;
+        let listed = ws.get(&format!("{path}/runs"))?;
+        listed.same("/0/keyed", json!(true))?;
+        listed.same("/0/started_by/id", json!(client_id))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        if !sent.iter().any(|r| r.body.contains("SECRET-NOTE")) {
+            return Err("the keyed run did not read the sealed note".into());
         }
         drop(sent);
         ws.delete(&path)?.status(204)
