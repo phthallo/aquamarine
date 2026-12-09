@@ -166,6 +166,9 @@ function PageEditor(props: PageViewProps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<unknown> | null = null;
   let dirty = false;
+  // The base of a save still waiting on its key check, and the newest save.
+  let checking: { body: string | undefined } | null = null;
+  let run = 0;
   // The body the editor last took from the store or handed to it.
   let shown: string | undefined = page()?.body ?? undefined;
   // The body the unsaved edit started from. A body from elsewhere that
@@ -234,7 +237,10 @@ function PageEditor(props: PageViewProps) {
   function save(leaving = false) {
     clearTimeout(timer);
     if (moved()) return;
-    if (saving) { dirty = true; return; }
+    // Leaving while a save waits on its key check: the check may outlive
+    // the workspace, so this save queues the text now and replaces it.
+    if (saving && !(leaving && checking)) { dirty = true; return; }
+    if (saving) { base = checking; dirty = false; }
     if (!serverId() && blank()) { setState(""); return; }
     const attrs = { title: typedTitle(), body: body() };
     const started = base?.body;
@@ -245,6 +251,8 @@ function PageEditor(props: PageViewProps) {
     if (!page()?.locked && (started === undefined || attrs.body !== started)) changes.body = attrs.body;
     if (serverId() && !Object.keys(changes).length) { setState("Saved"); return; }
     setState("Saving");
+    const mine = ++run;
+    checking = leaving ? null : { body: started };
     saving = (async () => {
       // Refused later, the write would be undone and the typed text lost;
       // refused here, it stays in the editor. Text typed before the keys
@@ -252,6 +260,8 @@ function PageEditor(props: PageViewProps) {
       // never plain on this device, warns, and sends it sealed once they
       // load. Left in the editor, it would go with the next navigation.
       const problem = leaving ? props.store.writeBlockedNow("pages") : await props.store.writeBlocked("pages");
+      if (mine !== run) return;
+      checking = null;
       setBlocked(problem ?? "");
       if (problem && !waitingFor(problem)) { base ??= { body: started }; return false; }
       setHeld(!!problem);
@@ -275,6 +285,7 @@ function PageEditor(props: PageViewProps) {
         }
       });
     })().then((ok) => {
+      if (mine !== run) return;
       saving = null;
       // `base` is set again by a keystroke that arrived during the save.
       setState(!ok ? "Not saved" : base ? "Editing" : "Saved");
@@ -296,7 +307,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function flush() {
-    if (state() === "Editing" || state() === "Not saved") save(true);
+    if (state() === "Editing" || state() === "Not saved" || checking) save(true);
   }
 
   // The first editor mounts after its chunk loads, so a focus asked for

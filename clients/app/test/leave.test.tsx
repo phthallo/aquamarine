@@ -109,6 +109,28 @@ describe("leaving a workspace", () => {
     store.stop();
   }, 15000);
 
+  it("keeps a note's text whose save was still waiting on the key check when the workspace was left", async () => {
+    const { server, storage, store } = await setup();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const check = store.writeBlocked.bind(store);
+    vi.spyOn(store, "writeBlocked").mockImplementation(async (c) => { await gate; return check(c); });
+    const { screen, view } = await openNote(store);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Draft text" } });
+    await wait(900);
+    await store.switchWorkspace("a2");
+    release();
+    await wait(50);
+    screen.dispose!();
+    screen.el.remove();
+    await store.flush();
+    const toA1 = server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] === "a1").map((r) => JSON.stringify(r.body));
+    const keptForA1 = keys(storage).filter((k) => k.startsWith("outbox:https://s|a1|")).map((k) => storage.getItem(k));
+    expect([...toA1, ...keptForA1].filter((t) => t?.includes("Draft text"))).toHaveLength(1);
+    expect(JSON.stringify(server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] !== "a1").map((r) => r.body))).not.toContain("Draft text");
+    store.stop();
+  });
+
   it("keeps a write queued before the person was known, and sends it once on coming back", async () => {
     const server = fakeServer();
     server.me.accounts.push({ id: "a2", name: "Work" });
