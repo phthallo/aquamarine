@@ -113,16 +113,18 @@ function toolResultMessages(kind: Kind, results: Result[]): Message[] {
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-type ProviderFetch = (url: string, init: RequestInit) => Promise<Response>;
+type ProviderFetch = (url: string, init: RequestInit & { headers: Record<string, string> }) => Promise<Response>;
 
 // A redirect is refused, as on the server, so the key goes to no other host;
 // with no redirects followed the desktop answers a redirect as an error status.
 // On the desktop the app sends the request instead of the webview, so an
 // endpoint that sends no CORS headers, such as a local server, answers too.
+// An empty Origin makes the plugin send none: Ollama refuses the Windows
+// webview's origin, http://tauri.localhost, by default.
 async function providerFetch(api: Api): Promise<ProviderFetch> {
   if (!inTauri()) return (url, init) => api.fetch(url, { ...init, redirect: "error" });
   const { fetch } = await import("@tauri-apps/plugin-http");
-  return (url, init) => fetch(url, { ...init, maxRedirections: 0 });
+  return (url, init) => fetch(url, { ...init, headers: { ...init.headers, Origin: "" }, maxRedirections: 0 });
 }
 
 // One request, retried once on a failed connection, 408, 409, 429 or 5xx.

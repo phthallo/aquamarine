@@ -656,13 +656,19 @@ export function fakeServer(options = {}) {
       return json({ id: workflow.id, since: workflow.since ?? null, device_context: workflow.device_context ?? null });
     }
     // A run a device drives: its tool calls, each answered with the tool's
-    // name, and its end. 409 once it has ended.
+    // name or with `refusedCalls[name]` as an error, and its end. 409 once
+    // it has ended.
     const driven = path.match(/^\/ai\/runs\/([^/]+)\/(tool_calls|finish)$/);
     if (driven && method === "POST") {
       const run = Object.values(state.workflowRuns).flat().find((r) => r.id === driven[1]);
       if (!run) return json({ error: "Not found" }, 404);
       if (run.status !== "running") return json({ error: "This run has ended." }, 409);
-      if (driven[2] === "tool_calls") return json({ results: body.calls.map((/** @type {any} */ c) => ({ id: c.id, content: `${c.name} done`, is_error: false })) });
+      if (driven[2] === "tool_calls") {
+        return json({ results: body.calls.map((/** @type {any} */ c) => {
+          const refused = options.refusedCalls?.[c.name];
+          return refused ? { id: c.id, content: refused, is_error: true } : { id: c.id, content: `${c.name} done`, is_error: false };
+        }) });
+      }
       Object.assign(run, { status: body.failed ? "failed" : "done", reply: body.reply, error: body.failed ? body.error : null });
       const workflow = state.workflows.find((w) => w.last_run?.id === run.id);
       if (workflow) workflow.last_run = { ...workflow.last_run, status: run.status, error: run.error };

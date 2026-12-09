@@ -875,6 +875,12 @@ export interface DeviceContext {
   people?: { id: string; name: string; close: Record<string, unknown> | null; updated_at: string }[];
 }
 
+// A DeviceContext without its text, for a run this device drives.
+export interface DeviceContextIds {
+  notes?: { id: string; cut: boolean; updated_at: string }[];
+  people?: { id: string; updated_at: string }[];
+}
+
 // `expires_at` is on the workspace's clock with its offset. `expired`: the
 // copies no longer open; the row stays so that it can be renewed.
 export interface WorkflowKey {

@@ -3,7 +3,7 @@ import type {
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
@@ -598,7 +598,7 @@ export class Api {
   runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
   // A device workflow's run whose loop this device drives; with the
   // workflow claimed, it is its due start. No note text is sent.
-  startDeviceLoop(id: string, attrs: { memory_notes: string[]; through: string | null; more: boolean }) {
+  startDeviceLoop(id: string, attrs: { memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds }) {
     return this.post<DeviceLoopOffer>(`/workflows/${id}/run`, { loop: "device", ...attrs });
   }
   // The member's own provider settings with the key, for a run this device drives.

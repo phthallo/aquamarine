@@ -20,7 +20,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-fs = { version = "2", features = ["watch"] }
 tauri-plugin-dialog = "2"
 # No `cookies`: its jar is saved to disk and provider calls need none.
-tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls", "http2", "charset", "system-proxy"] }
+# `unsafe-headers` lets provider calls drop the Origin header (an empty value).
+tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls", "http2", "charset", "system-proxy", "unsafe-headers"] }
 p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pkcs8", "getrandom"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
