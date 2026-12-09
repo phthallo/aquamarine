@@ -315,10 +315,6 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
 
     // The desktop: an account key whose decrypting half the case keeps, and
     // a notes key under it.
-    let folder = ws.create(
-        "/pages",
-        json!({ "title": "Daily notes", "kind": "folder" }),
-    )?;
     ws.create(
         "/pages",
         json!({ "title": "Garden", "body": "Water the tomatoes." }),
@@ -525,21 +521,34 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
         return Err(format!("the task was {held}, not held for the member"));
     }
 
-    // Today's note, made in the daily notes folder and sealed by the runner.
-    let today = super::today().to_string();
-    let made = |column: &str| {
-        env.scalar(
-            sqlx::query_scalar(&format!(
-                "SELECT {column}::text FROM pages WHERE parent_id = $1 AND kind = 'page'"
-            ))
-            .bind(uuid(&folder)?),
-        )
+    // The workspace had no daily notes folder: the runner sealed one, and
+    // today's note went in it.
+    let opened = |kind: &str, parent: &str| -> Result<(String, Value), String> {
+        let column = |name: &str| {
+            env.scalar(
+                sqlx::query_scalar(&format!(
+                    "SELECT {name}::text FROM pages WHERE account_id = $1 AND kind = $2 \
+                     AND {parent}"
+                ))
+                .bind(ws.account_id)
+                .bind(kind),
+            )
+        };
+        let (id, ciphertext): (String, String) = (column("id")?, column("ciphertext")?);
+        let aad = messages::record_aad(&account, "aquamarine", "pages", &id, 1);
+        let plain =
+            crypto::decrypt(notes_key.as_ref(), &ciphertext, &aad).map_err(|e| e.to_string())?;
+        Ok((
+            id,
+            serde_json::from_slice(&plain).map_err(|e| e.to_string())?,
+        ))
     };
-    let (id, ciphertext): (String, String) = (made("id")?, made("ciphertext")?);
-    let aad = messages::record_aad(&account, "aquamarine", "pages", &id, 1);
-    let plain =
-        crypto::decrypt(notes_key.as_ref(), &ciphertext, &aad).map_err(|e| e.to_string())?;
-    let note: Value = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
+    let (folder, sealed) = opened("folder", "parent_id IS NULL")?;
+    if sealed["title"] != json!("Daily notes") {
+        return Err(format!("the runner's folder is {sealed}"));
+    }
+    let (_, note) = opened("page", &format!("parent_id = '{folder}'"))?;
+    let today = super::today().to_string();
     if note["title"] != json!(today) || note["body"] != json!("MARK-APPEND\n") {
         return Err(format!("today's note is {note}"));
     }

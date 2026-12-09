@@ -654,6 +654,16 @@ pub(super) struct SealedPage {
     pub(super) created: bool,
     /// The folder a new daily note goes in.
     pub(super) parent_id: Option<String>,
+    /// A daily notes folder to make first, for a new daily note sent
+    /// without `parent_id`: a runner cannot write pages on its own.
+    pub(super) folder: Option<Box<SealedFolder>>,
+}
+
+/// A folder a device sealed.
+pub(super) struct SealedFolder {
+    pub(super) id: Uuid,
+    pub(super) ciphertext: String,
+    pub(super) key_version: i32,
 }
 
 /// `CalendarEvent.sealed_fields`.

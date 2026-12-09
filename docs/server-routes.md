@@ -1546,10 +1546,12 @@ any workspace. `GET /ai/actions?auto_apply=1` lists the
 member's waiting ones, oldest first, and `ended` does not count them as
 changes to review. A device accepts one with
 `POST /ai/actions/:id/apply {sealed: {id, ciphertext, key_version, category,
-date, tag_names, base_updated_at | created, parent_id?}}`. `created: true`
+date, tag_names, base_updated_at | created, parent_id?, folder?}}`. `created: true`
 makes the page in the accept's transaction: a `notes_create` takes
 `parent_id` and `kind` from the action, and an append named by `date` may
-send the `parent_id` of a page of the workspace. Otherwise `base_updated_at`
+send the `parent_id` of a page of the workspace, or instead
+`folder: {id, ciphertext, key_version}`, a sealed folder made first to hold
+the note (a runner cannot write pages). Otherwise `base_updated_at`
 is required and `id` must be the note the action names. Refusals that leave
 the action `proposed` with its text: 409 `{error, action}` when the page was
 saved since `base_updated_at`, when the id is taken, when no `sealed` was
