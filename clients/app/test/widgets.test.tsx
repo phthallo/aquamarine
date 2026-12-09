@@ -240,20 +240,28 @@ describe("Lists screen in a pane", () => {
 
   it.each([
     ["compact", 220, "list", false],
-    ["full", 640, "kanban", true]
-  ])("in a %s tile (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker) => {
+    ["compact", 320, "list", false],
+    ["compact", 340, "list", false],
+    ["compact", 340.6, "list", false],
+    ["full", 341, "kanban", true],
+    ["full", 390, "kanban", true]
+  ])("in a %s pane (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker) => {
+    // The page sits inside the pane, less a 12px scrollbar gutter.
     vi.stubGlobal("ResizeObserver", class {
       constructor(private cb: () => void) {}
-      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height: 400 }) as DOMRect; queueMicrotask(this.cb); }
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: width - 12, height: 400 }) as DOMRect; queueMicrotask(this.cb); }
       disconnect() {}
     });
+    const pane = (el: HTMLDivElement) => { el.getBoundingClientRect = () => ({ width, height: 400 }) as DOMRect; };
     const server = fakeServer({ preferences: { task_view: "kanban" }, tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const nav = { go: vi.fn(), open: vi.fn(), task: vi.fn(), page: vi.fn(), replace: vi.fn(), newTask: vi.fn() } as unknown as Nav;
     const { container, unmount } = render(() => (
-      <Dynamic component={SCREEN_WIDGET.component} store={store} nav={nav} config={{ kind: "screen", route: "tasks" }}
-        view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "compact" as const} head={() => undefined} />
+      <div class="leaf-body" ref={pane}>
+        <Dynamic component={SCREEN_WIDGET.component} store={store} nav={nav} config={{ kind: "screen", route: "tasks" }}
+          view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "compact" as const} head={() => undefined} />
+      </div>
     ));
     await wait();
     expect(container.querySelector(".view")?.className).toBe(`view view-${view}`);

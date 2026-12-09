@@ -191,7 +191,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Sticky bars inside a pane paint --pane-bg so they match a theme that
    recolours .leaf-body. */
 .leaf { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
-.leaf-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+/* `pane`: the pane's own width, for queries that must not depend on whether
+   the scroller inside counts its scrollbar gutter (Firefox counts it). */
+.leaf-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; container: pane / inline-size; }
 /* The shared .main rule pads and caps the Rails layout; screens pad themselves here. */
 .workspace .main { flex: 1; overflow-y: auto; min-width: 0; min-height: 0; container-type: size; padding: 0; max-width: none; }
 :is([data-tile="compact"], [data-tile="medium"]) .doc { padding: 32px 20px 0; }
@@ -954,10 +956,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-/* Today in a tile 260px or narrower: the count done, the Now task with its
-   main action, and the next two rows on one line each. The pane's tab names
-   the day. Scoped to .tl-main: the Routine widget reuses .tl rows. */
-@container (max-width: 260px) {
+/* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
+   Today and Lists): the count done, the Now task with its main action, and
+   the next two rows on one line each. The pane's tab names the day. Scoped
+   to .tl-main: the Routine widget reuses .tl rows. `< 341px` matches the
+   code's whole-pixel check for a fractional width such as 340.4px. */
+@container pane (width < 341px) {
   .page > header.tl-head, .today-timeline > .today-tray, .tl-main > .tl-extras { display: none; }
   .tl-main > .tl-progress { white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
@@ -1254,19 +1258,23 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .project-bar .chip.project { max-width: 100%; min-width: 0; }
 .project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Lists in a tile 260px or narrower: projects are picked in the Filter bar, and
-   each task is its checkbox, title and day on one line. */
-@container (max-width: 260px) {
-  .project-bar { display: none; }
-  .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+/* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
+   Today and Lists): projects are picked in the Filter bar, and each task is
+   its checkbox, title and day. The Lists page is the one with a project bar. */
+@container pane (width < 341px) {
+  .page > .project-bar { display: none; }
+  .page:has(> .project-bar) .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
   /* The day stays beside the title while the title keeps 60% of the row, and wraps under it after. */
-  .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .vcard .vmeta { flex: none; margin-top: 0; }
-  .vcard .vbody > .vmeta > :not(.vday), .vcard .vbody > .vextra { display: none; }
-  .vcard .vbody > .draft-error { flex-basis: 100%; }
-  .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
+  .page:has(> .project-bar) .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page:has(> .project-bar) .vcard .vmeta { flex: none; margin-top: 0; }
+  .page:has(> .project-bar) .vcard .vbody > .vmeta > :not(.vday), .page:has(> .project-bar) .vcard .vbody > .vextra { display: none; }
+  .page:has(> .project-bar) .vcard .vbody > .draft-error { flex-basis: 100%; }
+  .page:has(> .project-bar) .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
   /* One line: the header's New task is the action. */
   .page:has(> .project-bar) > .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
+  @media (pointer: coarse) {
+    .page:has(> .project-bar) > header .actions button { min-width: 44px; }
+  }
 }
 
 /* Tag screen */
