@@ -2721,7 +2721,7 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
   /* The command box's result line, beside the capture button. */
   .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
   /* Room to scroll the last row above the capture button. */
-  .widget-body.screen > .page { padding-bottom: 88px; }
+  :is(.widget-body.screen, .main) > .page:not(:has(.today-tray)) { padding-bottom: 88px; }
   /* Clear of the capture button, which sits over the right of the last rows. */
   .upload-summary, .doc .doc-status { padding-inline-end: 72px; scroll-margin-bottom: 88px; }
 }
