@@ -1746,6 +1746,19 @@ Both apply the same rules, over MCP for a full token too:
   /workflows/:id/runs` shows it as `asked_by` (null for other runs). Loop
   counting leaves these runs out. The run's writes are the app AI's (origin
   `agent`), so they start no workflow.
+- A run sent `input` is limited to the token's scopes (case
+  `ai/workflows-call-limited`). `begin` stores them in `context.limited_to`
+  (every scope for a full token), sets `fetches` false and `remote_servers`
+  to `[]`. Each turn's toolbox then keeps only the tools those scopes cover
+  (`Toolbox::for_caller`, by `scopes_allow`, the check extension workflows
+  use, without an extension's own tools), drops `web_fetch`, `web_search`
+  and remote servers, and the prompt leaves out the member's AI
+  instructions, "About me" and memory note. A full token keeps every
+  workspace tool. `GET /workflows/:id/runs` answers the scopes as
+  `limited_to`, null for other runs. A reply cannot continue a workflow's
+  run (`find_conversation` looks only at runs without a workflow), so the
+  limit has no later turn to escape to. A run with no `input` keeps the
+  workflow's reach.
 
 A full session's `POST /workflows/:id/run` stays "Run now" and refuses
 `input` with 422 "Only an outside client's ask takes input".

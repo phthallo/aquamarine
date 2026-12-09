@@ -414,28 +414,41 @@ pub(super) struct Toolbox {
     /// For a run of an extension's workflow: that extension and the scopes
     /// the run is limited to.
     limited: Option<(String, Vec<String>)>,
+    /// For a run sent outside input: the scopes of the token that sent it.
+    caller: Option<Vec<String>>,
 }
 
 /// What `search` reads, so all of them are needed for it.
 const SEARCHED: &[&str] = &["read:notes", "read:tasks", "read:projects", "read:routines"];
 
-/// Whether an extension workflow's run, limited to `scopes`, may use `tool`.
-/// `scope` is the workspace tool's scope, or `None` for any other tool.
-/// Extension tools: its own, and others' by `read:extensions` or
-/// `write:extensions`, or those scopes narrowed to that extension.
-fn extension_allows(tool: &Tool, scope: Option<&str>, extension: &str, scopes: &[String]) -> bool {
+/// Whether a run limited to `scopes` may use `tool`: never one that sends
+/// data out. `scope` is the workspace tool's scope, or `None` for any other
+/// tool. Extension tools by `read:extensions` or `write:extensions`, or
+/// those scopes narrowed to that extension.
+fn scopes_allow(tool: &Tool, scope: Option<&str>, scopes: &[String]) -> bool {
     if tool.server.is_some() || tool.name == WEB_FETCH || tool.name == WEB_SEARCH {
         return false;
     }
     let has = |s: &str| scopes.iter().any(|granted| crate::auth::covers(granted, s));
     if let Some(declared) = &tool.extension {
-        return declared.install.extension_id == extension || has(&declared.extension_scope());
+        return has(&declared.extension_scope());
     }
     match scope {
         Some(workspace::ANY_READ) => SEARCHED.iter().all(|s| has(s)),
         Some(workspace::ANY_WRITE) | None => false,
         Some(scope) => has(scope),
     }
+}
+
+/// Whether an extension workflow's run, limited to `scopes`, may use `tool`:
+/// as [`scopes_allow`], and the extension's own tools too.
+fn extension_allows(tool: &Tool, scope: Option<&str>, extension: &str, scopes: &[String]) -> bool {
+    let own = tool.server.is_none()
+        && tool
+            .extension
+            .as_ref()
+            .is_some_and(|declared| declared.install.extension_id == extension);
+    own || scopes_allow(tool, scope, scopes)
 }
 
 /// A keyed run's refusal of `web_search` once it has read encrypted data.
@@ -547,6 +560,7 @@ impl Toolbox {
             after_read: AfterRead::default(),
             device: None,
             limited: None,
+            caller: None,
         })
     }
 
@@ -573,9 +587,10 @@ impl Toolbox {
                         .as_ref()
                         .is_some_and(|d| &d.install.extension_id == id)
                 });
-                let (own, scopes) = match &self.limited {
-                    Some((extension, scopes)) => (extension == id, Some(scopes)),
-                    None => (false, None),
+                let (own, scopes) = match (&self.limited, &self.caller) {
+                    (Some((extension, scopes)), _) => (extension == id, Some(scopes)),
+                    (None, Some(scopes)) => (false, Some(scopes)),
+                    (None, None) => (false, None),
                 };
                 let allows = |scope: &str| {
                     scopes.is_none_or(|scopes| {
@@ -822,6 +837,37 @@ impl Toolbox {
     /// Whether the run is an extension's workflow, limited to its scopes.
     pub(super) fn for_extension(&self) -> bool {
         self.limited.is_some()
+    }
+
+    /// For a run sent outside input: only the tools the scopes of the token
+    /// that sent it reach, within what the run already had, and nothing
+    /// that sends data out.
+    pub(super) fn for_caller(&mut self, scopes: Vec<String>) {
+        let scope_of: std::collections::HashMap<&str, &str> = workspace::tools()
+            .into_iter()
+            .map(|t| (t.name, t.scope))
+            .collect();
+        // A full token reaches every tool the run has; only those that send
+        // data out go.
+        let full = crate::auth::ALL_SCOPES
+            .iter()
+            .all(|wanted| scopes.iter().any(|s| crate::auth::covers(s, wanted)));
+        self.tools.retain(|t| {
+            if full {
+                t.server.is_none() && t.name != WEB_FETCH && t.name != WEB_SEARCH
+            } else {
+                scopes_allow(t, scope_of.get(t.name.as_str()).copied(), &scopes)
+            }
+        });
+        self.remote.clear();
+        self.loaded.clear();
+        self.search = None;
+        self.caller = Some(scopes);
+    }
+
+    /// Whether the run is limited to the scopes of a client that sent input.
+    pub(super) fn for_caller_only(&self) -> bool {
+        self.caller.is_some()
     }
 
     /// For a run nobody watches: without `ask_user` and the display blocks,

@@ -2315,6 +2315,8 @@ pub(crate) struct Call {
     pub(crate) client: String,
     /// At most `INPUT_LIMIT` characters.
     pub(crate) input: Option<String>,
+    /// The scopes of the token that asked; every scope for a full one.
+    pub(crate) scopes: Vec<String>,
 }
 
 /// The most characters of `input` an outside client sends with a run.
@@ -2423,6 +2425,13 @@ pub(crate) async fn ask(
     let call = Call {
         client: session.client_name().to_string(),
         input,
+        scopes: match session.scopes() {
+            Some(scopes) => scopes.to_vec(),
+            None => crate::auth::ALL_SCOPES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        },
     };
     // A call that cannot start is an error from `begin`, never `None`.
     let started = begin(&mut tx, id, time::now(), Trigger::Called(&call), None)
@@ -2719,6 +2728,14 @@ async fn begin(
     }
     if tool.is_some() {
         fixed_step::mark(&mut context);
+    }
+    // A run sent outside input reaches only what the token that sent it can,
+    // with nothing that sends data out. Kept on the run, so every turn and
+    // a resumed run hold to it (`Toolbox::for_caller`).
+    if let Some(call) = call.filter(|call| call.input.is_some()) {
+        context["limited_to"] = json!(call.scopes);
+        context["fetches"] = json!(false);
+        context["remote_servers"] = json!([]);
     }
     // Only here does a run become keyed: the copies held when it is made
     // are the ones it may read with, and a client cannot ask for it.

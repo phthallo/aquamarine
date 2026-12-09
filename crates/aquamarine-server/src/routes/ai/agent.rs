@@ -55,6 +55,18 @@ fn saves(context: &Map<String, Value>) -> bool {
     context.get("saves").and_then(params::boolean) == Some(true)
 }
 
+/// The scopes a run sent outside input is limited to: those of the token
+/// that sent it (`workflows::begin`).
+pub(crate) fn limited_to(context: &Map<String, Value>) -> Option<Vec<String>> {
+    let scopes = context.get("limited_to")?.as_array()?;
+    Some(
+        scopes
+            .iter()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
 /// The remote MCP servers whose tools an unattended run may use.
 fn remote_servers(context: &Map<String, Value>) -> Vec<Uuid> {
     context
@@ -562,6 +574,9 @@ async fn drive(
     if let Some(workflow) = run.workflow_id {
         tools.for_extension_workflow(&mut conn, workflow).await?;
     }
+    if let Some(scopes) = limited_to(&run.context) {
+        tools.for_caller(scopes);
+    }
     if run.context.get("device_notes") == Some(&Value::Bool(true)) {
         tools.no_outbound();
     }
@@ -583,8 +598,9 @@ async fn drive(
     // A keyed run follows its workflow's instructions only: the member's
     // own instructions, About me and memory note can be changed without a key.
     // An extension's workflow is not given them either, as they are the
-    // member's own text and not within its scopes.
-    let personal = if keyed || tools.for_extension() {
+    // member's own text and not within its scopes, nor a run limited to
+    // the scopes of a client that sent input.
+    let personal = if keyed || tools.for_extension() || tools.for_caller_only() {
         String::new()
     } else {
         let instructions = super::settings::instructions(&mut conn, run.user_id).await?;

@@ -137,6 +137,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-extension-records", workflow_extension_records),
     case("ai/workflows-call", workflow_call),
     case("ai/workflows-call-refused", workflow_call_refused),
+    case("ai/workflows-call-limited", workflow_call_limited),
     case("ai/workflows-proposed", workflow_proposed),
     case("ai/workflows-proposed-refused", workflow_proposed_refused),
 ];
@@ -8067,6 +8068,158 @@ fn workflow_call(env: &Env) -> Outcome {
     let stop = Arc::new(AtomicBool::new(false));
     let listener = listen_in_turn(3967, requests.clone(), stop.clone(), REPLY)?;
     let result = workflow_call_steps(env, &requests);
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A run sent outside input reaches only what the token that sent it can:
+/// a client with `read:tasks` and `run:workflows` gets no notes tool, no
+/// `web_fetch` and no remote servers, so a note's text reaches neither the
+/// model nor the run, even when the model asks for the note. Without input
+/// the same workflow keeps its own reach.
+fn workflow_call_limited(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const SECRET: &str = "Rose bed code 4471";
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let note: Arc<Mutex<String>> = Arc::default();
+    let asked_for = note.clone();
+    // Asks for the note, then answers once it has a tool's result.
+    let listener = listen_with(3953, requests.clone(), stop.clone(), move |request, _| {
+        if request.body.contains("\"role\":\"tool\"") {
+            return (200, REPLY[0]);
+        }
+        let id = asked_for.lock().unwrap().clone();
+        let call = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": null, "tool_calls": [{ "id": "call_read", "type": "function",
+            "function": { "name": "notes_get", "arguments": json!({ "id": id }).to_string() } }] } }] });
+        (200, Box::leak(call.to_string().into_boxed_str()))
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3953/v1", "model": "llama3" }),
+        )?;
+        *note.lock().unwrap() =
+            ws.create("/pages", json!({ "title": "Garden", "body": SECRET }))?;
+        let server = ws.create(
+            "/ai/servers",
+            json!({ "name": "Local tools", "url": "http://127.0.0.1:9/mcp" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Brief", "instructions": "Write the brief.", "fetches": true,
+                    "remote_server_ids": [server], "starts": [{ "kind": "call" }] }),
+        )?;
+        let client = ws.scoped(&["read:tasks", "run:workflows"])?;
+        // What the model was offered and sent in the run `ask` makes.
+        let run_with = |input: Option<&str>| -> Result<(Vec<String>, String, Value), String> {
+            requests.lock().unwrap().clear();
+            let body = match input {
+                Some(input) => json!({ "input": input }),
+                None => json!({}),
+            };
+            let asked = env.call(
+                "POST",
+                &format!("/workflows/{id}/run"),
+                Some(&client),
+                Some(&ws.account()),
+                Body::Json(&body),
+            )?;
+            asked.status(201)?;
+            let run = asked.at("/run_id").as_str().ok_or("no run id")?.to_string();
+            finished(&ws, &run)?.same("/status", json!("done"))?;
+            let sent: Vec<String> = requests
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|r| r.body.clone())
+                .collect();
+            let first: Value = serde_json::from_str(sent.first().ok_or("the model was not asked")?)
+                .map_err(|e| e.to_string())?;
+            let tools = first["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+                .collect();
+            let stored: String = env.scalar(
+                sqlx::query_scalar(
+                    "SELECT row_to_json(r)::text || COALESCE((SELECT string_agg(row_to_json(a)::text, '') \
+                     FROM ai_actions a WHERE a.ai_run_id = r.id), '') FROM ai_runs r WHERE r.id = $1",
+                )
+                .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+            )?;
+            let listed = workflow_runs(&ws, &id)?
+                .into_iter()
+                .find(|r| r["id"] == json!(run))
+                .ok_or("the run is not listed")?;
+            Ok((tools, sent.join("\n") + &stored, listed))
+        };
+
+        let (tools, seen, listed) = run_with(Some("Quote the garden note."))?;
+        for absent in ["notes_get", "notes_list", "web_fetch", "web_search"] {
+            if tools.iter().any(|t| t == absent) {
+                return Err(format!(
+                    "a run sent input by a read:tasks client offers {absent}"
+                ));
+            }
+        }
+        if !tools.iter().any(|t| t == "tasks_list") {
+            return Err(format!(
+                "a run sent input lost the caller's own reach: {tools:?}"
+            ));
+        }
+        if seen.contains(SECRET) {
+            return Err("the note's text reached a run its caller cannot read notes in".into());
+        }
+        if listed["limited_to"] != json!(["read:tasks", "run:workflows"]) {
+            return Err(format!(
+                "the run answers limited_to {}",
+                listed["limited_to"]
+            ));
+        }
+        let context: Value = env.scalar(
+            sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1").bind(
+                Uuid::parse_str(listed["id"].as_str().ok_or("no id")?)
+                    .map_err(|e| e.to_string())?,
+            ),
+        )?;
+        if context["remote_servers"] != json!([]) || context["fetches"] != json!(false) {
+            return Err(format!("a run sent input keeps outbound tools: {context}"));
+        }
+
+        age_runs(env, &id)?;
+        let (tools, seen, listed) = run_with(None)?;
+        if !tools.iter().any(|t| t == "notes_get") || !tools.iter().any(|t| t == "web_fetch") {
+            return Err(format!(
+                "a run with no input lost the workflow's reach: {tools:?}"
+            ));
+        }
+        if !seen.contains(SECRET) {
+            return Err("the run with no input did not read the note".into());
+        }
+        let context: Value = env.scalar(
+            sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1").bind(
+                Uuid::parse_str(listed["id"].as_str().ok_or("no id")?)
+                    .map_err(|e| e.to_string())?,
+            ),
+        )?;
+        if context["remote_servers"] != json!([server]) {
+            return Err(format!("a run with no input lost its servers: {context}"));
+        }
+        if !listed["limited_to"].is_null() {
+            return Err(format!(
+                "a run with no input answers limited_to {}",
+                listed["limited_to"]
+            ));
+        }
+        Ok(())
+    })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result

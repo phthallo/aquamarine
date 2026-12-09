@@ -317,6 +317,7 @@ pub(crate) async fn reach(
         after_read: AfterRead::default(),
         device: None,
         limited: None,
+        caller: None,
     };
     toolbox.for_extension_workflow(conn, workflow).await?;
     let changed_notes = toolbox.limited.as_ref().is_some_and(|(_, scopes)| {
@@ -699,6 +700,7 @@ mod tests {
             after_read: AfterRead::default(),
             device: Some(sent),
             limited: None,
+            caller: None,
         };
         let tool = |name: &str| {
             from_workspace(
