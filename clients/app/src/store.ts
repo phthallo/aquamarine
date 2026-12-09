@@ -528,8 +528,10 @@ export class Store extends EventTarget {
     const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
     const run = async () => {
       const own = await this._outboxDb.read(key);
-      const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || k.startsWith(`${unknown}|tab-`));
-      let left = (await this._outboxDb.keys()).filter(ours);
+      const all = await this._outboxDb.keys();
+      const unknownOurs = this.unknownIsMine(base, all);
+      const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || (unknownOurs && k.startsWith(`${unknown}|tab-`)));
+      let left = all.filter(ours);
       const locks = webLocks();
       if (!locks) left = left.filter((k) => k === base || k.startsWith(`${key}-`) || k.startsWith(`${unknown}|tab-${this._tab}-`));
       else if (left.length) {
@@ -548,10 +550,25 @@ export class Store extends EventTarget {
       if (!taken.length) return own;
       const text = JSON.stringify({ outbox: byAge([...lists, keptEntries(own) ?? []]) });
       await this._outboxDb.write(key, text, taken);
+      if (this.held?.key === unknown && taken.some((k) => k.startsWith(`${unknown}|`))) this.write("held_writes", null);
       return text;
     };
     const locks = webLocks();
     return locks ? ((await locks.request(`aquamarine:outbox:${base}`, {}, run)) as string | null) : run();
+  }
+
+  // Whether the outboxes kept for workspace and person `base` before the
+  // person was known (person "?") are this person's: no other person has
+  // an outbox or the offline copy for that workspace on this device.
+  private unknownIsMine(base: string, keys: string[]) {
+    const [server, account, user] = base.split("|");
+    const other = (person: string | undefined) => !!person && person !== user && person !== UNKNOWN_PERSON;
+    if (keys.some((k) => { const [s, a, p] = k.split("|"); return s === server && a === account && other(p); })) return false;
+    try {
+      return !other(JSON.parse(this.read(`snapshot:${server}|${account}`) || "null")?.me?.user?.id);
+    } catch {
+      return true;
+    }
   }
 
   // Storage ----------------------------------------------------------------
@@ -836,9 +853,11 @@ export class Store extends EventTarget {
       if (held && heldAccount && !names.get(heldAccount)) names.set(heldAccount, held.workspace);
       // An open tab's own outbox is left to that tab, whose list may be newer.
       const open = new Set(((await webLocks()?.query())?.held ?? []).map((l) => l.name));
-      for (const key of await this._outboxDb.keys()) {
+      const keys = await this._outboxDb.keys();
+      for (const key of keys) {
         const [s, account, person, tab] = key.split("|");
-        if (s !== server || person !== user || !account || mine.has(account)) continue;
+        const theirs = person === user || (person === UNKNOWN_PERSON && this.unknownIsMine(`${server}|${account}|${user}`, keys));
+        if (s !== server || !theirs || !account || mine.has(account)) continue;
         if (tab?.startsWith("tab-") && open.has(TAB_LOCK + tab.slice("tab-".length))) continue;
         let kept: { outbox?: unknown[]; captures?: unknown[]; count?: unknown } | null = null;
         try { kept = JSON.parse((await this._outboxDb.read(key)) || "null"); } catch { /* unreadable: nothing to count */ }

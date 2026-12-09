@@ -218,6 +218,55 @@ describe("two tabs", () => {
   });
 });
 
+describe("writes kept before the person was known", () => {
+  const unknown = (title: string) => JSON.stringify({ outbox: [{ kind: "task.update", id: "t1", attrs: { title }, at: 1 }] });
+  const patched = (server: ReturnType<typeof fakeServer>, title: string) => server.state.requests.filter((r) => r.method === "PATCH" && r.body?.title === title);
+  const keys = (storage: Shared) => Array.from({ length: storage.length }, (_, i) => storage.key(i)!);
+
+  it("are sent once by the person who signs in when no other person has kept anything for the workspace, and their count goes", async () => {
+    webLocks();
+    const server = fakeServer();
+    const storage = memoryStorage({
+      server: "https://s", token: "tok", account: "a1", "outbox:https://s|a1|?|tab-x-1": unknown("Typed offline"),
+      held_writes: JSON.stringify({ count: 1, key: "https://s|a1|?", workspace: "Personal" })
+    });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    await store.flush();
+    expect(patched(server, "Typed offline")).toHaveLength(1);
+    expect(store.heldWrites).toBe(0);
+  });
+
+  it("are left alone by a person other than one who kept writes for the workspace on this device", async () => {
+    webLocks();
+    const server = fakeServer();
+    server.me.user = { ...server.me.user, id: "u2" };
+    const storage = memoryStorage({
+      server: "https://s", token: "tok", account: "a1", "outbox:https://s|a1|?|tab-x-1": unknown("Typed offline"),
+      "outbox:https://s|a1|u1|tab-y": unknown("Kept by u1")
+    });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    await store.flush();
+    expect(patched(server, "Typed offline")).toEqual([]);
+    expect(keys(storage)).toContain("outbox:https://s|a1|?|tab-x-1");
+  });
+
+  it("are dropped with the person's own when the workspace is no longer theirs", async () => {
+    webLocks();
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", "outbox:https://s|a3|?|tab-x-1": unknown("Typed offline") });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    const refused: string[] = [];
+    store.addEventListener("refused", (e) => refused.push((e as CustomEvent<string>).detail));
+    await vi.waitFor(() => expect(keys(storage)).not.toContain("outbox:https://s|a3|?|tab-x-1"));
+    expect(refused.join()).toContain("1 unsent change for a workspace was dropped");
+  });
+});
+
 describe("a start with a new sessionStorage", () => {
   afterEach(() => clearMocks());
 
