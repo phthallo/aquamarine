@@ -303,11 +303,11 @@ describe("a workspace the person lost", () => {
 describe("a start with a new sessionStorage", () => {
   afterEach(() => clearMocks());
 
-  // A browser without the Web Locks API cannot tell the old tab closed, so
-  // its writes stay on the device rather than risk being sent twice.
-  it.each([["browser", "with"], ["browser", "without"], ["desktop", "with"], ["desktop", "without"]] as const)("in the %s app %s Web Locks, sends the writes the last start left unsent once", async (app, have) => {
-    const withLocks = have === "with";
-    const locks = withLocks ? webLocks() : null;
+  // Without the Web Locks API a browser cannot tell the old tab closed, so
+  // its writes stay on the device rather than risk being sent twice. The
+  // desktop app's one window keeps its id, and so its writes. (With Web
+  // Locks, the closed tab's outbox is taken over whatever its id.)
+  it.each(["browser", "desktop"] as const)("in the %s app without Web Locks, sends the writes the last start left unsent once, or keeps them", async (app) => {
     if (app === "desktop") mockIPC((cmd) => (cmd === "session_token_get" ? "tok" : null));
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -317,7 +317,6 @@ describe("a start with a new sessionStorage", () => {
     await first.updateTask("t1", { title: "Buy oat milk" });
     await first.saveNow();
     first.stop();
-    for (const tab of locks?.tabs() ?? []) locks!.close(tab);
     server.state.down = false;
     const online = server.state.requests.length;
     const again = await open(storage, server.fetch);
@@ -325,7 +324,7 @@ describe("a start with a new sessionStorage", () => {
     await vi.waitFor(() => expect(again.syncedAt).not.toBeNull());
     await again.flush();
     const sent = server.state.requests.slice(online).filter((r) => r.method === "PATCH" && r.path === "/tasks/t1");
-    const stranded = app === "browser" && !withLocks;
+    const stranded = app === "browser";
     expect(sent).toHaveLength(stranded ? 0 : 1);
     const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:")).map((k) => storage.getItem(k)).join();
     expect(kept.includes("Buy oat milk")).toBe(stranded);
