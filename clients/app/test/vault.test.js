@@ -893,6 +893,30 @@ describe("vault", () => {
     expect(fs.files.get("/v/Day 1.md")).toContain("Day 1 notes\n");
   });
 
+  it("does not import the differing files of a folder chosen after Import was pressed for another", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await first.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    for (let i = 1; i <= 6; i++) fs.files.set(`/v/Day ${i}.md`, fs.files.get(`/v/Day ${i}.md`).replace(`Day ${i} notes`, `Day ${i} from a backup`));
+    const vault = new Vault(store, fs);
+    await vault.run();
+    for (const [p, text] of [...fs.files]) if (p.startsWith("/v/")) fs.files.set(`/w/${p.slice(3)}`, text);
+    const readText = fs.readText;
+    let release;
+    const held = new Promise((r) => { release = r; });
+    fs.readText = async (p) => { await held; return readText(p); };
+    const running = vault.run();
+    const acting = vault.act("differing");
+    const opening = vault.open("/w");
+    fs.readText = readText;
+    release();
+    await Promise.all([running, acting, opening]);
+    await store.flush();
+    expect(server.state.pages.filter((p) => p.title.endsWith("(from folder)"))).toEqual([]);
+  });
+
   it("leaves the notes of held files alone when those files are deleted or fall to five, and never imports them unasked", async () => {
     for (const change of ["deleted", "five left"]) {
       const { server, store, fs, vault: first } = await setup();

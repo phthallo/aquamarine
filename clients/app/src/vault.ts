@@ -315,9 +315,9 @@ export class Vault extends EventTarget {
   // A failed run shows a note; the runs after it stay quiet until one works.
   private failing = false;
   private queued = false;
-  // Held files differing from their notes (IndexEntry.held): whether the
-  // person asked to import them.
-  private importDiffering = false;
+  // Held files differing from their notes (IndexEntry.held): the paths the
+  // person asked to import.
+  private importDiffering: Set<string> | null = null;
   // Notes with no file, past MISSING_UNASKED: the ids this session told the
   // person about, and those they asked to archive.
   private toldMissing = "";
@@ -432,6 +432,11 @@ export class Vault extends EventTarget {
     this.dirty = true;
     this.written.clear();
     this.writtenIndex = null;
+    // An action pressed for another folder or workspace.
+    this.importDiffering = null;
+    this.archiveMissing = null;
+    this.removeGone = null;
+    this.toldMissing = "";
   }
 
   // Picks up a workspace switch: the folder, index and watcher change with it.
@@ -637,7 +642,7 @@ export class Vault extends EventTarget {
 
   async act(kind: NoticeKind) {
     const ids = new Set(this.notices.find((n) => n.kind === kind)?.ids ?? []);
-    if (kind === "differing") this.importDiffering = true;
+    if (kind === "differing") this.importDiffering = ids;
     if (kind === "missing") this.archiveMissing = ids;
     if (kind === "gone") this.removeGone = ids;
     this.untell(kind);
@@ -1371,31 +1376,33 @@ export class Vault extends EventTarget {
       }
     }
     let fromFolder = 0;
-    const held = differing.filter(([e]) => e.held).length;
-    if ((differing.length > FROM_FOLDER_UNASKED || held) && !this.importDiffering) {
-      const fresh = differing.some(([e]) => !e.held);
-      for (const [e] of differing) e.held = true;
+    const toImport = this.importDiffering ?? new Set<string>();
+    this.importDiffering = null;
+    const unaskedFiles = differing.filter(([e]) => !toImport.has(e.path));
+    if (unaskedFiles.length > FROM_FOLDER_UNASKED || unaskedFiles.some(([e]) => e.held)) {
+      const fresh = unaskedFiles.some(([e]) => !e.held);
+      for (const [e] of unaskedFiles) e.held = true;
       // Held files were told about when they were held: a dismissed notice
       // stays dismissed until another file differs.
       if (fresh) {
         touched = true;
-        this.tell("differing", `${differing.length} files differ from your notes. Nothing was changed.`);
+        this.tell("differing", `${unaskedFiles.length} files differ from your notes. Nothing was changed.`, unaskedFiles.map(([e]) => e.path));
       }
     } else {
       this.untell("differing");
-      for (const [e, page, text] of differing) {
-        const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
-        const body = fileBody(text, page.id);
-        // A run that stopped before writing the index may have queued it already.
-        if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(body))) {
-          store.createPage(title, body, page.parent_id ?? null);
-        }
-        Object.assign(e, { hash: hash(text), body: page.body, plain: false });
-        delete e.held;
-        fromFolder++;
-        touched = true;
+    }
+    for (const [e, page, text] of differing.filter(([e]) => !e.held || toImport.has(e.path))) {
+      this.stopIfSwitched();
+      const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
+      const body = fileBody(text, page.id);
+      // A run that stopped before writing the index may have queued it already.
+      if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(body))) {
+        store.createPage(title, body, page.parent_id ?? null);
       }
-      this.importDiffering = false;
+      Object.assign(e, { hash: hash(text), body: page.body, plain: false });
+      delete e.held;
+      fromFolder++;
+      touched = true;
     }
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
