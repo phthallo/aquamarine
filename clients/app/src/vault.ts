@@ -1015,7 +1015,9 @@ export class Vault extends EventTarget {
     };
     const read: [string, string, { raw: string; title: string; done: boolean }[]][] = [];
     for (const [rel, text] of found) {
-      await this.put(`${META}/adopted/${rel}`, text);
+      // An adoption that stopped may have rewritten the list already: the
+      // copy made then holds the person's text.
+      if ((await this.readFile(`${META}/adopted/${rel}`)) == null) await this.put(`${META}/adopted/${rel}`, text);
       read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title, done: line.done }] : []; })]);
     }
     const ids = new Map<{ raw: string }, string | undefined>();

@@ -744,6 +744,8 @@ describe("vault", () => {
     await vault.run();
     await expectCleanRun({ server, store, fs, vault });
     expect(server.state.pages.filter((p) => p.title.endsWith("(earlier version)")).map((p) => p.title).sort()).toEqual(["Planned (earlier version)", "Unscheduled (earlier version)"]);
+    // Taken over again from the list the stopped run rewrote.
+    expect(fs.files.get("/v/.aquamarine/adopted/Tasks/Unscheduled.md")).toBe("- [ ] Call vet\n");
   });
 
   // Runs with the workspace switched to Work at the point `trigger` hooks,
