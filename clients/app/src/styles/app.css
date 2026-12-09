@@ -1808,6 +1808,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .palette li .kind { margin-left: auto; font-size: var(--text-xs); color: var(--ink-3); }
 .palette li kbd { margin-left: auto; font: var(--text-xs) var(--font-mono, ui-monospace, monospace); color: var(--ink-3); }
 .palette li kbd + .kind { margin-left: 12px; }
+/* Touch screens hide the shortcut, so the kind takes the right edge again. */
+@media (hover: none) { .palette li kbd + .kind { margin-left: auto; } }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: var(--text-base); }
 /* AI bar: docked under the screen, which stays usable above it. */
 .ai-bar { display: flex; flex-direction: column; min-width: 0; max-height: 45vh; border-top: 1px solid var(--line); background: var(--surface-2); font-size: var(--text-sm); }
@@ -2190,7 +2192,7 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .pick li.add { color: var(--accent-text); }
 
 /* Tags the workspace gave a colour, tinted like project chips */
-.chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
+.chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
 [data-tag] { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
   .chip[data-tag]:hover { filter: brightness(0.94); }
@@ -2786,6 +2788,12 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 [data-tile="compact"] .page > header:has(.overflow-menu) h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-tile="compact"] .page > header:has(.overflow-menu) .actions { flex: none; flex-wrap: nowrap; }
 [data-tile="compact"] .page > header .sub { display: none; }
+/* Touch buttons are 44px with the icon centred, which already spaces them;
+   the gaps would leave a 360px phone too little room for the title. */
+@media (pointer: coarse) {
+  [data-tile="compact"] .page > header:has(.overflow-menu) :is(.actions, .overflow-menu, .stepper) { gap: 0; }
+  [data-tile="compact"] .page > header .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 0; margin-left: 0; }
+}
 [data-tile-short] .page > header { margin-bottom: 10px; }
 [data-tile-short] .doc .doc-status { display: none; }
 [data-tile-short] .doc .title-input { font-size: var(--text-3xl); margin-bottom: 4px; }
@@ -2887,7 +2895,7 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
   /* The command box's result line, beside the capture button. */
   .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
   /* Room to scroll the last row above the capture button. */
-  .widget-body.screen > .page { padding-bottom: 88px; }
+  :is(.widget-body.screen, .main) > .page:not(:has(.today-tray)) { padding-bottom: 88px; }
   /* Clear of the capture button, which sits over the right of the last rows. */
   .upload-summary, .doc .doc-status { padding-inline-end: 72px; scroll-margin-bottom: 88px; }
 }
