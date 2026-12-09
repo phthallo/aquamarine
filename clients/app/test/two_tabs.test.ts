@@ -279,6 +279,20 @@ describe("a second copy of the desktop app", () => {
     expect(outboxes).toEqual([expect.not.stringContaining("|tab-first")]);
     expect(storage.getItem("tab")).toBe("first");
   });
+
+  it("leaves the first copy's kept writes to it, though no Web Lock of the first copy shows", async () => {
+    webLocks();
+    mockIPC((cmd) => (cmd === "session_token_get" ? "tok" : cmd === "first_instance" ? false : null));
+    const server = fakeServer();
+    const first = JSON.stringify({ outbox: [{ kind: "task.update", id: "t1", attrs: { title: "Typed in the first copy" }, at: 1 }] });
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", tab: "first", "outbox:https://s|a1|u1|tab-first": first });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.method === "PATCH" && r.body?.title === "Typed in the first copy")).toEqual([]);
+    expect(storage.getItem("outbox:https://s|a1|u1|tab-first")).toBe(first);
+  });
 });
 
 describe("a workspace the person lost", () => {

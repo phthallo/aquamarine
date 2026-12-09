@@ -496,6 +496,9 @@ export class Store extends EventTarget {
   // outbox. A second copy of the app running beside it takes an id for this
   // start only.
   private _tabKept = inTauri();
+  // A second copy can't see the first copy's Web Locks, so it takes over no
+  // outbox but its own: the first may still hold those writes.
+  private _secondCopy = false;
   private get tabStorage() { return this._tabKept ? this.storage : this._session; }
 
   private newTab() {
@@ -539,7 +542,8 @@ export class Store extends EventTarget {
       const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || (unknownOurs && k.startsWith(`${unknown}|tab-`)));
       let left = all.filter(ours);
       const locks = webLocks();
-      if (!locks) left = left.filter((k) => k === base || k.startsWith(`${key}-`) || k.startsWith(`${unknown}|tab-${this._tab}-`));
+      if (this._secondCopy) left = left.filter((k) => k.startsWith(`${key}-`) || k.startsWith(`${unknown}|tab-${this._tab}-`));
+      else if (!locks) left = left.filter((k) => k === base || k.startsWith(`${key}-`) || k.startsWith(`${unknown}|tab-${this._tab}-`));
       else if (left.length) {
         const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
         left = left.filter((k) => k === base || !held.has(TAB_LOCK + k.slice(k.indexOf("|tab-") + "|tab-".length)));
@@ -818,6 +822,7 @@ export class Store extends EventTarget {
     // see each other's.
     if (inTauri() && (await keychain<boolean>("first_instance").catch(() => true)) === false) {
       store._tabKept = false;
+      store._secondCopy = true;
       store._tab = store.newTab();
     }
     if (inTauri()) await store.takeKeychainToken();
