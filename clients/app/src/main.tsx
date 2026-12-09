@@ -27,7 +27,11 @@ void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
 }));
 // The local Markdown mirror follows the store; the settings screen reaches
 // it through the store.
-store.vault = new Vault(store, localFs());
+// A second copy of the desktop app (a dev build beside the installed one)
+// has the first one's folder path; two mirrors of one folder would each
+// apply the other's writes as folder edits. It runs without the folder.
+const firstCopy = !inTauri() || (await import("@tauri-apps/api/core").then(({ invoke }) => invoke<boolean>("first_instance")).catch(() => true)) !== false;
+store.vault = new Vault(store, firstCopy ? localFs() : null);
 store.vault.addEventListener("change", () => store.changed());
 if (store.vault.enabled) store.vault.watch();
 store.subscribe(() => store.vault.schedule());

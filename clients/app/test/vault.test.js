@@ -1050,6 +1050,49 @@ describe("vault", () => {
     expect(server.state.tasks.filter((t) => t.title === "Water plants")).toHaveLength(1);
   });
 
+  const writes = (server, from) => server.state.requests.slice(from).filter((r) => ["POST", "PATCH", "DELETE"].includes(r.method) && /^\/(tasks|pages)\b/.test(r.path)).map((r) => `${r.method} ${r.path}`);
+
+  it("applies no task list line from a list another copy of the app wrote, with its index, between two runs", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    server.state.tasks.find((t) => t.id === "t1").title = "Buy oat milk";
+    server.state.tasks.push({ id: "t3", title: "Water plants", status: "inbox", position: 3, tags: [], priority: 0 });
+    // Another copy, such as a dev build beside the installed app.
+    const other = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    await other.refresh();
+    await new Vault(other, fs).run();
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Water plants");
+    const from = server.state.requests.length;
+    await vault.run();
+    await store.flush();
+    expect(writes(server, from)).toEqual([]);
+    await expectCleanRun({ server, store, fs, vault });
+  });
+
+  it("reverts no note and deletes no task when the folder is replaced by an older copy without an index between two runs", async () => {
+    const { server, store, fs, vault } = await setup();
+    // A watcher on the folder a drive is mounted over reports nothing.
+    fs.watch = () => () => {};
+    vault.watch();
+    await vault.run();
+    const older = new Map([...fs.files].filter(([p]) => p !== "/v/.aquamarine/index.json"));
+    await store.updatePage("p1", { body: "# Plan\nDay one\n" });
+    await store.createTask({ title: "Water plants" });
+    await store.flush();
+    await vault.run();
+    // A drive holding an older copy of the folder is mounted over it.
+    fs.files.clear();
+    for (const [p, text] of older) fs.files.set(p, text);
+    const from = server.state.requests.length;
+    await vault.run();
+    await store.flush();
+    expect(writes(server, from).filter((w) => w !== "POST /pages")).toEqual([]);
+    expect(server.state.pages.find((p) => p.id === "p1").body).toBe("# Plan\nDay one\n");
+    expect(server.state.pages.find((p) => p.title === "Trip (from folder)")?.body).toBe("# Plan\n");
+    expect(server.state.tasks.map((t) => t.title)).toContain("Water plants");
+    await expectCleanRun({ server, store, fs, vault });
+  });
+
   // Files with a mode, links that readDir does not follow, and a rename
   // that can be refused, as on a real disk.
   function diskFs({ refuseRename = false } = {}) {

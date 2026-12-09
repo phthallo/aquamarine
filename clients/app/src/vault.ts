@@ -569,20 +569,25 @@ export class Vault extends EventTarget {
 
   // An index written for another workspace, or none, starts empty: pull
   // matches the files that name a note of this workspace to it and adopts
-  // the rest as new. One held for another folder or workspace is not used.
+  // the rest as new. One held for another folder or workspace is not used,
+  // nor one whose file another writer changed or removed since.
   private async load(): Promise<Held> {
     const root = this.root!;
     const account = this.account!;
-    if (this.held?.root === root && this.held.account === account) return this.held;
+    if (this.held?.root === root && this.held.account === account && (await this.readFile(`${META}/index.json`)) === this.held.text) return this.held;
+    // The folder is read with it, also when the watcher saw no change.
+    this.dirty = true;
     let index: Index | null = null;
+    let text: string | null = null;
     try {
-      index = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
+      text = await this.fs!.readText(this.file(`${META}/index.json`));
+      index = JSON.parse(text);
     } catch {
       index = null;
     }
     if (!index || index.account !== account) index = { pages: {}, account };
     index.pages ||= {};
-    this.held = { root, account, index, text: null, written: new Map() };
+    this.held = { root, account, index, text, written: new Map() };
     this.alert(index);
     return this.held;
   }
