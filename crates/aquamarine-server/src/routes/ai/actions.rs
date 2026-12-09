@@ -47,7 +47,7 @@ fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.read_on_device, s.name AS server_name, (SELECT w.name FROM ai_runs r \
+         a.page_updated_at, a.read_on_device, a.wait_reason, s.name AS server_name, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          {} AS auto_apply",
         agent::auto_apply_sql()
@@ -82,6 +82,8 @@ pub(super) struct Action {
     /// A workflow run with "Save at once" made it, so the app applies it
     /// without asking when it is still waiting.
     auto_apply: bool,
+    /// Why a workflow's change waits although the workflow saves at once.
+    wait_reason: Option<String>,
 }
 
 impl Action {
@@ -105,6 +107,7 @@ impl Action {
             server_name: row.try_get("server_name")?,
             workflow_name: row.try_get("workflow_name")?,
             auto_apply: row.try_get("auto_apply")?,
+            wait_reason: row.try_get("wait_reason")?,
         })
     }
 
@@ -142,6 +145,7 @@ impl Action {
             "client": self.client,
             "created_at": time::json(self.created_at, zone),
             "auto_apply": self.auto_apply,
+            "wait_reason": self.wait_reason,
         });
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);

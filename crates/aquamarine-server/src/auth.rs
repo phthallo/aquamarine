@@ -127,7 +127,18 @@ pub(crate) const WEB_APP_NAME: &str = "Web app";
 /// "Workflow:"; what marks a workflow's task is `tasks.created_by_kind`.
 pub(crate) fn token_name(raw: &str) -> Result<String, &'static str> {
     let cleaned: String = raw.chars().filter(|c| !stripped(*c)).collect();
+    let cut = cleaned.trim().chars().count() > 60;
     let name: String = cleaned.trim().chars().take(60).collect();
+    // A cut inside an emoji sequence can leave a joiner, variation selector
+    // or tag character with nothing after it. Uncut, these end whole
+    // sequences, such as a heart's selector or a flag's cancel tag.
+    let name = if cut {
+        name.trim_end_matches(|c: char| {
+            matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0020}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
+        })
+    } else {
+        &name
+    };
     let name = name.trim_end().to_string();
     if name.is_empty() {
         return Err("Name can't be blank");
@@ -421,6 +432,35 @@ impl Session {
         self.presented.as_deref()
     }
 
+    /// Whether this is the member's own full session: no scope list, and not
+    /// an extension's or a key token. Its writes start full runs of the
+    /// member's workflows, and only it may choose the clients that do too.
+    pub fn members_own(&self) -> bool {
+        self.full() && self.extension_id.is_none() && !self.key_token()
+    }
+
+    /// The session as the changes it makes keep it. An extension's token
+    /// reaches its own extension's records whatever its scopes say.
+    pub fn writer(&self) -> crate::changes::Writer {
+        let scopes = (!self.members_own()).then(|| {
+            let mut scopes = match &self.scopes {
+                Some(scopes) => scopes.clone(),
+                None => ALL_SCOPES.iter().map(|s| s.to_string()).collect(),
+            };
+            if let Some(extension) = self.token_extension_id() {
+                for broad in ["read:extensions", "write:extensions"] {
+                    scopes.push(extension_scope(broad, extension));
+                }
+            }
+            scopes
+        });
+        crate::changes::Writer {
+            id: self.id,
+            identity: self.identity_id,
+            scopes,
+        }
+    }
+
     /// A token without a scope list has every scope.
     pub fn full(&self) -> bool {
         self.scopes.is_none()
@@ -710,9 +750,11 @@ pub(crate) async fn authenticate(
     };
     let ip_text = ip.map(|ip| ip.to_string());
     if !token.starts_with("aqm_") {
-        return resume(&state.pool, token, ip_text.as_deref())
+        let session = resume(&state.pool, token, ip_text.as_deref())
             .await?
-            .ok_or_else(ApiError::unauthenticated);
+            .ok_or_else(ApiError::unauthenticated)?;
+        crate::changes::set_writer(session.writer());
+        return Ok(session);
     }
     if state.throttle.blocked(ip) {
         return Err(ApiError::new(
@@ -721,7 +763,10 @@ pub(crate) async fn authenticate(
         ));
     }
     match resume_key_token(&state.pool, token, ip_text.as_deref()).await? {
-        Some(session) => Ok(session),
+        Some(session) => {
+            crate::changes::set_writer(session.writer());
+            Ok(session)
+        }
         None => {
             state.throttle.failed(ip);
             Err(ApiError::unauthenticated())
@@ -752,8 +797,9 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         scopes
     };
     // A token named before names were checked is read as `token_name` would
-    // have saved it, and as unnamed when that refuses it, so that what marks
-    // its changes, tasks, proposals and asks never passes for a workflow.
+    // have saved it, and as unnamed when that refuses it, so that the label
+    // on its tasks, proposals and asks does not read like a workflow's.
+    // What marks a workflow's task is `tasks.created_by_kind`.
     let name = row
         .try_get::<Option<String>, _>("name")?
         .and_then(|name| token_name(&name).ok());
@@ -1065,6 +1111,7 @@ mod tests {
     #[test]
     fn token_names_are_cleaned_and_cannot_pass_for_a_workflow() {
         let long = "x".repeat(70);
+        let cut_family = format!("{}\u{1f468}\u{200d}\u{1f469}", "x".repeat(58));
         for (raw, name) in [
             ("  Phone\u{7} ", Ok("Phone".to_string())),
             (long.as_str(), Ok("x".repeat(60))),
@@ -1099,6 +1146,16 @@ mod tests {
                 ),
             ),
             ("گوشی\u{200c}ام", Ok("گوشی\u{200c}ام".to_string())),
+            // Cut at 60 inside a sequence, the joiner left at the end goes;
+            // a name that ends in a selector uncut keeps it.
+            (
+                cut_family.as_str(),
+                Ok(format!("{}\u{1f468}", "x".repeat(58))),
+            ),
+            (
+                "Phone \u{2764}\u{fe0f}",
+                Ok("Phone \u{2764}\u{fe0f}".to_string()),
+            ),
         ] {
             assert_eq!(token_name(raw), name, "{raw:?}");
         }

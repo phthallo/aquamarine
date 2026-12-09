@@ -988,7 +988,18 @@ async fn create(
     params: Params,
 ) -> Result<Response, ApiError> {
     match create_once(&ctx, &state, &params).await {
-        Err(error) if error.deadlock() => create_once(&ctx, &state, &params).await,
+        Err(error) if error.deadlock() => once_more(create_once(&ctx, &state, &params).await),
+        done => done,
+    }
+}
+
+/// The second try after a deadlock: a deadlock again answers 409.
+fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
+    match done {
+        Err(error) if error.deadlock() => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "The note or one of its tags changed meanwhile. Try again.",
+        )),
         done => done,
     }
 }
@@ -1213,7 +1224,7 @@ async fn update(
     params: Params,
 ) -> Result<Response, ApiError> {
     match update_once(&ctx, &state, &id, &params).await {
-        Err(error) if error.deadlock() => update_once(&ctx, &state, &id, &params).await,
+        Err(error) if error.deadlock() => once_more(update_once(&ctx, &state, &id, &params).await),
         done => done,
     }
 }

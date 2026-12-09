@@ -42,6 +42,22 @@ const DEVICE_PERSON: &str = "Only for the people inside <device_context>, which 
     this run can read of them. Their records are end-to-end encrypted: a change waits for one \
     of the person's devices, which encrypts it.";
 
+/// Whether the workspace keeps People's records end-to-end encrypted.
+pub(crate) async fn people_sealed(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM extension_installs WHERE account_id = $1 \
+         AND extension_id = $2 AND COALESCE(encrypted_collections -> $3, 'null'::jsonb) <> 'null'::jsonb)",
+    )
+    .bind(account)
+    .bind(PEOPLE.0)
+    .bind(PEOPLE.1)
+    .fetch_one(conn)
+    .await
+}
+
 fn is_people(declared: &Declared) -> bool {
     declared.install.extension_id == PEOPLE.0 && declared.collection() == PEOPLE.1
 }
@@ -83,6 +99,18 @@ pub(crate) fn is_memory(title: &str) -> bool {
 }
 
 impl Context {
+    /// Whether the device sent notes or people in it, which it sends only
+    /// where they are end-to-end encrypted.
+    pub(crate) fn sends_notes(&self) -> bool {
+        !self.notes.is_empty()
+    }
+
+    pub(crate) fn sends_people(&self) -> bool {
+        self.people
+            .as_ref()
+            .is_some_and(|people| !people.is_empty())
+    }
+
     /// `None` when the request sends no `context`.
     pub(crate) fn parse(sent: Option<&Value>, zone: Tz) -> Result<Option<Self>, ApiError> {
         let Some(sent) = sent.filter(|v| !v.is_null()) else {
@@ -314,9 +342,12 @@ pub(crate) async fn reach(
         journal: false,
         reads: None,
         read: AtomicBool::new(false),
+        read_kinds: Vec::new(),
+        read_now: Default::default(),
         after_read: AfterRead::default(),
         device: None,
         limited: None,
+        caller: None,
     };
     toolbox.for_extension_workflow(conn, workflow).await?;
     let changed_notes = toolbox.limited.as_ref().is_some_and(|(_, scopes)| {
@@ -668,6 +699,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_keyed_run_names_the_kinds_it_read_not_all_its_copies_cover() {
+        let toolbox = Toolbox {
+            tools: Vec::new(),
+            remote: Vec::new(),
+            loaded: Vec::new(),
+            search: None,
+            author: Author {
+                pool: PgPool::connect_lazy("postgres://localhost/unused").unwrap(),
+                id: Uuid::nil(),
+                name: String::new(),
+                preferences: Value::Null,
+            },
+            bare: true,
+            journal: false,
+            reads: Some(Uuid::nil()),
+            read: AtomicBool::new(true),
+            read_kinds: vec!["notes".into(), "calendar events".into()],
+            read_now: Default::default(),
+            after_read: AfterRead::default(),
+            device: None,
+            limited: None,
+            caller: None,
+        };
+        let tool = |name: &str| {
+            from_workspace(
+                workspace::tools()
+                    .into_iter()
+                    .find(|t| t.name == name)
+                    .unwrap(),
+            )
+        };
+        assert_eq!(toolbox.read_kinds(), vec!["notes", "calendar events"]);
+        toolbox.note_read(&tool("tasks_list"));
+        toolbox.note_read(&tool("notes_get"));
+        toolbox.note_read(&tool("notes_list"));
+        assert_eq!(toolbox.read_kinds(), vec!["notes"]);
+        assert_eq!(
+            toolbox.wait_reason(&tool("tasks_create")),
+            "Waits for you because this run read encrypted notes and tasks are not encrypted."
+        );
+        toolbox.note_read(&tool("events_list"));
+        assert_eq!(toolbox.read_kinds(), vec!["notes", "calendar events"]);
+    }
+
+    #[tokio::test]
     async fn a_device_run_keeps_the_rest_of_a_note_it_was_sent_in_part_and_never_writes_the_memory_note()
      {
         let (id, memory) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
@@ -696,9 +772,12 @@ mod tests {
             journal: false,
             reads: None,
             read: AtomicBool::new(false),
+            read_kinds: Vec::new(),
+            read_now: Default::default(),
             after_read: AfterRead::default(),
             device: Some(sent),
             limited: None,
+            caller: None,
         };
         let tool = |name: &str| {
             from_workspace(

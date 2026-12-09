@@ -44,6 +44,7 @@
     "server": null,
     "undoable": true,
     "auto_apply": false,
+    "wait_reason": null,
     "applied_at": "2026-11-12T00:00:00.000Z",
     "client": null,
     "created_at": "2026-11-12T00:00:00.000Z"

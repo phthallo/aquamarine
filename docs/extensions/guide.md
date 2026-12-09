@@ -38,8 +38,10 @@ enable the extension. To let them pick between more and less access, see
 [Let the person choose what it reaches](#let-the-person-choose-what-it-reaches).
 
 The app names the extension's token after `name`. A `name` that starts with
-"Workflow:", also written with look-alike letters, cannot get a token,
-because tasks made by a workflow are marked that way.
+"Workflow:", also written with look-alike letters, cannot get a token. This
+is a courtesy so that task labels do not confuse people: the server marks a
+workflow's tasks by how they were made, never by the name. An extension's
+token cannot have `run:workflows` or `propose:workflows`.
 
 If the server stops taking the token, for example because the person was
 removed from the workspace or signed the token out, the extension stops and

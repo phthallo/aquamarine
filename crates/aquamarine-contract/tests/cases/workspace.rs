@@ -29,6 +29,7 @@ pub const CASES: &[Case] = &[
     case("workspace/report-counts-week", report_counts),
     case("workspace/changes-scoped-and-deleted", changes_scoped),
     case("workspace/daily-report-once", daily_report_once),
+    case("workspace/daily-plan-retried", daily_plan_retried),
 ];
 
 /// Preferences whose shape the clients own.
@@ -625,6 +626,27 @@ fn daily_report_once(env: &Env) -> Outcome {
 
 /// The jobs and mail checks of [`daily_report_once`] for `slot`.
 fn daily_report_for(env: &Env, ws: &Workspace, ana_email: &str, slot: &str) -> Outcome {
+    // Checks the claim above instead of trusting it: no other workspace's
+    // workday ends in the 15 minutes before the slot (a zone Postgres does
+    // not know is taken as UTC).
+    let others: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM accounts a, LATERAL (SELECT \
+             CASE WHEN EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = a.preferences ->> 'timezone') \
+             THEN a.preferences ->> 'timezone' ELSE 'UTC' END AS zone, \
+             COALESCE(NULLIF(a.preferences ->> 'work_end', ''), '17:00')::time AS work_end) p \
+             WHERE a.onboarded_at IS NOT NULL AND a.id <> $1 \
+             AND mod((extract(epoch FROM ((($2::timestamptz) AT TIME ZONE p.zone)::time - p.work_end)) / 60)::int \
+             + 1440, 1440) < 15",
+        )
+        .bind(ws.account_id)
+        .bind(slot.to_string()),
+    )?;
+    if others != 0 {
+        return Err(format!(
+            "{others} other workspaces end their workday just before {slot}"
+        ));
+    }
     let hour: u32 = slot[11..13].parse().map_err(|_| "a slot hour")?;
     let ends_at = |zone: &str, end: String| {
         env.exec(
@@ -670,6 +692,57 @@ fn daily_report_for(env: &Env, ws: &Workspace, ana_email: &str, slot: &str) -> O
         if sent != 1 {
             return Err(format!("{address} got {sent} daily reports, not 1"));
         }
+    }
+    Ok(())
+}
+
+/// A Slack plan whose post failed, or that a stopped job left claimed, is
+/// posted by the next report job while it is within 3 hours of its first
+/// claim and has had fewer than 3 tries; others stay as they are.
+fn daily_plan_retried(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let seed = |day: i32, state: &str, attempts: i32, age: &str, claimed: &str| {
+        env.exec(
+            sqlx::query(
+                "INSERT INTO report_deliveries (account_id, local_date, kind, created_at, state, \
+                 attempts, claimed_at) VALUES ($1, DATE '2026-01-01' + $2, 'daily_plan', \
+                 now() AT TIME ZONE 'UTC' - $4::interval, $3, $5, \
+                 now() AT TIME ZONE 'UTC' - $6::interval)",
+            )
+            .bind(ws.account_id)
+            .bind(day)
+            .bind(state.to_string())
+            .bind(age.to_string())
+            .bind(attempts)
+            .bind(claimed.to_string()),
+        )
+    };
+    seed(0, "failed", 1, "1 hour", "1 hour")?;
+    seed(1, "sending", 1, "1 hour", "20 minutes")?;
+    seed(2, "sending", 1, "1 hour", "1 minute")?;
+    seed(3, "failed", 3, "1 hour", "1 hour")?;
+    seed(4, "failed", 1, "4 hours", "4 hours")?;
+    let job: i64 = env.scalar(sqlx::query_scalar(
+        "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+         VALUES ('DailyReportJob', '{}'::jsonb, now() AT TIME ZONE 'UTC', 1, \
+         now() AT TIME ZONE 'UTC') RETURNING id",
+    ))?;
+    wait_for_jobs(env, "id::text = $1", &job.to_string())?;
+    let states: Vec<String> = (0..5)
+        .map(|day| {
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT state || ' ' || attempts FROM report_deliveries \
+                     WHERE account_id = $1 AND local_date = DATE '2026-01-01' + $2",
+                )
+                .bind(ws.account_id)
+                .bind(day),
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    let expected = ["sent 2", "sent 2", "sending 1", "failed 3", "failed 1"];
+    if states != expected {
+        return Err(format!("plans after the job: {states:?}"));
     }
     Ok(())
 }

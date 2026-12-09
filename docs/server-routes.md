@@ -41,7 +41,18 @@ Attachments go to an S3-compatible bucket when `AQUAMARINE_S3_BUCKET`,
 (`AQUAMARINE_S3_ENDPOINT` for MinIO, `AQUAMARINE_S3_REGION` defaults to
 `us-east-1`), and otherwise to `AQUAMARINE_FILES_DIR`, default
 `storage/files` under the working directory. `AQUAMARINE_ATTACHMENT_MAX_MB`
-caps each file, default 25.
+caps each file, default 25. `AQUAMARINE_WORKSPACE_FILES_MB` caps what one
+workspace's attachments (each distinct file once, sealed or not) and
+extension files' ciphertext hold together, default 5120 (5 GB); an upload
+that would pass it answers 413 with `error`, `used` and `limit`, checked
+under a per-workspace advisory lock so concurrent uploads cannot pass it.
+An upload whose `Content-Length` passes it is refused before its body is
+read. `POST /attachments?replaces=<id>` leaves out the bytes of the plain
+attachment it copies, so moving a full workspace to sealed copies does not
+stop halfway; the plain row stays until the device deletes it. An extension
+file sent again under an id it already has answers 409 before the limit is
+checked. Case `attachments/workspace-limit`.
+`GET /settings/members` answers both as `files`.
 
 Run the suite once the server answers `GET /up`:
 
@@ -130,14 +141,29 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 `workspace/onboarding-show`, `workspace/onboarding-update`,
 `workspace/onboarding-first-step`, `workspace/onboarding-validates`.
 
-- [x] POST /api/v1/session
+- [x] POST /api/v1/session (new in Rust: needs `pending`, the token
+  `POST /session/code` answered, or the emailed link's `proof`; a guess
+  without one that names a live code of the address answers as an expired
+  code and counts nothing, and a wrong guess counts only against the code
+  it names, so someone who knows the address cannot end its codes. Cases
+  `auth/session-code-mails-the-code`, `signin/magic-link-other-browser`.)
 - [x] DELETE /api/v1/session
-- [x] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`)
+- [x] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`;
+  new in Rust: answers `pending`, stored as `magic_links.pending_digest`,
+  the same answer for every valid address; the browser's `POST /session`
+  keeps it in the cookie session, and the mail's link carries `proof`, an
+  HMAC of the code's id under a key derived from the at-rest key)
 - [x] POST /api/v1/session/github/device (calls GitHub through `GithubSignIn`)
 - [x] POST /api/v1/session/github/token (calls GitHub)
 - [x] POST /api/v1/session/github/web
 - [x] POST /api/v1/session/github/web/token
 - [x] POST /api/v1/profile
+- [x] DELETE /api/v1/profile (new in Rust: deletes one's own account,
+  confirmed with a fresh sign-in code and its `pending` token; refused while the person owns a
+  workspace with other members; workspaces they own alone go through the
+  same path as `DELETE /accounts/:id`, files and grant revocations
+  included; the others they leave as `DELETE /settings/membership`. Case:
+  `settings/profile-delete`)
 - [x] POST /api/v1/accounts
 - [x] DELETE /api/v1/accounts/:id (once the delete commits, one task off
   the request deletes the workspace's files and revokes each connection's
@@ -431,14 +457,16 @@ Differences from Rails:
   restart in between loses them.
 - Rails posts webhooks to any address. Rust applies `OutboundUrl`'s blocked
   ranges and pins the resolved addresses, unless
-  `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true.
+  `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` is true.
+  `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not affect webhooks.
 - The User-Agent is `Aquamarine`, and no proxy is used.
 
 `settings/webhooks-delivery` listens on 127.0.0.1:3989. Rails' test
 environment uses the `:test` job adapter, so run Rails with the
 `RUBYOPT` hook in unit 25.
 
-Run Rust with `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=1` for that case, and with
+Run Rust with `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS=1` for that case
+(and for `focus/finished-webhook`), and with
 `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
 `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` set to
 `aquamarine-test-key-not-for-production` (Rails' test fallback) for the
@@ -465,14 +493,29 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 - [x] DELETE /api/v1/settings/members/:id (also signs the member's clients
   out of the workspace: their scoped, MCP and key tokens bound to it are
   deleted, so inviting them back does not bring those tokens back)
+- [x] DELETE /api/v1/settings/membership (new in Rust: a member other than
+  the owner leaves, with the same clean-up as being removed. Case:
+  `settings/members-leave`)
 - [x] PATCH /api/v1/settings/members/:id (owner only; sets `role` to `admin` or `member`)
 - [x] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
 - [x] DELETE /api/v1/settings/invitations/:id
 - [x] GET /api/v1/settings/export (also `.json`, `.zip` and `?format=zip`)
 - [x] POST /api/v1/settings/import
 
-An invitation for an address with no account enqueues
-`InvitationMailer.invite` (unit 25). Adding an existing user sends no mail.
+Every address that is not a member yet gets a pending invitation and an
+`InvitationMailer.invite` job (unit 25), people with a profile included;
+an address that is already a member gets no mail. A pending address is
+mailed again only 10 minutes after its last mail (`invitations.mailed_at`),
+and at most 20 invitation mails go out an hour from one member, in any
+workspace, and 20 from one workspace, by any member (429 "You can send 20
+invitations an hour. Try again later." or "This workspace can send 20
+invitations an hour. Try again later."). They are counted from
+`invitation_mails`, one row per mail queued, which deleting or declining an
+invitation does not touch (case `settings/invitations-limited-after-delete`).
+The invite takes the workspace row lock and the member's advisory lock
+before it reads the pending invitation, so two invites at once are counted
+one after the other and the second reads the first as mailed. Both rules
+hold across restarts and processes.
 
 An import sends `page.updated` through `webhooks.rs` for each existing note
 whose body it changes. Creates send no webhook.
@@ -1354,13 +1397,20 @@ Differences from Rails:
   provider. Rails skips the push for pulled creates and updates but pushes
   pulled deletes back.
 - `DailyReportJob` logs a failed Slack daily plan and carries on with the
-  other workspaces. Rails fails the job.
+  other workspaces. Rails fails the job. The plan is claimed first: a
+  `report_deliveries` row in state `sending` is committed, then the plan
+  is posted and the row marked `sent` or `failed`. Each later
+  `DailyReportJob` (every 15 minutes) posts again the plans that failed or
+  that a stopped job left `sending` for 10 minutes, while they are within
+  3 hours of their first claim and have had fewer than 3 tries, claiming
+  each again first; after that the plan is not posted. A job stopped
+  between the post and the mark can post a plan twice.
 - `DailyReportJob` and `WeeklyReportJob` decide from the slot they were
   queued for (`args.slot`), so a job that runs up to 3 hours late still
-  sends for that slot, and record each report email and Slack plan in
+  sends for that slot, and record each report email in
   `report_deliveries` (one per member, workspace, local day and kind) in
-  the transaction that queues or posts it, so that a second job or a change
-  of time zone sends nothing twice. The weekly report is kept by its local
+  the transaction that queues it, so that a second job or a change of time
+  zone sends nothing twice. The weekly report is kept by its local
   Sunday, not by the week's last day, so a `week_start` changed between two
   slots of that Sunday does not send it again. Rails decides from the clock and
   records nothing.
@@ -1442,8 +1492,9 @@ skips runs an hour later, and one that it repeats runs once. A workflow
 that runs on a device, and only time starts may start one, is due while
 one of its time starts is due; the job leaves it to the device that claims
 it, and that device's run moves the due starts on. An extension's manifest
-declares a workflow's one start with `trigger` and that kind's fields, and
-its member may change only a schedule start's `run_at`. `GET
+declares a workflow's one start with `trigger` and that kind's fields
+(`trigger: "call"` is refused: only the member opens a workflow to outside
+clients), and its member may change only a schedule start's `run_at`. `GET
 /ai/settings` also answers `workflow_blocks`: `records`, each `{record,
 label, actions, sealed}`, then one `ExtensionRecord` entry per collection
 of each installed extension (by extension name, then collection name) with
@@ -1508,14 +1559,26 @@ extension code decides a start or a condition. An extension's workflow keeps
 the conditions its manifest gives it, which are none.
 
 Clock conditions hold every start back while they are false. A change start
-leaves its changes unread until they hold. A time start that comes while
-they are false is skipped and moves to its next time, with no run and no
-notification; `GET /workflows/due` likewise leaves out a device workflow
-they hold back and moves its due starts on, and its `claim` answers 409. A
-time start's next time skips the times they hold back,
-looking up to eight weeks ahead. A workflow answers `warning: {message,
-starts}` naming the time starts that never fall within them, and null
-otherwise; its `next_run_at` leaves those starts out. Maker and record conditions are checked only for the changes a
+leaves its changes unread until they hold. A time start is checked at the times its due starts were due, not when the
+job or a device gets to it: one that was due while they were false is
+skipped and moves to its next time, with no run and no notification;
+`GET /workflows/due` likewise leaves out a device workflow they hold back
+and moves its due starts on (in a transaction of its own that locks the
+workflow row first), and its `claim` answers 409. A time window includes
+both ends to the minute. A time start's next time skips the times they
+hold back, looking up to eight weeks ahead; an interval steps from its
+scheduled slot, taken to the minute, to the first slot after now. A time
+zone change works out schedules and intervals again, locking the
+workspace's workflow rows before their starts. A workflow answers
+`warning: {message, starts}` naming the time starts that never fall within
+them, and null otherwise; its `next_run_at` leaves those starts out. Stored
+conditions that no longer parse answer `warning: {message: "This
+workflow's conditions could not be read, so it does not start. Set its
+conditions again.", starts: []}`; such a workflow starts on nothing, a time
+start moves on, "Run now" and an outside ask answer 409 with the message,
+the server logs it once per process, and a save without `conditions` keeps
+the stored ones. The client that proposed a workflow gets `warning: null`,
+as it is worked out on the workspace's time zone. Maker and record conditions are checked only for the changes a
 change start reads: a condition for another record kind is left out, as is
 a group with nothing left, and with nothing left the change passes. They
 read the record's state when the job reads the change, not what the change
@@ -1559,7 +1622,11 @@ newest change it has read in `last_change_id`, one cursor for all its change
 starts. It is set to the workspace's newest change when the set of record
 kinds, actions and collections its change starts watch changes and when the workflow is
 resumed, so changes made before then never start it; other edits, a time
-start's included, leave it alone.
+start's included, leave it alone. A start read back as `missing` and the
+same start sent again count as the same watch. When the job's probe finds
+no change past the cursor that the workflow watches, the cursor moves to
+the workspace's newest change (rows another transaction holds are skipped,
+not waited for), so each minute's probe scans only what is new.
 
 Each minute, after the due workflows, the job finds with one query the
 enabled workflows that have an unread change matching one of their change
@@ -1678,7 +1745,8 @@ Both apply the same rules, over MCP for a full token too:
   start at all.
 - `input`: text of at most 2,000 characters (422 "Input is too long
   (maximum is 2000 characters)", or "Input must be text"); blank is none.
-  A workflow that runs one tool or holds a key copy refuses it with 422
+  A workflow that runs one tool or holds a live (unexpired) key copy
+  refuses it with 422
   "This workflow takes no input: it holds a key copy or runs one tool.",
   checked when the row is locked and again once the key copy's verdict is
   known. The prompt gains `<outside_input client="<name>">`, the sentence
@@ -1700,9 +1768,76 @@ Both apply the same rules, over MCP for a full token too:
   /workflows/:id/runs` shows it as `asked_by` (null for other runs). Loop
   counting leaves these runs out. The run's writes are the app AI's (origin
   `agent`), so they start no workflow.
+- A run sent `input` is limited to the token's scopes (case
+  `ai/workflows-call-limited`). `begin` stores them in `context.limited_to`
+  (every scope for a full token), sets `fetches` false and `remote_servers`
+  to `[]`. Each turn's toolbox then keeps only the tools those scopes cover
+  (`Toolbox::for_caller`, by `scopes_allow`, the check extension workflows
+  use, without an extension's own tools), drops `web_fetch`, `web_search`
+  and remote servers, and the prompt leaves out the member's AI
+  instructions, "About me" and memory note. A full token keeps every
+  workspace tool. `GET /workflows/:id/runs` answers the scopes as
+  `limited_to`, null for other runs. A reply cannot continue a workflow's
+  run (`find_conversation` looks only at runs without a workflow), so the
+  limit has no later turn to escape to. A run with no `input` keeps the
+  workflow's reach.
 
 A full session's `POST /workflows/:id/run` stays "Run now" and refuses
 `input` with 422 "Only an outside client's ask takes input".
+
+Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
+`clients`, `client_access` in `routes/workflows.rs`; cases
+`ai/workflows-change-limited` and `ai/workflows-change-mixed`).
+
+- `changes` keeps `writer_id`, `writer_identity_id` and `writer_scopes`
+  (migration `20261209092000`). `auth::authenticate` puts the session in a
+  task-local slot that the `writer_slot` layer opens for each request, and
+  MCP's `call_tool` sets it again around the tool, since `rmcp` may serve it
+  in another task. `Changes::save` writes it on every row except the app
+  AI's (origin `agent`), whose rows start no run. `writer_scopes` is null
+  for a full session that is not an extension's or a key token
+  (`Session::members_own`); otherwise it is the token's scopes (every scope
+  for an unscoped one), plus an extension's token's own extension scopes.
+  Background jobs set no writer. The migration moves every workflow's
+  `last_change_id` past the rows written before it.
+- A run is full when the change has no writer, when the writer is the
+  owner's identity with null scopes, or when the writer is one of the
+  owner's clients listed with `access = 'full'` in `workflow_clients`
+  (migration `20261209093000`, cascading from `sessions` and `workflows`).
+  Anything else, another member's full session included, is limited to the
+  stored scopes.
+- `batch` stops before the first passing, non-echo change whose reach
+  differs, and the workflow keeps one cursor. The rest start the next run
+  after the 5-minute gap.
+- A limited run of a workflow with instructions gets the outside ask's
+  `context.limited_to`, `fetches` false and `remote_servers` `[]`, and no
+  key verdict is taken, so it is never keyed. A fixed step runs as saved.
+  `context.started_by_client` `{id, name}` names the client when one
+  client made every change (or the limited writer), and `GET
+  /workflows/:id/runs` answers it as `started_by`, null otherwise.
+- The first limited run per owner's client and workflow (not an
+  extension's) inserts a `told` row and sends `workflow_limited`: "<client>
+  started <workflow> with limited reach", body "It could not reach
+  <kinds>.", the workflow's path, and `data {workflow_id, client {id, name},
+  unreached}`. Notifications answer `data` (null for other kinds). Deleting
+  the workflow deletes it.
+- `PATCH /workflows/:id` takes `full_access_clients`, a list of session
+  ids. From a session that is not `members_own`: 403 "Only you, signed in to
+  the app, can choose which clients start this workflow with full access".
+  In a proposal or from a proposer: 422 "A proposed workflow can't give any
+  client full access". On an extension's workflow: 422 "An extension's
+  workflow can't give any client full access". An id that is not the
+  member's own client (scoped, an extension's or a key token, bound to no
+  workspace or this one): 422 "Full access clients can only name your own
+  clients that are limited to scopes, an extension's token or a token that
+  carries keys". A client taken off the list is kept `limited`.
+- `PUT /workflows/:id/clients/:client_id` `{access: "full" | "limited"}`
+  answers the notification's two buttons with the same checks, and answers
+  the workflow.
+- The workflow JSON has `full_access_clients` (ids) and `writers` (`{id,
+  name, scopes, full_access}` for each of the owner's unexpired clients that
+  could write a record one of its change starts watches). Both are `[]` for a
+  proposer.
 
 Proposals (`propose` and `update_once` in `routes/workflows.rs`, cases
 `ai/workflows-proposed` and `ai/workflows-proposed-refused`). `POST
@@ -1767,8 +1902,10 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   device claim and `workflows_list` leave proposals out.
 - The member's `PATCH` clears the mark only when it sends every one of
   `name`, `starts`, `conditions`, `saves`, `fetches`, `remote_server_ids`,
-  and `instructions` or `tool` with `tool_arguments` (the client may have
-  replaced the arguments since the member read them). Another save of a
+  and the step the save leaves: `tool` with `tool_arguments` when the
+  workflow ends with a tool (the client may have replaced the arguments
+  since the member read them), or `instructions` that are not blank when
+  it ends with instructions. Another save of a
   proposal that sends
   `enabled: true` answers 422 "A proposed workflow is turned on only by a
   save that sends every setting: …"; a key grant (`PATCH` with `key` or
@@ -1788,8 +1925,9 @@ through `outbound::chosen`: https only, no user name or password in the URL,
 refused when the host resolves to a loopback, private or link-local address,
 and connected only to the addresses that were checked.
 `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not turn these checks off for
-`web_fetch`, as it does for providers, MCP servers and webhooks; the server
-logs a warning at start when that variable is on. Only a server run with
+`web_fetch`, as it does for providers and MCP servers, and nor does
+`AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS`; the server
+logs a warning at start for each of them that is on. Only a server run with
 `AQUAMARINE_ENV=test` also fetches http or https from a host whose every
 address is a loopback one, which is how the contract case reaches its page;
 other private addresses stay refused there. A host that does not resolve, one
@@ -2034,7 +2172,17 @@ before reading encrypted records." and is no longer offered, and a change
 outside encrypted collections that "Save at once" would save waits for the
 member instead, and the reply ends "Waits for you: this run read encrypted
 data."; `notes_create` and `notes_append` that a device seals are still
-saved by the app. A turn's reads run before its other calls, so a search or
+saved by the app. The held change's `wait_reason` (action JSON, column added
+by migration `20261209083000`) names what was read and what the change is
+to: "Waits for you because this run read encrypted notes and tasks are not
+encrypted."; a held change to an encrypted calendar's event or an encrypted
+collection's record has none. After the call that first opened a copy the
+agent writes the kinds the copy covers into `context.read_encrypted`, and a
+toolbox built from the row starts as having read (`Toolbox::already_read`).
+`begin` sets the same key for a device run whose device sent notes where
+notes are sealed (`notes`) or people where People is sealed (`people`), so
+such a run holds its plain changes from its first step, with no grant to
+lift it (case `ai/workflows-device-read-encrypted`). A turn's reads run before its other calls, so a search or
 change asked for beside a read counts as after it. `search_after_read` and
 `save_after_read` on the grant lift each rule; the system prompt tells the
 model the rule that applies. It is not given

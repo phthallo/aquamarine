@@ -99,7 +99,7 @@ Each row has a "Runs" button, which opens the runs list under the row, and a men
 **Starting a run.** Five things start one:
 
 - **The member**, with "Run now". It works on a paused workflow too. It ignores the workflow's conditions. It sends the request and shows the note "Started <name>"; the row then reads "running" and its list is read again every 3 seconds until no run is in progress. A second start while one runs answers "This workflow is already running.". More than 30 starts in a minute answer "Too many requests. Try again in a minute.". When the run cannot begin, it is saved as a failed run and the error shows.
-- **A time.** The server checks once a minute. "On days at a time" starts at the chosen time on the chosen days on the workspace's clock. A time that a clock change skips runs an hour later, and one the change repeats runs once. "Every few hours" starts N hours after the last scheduled start, counted from the start of a minute. After the server was down, a missed start runs once, not once for each missed time. If a run is still in progress at a start, no run starts for it. The start stays due and is tried again each minute for up to an hour, then moves on. Time starts do not count toward the 5-minute gap or the limit of 24 runs in 24 hours. Only the clock conditions apply to a time start (see "Conditions"). A time start that the clock conditions hold back is skipped, with no run, no failure and no notification, and moves to its next time. The next start skips the times the clock conditions hold back, looking up to eight weeks ahead. Saving the workflow works out a start's next time again when that start is new or changed or the clock conditions change, and resuming works it out again; renaming a workflow does not move it. Changing the workspace's time zone works out schedules again.
+- **A time.** The server checks once a minute. "On days at a time" starts at the chosen time on the chosen days on the workspace's clock. A time that a clock change skips runs an hour later, and one the change repeats runs once. "Every few hours" starts N hours after the last scheduled start, counted from the start of a minute, however late that start ran. After the server was down, a missed start runs once, not once for each missed time. If a run is still in progress at a start, no run starts for it. The start stays due and is tried again each minute for up to an hour, then moves on. Time starts do not count toward the 5-minute gap or the limit of 24 runs in 24 hours. Only the clock conditions apply to a time start (see "Conditions"). A time start that the clock conditions hold back is skipped, with no run, no failure and no notification, and moves to its next time. The next start skips the times the clock conditions hold back, looking up to eight weeks ahead. Saving the workflow works out a start's next time again when that start is new or changed or the clock conditions change, and resuming works it out again; renaming a workflow does not move it. Changing the workspace's time zone works out schedules again, and intervals too, keeping their hours, because the clock conditions are on the new clock.
 - **A change.** See "Change starts" below.
 - **An outside client.** See "Outside asks".
 - **Nothing else.** No webhook, email or completed routine starts a workflow.
@@ -212,7 +212,7 @@ Conditions sit under "Only if" in the form. They decide whether a start starts t
 
 **When each kind is checked.**
 
-- **Clock conditions** are checked when the start comes, on the workspace's clock, for every kind of start except "Run now".
+- **Clock conditions** are checked when the start comes, on the workspace's clock, for every kind of start except "Run now". A time start is checked at the time it was due, so a start inside the window still runs when the server gets to it after the window has closed.
   - A change made while a clock condition is false waits. It is not lost. The workflow starts when the window opens, within the next minute, as one run for the changes that waited, up to 50 records. The 5-minute gap and the limit of 24 runs still apply.
   - A time start that comes while a clock condition is false is skipped (see "Starting a run").
   - An outside client that asks while a clock condition is false is refused.
@@ -223,6 +223,28 @@ Conditions sit under "Only if" in the form. They decide whether a start starts t
   - A condition for another kind of record than the change's is left out. A workflow that watches notes and tasks with "Priority is High priority" still starts on every note change. A group with nothing left to check is left out too, and when nothing is left the change passes.
   - A change that fails the conditions is read and starts nothing. It does not wait for a later run.
   - A template and an archived note start nothing, with or without conditions.
+
+### Changes from outside clients
+
+A change start runs the workflow with everything it can reach only when the change came from someone the member trusts for that workflow:
+
+- the member themself, through the app or any full token of theirs that is neither an extension's nor one that carries keys;
+- a client the member listed under "Full access" on that workflow;
+- the server itself, such as a calendar or task provider's sync, or a routine.
+
+A change from anyone else starts a limited run. That covers a limited API token, an MCP client, a token that carries keys, an extension's token, an integration that writes through a limited token, and another member of the workspace. A limited run reaches only what that client's token can reach, within what the workflow can reach, exactly as an outside ask with text does (see "What a run with input can reach" below). It never fetches web pages, searches the web or uses a remote server. The member's AI instructions, "About me" and memory note are not sent. It never reads with the workflow's key copy, so it can read no end-to-end encrypted record. A workflow that runs one tool is not limited: no text the client wrote reaches it. Another member's full session reaches every kind of record, but nothing outward and none of the owner's own text.
+
+**Who wrote it.** The server records each change with the session that made it and that session's permissions at that moment. Signing the client out later does not turn its changes into a full run. Changes saved before this record existed are never read: when it was added, every workflow moved past them.
+
+**A run's own changes.** A workflow run's changes are the app AI's, so they start no workflow at all, its own or another. That is also why a limit cannot be shed by chaining one workflow into another.
+
+**Mixed changes.** When changes from writers of different reach wait together, they are read in order and each stretch of one reach starts its own run: the client's changes start a limited run, then the member's start a full one on a later tick, after the usual 5-minute gap. Changes that alternate between writers give one run per stretch. No change is skipped, and none is handled with another writer's reach.
+
+**Full access.** The workflow's form lists, under its starts, the member's own clients that could start it: their tokens may change a kind of record one of its change starts watches. Each row shows the client's name and its permissions. Ticking a row asks "<client> will be able to start this workflow with everything the workflow can reach. Text it writes could steer the run." Only the member, signed in to the app or with a full token of theirs, can tick a row. A proposal cannot, and a workflow an extension made has no list. Signing the client out takes it off every list.
+
+**Told once.** The first time a client of the member's starts a limited run of a workflow, the member gets the notification "<client> started <workflow> with limited reach", which names what the run could not reach (kinds only, such as "notes, calendar events, web pages"). It has two buttons: "Allow for this workflow" adds the client to the list, and "Keep limited" keeps it off. Either way, the member is not told about that client and workflow again.
+
+**In the runs list.** A run that a client's changes started reads "Started by <client> · Limited: <kinds> only" when it was limited. Its detail links to the client's row on the form.
 
 ### Outside asks
 
@@ -235,17 +257,18 @@ Both are unticked at first, so a client has neither unless the member ticks it. 
 
 **What the client can do.** It names a workflow by its name or id, and may send text of up to 2,000 characters. The run reads that text as information from the client, not as instructions. The client reads the workflows it may ask with `workflows_list` (each has `can_run`) and starts one with `workflows_run`. The member sees the run in the workflow's runs list, headed "Today at 07:00 · asked by Claude". Its changes are made by the app's AI, so they start no other workflow, and the loop flag does not count the run.
 
+**What a run with input can reach.** A run that the client sent text with reaches only what that client's token can reach, within what the workflow can reach: reading and changing are checked apart for each kind of record, extension collections included. A client with only "Read tasks" and "Run" gets a run with the task reads and nothing else, so it cannot read a note, even when the text asks it to. "Save at once" saves only within that reach. Such a run never fetches web pages, searches the web or uses a remote server, and the member's AI instructions, "About me" and memory note are not sent. The run's model is told only which tools it has. The limit is kept on the run, for every turn of it. The runs list answers it as `limited_to`, the client's permissions; it is `null` for every other run. An ask with no text keeps the workflow's own reach.
+
 **What counts.** An ask runs the workflow as the owner, on the owner's AI model, with the workflow's "Ask me first" or "Save at once" setting. It counts toward the 5-minute gap and the limit of 24 runs in 24 hours, the same as a change does. A client over either limit is refused, and the ask does not wait. Record conditions are not checked. Clock conditions are.
 
 **What the client is refused.** The client is told:
 
-- "This workflow cannot be started from outside. ..." for a workflow with no outside-client start, one an extension made, or one that runs on a device.
+- One answer, 404 "No workflow of yours with this id or name can be started from outside. ...", for anything the client may not start: a workflow with no outside-client start, one an extension made, one that runs on a device, a proposal still waiting for review, another member's workflow, and one that does not exist. The client cannot tell these apart.
 - "This workflow is paused.", "This workflow is already running.", "This workflow's clock conditions hold it back now."
 - "This workflow started less than 5 minutes ago. Ask again later." and "This workflow started 24 runs in the last 24 hours. Ask again later."
-- "This workflow takes no input: it holds a key copy or runs one tool." when it sends text to such a workflow.
+- "This workflow takes no input: it holds a key copy or runs one tool." when it sends text to such a workflow. A key copy that has ended no longer counts.
 - "Input is too long (maximum is 2000 characters)" and "Input must be text".
-- "This workflow was proposed by an outside client. It runs only after you review and save it." for a workflow still waiting for review.
-- A workflow of another member, or one that does not exist, is not found. With "Use AI" off a workflow that follows instructions is refused.
+- With "Use AI" off a workflow that follows instructions is refused.
 - "The run could not start. Its owner can see why in the app." when the run is saved as failed (for example the owner has no AI model).
 
 At most 30 asks a minute start from one member, as for "Run now".
@@ -267,7 +290,7 @@ An outside client with the permission "Propose" ("Propose workflows for you to r
 - **The review form** is the workflow form, headed "Review <name>". "Save at once" and "Fetch web pages" start unticked, whatever the client asked for. When the client asked for one, "Claude asked for this" shows under it. A proposal has no remote servers and no "Encrypted data" section.
 - **The buttons.** "Save and turn on" saves every setting and turns the workflow on. The workflow then moves under "Yours" as the member's own. With "Use AI" off and instructions, the form shows "Use AI is off, so it stays paused." and the button reads "Save", which saves the workflow paused. "Cancel" closes the form and leaves the proposal. "Discard" removes the row and shows "Discarded <name>" with "Undo", as for "Delete".
 - **It never runs before that.** No time start, change, outside ask or "Run now" starts it. The client that proposed it can replace or withdraw it until the member saves it, and the member is not notified again. After the member saves it, the client can no longer reach it.
-- **Limits.** A proposal counts toward the member's 20 workflows. At most 10 proposals wait for review at once. One client proposes at most 10 in 24 hours. A proposal that nobody reviews is deleted after 30 days, with its notification. A proposal cannot use remote servers, hold a key copy or run on a device. A proposal that follows instructions is refused while "Use AI" is off.
+- **Limits.** A proposal does not count toward the member's 20 workflows until the member saves it. At most 10 proposals wait for review at once. One client proposes at most 10 in 24 hours. A proposal that nobody reviews is deleted after 30 days, with its notification. A proposal cannot use remote servers, hold a key copy or run on a device. A proposal that follows instructions is refused while "Use AI" is off.
 
 ### Key copies
 
@@ -331,7 +354,7 @@ A key copy is a copy of the key of an end-to-end encrypted collection that the m
 - It is told only the workflow's instructions. The member's own Instructions under AI Behaviour and the note titled "memory" are not sent.
 - It has no "Fetch web pages" and no remote server, whatever the workflow's row says. It has web search only when "Allow web search" was ticked and the member's search provider still has the host the copy was given for.
 - From the first tool call that reads with the copy, the run has read encrypted data until it ends. Its model is told so at the start: search the web first, and its changes outside encrypted records wait once it has read. A search after that is refused ("This run has read encrypted data, so it can no longer search the web. Search before reading encrypted records.") and web search is no longer offered. When the model asks for a read and a search or a change in the same step, the read is done first, so the search or change counts as after it.
-- "Ask me first": every write waits, as for any workflow. "Save at once": until the run has read encrypted data it saves what any saving run saves. After that, every change outside encrypted data waits for the member as an ordinary proposal, and the run's reply ends "Waits for you: this run read encrypted data." A record that is not encrypted reaches synced calendars, webhooks, report emails and connected apps only once the member accepts it.
+- "Ask me first": every write waits, as for any workflow. "Save at once": until the run has read encrypted data it saves what any saving run saves. After that, every change outside encrypted data waits for the member as an ordinary proposal, and the run's reply ends "Waits for you: this run read encrypted data." Each such change gives its reason, such as "Waits for you because this run read encrypted notes and tasks are not encrypted." (`wait_reason`); a change to an encrypted calendar's event or an encrypted collection's record waits for a device instead and gives none. The run's row keeps that it has read, and which kinds of record, so a run built again from its row holds to it. A record that is not encrypted reaches synced calendars, webhooks, report emails and connected apps only once the member accepts it.
 - "Search after reading encrypted data" and "Save after reading encrypted data" lift each rule for that workflow. With one on, a planted instruction in a note, an event or a search result can make the run send note text to the search provider, or copy it into records that are not encrypted; nothing stops it, and the owner is notified once per run (`workflow_key_search`, `workflow_key_saved`). Turning either on or off needs "Renew" and the dialog again. A change in the database that turns one on fails the next run with "This workflow changed after it was given access to encrypted data." and deletes the copy.
 - Writes to encrypted notes are applied by a device, as under "Encrypted workspaces". A change to a published note waits for the member in both modes, and shows as an ordinary proposal in the runs list and the pending bar, not as "Waiting for one of your devices". The server cannot tell which encrypted note a day's daily note is, so an append to a day's note also waits while any encrypted note in the workspace is published.
 - The run's reply is stored on the server in plain, as for any workflow run, and can repeat text the run read. What it read is not stored: the run keeps no record of its tool results or its conversation. The reply is deleted with the run.
@@ -377,6 +400,7 @@ A run on a device reads notes the app decrypted, so it can't send them out. Whil
 - The app sends the notes changed since the last successful run, oldest first: at most 40 notes, each cut to 20,000 characters and 300,000 in all. A run with no successful run to start from, such as the first, reads the last 30 days, and at least the 40 notes changed most recently, however old; so does "Run now" after a run that failed. When notes are left over, the next start stays due and the next run starts after the last note sent.
 - The notes go into that run's prompt only. When the run ends, they are cut from the stored prompt and the transcript is cleared. A change of such a run that is skipped, replaced, failed or undone keeps only the ids it named, as a keyed run's does.
 - After the run, the app seals what it wrote to encrypted notes, as for any agent write.
+- Where notes are encrypted, a run the device sent notes with has read encrypted data from its start; so has one sent People's people where People is encrypted. In "Save at once" its changes to encrypted notes still save without asking once a device encrypts them, but every change the server would save in plain form, such as a new task, waits for the member, in every step of the run, with the reason "Waits for you because this run read encrypted notes and tasks are not encrypted." The model is told so at the start, and the reply ends "Waits for you: this run read encrypted data." A run sent no notes saves as any workflow does. In a workspace whose notes are not encrypted nothing changes.
 - For an extension's workflow, the app also sends that extension's context, when the run's tools reach it:
   - where notes are encrypted, the notes tagged with the extension's id, newest first: at most 40, each cut to 20,000 characters;
   - where People is encrypted and running, each person's id, name and `close`, close people first: at most 500;
@@ -454,7 +478,7 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 **History and undo.** "Undo" in the runs list. Delete has its own 10-second Undo. The runs list keeps the last 10 runs. Workflow runs are not in the AI's History.
 
-**Containers.** Per workspace and per member, at most 20 workflows, proposals included, and at most 10 proposals waiting.
+**Containers.** Per workspace and per member, at most 20 workflows, proposals not included, and at most 10 proposals waiting.
 
 **Archived and locked state.** A locked note or event (key not held here) cannot be read by a run, unless the workflow holds a key copy of its collection and the copy has not ended.
 
@@ -486,6 +510,8 @@ The "before extended" column covers the open form and the menu. "While extended"
 - With a run in progress, deleting the workflow ends the run.
 - Turning a key copy off, or removing it, while a keyed run is going fails that run with "Access to encrypted data was removed during the run.".
 - A change that a keyed run proposes and that nobody decides in 30 days is skipped and keeps only its ids and the tool's name.
+- A task that is created already done does not start "A task is completed": it was added, not completed. It starts "A task is added".
+- A workflow whose stored conditions the server can no longer read does not start at all. Its `warning` reads "This workflow's conditions could not be read, so it does not start. Set its conditions again.", and "Run now" or an outside ask is refused with the same text. Saving new conditions ends it.
 
 ## Open questions and verification
 

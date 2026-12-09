@@ -47,7 +47,7 @@ The user can keep typing, and can use the rest of Settings. The list does not re
 
 ### Finishing
 
-**Invite.** The address is trimmed and sent. The server compares it without regard to case and stores it in lower case. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join only when they accept ([email](../external/email.md)). Inviting an address that already has a pending invitation reuses that invitation and sends the email again. Inviting someone who is already a member changes nothing and sends no email. The list is replaced by the server's list and the field is emptied. If the server refuses the address, an error note shows "That email address does not look right." and the address stays in the field.
+**Invite.** The address is trimmed and sent. The server compares it without regard to case and stores it in lower case. Every address that is not a member yet gets a pending invitation and an email, including people who already have a profile; they join only when they accept ([email](../external/email.md)). Inviting an address that already has a pending invitation reuses that invitation and sends the email again, unless it was sent in the last 10 minutes. A member creates or emails at most 20 invitations an hour; past that the server refuses with "You can send 20 invitations an hour. Try again later." and an error note shows it. Inviting someone who is already a member changes nothing and sends no email. The list is replaced by the server's list and the field is emptied. If the server refuses the address, an error note shows "That email address does not look right." and the address stays in the field.
 
 **Withdraw.** Asks `Withdraw the invite to <address>?` with the body "The link in their email stops working." and the buttons "Withdraw" and "Cancel". On accepting, the row disappears when the server accepts.
 
@@ -55,7 +55,7 @@ The user can keep typing, and can use the rest of Settings. The list does not re
 
 **Role.** The owner sees a drop-down labelled "Role of <name>" with "Member" and "Admin" in place of the role chip on every other member's row. Choosing one sends it at once; the list is replaced by the server's list. If the server refuses, an error note shows and the drop-down goes back to the old role. The owner's own role cannot be changed, and no one else can change a role: the server answers "Only the workspace owner can change roles."
 
-There is no way to leave the workspace from this group.
+There is no way to leave the workspace from this group yet. The server lets a member other than the owner leave (`DELETE /settings/membership`, answered 422 "The owner cannot leave the workspace. Delete it instead, once it has no other members." for the owner), with the same clean-up as being removed, and lets a person delete their own account with a fresh sign-in code (`DELETE /profile`); the app shows neither.
 
 When a request is refused, an error note shows the server's message for 6 seconds and the list is unchanged. A removed member loses access to the workspace at once; what they had made stays in the workspace.
 
@@ -67,7 +67,8 @@ When a request is refused, an error note shows the server's message for 6 second
 | Admin | Sees "Remove", "Withdraw" and the "Invite" row. | A role changed elsewhere shows only after the tab is opened again. |
 | Member | Sees the list only. | Same. |
 | Address already has a profile | A pending invitation and an email, as for any address; the person sees "Join" and "Decline" in their workspace menu. | Not applicable. |
-| Address already invited | The pending invitation is reused and the email is sent again; no second row. | Not applicable. |
+| Address already invited | The pending invitation is reused and the email is sent again, unless it was sent in the last 10 minutes; no second row. | Not applicable. |
+| 20 invitations in an hour | The member has had 20 invitation emails sent in the last hour, in any workspace: the server refuses with "You can send 20 invitations an hour. Try again later." and an error note shows it. A workspace whose members have had 20 sent in the last hour is refused with "This workspace can send 20 invitations an hour. Try again later.". Every email counts, one sent again included, and deleting or declining an invitation does not give it back. | Not applicable. |
 | Address already a member | Nothing changes and no email is sent. | Not applicable. |
 | Narrow window | Same. | No effect. |
 | Web app or desktop app | Same. | No effect. |
@@ -116,7 +117,7 @@ After any of these the user is left on the Members and folder tab, with the list
 
 **AI and MCP.** An MCP client with `write:settings` can invite and remove members.
 
-**Notifications and webhooks.** Every invitation sends an invitation email. No webhook fires.
+**Notifications and webhooks.** An invitation sends an invitation email when it is made, and again when it is sent again more than 10 minutes after its last email. No webhook fires.
 
 **Preferences.** None of the preferences change this group. A new member starts with the default value of each of their own preferences ([preferences](preferences.md)).
 
@@ -124,13 +125,13 @@ After any of these the user is left on the Members and folder tab, with the list
 
 - **The only owner.** The owner row has no "Remove". The server refuses to remove an owner.
 - **Own row.** The user's own row has no "Remove" even for an admin.
-- **Same address twice.** Inviting an address that already has a pending invitation shows one row and sends the email again.
+- **Same address twice.** Inviting an address that already has a pending invitation shows one row and sends the email again, unless it was sent in the last 10 minutes.
 - **Invitation accepted.** An accepted invitation leaves the pending list and the person shows as a member the next time the tab is opened.
 - **Email delivery.** The invitation row appears whether or not the email is delivered. The client cannot tell.
 
 ## Open questions and verification
 
 - **Not confirmed:** what a removed member sees if they have the workspace open; whether a pending invitation expires.
-- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/members-and-invitations", "settings/members-managed-by-admins-only", "settings/members-owner-stays", "settings/members-roles-set-by-the-owner", "settings/invitations-check-the-address" and "settings/invitations-mail-the-address". Client: `clients/app/test/settings.test.tsx` "locks workspace settings for a plain member and lets the owner set roles" covers the role drop-down only.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/members-and-invitations", "settings/members-managed-by-admins-only", "settings/members-owner-stays", "settings/members-roles-set-by-the-owner", "settings/members-removed-tokens-signed-out", "settings/members-leave", "settings/profile-delete", "settings/invitations-check-the-address", "settings/invitations-are-limited" and "settings/invitations-mail-the-address". Client: `clients/app/test/settings.test.tsx` "locks workspace settings for a plain member and lets the owner set roles" covers the role drop-down only.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

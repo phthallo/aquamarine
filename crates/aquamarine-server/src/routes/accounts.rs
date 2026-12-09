@@ -46,7 +46,7 @@ impl Controller for PendingInvitationsController {
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/profile", post(create_profile))
+        .route("/profile", post(create_profile).delete(destroy_profile))
         .route("/accounts", post(create))
         .route("/accounts/{id}", delete(destroy))
         .route("/invitations/{id}", delete(decline_invitation))
@@ -357,19 +357,30 @@ async fn destroy(
         .get("confirm_takedown")
         .is_some_and(preferences::boolean);
     guard(&mut tx, account, confirmed).await?;
-    // Read before the rows go, and revoked once the delete has committed,
-    // so that a refused delete leaves the connections working.
-    let grants: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let grants = grants_of(&mut tx, account).await?;
+    delete_account(&mut tx, account).await?;
+    tx.commit().await?;
+    after_delete(&state, account, grants);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+type Grant = (String, Option<String>, Option<String>);
+
+/// Read before the rows go, and revoked once the delete has committed, so
+/// that a refused delete leaves the connections working.
+async fn grants_of(conn: &mut PgConnection, account: Uuid) -> Result<Vec<Grant>, ApiError> {
+    Ok(sqlx::query_as(
         "SELECT provider, access_token, refresh_token FROM connections WHERE account_id = $1",
     )
     .bind(account)
-    .fetch_all(&mut *tx)
-    .await?;
-    delete_account(&mut tx, account).await?;
-    tx.commit().await?;
-    // Off the request, so that a client that goes away cannot stop it. A
-    // server that stops now leaves the rest: the daily file sweep removes
-    // the files in production, and nothing revokes the grants later.
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Off the request, so that a client that goes away cannot stop it. A
+/// server that stops now leaves the rest: the daily file sweep removes the
+/// files in production, and nothing revokes the grants later.
+fn after_delete(state: &AppState, account: Uuid, grants: Vec<Grant>) {
     let files = state.files.clone();
     tokio::spawn(async move {
         let mut revoking = tokio::task::JoinSet::new();
@@ -385,6 +396,117 @@ async fn destroy(
         // Dropping the set would abort the revocations still running.
         while revoking.join_next().await.is_some() {}
     });
+}
+
+/// `DELETE /profile`: the signed-in person deletes their account, confirmed
+/// with a fresh sign-in code (`code`) sent to their address, with the
+/// `pending` token `POST /session/code` answered. Refused while
+/// they own a workspace with other members. A workspace they own alone is
+/// deleted as `DELETE /accounts/:id` deletes it (`confirm_takedown` as
+/// there); every other workspace they leave as `DELETE
+/// /settings/membership` does. Then their user, AI settings and runs, and
+/// their identity with its sessions, keys, passkeys and codes go.
+async fn destroy_profile(
+    ctx: Signed<ProfilesController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    ctx.session.require_unrestricted()?;
+    let identity = ctx.session.identity_id;
+    let mut tx = state.pool.begin().await?;
+    // Codes are found by the session's own address, so a right one is
+    // always this identity's.
+    let redeemed = super::sessions::redeem_magic_link(
+        &mut tx,
+        &params.text("code"),
+        &ctx.email_address,
+        &params.text("pending"),
+    )
+    .await?;
+    if let Err(message) = redeemed.identity() {
+        // A wrong guess counts against the code.
+        tx.commit().await?;
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message));
+    }
+    sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(identity)
+        .execute(&mut *tx)
+        .await?;
+    let mut deleted = Vec::new();
+    if let Some(user) = &ctx.user {
+        let memberships: Vec<(Uuid, Uuid, i32, String)> = sqlx::query_as(
+            "SELECT m.id, m.account_id, m.role, a.name FROM memberships m \
+             JOIN accounts a ON a.id = m.account_id WHERE m.user_id = $1 \
+             ORDER BY a.id FOR UPDATE OF a",
+        )
+        .bind(user.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let confirmed = params
+            .get("confirm_takedown")
+            .is_some_and(preferences::boolean);
+        for (_, account, role, name) in &memberships {
+            if *role != OWNER {
+                continue;
+            }
+            let others: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM memberships WHERE account_id = $1 AND user_id <> $2)",
+            )
+            .bind(account)
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if others {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!(
+                        "You own {name}, which has other members. Remove them or delete that workspace first."
+                    ),
+                ));
+            }
+            guard(&mut tx, *account, confirmed).await?;
+        }
+        for (membership, account, role, _) in memberships {
+            if role == OWNER {
+                let grants = grants_of(&mut tx, account).await?;
+                delete_account(&mut tx, account).await?;
+                deleted.push((account, grants));
+            } else {
+                super::members::remove(&mut tx, account, membership, user.id, identity).await?;
+            }
+        }
+        // Rows of theirs not bound to a workspace they own.
+        for table in [
+            "ai_actions",
+            "ai_runs",
+            "ai_providers",
+            "remote_mcp_servers",
+            "web_search_providers",
+        ] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
+                .bind(user.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for table in ["magic_links", "passkeys", "sessions"] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE identity_id = $1"))
+            .bind(identity)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM identities WHERE id = $1")
+        .bind(identity)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for (account, grants) in deleted {
+        after_delete(&state, account, grants);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

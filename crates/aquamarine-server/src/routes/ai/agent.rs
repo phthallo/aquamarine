@@ -55,6 +55,30 @@ fn saves(context: &Map<String, Value>) -> bool {
     context.get("saves").and_then(params::boolean) == Some(true)
 }
 
+/// The kinds of encrypted record a run has read, once it has: set by `begin`
+/// for what a device decrypted, and by the agent after a keyed read.
+fn read_encrypted(context: &Map<String, Value>) -> Option<Vec<String>> {
+    let kinds = context.get("read_encrypted")?.as_array()?;
+    Some(
+        kinds
+            .iter()
+            .filter_map(|k| k.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+/// The scopes a run sent outside input is limited to: those of the token
+/// that sent it (`workflows::begin`).
+pub(crate) fn limited_to(context: &Map<String, Value>) -> Option<Vec<String>> {
+    let scopes = context.get("limited_to")?.as_array()?;
+    Some(
+        scopes
+            .iter()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
 /// The remote MCP servers whose tools an unattended run may use.
 fn remote_servers(context: &Map<String, Value>) -> Vec<Uuid> {
     context
@@ -562,6 +586,9 @@ async fn drive(
     if let Some(workflow) = run.workflow_id {
         tools.for_extension_workflow(&mut conn, workflow).await?;
     }
+    if let Some(scopes) = limited_to(&run.context) {
+        tools.for_caller(scopes);
+    }
     if run.context.get("device_notes") == Some(&Value::Bool(true)) {
         tools.no_outbound();
     }
@@ -578,13 +605,17 @@ async fn drive(
             Some(workflow)
         }
     };
+    if let Some(kinds) = read_encrypted(&run.context) {
+        tools.already_read(kinds);
+    }
     *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider, previous).await?;
     // A keyed run follows its workflow's instructions only: the member's
     // own instructions, About me and memory note can be changed without a key.
     // An extension's workflow is not given them either, as they are the
-    // member's own text and not within its scopes.
-    let personal = if keyed || tools.for_extension() {
+    // member's own text and not within its scopes, nor a run limited to
+    // the scopes of a client that sent input.
+    let personal = if keyed || tools.for_extension() || tools.for_caller_only() {
         String::new()
     } else {
         let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
@@ -713,6 +744,21 @@ async fn drive(
                 }
                 let now = saves.then_some(pool);
                 results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
+                // Kept on the row once a keyed read opened a copy, so that a
+                // run built again from its row still holds its plain changes.
+                // Written again when a read reaches another kind.
+                let kinds = tools.read_kinds();
+                if tools.has_read() && seen.read_stored.as_ref() != Some(&kinds) {
+                    sqlx::query(
+                        "UPDATE ai_runs SET context = context || jsonb_build_object('read_encrypted', $2::jsonb) \
+                         WHERE id = $1",
+                    )
+                    .bind(run.id)
+                    .bind(json!(kinds))
+                    .execute(&mut *conn)
+                    .await?;
+                    seen.read_stored = Some(kinds);
+                }
             }
         }
         let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
@@ -1718,9 +1764,14 @@ async fn handle(
     // What a keyed run writes to a published note waits for the member in
     // every mode, the app's own saving of encrypted notes included.
     let waits = mode(&run.context).keyed && published_note(conn, ws, tool, &args).await?;
-    // Once a keyed run has read encrypted data, a change the server would
-    // save in plain form waits for the member, unless the grant allows it.
-    let held = save.is_some() && !sealed_note && saves_at_once(tool) && tools.holds_plain_saves();
+    // Once a run has read encrypted data, with a key copy or from what its
+    // device sent, a change the server would save in plain form waits for
+    // the member, unless a key copy's grant allows it.
+    let held = save.is_some()
+        && !sealed_note
+        && !on_device
+        && saves_at_once(tool)
+        && tools.holds_plain_saves();
     // A device run's change to a sealed record needs a device to seal it.
     let sealed_record = on_device && tool.extension.is_some();
     let save = save.filter(|_| !waits && !held && !sealed_record);
@@ -1748,6 +1799,29 @@ async fn handle(
     }
     if held {
         seen.held_after_read = true;
+        // An encrypted calendar's event or an encrypted collection's record
+        // waits too, for a device to encrypt it, so it gets no reason.
+        let sealed_target = match &tool.extension {
+            Some(declared) => declared.encrypted(),
+            None => {
+                tool.server.is_none()
+                    && tool.name.starts_with("events_")
+                    && crate::routes::sealed::current_version(
+                        conn,
+                        run.account_id,
+                        "calendar_events",
+                    )
+                    .await?
+                    .is_some()
+            }
+        };
+        if !sealed_target {
+            sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
+                .bind(action)
+                .bind(tools.wait_reason(tool))
+                .execute(&mut *conn)
+                .await?;
+        }
         return Ok(result(
             &call.id,
             format!(
@@ -2033,6 +2107,8 @@ struct Seen {
     /// A change waits that a keyed run would have saved at once, because
     /// the run had read encrypted data.
     held_after_read: bool,
+    /// The row's `read_encrypted` as this process last wrote it.
+    read_stored: Option<Vec<String>>,
 }
 
 /// `web_fetch` calls one run may make, failed ones included.

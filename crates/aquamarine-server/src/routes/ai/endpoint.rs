@@ -690,10 +690,16 @@ impl ServerHandler for Handler {
         if let Some(text) = toolbox::argument_problem(&tool.input_schema(), &args) {
             return tool_result(workspace::failure(&text, Map::new()), Vec::new());
         }
-        let reply = match tool {
-            Served::Core(tool) => call(&caller, &tool, args).await,
-            Served::Extension(declared) => call_extension(&caller, &declared, args).await,
-        };
+        // `rmcp` may serve the call in a task of its own, which the request's
+        // writer does not reach.
+        let writer = caller.session.writer();
+        let reply = crate::changes::as_writer(writer, async {
+            match tool {
+                Served::Core(tool) => call(&caller, &tool, args).await,
+                Served::Extension(declared) => call_extension(&caller, &declared, args).await,
+            }
+        })
+        .await;
         let (reply, also) = reply.map_err(internal)?;
         tool_result(caller.readable_reply(reply), also)
     }

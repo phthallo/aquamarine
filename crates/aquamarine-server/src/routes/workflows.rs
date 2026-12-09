@@ -73,6 +73,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/workflows/extensions/{extension_id}/{key}", put(ensure))
         .route("/workflows/{id}", patch(update).delete(destroy))
+        .route("/workflows/{id}/clients/{client_id}", put(client_access))
         .route("/workflows/{id}/claim", post(claim))
         .route("/workflows/{id}/run", post(run_now))
         .route("/workflows/{id}/runs", get(runs_index))
@@ -195,6 +196,9 @@ struct Workflow {
     /// In their order. None: the workflow starts only from "Run now".
     starts: Vec<Start>,
     conditions: Option<Conditions>,
+    /// The stored conditions do not parse: the workflow does not start, and
+    /// a write that does not send conditions keeps the stored ones.
+    unreadable: bool,
     /// The MCP client the workflow may be in a loop with, which paused it.
     may_loop: Option<String>,
     /// The extension whose manifest declares it, and its id there.
@@ -235,6 +239,7 @@ impl Workflow {
             failures: 0,
             starts: Vec::new(),
             conditions: None,
+            unreadable: false,
             may_loop: None,
             extension: None,
             runs_on: "server".into(),
@@ -244,6 +249,10 @@ impl Workflow {
 
     /// The row's columns, without its starts.
     fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        let (conditions, unreadable) = match workflow_conditions::of_row(row)? {
+            Ok(conditions) => (conditions, false),
+            Err(_) => (None, true),
+        };
         Ok(Self {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
@@ -256,7 +265,8 @@ impl Workflow {
             fetches: row.try_get("fetches")?,
             failures: row.try_get("failures")?,
             starts: Vec::new(),
-            conditions: workflow_conditions::of_row(row)?,
+            conditions,
+            unreadable,
             may_loop: row.try_get("may_loop_client")?,
             extension: row
                 .try_get::<Option<String>, _>("extension_id")?
@@ -284,7 +294,10 @@ impl Workflow {
 
 /// `warning` of a workflow's JSON: the time starts its clock conditions never
 /// let through, which never start it. Null when there are none.
-fn warning(held: &[&Start]) -> Value {
+fn warning(held: &[&Start], unreadable: bool) -> Value {
+    if unreadable {
+        return json!({ "message": workflow_conditions::UNREADABLE, "starts": [] });
+    }
     if held.is_empty() {
         return Value::Null;
     }
@@ -343,7 +356,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "fetches": workflow.fetches,
         "starts": workflow.starts.iter().map(Start::json).collect::<Vec<_>>(),
         "conditions": workflow.conditions.as_ref().map(Conditions::json),
-        "warning": warning(&held),
+        "warning": warning(&held, workflow.unreadable),
         "tool": workflow.tool,
         "tool_arguments": workflow.tool_arguments,
         "next_run_at": next_run_at.map(|at| time::json(at, zone)),
@@ -365,7 +378,93 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
             "name": extension_name,
             "purpose": purpose,
         })),
+        // Filled in for the owner only ([`clients`]).
+        "full_access_clients": [],
+        "writers": [],
     }))
+}
+
+/// The owner's `full_access_clients` of `workflow` and its `writers`: the
+/// owner's clients whose changes could start it, each `{id, name, scopes,
+/// full_access}`, with a short summary of its scopes. Only the owner's own
+/// views have these, never a proposer's.
+async fn clients(
+    conn: &mut PgConnection,
+    workflow: &Workflow,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(Value, Value), sqlx::Error> {
+    let wanted: Vec<(String, Option<String>)> = workflow
+        .starts
+        .iter()
+        .filter(|start| start.kind == "change")
+        .filter_map(|start| {
+            let record = start.on_record.as_deref()?;
+            if record == EXTENSION_RECORD {
+                let extension = start.extension_id.clone()?;
+                let scope = crate::auth::extension_scope("write:extensions", &extension);
+                return Some((scope, Some(extension)));
+            }
+            let (_, scope, ..) = workflow_starts::RECORDS
+                .iter()
+                .find(|(kind, ..)| *kind == record)?;
+            Some((scope.to_string(), None))
+        })
+        .collect();
+    let rows = sqlx::query(
+        "SELECT s.id, s.name, s.kind, s.scopes, s.extension_id, c.access FROM sessions s \
+         JOIN users u ON u.identity_id = s.identity_id LEFT JOIN workflow_clients c \
+         ON c.session_id = s.id AND c.workflow_id = $2 WHERE u.id = $1 \
+         AND (s.account_id IS NULL OR s.account_id = $3) \
+         AND (s.expires_at IS NULL OR s.expires_at > $4) \
+         AND (s.scopes IS NOT NULL OR s.extension_id IS NOT NULL OR s.secret_digest <> '') \
+         ORDER BY s.created_at, s.id",
+    )
+    .bind(user)
+    .bind(workflow.id)
+    .bind(account)
+    .bind(time::now())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut full = Vec::new();
+    let mut writers = Vec::new();
+    for row in &rows {
+        let id: Uuid = row.try_get("id")?;
+        let listed = row.try_get::<Option<String>, _>("access")?.as_deref() == Some("full");
+        if listed {
+            full.push(id.to_string());
+        }
+        let scopes: Option<Vec<String>> = row.try_get("scopes")?;
+        let extension: Option<String> = row.try_get("extension_id")?;
+        let own_extension = (row.try_get::<String, _>("kind")? == "extension")
+            .then_some(extension)
+            .flatten();
+        let writes = wanted
+            .iter()
+            .any(|(scope, of)| match (&own_extension, &scopes) {
+                (Some(own), _) => of.as_ref() == Some(own),
+                (None, None) => true,
+                (None, Some(scopes)) => scopes.iter().any(|s| crate::auth::covers(s, scope)),
+            });
+        if !writes {
+            continue;
+        }
+        let summary = match (&own_extension, &scopes) {
+            (Some(own), _) => format!("The {own} extension's records"),
+            (None, None) => "Every scope".to_string(),
+            (None, Some(scopes)) if scopes.len() > 3 => {
+                format!("{} and {} more", scopes[..3].join(", "), scopes.len() - 3)
+            }
+            (None, Some(scopes)) => scopes.join(", "),
+        };
+        writers.push(json!({
+            "id": id.to_string(),
+            "name": shown_name(row.try_get("name")?),
+            "scopes": summary,
+            "full_access": listed,
+        }));
+    }
+    Ok((json!(full), json!(writers)))
 }
 
 /// The member's own workflow in this workspace, as stored and as answered.
@@ -415,6 +514,9 @@ async fn find_in(
     } else {
         out["conditions_gone"] =
             json!(workflow_conditions::gone(conn, account, workflow.conditions.as_ref()).await?);
+        let (full, writers) = clients(conn, &workflow, account, user).await?;
+        out["full_access_clients"] = full;
+        out["writers"] = writers;
     }
     Ok((workflow, out))
 }
@@ -466,6 +568,7 @@ impl Workflow {
         if let Some(sent) = params.get("conditions") {
             self.conditions =
                 workflow_conditions::parse(sent).map_err(|errors| params::invalid(&errors))?;
+            self.unreadable = false;
         }
         if let Some(name) = p.name.sent() {
             self.name = params::strip(&name.unwrap_or_default()).to_string();
@@ -630,9 +733,16 @@ async fn index(
     let mut starts = workflow_starts::of(&mut conn, &ids).await?;
     let mut out = Vec::with_capacity(rows.len());
     for (row, id) in rows.iter().zip(&ids) {
-        let mut workflow = json(row, starts.remove(id).unwrap_or_default(), ctx.zone)?;
+        let starts = starts.remove(id).unwrap_or_default();
+        let mut workflow = json(row, starts.clone(), ctx.zone)?;
         workflow["key"] = keys.remove(id).unwrap_or(Value::Null);
-        let stored = Workflow::from(row)?;
+        let stored = Workflow {
+            starts,
+            ..Workflow::from(row)?
+        };
+        let (full, writers) = clients(&mut conn, &stored, ctx.account.id, ctx.user.id).await?;
+        workflow["full_access_clients"] = full;
+        workflow["writers"] = writers;
         workflow["device_context"] = device_context(&mut conn, &state.pool, &ctx, &stored).await?;
         workflow["conditions_gone"] = json!(
             workflow_conditions::gone(&mut conn, ctx.account.id, stored.conditions.as_ref())
@@ -730,12 +840,117 @@ fn proposal_refusals(params: &Params) -> Vec<String> {
     {
         errors.push("A proposed workflow runs on the server".to_string());
     }
+    if params.get(FULL_ACCESS_CLIENTS).is_some() {
+        errors.push("A proposed workflow can't give any client full access".to_string());
+    }
     errors
+}
+
+/// The field that lists the member's clients whose changes start full runs.
+const FULL_ACCESS_CLIENTS: &str = "full_access_clients";
+const NOT_OWN_CLIENT: &str = "Full access clients can only name your own clients that are \
+    limited to scopes, an extension's token or a token that carries keys";
+const ONLY_THE_MEMBER: &str = "Only you, signed in to the app, can choose which clients start \
+    this workflow with full access";
+
+/// The clients of `identity` among `ids` that may be listed in a workflow
+/// of the workspace `account`: their own sessions whose changes would start
+/// a limited run otherwise. Refuses any other id.
+async fn own_clients(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    account: Uuid,
+    ids: &[Uuid],
+) -> Result<(), ApiError> {
+    let found: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sessions WHERE id = ANY($1) AND identity_id = $2 \
+         AND (account_id IS NULL OR account_id = $3) \
+         AND (scopes IS NOT NULL OR extension_id IS NOT NULL OR secret_digest <> '')",
+    )
+    .bind(ids)
+    .bind(identity)
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await?;
+    if usize::try_from(found).ok() != Some(ids.len()) {
+        return Err(params::invalid(&[NOT_OWN_CLIENT.to_string()]));
+    }
+    Ok(())
+}
+
+/// Refuses a choice of full access clients unless the member makes it from
+/// their own full session, on a workflow of their own.
+fn listable(session: &crate::auth::Session, workflow: &Workflow) -> Result<(), ApiError> {
+    if !session.members_own() {
+        return Err(ApiError::forbidden(ONLY_THE_MEMBER));
+    }
+    if workflow.extension.is_some() {
+        return Err(params::invalid(&[
+            "An extension's workflow can't give any client full access".to_string(),
+        ]));
+    }
+    Ok(())
+}
+
+/// The ids `full_access_clients` sends, once each.
+fn client_ids(sent: &Value) -> Result<Vec<Uuid>, ApiError> {
+    let refused = || params::invalid(&[NOT_OWN_CLIENT.to_string()]);
+    let mut ids = Vec::new();
+    for id in sent.as_array().ok_or_else(refused)? {
+        let id = id
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .ok_or_else(refused)?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// Makes `ids` the workflow's full access clients. A client taken off the
+/// list is kept limited, so that it is not offered again.
+async fn set_full_access(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    ids: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let now = time::now();
+    sqlx::query(
+        "UPDATE workflow_clients SET access = 'limited', updated_at = $3 \
+         WHERE workflow_id = $1 AND access = 'full' AND NOT (session_id = ANY($2))",
+    )
+    .bind(workflow)
+    .bind(ids)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    set_access(conn, workflow, ids, "full").await
+}
+
+async fn set_access(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    ids: &[Uuid],
+    access: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO workflow_clients (workflow_id, session_id, access, created_at, updated_at) \
+         SELECT $1, id, $3, $4, $4 FROM unnest($2::uuid[]) AS id \
+         ON CONFLICT (workflow_id, session_id) DO UPDATE SET access = $3, updated_at = $4",
+    )
+    .bind(workflow)
+    .bind(ids)
+    .bind(access)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Whether a member's save of a proposal sends every setting, so that they
 /// have seen each one: only such a save clears the mark.
-fn reviewed(params: &Params) -> bool {
+fn reviewed(params: &Params, after: &Workflow) -> bool {
     [
         "name",
         "starts",
@@ -746,11 +961,14 @@ fn reviewed(params: &Params) -> bool {
     ]
     .iter()
     .all(|field| params.get(field).is_some())
-        && match params.get("tool") {
-            // The client may have replaced the arguments since the member
-            // read them.
-            Some(tool) if !tool.is_null() => params.get("tool_arguments").is_some(),
-            _ => params.get("instructions").is_some(),
+        // Decided from the workflow the save leaves, so that the step it
+        // ends with was sent by the member and not kept from the proposal.
+        && match &after.tool {
+            Some(_) => params.get("tool").is_some() && params.get("tool_arguments").is_some(),
+            None => params
+                .get("instructions")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !params::strip(text).is_empty()),
         }
 }
 
@@ -842,6 +1060,11 @@ fn for_proposer(out: &mut Value) {
         start["missing"] = json!(false);
     }
     out["conditions_gone"] = json!([]);
+    // Worked out on the workspace's time zone.
+    out["warning"] = Value::Null;
+    // The member's own clients, which `add` filled in.
+    out["full_access_clients"] = json!([]);
+    out["writers"] = json!([]);
 }
 
 /// The member's own workflows in the workspace and their waiting
@@ -1037,6 +1260,12 @@ async fn update_once<C>(
     if let Some(error) = extension_refusal(&before, &workflow) {
         return Err(params::invalid(&[error]));
     }
+    if let Some(sent) = params.get(FULL_ACCESS_CLIENTS) {
+        listable(&ctx.session, &before)?;
+        let ids = client_ids(sent)?;
+        own_clients(&mut tx, ctx.session.identity_id, ctx.account.id, &ids).await?;
+        set_full_access(&mut tx, workflow.id, &ids).await?;
+    }
     if proposer {
         // `find` gave a scoped token its own proposals only.
         let asked = workflow.proposal.as_mut().ok_or_else(ApiError::not_found)?;
@@ -1046,7 +1275,7 @@ async fn update_once<C>(
         workflow.fetches = false;
         workflow.enabled = false;
     } else if before.proposal.is_some() {
-        if reviewed(params) {
+        if reviewed(params, &workflow) {
             workflow.proposal = None;
         } else if workflow.enabled {
             return Err(params::invalid(&[REVIEW_EVERY_SETTING.to_string()]));
@@ -1099,7 +1328,7 @@ async fn update_once<C>(
          may_loop_client = CASE WHEN $8 THEN NULL ELSE may_loop_client END, tool = $10, \
          tool_arguments = $11, resumed_at = CASE WHEN $8 THEN $9 ELSE resumed_at END, \
          runs_on = $12, claimed_until = CASE WHEN $5 THEN claimed_until END, \
-         conditions = $13, proposed_by = $14, \
+         conditions = CASE WHEN $17 THEN conditions ELSE $13 END, proposed_by = $14, \
          proposed_session_id = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_session_id END, \
          proposed_at = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_at END, \
          proposed_saves = $15, proposed_fetches = $16 WHERE id = $1",
@@ -1120,6 +1349,7 @@ async fn update_once<C>(
     .bind(workflow.proposal.as_ref().map(|p| &p.by))
     .bind(workflow.proposal.as_ref().is_some_and(|p| p.saves))
     .bind(workflow.proposal.as_ref().is_some_and(|p| p.fetches))
+    .bind(workflow.unreadable)
     .execute(&mut *tx)
     .await?;
     // New clock conditions may let through a time they held back before.
@@ -1138,7 +1368,7 @@ async fn update_once<C>(
     )
     .await?;
     let watched = workflow_starts::watched(starts);
-    let rewatched = watched != workflow_starts::watched(&before.starts);
+    let rewatched = !workflow_starts::same_watches(starts, &before.starts);
     let definition = Definition {
         instructions: workflow.instructions.as_deref(),
         saves: workflow.saves,
@@ -1168,6 +1398,32 @@ async fn update_once<C>(
         read_from_now(&mut tx, workflow.id).await?;
     }
     let (_, out) = find(&mut tx, ctx, id).await?;
+    tx.commit().await?;
+    Ok(Json(out))
+}
+
+/// `PUT /workflows/:id/clients/:client_id` with `access` `full` or
+/// `limited`: the answer to a `workflow_limited` notification. `full` adds
+/// the client to the workflow's `full_access_clients`; `limited` takes it
+/// off and keeps it limited, so that the member is not told of it again.
+async fn client_access(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path((id, client)): Path<(String, String)>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let Some(access @ ("full" | "limited")) = params.get("access").and_then(Value::as_str) else {
+        return Err(params::invalid(&[
+            "Access must be full or limited".to_string()
+        ]));
+    };
+    let client = Uuid::parse_str(&client).map_err(|_| ApiError::not_found())?;
+    let mut tx = state.pool.begin().await?;
+    let (workflow, _) = find(&mut tx, &ctx, &id).await?;
+    listable(&ctx.session, &workflow)?;
+    own_clients(&mut tx, ctx.session.identity_id, ctx.account.id, &[client]).await?;
+    set_access(&mut tx, workflow.id, &[client], access).await?;
+    let (_, out) = find(&mut tx, &ctx, &id).await?;
     tx.commit().await?;
     Ok(Json(out))
 }
@@ -1287,7 +1543,7 @@ async fn destroy(
     }
     match delete(&mut tx, &[workflow.id]).await {
         Ok(()) => tx.commit().await?,
-        Err(error) if deadlock(&error) => {
+        Err(error) if crate::error::deadlock(&error) => {
             let _ = tx.rollback().await;
             let mut tx = state.pool.begin().await?;
             delete(&mut tx, &[workflow.id]).await?;
@@ -1296,15 +1552,6 @@ async fn destroy(
         Err(error) => return Err(error.into()),
     }
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// Postgres stopped this transaction to end a deadlock.
-fn deadlock(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .and_then(|error| error.code())
-        .as_deref()
-        == Some("40P01")
 }
 
 /// Deletes workflows, their runs first. A run that finishes locks its own
@@ -1323,7 +1570,7 @@ async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx:
         .await?;
     let notified: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "DELETE FROM notifications n USING workflows w WHERE w.id = ANY($1) \
-         AND n.account_id = w.account_id AND n.kind = 'workflow_proposed' \
+         AND n.account_id = w.account_id AND n.kind IN ('workflow_proposed', 'workflow_limited') \
          AND n.path = '/' || w.account_id || '/settings/ai?workflow=' || w.id \
          RETURNING n.account_id, n.id",
     )
@@ -1681,6 +1928,30 @@ const CLAIMABLE: &str = "(w.claimed_until IS NULL OR w.claimed_until <= $3) \
      AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = w.id AND r.status = 'running') \
      AND w.proposed_by IS NULL";
 
+/// The times of the workflow's starts that are due by `now`. The clock
+/// conditions are checked at these, not at `now`, so that a job or a device
+/// that asks late does not skip a start that fell inside the window.
+async fn due_times(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    now: NaiveDateTime,
+) -> Result<Vec<NaiveDateTime>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT next_run_at FROM workflow_starts WHERE workflow_id = $1 AND next_run_at <= $2",
+    )
+    .bind(workflow)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// Whether the clock conditions let any of the due `times` through.
+fn allows_any(clock: &[workflow_conditions::Clock], times: &[NaiveDateTime], zone: Tz) -> bool {
+    times
+        .iter()
+        .any(|at| workflow_conditions::allows(clock, *at, zone))
+}
+
 /// `GET /workflows/due`: the member's workflows that run on a device, whose
 /// time has come and that no device has claimed, each as `{ id, name,
 /// since }`. An open app asks on start and every 15 minutes. One that its
@@ -1704,16 +1975,36 @@ async fn due(
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for (id, name, conditions) in rows {
-        let clock = workflow_conditions::stored(conditions).map_or_else(Vec::new, |c| c.clock);
-        if !workflow_conditions::allows(&clock, now, ctx.zone) {
+        let clock = match workflow_conditions::stored(conditions) {
+            Ok(conditions) => conditions.map_or_else(Vec::new, |c| c.clock),
+            Err(_) => {
+                workflow_conditions::log_unreadable(id);
+                skip_due(&state.pool, id, now).await?;
+                continue;
+            }
+        };
+        if !allows_any(&clock, &due_times(&mut conn, id, now).await?, ctx.zone) {
             // Skipped, as the job skips a server workflow's held-back start.
-            workflow_starts::move_on(&mut conn, id, now, minute(now)).await?;
+            skip_due(&state.pool, id, now).await?;
             continue;
         }
         let since = since(&mut conn, id, ctx.zone).await?;
         out.push(json!({ "id": id.to_string(), "name": name, "since": since }));
     }
     Ok(Json(out))
+}
+
+/// Moves a device workflow's due starts on without a run, holding its row
+/// as the job and a claim do.
+async fn skip_due(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM workflows WHERE id = $1 FOR UPDATE")
+        .bind(workflow)
+        .execute(&mut *tx)
+        .await?;
+    workflow_starts::move_on(&mut tx, workflow, now, minute(now)).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// `POST /workflows/:id/claim`: this session takes a due device workflow
@@ -1725,9 +2016,16 @@ async fn claim(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let mut tx = state.pool.begin().await?;
+    let (unlocked, _) = find(&mut tx, &ctx, &id).await?;
+    sqlx::query("SELECT 1 FROM workflows WHERE id = $1 FOR UPDATE")
+        .bind(unlocked.id)
+        .execute(&mut *tx)
+        .await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
     let now = time::now();
-    if !workflow_conditions::allows(workflow.clock(), now, ctx.zone) {
+    let times = due_times(&mut tx, workflow.id, now).await?;
+    // Not yet due: the claim below answers that.
+    if !times.is_empty() && !allows_any(workflow.clock(), &times, ctx.zone) {
         // Skipped, as the job skips a server workflow's start.
         workflow_starts::move_on(&mut tx, workflow.id, now, minute(now)).await?;
         tx.commit().await?;
@@ -1784,6 +2082,14 @@ fn manifest_starts(fields: &serde_json::Map<String, Value>) -> Result<Vec<Start>
     let kind = match fields.get("trigger") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::String(kind)) if kind == "manual" => return Ok(Vec::new()),
+        // Only the member opens a workflow to outside clients.
+        Some(Value::String(kind)) if kind == "call" => {
+            return Err(vec![
+                "trigger \"call\" is not allowed: only the member lets outside clients start a \
+                 workflow"
+                    .to_string(),
+            ]);
+        }
         Some(kind) => kind.clone(),
     };
     let mut start = serde_json::Map::new();
@@ -2145,7 +2451,7 @@ pub(crate) async fn redeclare(
             workflow_keys::delete_of_workflow(conn, after.id).await?;
         }
         let watched = workflow_starts::watched(starts);
-        if !watched.is_empty() && watched != workflow_starts::watched(&before.starts) {
+        if !watched.is_empty() && !workflow_starts::same_watches(starts, &before.starts) {
             read_from_now(conn, after.id).await?;
         }
     }
@@ -2246,6 +2552,8 @@ pub(crate) struct Call {
     pub(crate) client: String,
     /// At most `INPUT_LIMIT` characters.
     pub(crate) input: Option<String>,
+    /// The scopes of the token that asked; every scope for a full one.
+    pub(crate) scopes: Vec<String>,
 }
 
 /// The most characters of `input` an outside client sends with a run.
@@ -2354,27 +2662,33 @@ pub(crate) async fn ask(
     let call = Call {
         client: session.client_name().to_string(),
         input,
+        scopes: match session.scopes() {
+            Some(scopes) => scopes.to_vec(),
+            None => crate::auth::ALL_SCOPES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        },
     };
-    let started = begin(&mut tx, id, time::now(), Trigger::Called(&call), None).await?;
+    // A call that cannot start is an error from `begin`, never `None`.
+    let started = begin(&mut tx, id, time::now(), Trigger::Called(&call), None)
+        .await?
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
     match started {
-        Some(Started::Run(run)) => {
+        Started::Run(run) => {
             tx.commit().await?;
             Ok(run)
         }
-        Some(Started::Failed { run, .. }) => {
+        Started::Failed { run, .. } => {
             tx.commit().await?;
             Err(ApiError::with(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({ "error": CALL_FAILED, "run_id": run.to_string() }),
             ))
         }
-        Some(Started::AlreadyRunning) => Err(ApiError::new(
+        Started::AlreadyRunning => Err(ApiError::new(
             StatusCode::CONFLICT,
             "This workflow is already running.",
-        )),
-        None => Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "This workflow cannot start now.",
         )),
     }
 }
@@ -2398,19 +2712,25 @@ async fn begin(
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(&format!(
         "SELECT account_id, user_id, name, instructions, tool, saves, remote_server_ids, fetches, \
-         enabled, enabled AND EXISTS (SELECT 1 FROM workflow_starts s \
-         WHERE s.workflow_id = workflows.id AND s.next_run_at <= $2) AS due, \
-         last_change_id, limit_notified_at, conditions, (SELECT a.preferences \
+         enabled, last_change_id, limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
          {CALLABLE} AS callable, \
-         EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id) AS key_copy, \
+         EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id \
+         AND k.wrapped_key IS NOT NULL) AS key_copy, extension_id IS NOT NULL AS extension_owned, \
          proposed_by IS NOT NULL AS proposed FROM workflows WHERE id = $1 FOR UPDATE",
     ))
     .bind(workflow_id)
-    .bind(now)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
+    // A statement of its own, after the lock: in the locking statement this
+    // would read the starts as they were before another process that held
+    // the lock moved them on.
+    let due_at = if trigger == Trigger::Due && row.try_get::<bool, _>("enabled")? {
+        due_times(conn, workflow_id, now).await?
+    } else {
+        Vec::new()
+    };
     // Whatever else let it through: a proposal runs only once reviewed.
     if row.try_get::<bool, _>("proposed")? {
         return match trigger {
@@ -2419,17 +2739,35 @@ async fn begin(
             Trigger::Called(_) => Err(not_callable()),
         };
     }
-    if trigger == Trigger::Due && !row.try_get::<bool, _>("due")? {
+    if trigger == Trigger::Due && due_at.is_empty() {
         return Ok(None);
     }
-    let conditions = workflow_conditions::of_row(&row)?;
+    let Ok(conditions) = workflow_conditions::of_row(&row)? else {
+        workflow_conditions::log_unreadable(workflow_id);
+        return match trigger {
+            // The time is skipped, so that the scheduler does not pick it up
+            // again every minute; changes stay unread.
+            Trigger::Due => {
+                workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
+                Ok(None)
+            }
+            Trigger::Changed => Ok(None),
+            Trigger::Asked | Trigger::Called(_) => Err(ApiError::new(
+                StatusCode::CONFLICT,
+                workflow_conditions::UNREADABLE,
+            )),
+        };
+    };
     let zone = time::zone(
         preferences::get(&row.try_get("preferences")?, "timezone")
             .as_str()
             .unwrap_or("UTC"),
     );
     let clock = conditions.as_ref().map_or(&[][..], |c| c.clock.as_slice());
-    let held = !workflow_conditions::allows(clock, now, zone);
+    let held = match trigger {
+        Trigger::Due => !allows_any(clock, &due_at, zone),
+        _ => !workflow_conditions::allows(clock, now, zone),
+    };
     let call = match trigger {
         Trigger::Called(call) => Some(call),
         _ => None,
@@ -2488,7 +2826,11 @@ async fn begin(
     }
     let mut extra_prompt = None;
     let mut started_by = None;
-    if let Some(call) = call {
+    let mut reach = Reach::Full;
+    let mut started_by_client = None;
+    // The runs a call or a change started in the last day, which `limit`
+    // counts; a time start and "Run now" have no limit.
+    let allowed = if call.is_some() || watched.is_some() {
         let starts: Vec<NaiveDateTime> = sqlx::query_scalar(
             "SELECT created_at FROM ai_runs WHERE workflow_id = $1 AND started_by IS NOT NULL \
              AND created_at > $2",
@@ -2497,7 +2839,12 @@ async fn begin(
         .bind(now - TimeDelta::days(1))
         .fetch_all(&mut *conn)
         .await?;
-        match limit(now, &starts) {
+        limit(now, &starts)
+    } else {
+        Limit::Start
+    };
+    if let Some(call) = call {
+        match allowed {
             Limit::Start => {}
             Limit::Wait => {
                 return Err(ApiError::new(
@@ -2521,15 +2868,6 @@ async fn begin(
     // The changes are read only once a run may start: a workflow that waits
     // would otherwise read the same rows every minute.
     if let Some((watched, cursor)) = &watched {
-        let starts: Vec<NaiveDateTime> = sqlx::query_scalar(
-            "SELECT created_at FROM ai_runs WHERE workflow_id = $1 AND started_by IS NOT NULL \
-             AND created_at > $2",
-        )
-        .bind(workflow_id)
-        .bind(now - TimeDelta::days(1))
-        .fetch_all(&mut *conn)
-        .await?;
-        let allowed = limit(now, &starts);
         if allowed == Limit::Wait {
             return Ok(None);
         }
@@ -2539,6 +2877,10 @@ async fn begin(
         }
         let mut rows = unhandled(conn, account, watched, *cursor).await?;
         sift(conn, account, conditions.as_ref(), &mut rows, now, zone).await?;
+        let (owner, listed) = full_access(conn, workflow_id, user).await?;
+        for row in &mut rows {
+            row.reach = reach_of(row, owner, &listed);
+        }
         let (read_to, batch) = batch(&rows);
         let Some(batch) = batch else {
             // Nothing in them starts a run, so they are not read again.
@@ -2570,6 +2912,11 @@ async fn begin(
         extra_prompt = Some(changed_prompt(&batch.records));
         let soon = soon_after(previous, batch.from, batch.until);
         started_by = Some((batch.started_by, soon));
+        started_by_client = match &batch.reach {
+            Reach::Limited { client, .. } => Some(*client),
+            Reach::Full => batch.client,
+        };
+        reach = batch.reach;
     }
     let servers: Vec<String> = row
         .try_get::<Vec<Uuid>, _>("remote_server_ids")?
@@ -2610,6 +2957,33 @@ async fn begin(
         if let Some(sent) = notes.context.as_ref() {
             context["device_context"] = sent.stored();
         }
+        // What the device decrypted for the run: from the start the run has
+        // read encrypted data, so with "Save at once" its changes to what the
+        // server keeps readable wait for the member (`Toolbox::already_read`).
+        let mut read = Vec::new();
+        let sends_notes = !notes.notes.is_empty()
+            || notes
+                .context
+                .as_ref()
+                .is_some_and(DeviceContext::sends_notes);
+        if sends_notes
+            && super::sealed::current_version(conn, account, "pages")
+                .await?
+                .is_some()
+        {
+            read.push("notes");
+        }
+        if notes
+            .context
+            .as_ref()
+            .is_some_and(DeviceContext::sends_people)
+            && super::ai::people_sealed(conn, account).await?
+        {
+            read.push("people");
+        }
+        if !read.is_empty() {
+            context["read_encrypted"] = json!(read);
+        }
         // Where notes are sealed the server can't read their titles, so the
         // ids of the memory notes sent let `agent` refuse writes to them.
         let memory: Vec<String> = notes
@@ -2630,6 +3004,27 @@ async fn begin(
     if tool.is_some() {
         fixed_step::mark(&mut context);
     }
+    // A run sent outside input reaches only what the token that sent it can,
+    // with nothing that sends data out. Kept on the run, so every turn and
+    // a resumed run hold to it (`Toolbox::for_caller`).
+    if let Some(call) = call.filter(|call| call.input.is_some()) {
+        context["limited_to"] = json!(call.scopes);
+        context["fetches"] = json!(false);
+        context["remote_servers"] = json!([]);
+    }
+    // Likewise a run that a limited client's changes started, which also
+    // opens no key copy (below). A fixed step runs as saved: no text the
+    // client wrote reaches it.
+    let limited = matches!(reach, Reach::Limited { .. }) && tool.is_none();
+    if let Some(client) = started_by_client {
+        let name = client_name(conn, client).await?;
+        context["started_by_client"] = json!({ "id": client.to_string(), "name": name });
+    }
+    if let (true, Reach::Limited { scopes, .. }) = (limited, &reach) {
+        context["limited_to"] = json!(scopes);
+        context["fetches"] = json!(false);
+        context["remote_servers"] = json!([]);
+    }
     // Only here does a run become keyed: the copies held when it is made
     // are the ones it may read with, and a client cannot ask for it.
     let instructions: Option<String> = row.try_get("instructions")?;
@@ -2640,15 +3035,6 @@ async fn begin(
         fetches: row.try_get("fetches")?,
         remote_servers: !servers.is_empty(),
     };
-    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-        .bind(account)
-        .fetch_one(&mut *conn)
-        .await?;
-    let zone = time::zone(
-        preferences::get(&preferences, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    );
     // A fixed step reaches no model, so it needs neither AI turned on nor a
     // provider; its run has none.
     let chosen = match tool {
@@ -2660,11 +3046,26 @@ async fn begin(
         None => None,
     };
     let by = (workflow_id, user, account);
-    let keyed = match workflow_keys::verdict(conn, by, &definition, stored.as_ref(), zone).await? {
+    // A limited run is never keyed: what the client wrote must not steer a
+    // run that reads what the server cannot.
+    let verdict = if limited {
+        workflow_keys::Start::None
+    } else {
+        workflow_keys::verdict(conn, by, &definition, stored.as_ref(), zone).await?
+    };
+    let keyed = match verdict {
         workflow_keys::Start::None => Ok(()),
         // Checked again here: a key copy may have come since the row was read.
         workflow_keys::Start::Keyed(_) if call.is_some_and(|call| call.input.is_some()) => {
             return Err(params::invalid(&[INPUT_REFUSED.to_string()]));
+        }
+        // A copy that came after the device claimed the run: no run is both
+        // keyed and sent decrypted records, so no grant's permission to save
+        // after reading reaches what a device sent.
+        workflow_keys::Start::Keyed(_) if context.get("device_read").is_some() => {
+            return Err(params::invalid(&[
+                "Only a workflow that runs on a device takes notes".to_string(),
+            ]));
         }
         workflow_keys::Start::Keyed(_) => {
             context["keyed"] = json!(true);
@@ -2727,6 +3128,22 @@ async fn begin(
     if trigger == Trigger::Changed {
         let name: String = row.try_get("name")?;
         pause_if_looping(conn, workflow_id, account, user, &name).await?;
+        let listable = !row.try_get::<bool, _>("extension_owned")?;
+        if let (
+            true,
+            true,
+            Reach::Limited {
+                client,
+                scopes,
+                own: true,
+            },
+        ) = (limited, listable, &reach)
+        {
+            let fetches: bool = row.try_get("fetches")?;
+            let lost = unreached(scopes, fetches, !servers.is_empty());
+            let at = (workflow_id, account, user, now);
+            notify_limited(conn, at, &name, *client, &lost).await?;
+        }
     }
     match provider {
         Ok(_) => {
@@ -2800,13 +3217,28 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     }
     // One probe of `index_changes_on_trigger` for each change start of an
     // enabled workflow: the index has no `agent` rows, so the changes a
-    // workflow run makes are never read here, however many there are.
+    // workflow run makes are never read here, however many there are. A
+    // workflow the probe finds nothing for moves its cursor to the newest
+    // change it could see, so that the next probe starts from there and not
+    // from its last run. The newest change and the probe share the
+    // statement's snapshot, and a change's id is taken under its
+    // workspace's lock (`Changes::save`), so no change below it can commit
+    // later. Rows another transaction holds (a run starting) are skipped
+    // rather than waited for, so this takes no row locks out of order.
+    let installed = installed();
     let changed: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT w.id FROM workflows w WHERE w.enabled AND w.proposed_by IS NULL AND EXISTS \
+        "WITH probed AS (SELECT w.id, w.last_change_id, {NEWEST_CHANGE} AS newest, EXISTS \
          (SELECT 1 FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
-         AND s.kind = 'change' AND {INSTALLED} \
+         AND s.kind = 'change' AND {installed} \
          AND c.account_id = w.account_id AND c.id > w.last_change_id \
-         AND c.origin IS DISTINCT FROM 'agent') ORDER BY w.id"
+         AND c.origin IS DISTINCT FROM 'agent') AS hit FROM workflows w \
+         WHERE w.enabled AND w.proposed_by IS NULL AND w.last_change_id IS NOT NULL \
+         AND EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id AND s.kind = 'change')), \
+         quiet AS (SELECT w.id FROM workflows w JOIN probed p ON p.id = w.id \
+         WHERE NOT p.hit AND p.newest > p.last_change_id ORDER BY w.id FOR UPDATE OF w SKIP LOCKED), \
+         moved AS (UPDATE workflows w SET last_change_id = GREATEST(w.last_change_id, p.newest) \
+         FROM probed p, quiet q WHERE w.id = q.id AND p.id = q.id) \
+         SELECT id FROM probed WHERE hit ORDER BY id"
     ))
     .fetch_all(pool)
     .await?;
@@ -2994,6 +3426,127 @@ async fn notify_capped(
     Ok(())
 }
 
+/// The identity of the workflow's owner `user` and the clients the owner
+/// listed in its `full_access_clients`.
+async fn full_access(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    user: Uuid,
+) -> Result<(Uuid, Vec<Uuid>), sqlx::Error> {
+    let owner: Uuid = sqlx::query_scalar("SELECT identity_id FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_one(&mut *conn)
+        .await?;
+    let listed = sqlx::query_scalar(
+        "SELECT session_id FROM workflow_clients WHERE workflow_id = $1 AND access = 'full'",
+    )
+    .bind(workflow)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok((owner, listed))
+}
+
+/// A client as the member sees it named: its token's name, as the device
+/// list shows it.
+fn shown_name(name: Option<String>) -> String {
+    name.and_then(|name| crate::auth::token_name(&name).ok())
+        .unwrap_or_else(|| "MCP client".to_string())
+}
+
+/// The name of the client `session`, which may have been signed out since.
+async fn client_name(conn: &mut PgConnection, session: Uuid) -> Result<String, sqlx::Error> {
+    let name: Option<Option<String>> =
+        sqlx::query_scalar("SELECT name FROM sessions WHERE id = $1")
+            .bind(session)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(match name {
+        Some(name) => shown_name(name),
+        None => "A signed-out client".to_string(),
+    })
+}
+
+/// The kinds of record a client's run cannot read, by the read scopes
+/// `scopes` lack, then the outward services the workflow uses and the run
+/// goes without. Kinds only: never a record.
+fn unreached(scopes: &[String], fetches: bool, servers: bool) -> Vec<&'static str> {
+    const KINDS: [(&str, &str); 6] = [
+        ("read:notes", "notes"),
+        ("read:tasks", "tasks"),
+        ("read:projects", "projects"),
+        ("read:calendar", "calendar events"),
+        ("read:routines", "routines"),
+        ("read:extensions", "extension records"),
+    ];
+    let mut lost: Vec<&str> = KINDS
+        .iter()
+        .filter(|(wanted, _)| !scopes.iter().any(|s| crate::auth::covers(s, wanted)))
+        .map(|(_, kind)| *kind)
+        .collect();
+    if fetches {
+        lost.push("web pages");
+    }
+    if servers {
+        lost.push("remote MCP servers");
+    }
+    lost
+}
+
+/// Tells the owner, once per client and workflow, that the client's changes
+/// started a limited run, unless they already chose for that client. The
+/// notification's `data` names the workflow, the client and what the run
+/// could not reach, for its "Allow for this workflow" and "Keep limited".
+async fn notify_limited(
+    conn: &mut PgConnection,
+    (workflow, account, user, now): (Uuid, Uuid, Uuid, NaiveDateTime),
+    name: &str,
+    client: Uuid,
+    lost: &[&str],
+) -> Result<(), sqlx::Error> {
+    // The client may have been signed out since its change.
+    let first: Option<i32> = sqlx::query_scalar(
+        "INSERT INTO workflow_clients (workflow_id, session_id, access, created_at, updated_at) \
+         SELECT $1, $2, 'told', $3, $3 WHERE EXISTS (SELECT 1 FROM sessions WHERE id = $2) \
+         ON CONFLICT DO NOTHING RETURNING 1",
+    )
+    .bind(workflow)
+    .bind(client)
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if first.is_none() {
+        return Ok(());
+    }
+    let client_name = client_name(conn, client).await?;
+    let body = if lost.is_empty() {
+        "It ran without web pages, remote servers or your own instructions.".to_string()
+    } else {
+        format!("It could not reach {}.", lost.join(", "))
+    };
+    let id = notifications::notify_member(
+        conn,
+        ForMember {
+            account,
+            user,
+            kind: "workflow_limited",
+            title: &format!("{client_name} started {name} with limited reach"),
+            body: Some(&body),
+            path: &path(account, workflow),
+        },
+    )
+    .await?;
+    sqlx::query("UPDATE notifications SET data = $2 WHERE id = $1")
+        .bind(id)
+        .bind(json!({
+            "workflow_id": workflow.to_string(),
+            "client": { "id": client.to_string(), "name": client_name },
+            "unreached": lost,
+        }))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Whether the change row `c` is one the change start `s` (its `on_record`,
 /// `on_action`, `extension_id` and `collection`) watches for. A task's
 /// completion is logged as an update with `finished` set.
@@ -3004,11 +3557,16 @@ const MATCHES: &str = "c.record_type = s.on_record \
     AND c.collection = s.collection))";
 
 /// Whether the change start `s` of the workflow `w` is on a collection that
-/// an installed extension declares, or on none. `aquamarine` is
-/// `extensions::CORE`, whose collections are not extension records.
-const INSTALLED: &str = "(s.extension_id IS NULL OR EXISTS (SELECT 1 FROM extension_installs i \
-    WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
-    AND i.extension_id <> 'aquamarine' AND i.declaration -> 'collections' ? s.collection))";
+/// an installed extension declares, or on none. `extensions::CORE`'s
+/// collections are not extension records.
+fn installed() -> String {
+    format!(
+        "(s.extension_id IS NULL OR EXISTS (SELECT 1 FROM extension_installs i \
+         WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
+         AND i.extension_id <> '{}' AND i.declaration -> 'collections' ? s.collection))",
+        extensions::CORE
+    )
+}
 
 /// A row of `changes` that a change start reads.
 struct Change {
@@ -3032,6 +3590,62 @@ struct Change {
     passes: bool,
     /// An extension record's extension and collection.
     collection: Option<(String, String)>,
+    /// The session that made it; `None` for the server's own changes.
+    writer: Option<crate::changes::Writer>,
+    /// What a run it starts may reach; see [`reach_of`].
+    reach: Reach,
+}
+
+/// What a run that changes started may reach.
+#[derive(Clone, Debug, PartialEq)]
+enum Reach {
+    /// All the workflow can: the changes were made by the owner's own full
+    /// session, by a client the owner listed in `full_access_clients`, or by
+    /// the server itself.
+    Full,
+    /// Only what the scopes of the client that made them reach, with nothing
+    /// that sends data out and none of the owner's own text, as a run sent
+    /// outside input (`Toolbox::for_caller`).
+    Limited {
+        client: Uuid,
+        scopes: Vec<String>,
+        /// Whether the client is the owner's, who may list it.
+        own: bool,
+    },
+}
+
+/// The reach of a run the change `row` starts, for the workflow whose owner
+/// has the identity `owner` and lists the clients `listed`. Another member's
+/// full session is limited too: it reaches every scope, but nothing that
+/// sends data out and none of the owner's own text.
+fn reach_of(row: &Change, owner: Uuid, listed: &[Uuid]) -> Reach {
+    let Some(writer) = &row.writer else {
+        // An MCP client's change always has a writer; one without reaches
+        // nothing rather than everything.
+        return match row.origin.as_deref() {
+            Some("mcp") => Reach::Limited {
+                client: Uuid::nil(),
+                scopes: Vec::new(),
+                own: false,
+            },
+            _ => Reach::Full,
+        };
+    };
+    let own = writer.identity == owner;
+    match &writer.scopes {
+        _ if own && listed.contains(&writer.id) => Reach::Full,
+        None if own => Reach::Full,
+        scopes => Reach::Limited {
+            client: writer.id,
+            scopes: scopes.clone().unwrap_or_else(|| {
+                crate::auth::ALL_SCOPES
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect()
+            }),
+            own,
+        },
+    }
 }
 
 impl Change {
@@ -3065,12 +3679,14 @@ async fn unhandled(
     let collections: Vec<Option<&str>> = watched.iter().map(|(.., c)| c.as_deref()).collect();
     let rows = sqlx::query(&format!(
         "SELECT DISTINCT ON (c.id) c.id, c.record_type, c.record_id, c.action, c.origin, \
-         c.client, c.created_at, c.echo, c.extension_id, c.collection \
+         c.client, c.created_at, c.echo, c.extension_id, c.collection, c.writer_id, \
+         c.writer_identity_id, c.writer_scopes \
          FROM unnest($2::text[], $3::text[], $7::text[], $8::text[]) \
          AS s(on_record, on_action, extension_id, collection) \
          CROSS JOIN LATERAL (SELECT c.id, c.record_type, c.record_id, \
          CASE WHEN s.on_action = 'completed' THEN 'completed' ELSE c.action END AS action, \
-         c.origin, c.client, c.created_at, c.extension_id, c.collection, \
+         c.origin, c.client, c.created_at, c.extension_id, c.collection, c.writer_id, \
+         c.writer_identity_id, c.writer_scopes, \
          c.origin IS NOT DISTINCT FROM 'sync' AND EXISTS (SELECT 1 FROM changes p \
          WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
          AND p.record_type = c.record_type AND p.id < c.id AND p.created_at >= c.created_at - $5 \
@@ -3093,7 +3709,20 @@ async fn unhandled(
         .map(|row| {
             let extension: Option<String> = row.try_get("extension_id")?;
             let collection: Option<String> = row.try_get("collection")?;
+            let writer = match (
+                row.try_get("writer_id")?,
+                row.try_get("writer_identity_id")?,
+            ) {
+                (Some(id), Some(identity)) => Some(crate::changes::Writer {
+                    id,
+                    identity,
+                    scopes: row.try_get("writer_scopes")?,
+                }),
+                _ => None,
+            };
             Ok(Change {
+                writer,
+                reach: Reach::Full,
                 id: row.try_get("id")?,
                 kind: row.try_get("record_type")?,
                 record: row.try_get("record_id")?,
@@ -3164,6 +3793,11 @@ struct Batch {
     /// When the oldest and the newest of the changes were made.
     from: NaiveDateTime,
     until: NaiveDateTime,
+    /// What the run may reach, the same for every change it is started for.
+    reach: Reach,
+    /// The client that made every change, when one did: a session with
+    /// scopes, an extension's or a key token.
+    client: Option<Uuid>,
 }
 
 /// What a workflow does with the changes it has not read, oldest first: the
@@ -3173,15 +3807,25 @@ struct Batch {
 /// starts nothing, and is not counted. A change pulled from a provider just after the same
 /// record was changed here is that change coming back, and starts nothing:
 /// a task or event edited here is pushed to the provider and pulled again.
+/// A run is started for changes of one reach only: it stops before the
+/// first change that would start a run of another, which a later run reads.
 fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
     let mut records: Vec<(String, String, Uuid)> = Vec::new();
     let mut read_to = None;
     let mut makers: Vec<String> = Vec::new();
     let mut times: Option<(NaiveDateTime, NaiveDateTime)> = None;
+    let mut reach: Option<&Reach> = None;
+    let mut clients: Vec<Option<Uuid>> = Vec::new();
     for row in rows {
         if !row.passes {
             read_to = Some(row.id);
             continue;
+        }
+        if !row.echo {
+            match reach {
+                Some(reach) if *reach != row.reach => break,
+                _ => reach = Some(&row.reach),
+            }
         }
         let named = row.named();
         let listed = records
@@ -3198,6 +3842,14 @@ fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
             Some(at) if records[at].1 != "deleted" => records[at].1.clone_from(&row.action),
             Some(_) => {}
             None => records.push((named, row.action.clone(), row.record)),
+        }
+        let client = row
+            .writer
+            .as_ref()
+            .filter(|w| w.scopes.is_some())
+            .map(|w| w.id);
+        if !clients.contains(&client) {
+            clients.push(client);
         }
         let maker = match (row.origin.as_deref(), row.client.as_deref()) {
             (None, _) => "person".to_string(),
@@ -3223,6 +3875,11 @@ fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
             },
             from,
             until,
+            reach: reach.cloned().unwrap_or(Reach::Full),
+            client: match clients.as_slice() {
+                [Some(client)] => Some(*client),
+                _ => None,
+            },
         }),
         _ => None,
     };
@@ -3312,7 +3969,7 @@ pub(crate) fn begun_with(instructions: &str, prompt: &str) -> bool {
 }
 
 /// Whether a workflow's change starts may start a run now.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Limit {
     Start,
     /// A run started less than `MIN_GAP` ago. The changes stay unread and
@@ -3602,7 +4259,10 @@ pub(crate) async fn started_by_write(
     let mut workflows = Vec::new();
     for (id, name, recent, conditions) in candidates {
         let watched = workflow_starts::watched(&starts.remove(&id).unwrap_or_default());
-        let conditions = workflow_conditions::stored(conditions);
+        // A workflow whose conditions cannot be read starts on nothing.
+        let Ok(conditions) = workflow_conditions::stored(conditions) else {
+            continue;
+        };
         let starts_it = changed.iter().any(|(kind, action, record)| {
             let change = workflow_conditions::Changed {
                 kind,
@@ -3884,6 +4544,8 @@ mod tests {
             echo: false,
             passes: true,
             collection: None,
+            writer: None,
+            reach: Reach::Full,
         }
     }
 
@@ -3928,6 +4590,52 @@ mod tests {
 
     fn updated(n: u128) -> (String, String, Uuid) {
         ("Task".into(), "updated".into(), record(n))
+    }
+
+    #[test]
+    fn only_the_owners_own_full_session_or_a_listed_client_starts_a_full_run() {
+        let owner = Uuid::from_u128(1);
+        let other = Uuid::from_u128(2);
+        let by = |id: u128, identity: Uuid, scopes: Option<&[&str]>| Change {
+            writer: Some(crate::changes::Writer {
+                id: Uuid::from_u128(id),
+                identity,
+                scopes: scopes.map(|s| s.iter().map(|s| s.to_string()).collect()),
+            }),
+            ..change(1, 1, None, 0)
+        };
+        let tasks: &[&str] = &["write:tasks"];
+        assert_eq!(reach_of(&change(1, 1, None, 0), owner, &[]), Reach::Full);
+        assert_eq!(
+            reach_of(&change(1, 1, Some("mcp"), 0), owner, &[]),
+            Reach::Limited {
+                client: Uuid::nil(),
+                scopes: Vec::new(),
+                own: false,
+            }
+        );
+        assert_eq!(reach_of(&by(10, owner, None), owner, &[]), Reach::Full);
+        assert_eq!(
+            reach_of(&by(11, owner, Some(tasks)), owner, &[Uuid::from_u128(11)]),
+            Reach::Full
+        );
+        assert_eq!(
+            reach_of(&by(11, owner, Some(tasks)), owner, &[]),
+            Reach::Limited {
+                client: Uuid::from_u128(11),
+                scopes: vec!["write:tasks".into()],
+                own: true,
+            }
+        );
+        // Another member's full session, even one the owner's list names.
+        match reach_of(&by(12, other, None), owner, &[Uuid::from_u128(12)]) {
+            Reach::Limited {
+                own: false, scopes, ..
+            } => {
+                assert_eq!(scopes.len(), crate::auth::ALL_SCOPES.len());
+            }
+            full => panic!("another member's session starts {full:?}"),
+        }
     }
 
     #[test]

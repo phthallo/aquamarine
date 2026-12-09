@@ -435,21 +435,74 @@ pub(crate) async fn daily(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         };
         let (kind, mail) = ("daily_report_email", jobs::DAILY_REPORT_MAIL);
         mail_once(pool, account.id, kind, mail, date, date).await?;
-        let Some(tomorrow) = date.succ_opt() else {
-            continue;
-        };
-        // Held until the plan is posted, so that a failed post leaves no
-        // record and another job waits for this one.
-        let mut tx = pool.begin().await?;
-        if !claim_delivery(&mut tx, account.id, None, date, "daily_plan").await? {
-            continue;
+        let claimed: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO report_deliveries (account_id, user_id, local_date, kind, created_at, \
+             state, claimed_at) VALUES ($1, NULL, $2, $3, $4, 'sending', $4) \
+             ON CONFLICT DO NOTHING RETURNING id",
+        )
+        .bind(account.id)
+        .bind(date)
+        .bind(DAILY_PLAN)
+        .bind(time::now())
+        .fetch_optional(pool)
+        .await?;
+        if let Some(id) = claimed {
+            post_plan(pool, id, account.id, date).await?;
         }
-        // Rails rescues nothing here, so one workspace's Slack error
-        // stops the run; logging it lets the others go on.
-        match integrations::post_daily_plan(pool, account.id, tomorrow).await {
-            Ok(()) => tx.commit().await?,
-            Err(error) => tracing::warn!(account = %account.id, ?error, "daily plan not posted"),
-        }
+    }
+    retry_plans(pool).await
+}
+
+const DAILY_PLAN: &str = "daily_plan";
+
+/// How many times a workday's Slack plan is posted before it is given up.
+const PLAN_ATTEMPTS: i32 = 3;
+
+/// A plan claimed this long ago and still `sending` was left by a job that
+/// stopped, and is tried again.
+const ABANDONED_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+
+/// Posts the plan for the day after `date` for a claimed delivery, and marks
+/// it `sent` or `failed`.
+async fn post_plan(pool: &PgPool, id: Uuid, account: Uuid, date: NaiveDate) -> Result<(), Failure> {
+    let posted = match date.succ_opt() {
+        Some(tomorrow) => integrations::post_daily_plan(pool, account, tomorrow).await,
+        None => Ok(()),
+    };
+    // Rails rescues nothing here, so one workspace's Slack error stops the
+    // run; logging it lets the others go on.
+    if let Err(error) = &posted {
+        tracing::warn!(%account, ?error, "daily plan not posted");
+    }
+    sqlx::query("UPDATE report_deliveries SET state = $2 WHERE id = $1")
+        .bind(id)
+        .bind(if posted.is_ok() { "sent" } else { "failed" })
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Tries again the plans that failed, or that a stopped job left
+/// `sending`, while they are within the late limit of their first claim
+/// and have attempts left. Each is claimed again before it is posted, so
+/// two jobs never post the same one.
+async fn retry_plans(pool: &PgPool) -> Result<(), Failure> {
+    let now = time::now();
+    let due: Vec<(Uuid, Uuid, NaiveDate)> = sqlx::query_as(
+        "UPDATE report_deliveries SET state = 'sending', claimed_at = $1, attempts = attempts + 1 \
+         WHERE kind = $2 AND attempts < $3 AND created_at > $4 \
+         AND (state = 'failed' OR (state = 'sending' AND claimed_at < $5)) \
+         RETURNING id, account_id, local_date",
+    )
+    .bind(now)
+    .bind(DAILY_PLAN)
+    .bind(PLAN_ATTEMPTS)
+    .bind(now - LATE_LIMIT)
+    .bind(now - ABANDONED_AFTER)
+    .fetch_all(pool)
+    .await?;
+    for (id, account, date) in due {
+        post_plan(pool, id, account, date).await?;
     }
     Ok(())
 }

@@ -429,8 +429,13 @@ fn session_code(env: &Env) -> Outcome {
 fn session_code_mail(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let body = json!({ "email_address": ws.email });
-    env.call("POST", "/session/code", None, None, Body::Json(&body))?
-        .status(202)?;
+    let asked = env.call("POST", "/session/code", None, None, Body::Json(&body))?;
+    asked.status(202)?;
+    let first_pending = asked
+        .at("/pending")
+        .as_str()
+        .ok_or("no pending token")?
+        .to_string();
     let stored: String = env.scalar(
         sqlx::query_scalar(
             "SELECT code FROM magic_links WHERE identity_id = $1 ORDER BY created_at DESC LIMIT 1",
@@ -447,11 +452,13 @@ fn session_code_mail(env: &Env) -> Outcome {
     if code.len() != 8 || stored.contains(&code) {
         return Err("the code should be 8 characters and stored encrypted".into());
     }
-    // The origin comes from AQUAMARINE_HOST and friends, which differ by setup.
+    // The origin comes from AQUAMARINE_HOST and friends, which differ by
+    // setup, and the proof from the at-rest key.
     let link = format!(
-        "/session/magic_link/{code}?email={}",
+        "/session/magic_link/{code}?email={}&proof=",
         ws.email.replace('@', "%40")
     );
+    let html_link = link.replace('&', "&amp;");
     let checks = [
         ("recipient", sent.to.contains(&ws.email)),
         (
@@ -462,13 +469,14 @@ fn session_code_mail(env: &Env) -> Outcome {
             "text",
             sent.text.contains(&format!("Your sign-in code is {code}."))
                 && sent.text.contains("Open Aquamarine: http")
-                && sent.text.contains(&format!("{link}\n"))
+                && sent.text.contains(&link)
                 && sent.text.contains("expires in 15 minutes"),
         ),
         (
             "html",
             sent.html.contains(&format!("<strong>{code}</strong>"))
-                && sent.html.contains(&format!("{link}\">Open Aquamarine</a>")),
+                && sent.html.contains(&html_link)
+                && sent.html.contains("\">Open Aquamarine</a>"),
         ),
     ];
     if let Some((part, _)) = checks.iter().find(|(_, ok)| !ok) {
@@ -476,27 +484,55 @@ fn session_code_mail(env: &Env) -> Outcome {
             "the sign-in message's {part} is not as Rails writes it"
         ));
     }
-    // Asking for another code ends this one. The request names another
-    // client address, as a proxy would, so it has its own sign-in limit.
+    // Each request names its own client address, as a proxy would, so the
+    // per-network sign-in limit stays out of the way: the limits here are
+    // counted by email address.
+    let send = |email: &str, n: u8| {
+        let sent = json!({ "email_address": email });
+        env.call_out(
+            "POST",
+            "/api/v1/session/code",
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", &format!("203.0.113.{}", 30 + n)),
+            ],
+            Some(sent.to_string().as_bytes()),
+        )
+    };
+    // Moves this address's codes back in time, as if the wait had passed.
+    let wait = |email: &str| {
+        env.exec(
+            sqlx::query(
+                "UPDATE magic_links SET created_at = magic_links.created_at - interval '2 minutes' \
+                 FROM identities WHERE identities.id = magic_links.identity_id \
+                 AND identities.email_address = $1",
+            )
+            .bind(email.to_string()),
+        )
+    };
+    let too_soon = "A code was sent to this address less than a minute ago. Wait a minute, then request another.";
+    let too_many = "Too many codes were sent to this address in the last hour. Use the last one sent, or try again later.";
     mail::forget(&ws.email);
-    let sent = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
-    let again = env.call_out(
-        "POST",
-        "/api/v1/session/code",
-        &[
-            ("Accept", "application/json"),
-            ("Content-Type", "application/json"),
-            ("X-Forwarded-For", "203.0.113.50"),
-        ],
-        Some(&sent),
-    )?;
-    if again.status != 202 {
-        return Err(format!("a second code: expected 202, got {}", again.status));
-    }
-    // Each guess comes from its own client address: the limit on guesses
-    // is counted by email address, not by network.
-    let guess = |code: &str, n: u8| {
-        let sent = json!({ "code": code, "email_address": ws.email, "device_name": "Phone" });
+    send(&ws.email, 0)?.refused(429, too_soon)?;
+    // An address with no account gets the same answers.
+    let nobody = format!("nobody-{}@contract.test", Uuid::new_v4().simple());
+    send(&nobody, 1)?.status(202)?;
+    send(&nobody, 2)?.refused(429, too_soon)?;
+    wait(&ws.email)?;
+    let pending = |resp: Resp| -> Result<String, String> {
+        resp.status(202)?;
+        Ok(resp
+            .at("/pending")
+            .as_str()
+            .ok_or("no pending token")?
+            .to_string())
+    };
+    let second_pending = pending(send(&ws.email, 3)?)?;
+    // Each guess comes from its own client address: wrong guesses are
+    // counted by email address and pending token, not by network.
+    let guess = |code: &str, pending: &str, n: u8| {
+        let sent = json!({ "code": code, "email_address": ws.email, "device_name": "Phone", "pending": pending });
         env.call_out(
             "POST",
             "/api/v1/session",
@@ -508,46 +544,84 @@ fn session_code_mail(env: &Env) -> Outcome {
             Some(sent.to_string().as_bytes()),
         )
     };
-    guess(&code, 0)?.refused(401, "That code is not right. Check it and try again.")?;
-
-    // Ten guesses for an address, and the right code is refused too. The
-    // old code above was the first guess.
-    let current = mail::to(&ws.email)?
-        .subject
-        .rsplit(' ')
-        .next()
-        .unwrap_or_default()
-        .to_string();
-    if current == code {
+    let latest = || -> Result<String, String> {
+        Ok(mail::to(&ws.email)?
+            .subject
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .to_string())
+    };
+    let second = latest()?;
+    if second == code {
         return Err("the second sign-in message carries the first code".into());
     }
-    for n in 1..=9 {
-        guess("ZZZZZZZZ", n)?.status(401)?;
+    let expired = "That code has expired. Request a new one.";
+    let wrong = "That code is not right. Check it and try again.";
+    // The right code is refused without its own token: with none, with a
+    // made-up one, or with the other code's token, which it counts against.
+    guess(&second, "", 0)?.refused(401, expired)?;
+    guess(&second, "made-up", 1)?.refused(401, expired)?;
+    guess(&second, &first_pending, 2)?.refused(401, wrong)?;
+    // A new code leaves the one the person already holds working.
+    guess(&code, &first_pending, 3)?.status(201)?;
+
+    // Someone who knows the address but holds no token guesses as often as
+    // they like and ends nothing.
+    for n in 4..=14 {
+        guess("ZZZZZZZZ", "", n)?.refused(401, expired)?;
     }
-    guess(&current, 10)?.refused(
-        401,
-        "Too many attempts. Wait 15 minutes, then request a new code.",
-    )
+    // Someone who asks for a code of their own ends only that one: ten
+    // wrong guesses with its token, and its right value is refused too.
+    mail::forget(&ws.email);
+    wait(&ws.email)?;
+    let third_pending = pending(send(&ws.email, 4)?)?;
+    let third = latest()?;
+    for n in 15..=24 {
+        guess("ZZZZZZZZ", &third_pending, n)?.refused(401, wrong)?;
+    }
+    guess(&third, &third_pending, 25)?.refused(401, "Too many wrong codes. Request a new code.")?;
+    let counted: i32 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT wrong_guesses FROM magic_links \
+             WHERE pending_digest = encode(sha256(convert_to($1, 'UTF8')), 'hex')",
+        )
+        .bind(second_pending.clone()),
+    )?;
+    if counted != 0 {
+        return Err(format!(
+            "the person's code took {counted} wrong guesses made with no token or another's"
+        ));
+    }
+    guess(&second, &second_pending, 26)?.status(201)?;
+
+    // Five codes an hour: the first three and two more.
+    let mut fifth = (String::new(), String::new());
+    for n in 5..=6 {
+        mail::forget(&ws.email);
+        wait(&ws.email)?;
+        let token = pending(send(&ws.email, n)?)?;
+        fifth = (latest()?, token);
+    }
+    wait(&ws.email)?;
+    send(&ws.email, 7)?.refused(429, too_many)?;
+    guess(&third, &third_pending, 27)?.status(401)?;
+    guess(&fifth.0, &fifth.1, 28)?.status(201)
 }
 
 fn session_create(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let code: String = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
-    env.exec(
-        sqlx::query("INSERT INTO magic_links (identity_id, code, expires_at, created_at, updated_at) VALUES ($1, $2, now() + interval '15 minutes', now(), now())")
-            .bind(ws.identity_id)
-            .bind(code.clone()),
-    )?;
+    let (code, pending) = super::signin::known_code(env, ws.identity_id)?;
     // A code only works with the address it was sent to.
     for email in [None, Some("someone-else@contract.test")] {
-        let body = json!({ "code": code, "email_address": email, "device_name": "Phone" });
+        let body = json!({ "code": code, "email_address": email, "device_name": "Phone", "pending": pending });
         env.call("POST", "/session", None, None, Body::Json(&body))?
             .refused(401, "That code has expired. Request a new one.")?;
     }
     // A name that would pass for a workflow's is refused before the code
     // is spent. It comes from its own client address so that the other
     // cases' sign-ins stay under this address's limit.
-    let workflow = json!({ "code": code, "email_address": ws.email, "device_name": "Workflow: Tidy", "scopes": ["read:tasks"] });
+    let workflow = json!({ "code": code, "email_address": ws.email, "device_name": "Workflow: Tidy", "scopes": ["read:tasks"], "pending": pending });
     env.call_out(
         "POST",
         "/api/v1/session",
@@ -559,7 +633,7 @@ fn session_create(env: &Env) -> Outcome {
         Some(workflow.to_string().as_bytes()),
     )?
     .refused(422, "A token's name can't start with \"Workflow:\"")?;
-    let body = json!({ "code": code.to_lowercase(), "email_address": ws.email.to_uppercase(), "device_name": "Phone" });
+    let body = json!({ "code": code.to_lowercase(), "email_address": ws.email.to_uppercase(), "device_name": "Phone", "pending": pending });
     let resp = env.call("POST", "/session", None, None, Body::Json(&body))?;
     env.expect(&resp, "session_create")?;
     resp.same("/user/name", json!("Kim"))?;
@@ -579,13 +653,8 @@ fn session_create_scoped(env: &Env) -> Outcome {
     let second = env.account("Second", ws.user_id)?.to_string();
     let other = env.workspace()?.account();
     let sign_in = |scopes: Value, account: &str| -> Result<Resp, String> {
-        let code: String = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
-        env.exec(
-            sqlx::query("INSERT INTO magic_links (identity_id, code, expires_at, created_at, updated_at) VALUES ($1, $2, now() + interval '15 minutes', now(), now())")
-                .bind(ws.identity_id)
-                .bind(code.clone()),
-        )?;
-        let body = json!({ "code": code, "email_address": ws.email, "scopes": scopes, "account_id": account });
+        let (code, pending) = super::signin::known_code(env, ws.identity_id)?;
+        let body = json!({ "code": code, "email_address": ws.email, "scopes": scopes, "account_id": account, "pending": pending });
         // A client address of its own keeps these sign-ins out of the other
         // cases' sign-in limit.
         env.call_out(

@@ -849,19 +849,11 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     let mut browser = Browser::new(env);
     redirects_to_path(&browser.get(&authorize)?, "/session/new")?;
     page(&browser.get("/session/new")?)?;
-    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
-    env.exec(
-        sqlx::query(
-            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
-             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
-        )
-        .bind(identity)
-        .bind(code.clone()),
-    )?;
+    let (code, proof) = super::signin::known_code(env, identity)?;
     let signed_in = browser.form(
         "POST",
         "/session/magic_link",
-        &format!("code={code}&email={}", encode(&email)),
+        &format!("code={code}&email={}&proof={proof}", encode(&email)),
     )?;
     redirects_to_path(&signed_in, &authorize)?;
     let consent = browser.get(&authorize)?;
@@ -1037,5 +1029,15 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     if revoked.header("www-authenticate").is_none() {
         return Err("the 401 after sign-out has no WWW-Authenticate".into());
     }
-    Ok(())
+
+    // A code approved before the person left the workspace makes no token.
+    let back = location(&allow(&mut browser, "")?)?.to_string();
+    let code = query_param(&back, "code").ok_or("a code")?;
+    env.exec(sqlx::query("DELETE FROM memberships WHERE account_id = $1").bind(account))?;
+    let body = format!(
+        "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri={}&code_verifier={verifier}",
+        encode(redirect_uri)
+    );
+    env.call_out("POST", "/oauth/token", &form_headers, Some(body.as_bytes()))?
+        .same("/error", json!("invalid_grant"))
 }

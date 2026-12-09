@@ -790,7 +790,7 @@ async fn rewrite_records(
             None => (
                 "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
                  updated_at = $4 WHERE id = $1",
-                "ExtensionRecord",
+                crate::changes::EXTENSION_RECORD,
             ),
         };
         sqlx::query(sql)

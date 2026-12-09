@@ -118,7 +118,7 @@ After any of these the user is left on the "Webhooks" subpage. A secret that was
 ## Edge cases
 
 - **Slow or failing server.** A timeout or connection error is retried, up to four attempts; an error status is not.
-- **Private addresses.** An address whose host resolves to a private or loopback address is refused when saved and again at delivery. A server run with private hosts allowed (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`) skips both checks.
+- **Private addresses.** An address whose host resolves to a private or loopback address is refused when saved and again at delivery. A server run with `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` on skips both checks; `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not.
 - **A host that changes later.** A host that resolved to a public address at save and to a private one later is refused at delivery, and the row shows nothing.
 - **Many changes.** One request per change; there is no batching.
 

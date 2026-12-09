@@ -63,7 +63,8 @@ Optional, with the default when unset:
 | `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
 | `AQUAMARINE_WEB_DIST` | Where the client build (`/:account/app` and `/client/*`) is read from. Default `clients/app/dist`, relative to the working directory. The image sets `/app/clients/app/dist`. |
 | `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. The image sets `/app/community`. |
-| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
+| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets AI provider, web search, remote MCP server and integration URLs use http and reach private or local addresses. Unset means off. A workflow's "Fetch web pages" ignores it. |
+| `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` | Lets webhooks be saved for and delivered to private or local addresses. Unset means off. Leave it unset in production. Webhooks used to follow `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`: a deploy that turns that on for a local model no longer lets webhooks reach private addresses, and needs this one as well only if private webhook targets are wanted. The server logs a warning at start while it is on (`outbound.rs`, `webhook_private_hosts_allowed`). |
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
 | `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
 | `ANTHROPIC_BASE_URL` | Overrides the Anthropic API base URL (`routes/ai/ask.rs`). |
@@ -73,6 +74,7 @@ Optional, with the default when unset:
 | `AQUAMARINE_S3_ACCESS_KEY_ID`, `AQUAMARINE_S3_SECRET_ACCESS_KEY` | Required when the bucket is set. The key needs get, put, delete and copy on the bucket. |
 | `AQUAMARINE_FILES_DIR` | Attachments without S3. Default `storage/files`, relative to the working directory; the image sets `/app/storage/files`. The server makes it at start and refuses to start if it cannot. |
 | `AQUAMARINE_ATTACHMENT_MAX_MB` | Largest attachment, in MB. Default 25. |
+| `AQUAMARINE_WORKSPACE_FILES_MB` | What one workspace's attachments and extension files may hold together, in MB. Default 5120 (5 GB). |
 
 Copy the provider and GitHub values from the Rails environment. Providers
 left blank answer "not set up", as in Rails.
@@ -303,4 +305,4 @@ Two matter at cutover:
 
 - Webhook deliveries are tokio tasks, so a restart loses pending ones.
 - The Rust server applies the outbound-address block list to webhooks
-  (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.
+  (`AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.

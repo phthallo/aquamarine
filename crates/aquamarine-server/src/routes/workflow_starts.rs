@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use aquamarine_core::api::ai::{WorkflowBlocks, WorkflowRecord};
-use chrono::{Datelike, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Datelike, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -402,6 +402,16 @@ pub(crate) fn watched(starts: &[Start]) -> BTreeSet<Watch> {
         .collect()
 }
 
+/// Whether two sets of starts watch the same changes. `missing` is left out:
+/// it follows what is installed, not what the member saved, so a start read
+/// back as missing and the same start sent again are the same watch.
+pub(crate) fn same_watches(a: &[Start], b: &[Start]) -> bool {
+    let all = |starts: &[Start]| -> BTreeSet<Watch> {
+        starts.iter().filter_map(Start::watched).collect()
+    };
+    all(a) == all(b)
+}
+
 /// When a workflow next starts: the earliest of its time starts, and never
 /// while it is paused.
 pub(crate) fn next_run_at(starts: &[Start], enabled: bool) -> Option<NaiveDateTime> {
@@ -484,7 +494,8 @@ pub(crate) async fn save(
 /// Sets when the time starts that `scope` matches next start, counted from
 /// `after`: those that came due at or before `due_by`, or all of them.
 /// `scope` reads `s` (`workflow_starts`), `w` (its enabled workflow) and
-/// `$1`.
+/// `$1`. An interval keeps its phase: it steps from its scheduled slot, so a
+/// job that runs late or a run that takes long does not push it later.
 async fn reschedule(
     conn: &mut PgConnection,
     scope: &str,
@@ -493,11 +504,12 @@ async fn reschedule(
     after: NaiveDateTime,
 ) -> Result<(), sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "SELECT s.id, s.kind, s.days, s.run_at, s.every_hours, a.preferences, w.conditions \
-         FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
+        "SELECT s.id, s.kind, s.days, s.run_at, s.every_hours, s.next_run_at, a.preferences, \
+         w.conditions FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
          JOIN accounts a ON a.id = w.account_id \
          WHERE w.enabled AND s.kind IN ('schedule', 'interval') AND {scope} \
-         AND ($2::timestamp IS NULL OR s.next_run_at <= $2) FOR UPDATE OF s"
+         AND ($2::timestamp IS NULL OR s.next_run_at <= $2) \
+         ORDER BY s.workflow_id, s.id FOR UPDATE OF s"
     ))
     .bind(id)
     .bind(due_by)
@@ -518,18 +530,42 @@ async fn reschedule(
                 .as_str()
                 .unwrap_or("UTC"),
         );
-        let clock = workflow_conditions::of_row(&row)?.map_or_else(Vec::new, |c| c.clock);
+        // Unreadable conditions hold nothing back here: such a workflow does
+        // not start anyway (`begin`).
+        let clock = workflow_conditions::of_row(&row)?
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |c| c.clock);
+        let slot: Option<NaiveDateTime> = row.try_get("next_run_at")?;
         sqlx::query("UPDATE workflow_starts SET next_run_at = $2 WHERE id = $1")
             .bind(start.id)
-            .bind(
-                start
-                    .timing()
-                    .map(|timing| next_start(&timing, zone, after, &clock)),
-            )
+            .bind(start.timing().map(|timing| {
+                // Past the real time, not the minute `after` may be cut to:
+                // a slot at that minute would come due again at once.
+                let now = due_by.map_or(after, |due_by| due_by.max(after));
+                let from = match (&timing, slot) {
+                    (Timing::Hours(hours), Some(slot)) => last_slot(slot, *hours, now),
+                    _ => after,
+                };
+                next_start(&timing, zone, from, &clock)
+            }))
             .execute(&mut *conn)
             .await?;
     }
     Ok(())
+}
+
+/// The latest time at or before `after` that is a whole number of `hours`
+/// from `slot`, before or after it. The slot is taken to its minute, so that
+/// starts stay on the minute.
+fn last_slot(slot: NaiveDateTime, hours: i64, after: NaiveDateTime) -> NaiveDateTime {
+    let slot = slot
+        .with_second(0)
+        .and_then(|at| at.with_nanosecond(0))
+        .unwrap_or(slot);
+    let step = TimeDelta::hours(hours.max(1)).num_milliseconds();
+    let steps = (after - slot).num_milliseconds().div_euclid(step);
+    slot + TimeDelta::milliseconds(steps * step)
 }
 
 /// Moves on the workflow's time starts that came due at or before
@@ -544,10 +580,15 @@ pub(crate) async fn move_on(
 }
 
 /// After the workspace's time zone changes, its schedules start at their
-/// time on the new clock.
+/// time on the new clock, and its intervals, phase kept, at the first slot
+/// their clock conditions let through on the new clock. The workflows are
+/// locked before their starts, in the order a workflow's save takes them.
 pub(crate) async fn rezone(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
-    let scope = "w.account_id = $1 AND s.kind = 'schedule'";
-    reschedule(conn, scope, account, None, time::now()).await
+    sqlx::query("SELECT 1 FROM workflows WHERE account_id = $1 ORDER BY id FOR UPDATE")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    reschedule(conn, "w.account_id = $1", account, None, time::now()).await
 }
 
 /// `workflow_blocks` of `GET /ai/settings` for a workspace.
@@ -715,6 +756,51 @@ pub(crate) fn held_back<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interval_steps_from_its_slot_not_from_when_it_ran() {
+        let slot = utc("2026-12-09 08:00");
+        assert_eq!(last_slot(slot, 2, utc("2026-12-09 08:00")), slot);
+        assert_eq!(
+            last_slot(slot, 2, utc("2026-12-09 11:59")),
+            utc("2026-12-09 10:00")
+        );
+        // A slot still ahead, as a time zone change finds it.
+        assert_eq!(
+            last_slot(slot, 2, utc("2026-12-09 07:30")),
+            utc("2026-12-09 06:00")
+        );
+        let timing = Timing::Hours(2);
+        let from = last_slot(slot, 2, utc("2026-12-09 08:45"));
+        assert_eq!(
+            next_start(&timing, Tz::UTC, from, &[]),
+            utc("2026-12-09 10:00")
+        );
+    }
+
+    #[test]
+    fn a_start_read_back_as_missing_watches_what_it_watched_when_sent() {
+        let watch = |collection: &str, missing: bool| Start {
+            on_record: Some("ExtensionRecord".into()),
+            on_action: Some("created".into()),
+            extension_id: Some("crm".into()),
+            collection: Some(collection.into()),
+            missing,
+            ..Start::of_kind("change".into())
+        };
+        let task = Start {
+            on_record: Some("Task".into()),
+            on_action: Some("created".into()),
+            ..Start::of_kind("change".into())
+        };
+        let read = [task.clone(), watch("contacts", true)];
+        assert!(same_watches(
+            &read,
+            &[task.clone(), watch("contacts", false)]
+        ));
+        assert!(!same_watches(&read, &[task.clone(), watch("deals", false)]));
+        assert!(!same_watches(&read, &[task]));
+    }
 
     fn utc(text: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
