@@ -97,6 +97,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-encrypted-cleanup", workflow_encrypted_cleanup),
     case("ai/workflows-device-context", workflow_device_context),
     case("ai/workflows-device-people", workflow_device_people),
+    case(
+        "ai/workflows-device-people-save-after-read",
+        workflow_device_people_save_after_read,
+    ),
     case("ai/workflows-device-notes", workflow_device_notes),
     case(
         "ai/workflows-device-read-encrypted",
@@ -4751,6 +4755,105 @@ fn workflow_device_context(env: &Env) -> Outcome {
             return Err(format!("the run kept its device's context: {kept}"));
         }
         Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// Where People is end-to-end encrypted and notes are not, a device run
+/// sent people has read encrypted data, and the workflow's "save after
+/// read" lets it save a plain record at once: the interaction it logs is
+/// applied, not held for the member.
+fn workflow_device_people_save_after_read(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::extensions::install(&ws, "people")?;
+        env.exec(
+            sqlx::query(
+                "UPDATE extension_installs SET encrypted_collections = '{\"people\": 1}' \
+                 WHERE account_id = $1 AND extension_id = 'people'",
+            )
+            .bind(ws.account_id),
+        )?;
+        let people = "/extensions/people/records/people";
+        let anna = Uuid::new_v4().to_string();
+        ws.post(
+            people,
+            json!({ "id": anna, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+        )?
+        .status(201)?;
+        let logged = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_log", "type": "function", "function": { "name": "people_log_interaction",
+              "arguments": json!({ "person_ids": [anna], "date": "2026-12-01", "kind": "call" }).to_string() } },
+        ] } }] });
+        let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Logged." } }] });
+        let answers: Vec<&'static str> = [logged, done]
+            .into_iter()
+            .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+            .collect();
+        model = Some(listen_in_turn(
+            4012,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:4012/v1", "model": "llama3" }),
+        )?;
+        ws.put(
+            "/extensions/journal",
+            json!({
+                "name": "Journal", "version": "1.0.0", "collections": {}, "tools": [],
+                "scopes": ["read:extensions", "write:extensions"],
+                "workflows": [{
+                    "id": "daily", "name": "Update Journal", "purpose": "keep your people up to date",
+                    "instructions": "Log the calls.", "trigger": "schedule", "days": "daily",
+                    "run_at": "07:00", "runs_on": "device",
+                }],
+            }),
+        )?
+        .status(200)?;
+        let workflow = ws.put("/workflows/extensions/journal/daily", json!({}))?;
+        let id = aquamarine_contract::id_of(&workflow.body)?;
+        ws.patch(
+            &format!("/workflows/{id}"),
+            json!({ "saves": true, "save_after_read": true }),
+        )?
+        .same("/save_after_read", json!(true))?;
+        let read = ws
+            .get(&format!("{people}/{anna}"))?
+            .at("/updated_at")
+            .clone();
+        let started = ws.post(
+            &format!("/workflows/{id}/run"),
+            json!({
+                "notes": [], "since": null, "through": null, "more": false,
+                "context": {
+                    "notes": [],
+                    "people": [{ "id": anna, "name": "Anna", "close": { "kind": "friend" }, "updated_at": read }],
+                },
+            }),
+        )?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("the answer has no run_id")?
+            .to_string();
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/actions/0/tool", json!("people_log_interaction"))?;
+        done.same("/actions/0/status", json!("applied"))
     })();
     stop.store(true, Ordering::Relaxed);
     if let Some(model) = model {

@@ -807,14 +807,18 @@ async fn prepare(
     }
     // Read live, never from the context: a client cannot lift the hold, and
     // turning the permission off holds the saves still to come. A run its
-    // device sent notes to counts only once they held encrypted data
-    // (`read_encrypted`); a run the device drives reads them itself.
-    if (from_device("device_loop")
-        || (from_device("device_notes") && run.context.get("read_encrypted").is_some()))
-        && crate::routes::sealed::current_version(conn, run.account_id, "pages")
-            .await?
-            .is_some()
-    {
+    // device sent notes or people to counts once they held encrypted data
+    // (`read_encrypted`, whichever kinds); a run the device drives reads
+    // the notes itself.
+    let read_on_device = if from_device("device_notes") {
+        run.context.get("read_encrypted").is_some()
+    } else {
+        from_device("device_loop")
+            && crate::routes::sealed::current_version(conn, run.account_id, "pages")
+                .await?
+                .is_some()
+    };
+    if read_on_device {
         let save: Option<bool> =
             sqlx::query_scalar("SELECT save_after_read FROM workflows WHERE id = $1")
                 .bind(run.workflow_id)
