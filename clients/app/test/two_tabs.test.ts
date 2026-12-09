@@ -223,41 +223,35 @@ describe("writes kept before the person was known", () => {
   const patched = (server: ReturnType<typeof fakeServer>, title: string) => server.state.requests.filter((r) => r.method === "PATCH" && r.body?.title === title);
   const keys = (storage: Shared) => Array.from({ length: storage.length }, (_, i) => storage.key(i)!);
 
-  it("are sent once by the person who signs in when no other person has kept anything for the workspace, and their count goes", async () => {
+  // `last`: who this device says last used the workspace; "?:m" is the
+  // session marked m, whose person was never known.
+  it.each([
+    ["the person who last used the workspace here", { last: "u1" }, true],
+    ["the session that kept them, once its person is known", { last: "?:m", mark: "m" }, true],
+    ["a person other than the one who last used the workspace here", { last: "u2" }, false],
+    ["anyone after the session that kept them signed out", { last: "?:m" }, false],
+    ["anyone when no record says whose they are", {}, false]
+  ] as const)("signed in as %s, are sent once only when theirs", async (_, { last, mark }: { last?: string; mark?: string }, sent) => {
     webLocks();
     const server = fakeServer();
     const storage = memoryStorage({
       server: "https://s", token: "tok", account: "a1", "outbox:https://s|a1|?|tab-x-1": unknown("Typed offline"),
-      held_writes: JSON.stringify({ count: 1, key: "https://s|a1|?", workspace: "Personal" })
+      held_writes: JSON.stringify({ count: 1, key: "https://s|a1|?", workspace: "Personal" }),
+      ...(last ? { "last_person:https://s|a1": last } : {}), ...(mark ? { session_mark: mark } : {})
     });
     const store = await open(storage, server.fetch);
     stores.push(store);
     await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
     await store.flush();
-    expect(patched(server, "Typed offline")).toHaveLength(1);
-    expect(store.heldWrites).toBe(0);
-  });
-
-  it("are left alone by a person other than one who kept writes for the workspace on this device", async () => {
-    webLocks();
-    const server = fakeServer();
-    server.me.user = { ...server.me.user, id: "u2" };
-    const storage = memoryStorage({
-      server: "https://s", token: "tok", account: "a1", "outbox:https://s|a1|?|tab-x-1": unknown("Typed offline"),
-      "outbox:https://s|a1|u1|tab-y": unknown("Kept by u1")
-    });
-    const store = await open(storage, server.fetch);
-    stores.push(store);
-    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
-    await store.flush();
-    expect(patched(server, "Typed offline")).toEqual([]);
-    expect(keys(storage)).toContain("outbox:https://s|a1|?|tab-x-1");
+    expect(patched(server, "Typed offline")).toHaveLength(sent ? 1 : 0);
+    expect(keys(storage).includes("outbox:https://s|a1|?|tab-x-1")).toBe(!sent);
+    if (sent) expect(store.heldWrites).toBe(0);
   });
 
   it("are dropped with the person's own when the workspace is no longer theirs", async () => {
     webLocks();
     const server = fakeServer();
-    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", "outbox:https://s|a3|?|tab-x-1": unknown("Typed offline") });
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", "outbox:https://s|a3|?|tab-x-1": unknown("Typed offline"), "last_person:https://s|a3": "u1" });
     const store = await open(storage, server.fetch);
     stores.push(store);
     const refused: string[] = [];
@@ -268,7 +262,8 @@ describe("writes kept before the person was known", () => {
 });
 
 describe("a second copy of the desktop app", () => {
-  afterEach(() => clearMocks());
+  // clearMocks leaves the marker that says the app runs in Tauri.
+  afterEach(() => { clearMocks(); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
   it("keeps its writes apart from the first copy's, and leaves the first copy's id for its next start", async () => {
     mockIPC((cmd) => (cmd === "session_token_get" ? "tok" : cmd === "first_instance" ? false : null));

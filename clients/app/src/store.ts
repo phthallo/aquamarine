@@ -83,6 +83,9 @@ const baseOf = (key: string) => key.replace(/\|tab-[^|]*$/, "");
 // The person part of an outbox kept on leaving before the person was known;
 // the next tab to load an outbox for that workspace takes it over.
 const UNKNOWN_PERSON = "?";
+// The person who last used a workspace on this device. It stays through a
+// sign-out, and goes with that person's kept writes for the workspace.
+const lastPerson = (server: string, account: string) => `last_person:${server}|${account}`;
 interface Locks {
   request(name: string, options: { ifAvailable?: boolean }, run: (lock: unknown) => Promise<unknown>): Promise<unknown>;
   query(): Promise<{ held?: { name?: string }[] }>;
@@ -532,7 +535,7 @@ export class Store extends EventTarget {
     const run = async () => {
       const own = await this._outboxDb.read(key);
       const all = await this._outboxDb.keys();
-      const unknownOurs = this.unknownIsMine(base, all);
+      const unknownOurs = this.unknownIsMine(base);
       const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || (unknownOurs && k.startsWith(`${unknown}|tab-`)));
       let left = all.filter(ours);
       const locks = webLocks();
@@ -561,17 +564,21 @@ export class Store extends EventTarget {
   }
 
   // Whether the outboxes kept for workspace and person `base` before the
-  // person was known (person "?") are this person's: no other person has
-  // an outbox or the offline copy for that workspace on this device.
-  private unknownIsMine(base: string, keys: string[]) {
+  // person was known (person "?") are this person's: they were the last
+  // person to use the workspace on this device. With no record of who that
+  // was, they are no one's.
+  private unknownIsMine(base: string) {
     const [server, account, user] = base.split("|");
-    const other = (person: string | undefined) => !!person && person !== user && person !== UNKNOWN_PERSON;
-    if (keys.some((k) => { const [s, a, p] = k.split("|"); return s === server && a === account && other(p); })) return false;
-    try {
-      return !other(JSON.parse(this.read(`snapshot:${server}|${account}`) || "null")?.me?.user?.id);
-    } catch {
-      return true;
-    }
+    const last = this.read(lastPerson(server, account));
+    return last === user || last === `${UNKNOWN_PERSON}:${this.read("session_mark")}`;
+  }
+
+  // Changes with every sign-in: writes kept in a session whose person was
+  // never known are that session's.
+  private sessionMark() {
+    let mark = this.read("session_mark");
+    if (!mark) this.write("session_mark", (mark = crypto.randomUUID()));
+    return mark;
   }
 
   // Storage ----------------------------------------------------------------
@@ -809,7 +816,7 @@ export class Store extends EventTarget {
     const store = new Store(storage, { session: typeof sessionStorage === "undefined" ? undefined : sessionStorage, ...options });
     // Two copies of the app are separate processes, whose Web Locks don't
     // see each other's.
-    if (inTauri() && !(await keychain<boolean>("first_instance").catch(() => true))) {
+    if (inTauri() && (await keychain<boolean>("first_instance").catch(() => true)) === false) {
       store._tabKept = false;
       store._tab = store.newTab();
     }
@@ -866,7 +873,7 @@ export class Store extends EventTarget {
       const keys = await this._outboxDb.keys();
       for (const key of keys) {
         const [s, account, person, tab] = key.split("|");
-        const theirs = person === user || (person === UNKNOWN_PERSON && this.unknownIsMine(`${server}|${account}|${user}`, keys));
+        const theirs = person === user || (person === UNKNOWN_PERSON && this.unknownIsMine(`${server}|${account}|${user}`));
         if (s !== server || !theirs || !account || mine.has(account)) continue;
         if (tab?.startsWith("tab-") && open.has(TAB_LOCK + tab.slice("tab-".length))) continue;
         let kept: { outbox?: unknown[]; captures?: unknown[]; count?: unknown } | null = null;
@@ -875,7 +882,10 @@ export class Store extends EventTarget {
         lost.set(account, (lost.get(account) ?? 0) + count);
         await this.dropOutboxes(key, true);
       }
-      for (const [account, count] of lost) if (count > 0) this.saidDropped(count, names.get(account) ?? "");
+      for (const [account, count] of lost) {
+        if (this.unknownIsMine(`${server}|${account}|${user}`)) this.write(lastPerson(server, account), null);
+        if (count > 0) this.saidDropped(count, names.get(account) ?? "");
+      }
     }).catch((e) => {
       console.warn("Unsent changes for a workspace you left could not be cleared", e);
     });
@@ -965,6 +975,10 @@ export class Store extends EventTarget {
       // so the next load of an outbox for the workspace takes it over.
       if (keep && this._outboxKey == null && unsent && this.server && this.accountId) {
         this._outboxKey = `${this.server}|${this.accountId}|${this.me?.user?.id ?? UNKNOWN_PERSON}|tab-${this._tab}-${crypto.randomUUID()}`;
+        // No one used the workspace here before: the writes are whoever's
+        // session this is.
+        const last = lastPerson(this.server, this.accountId);
+        if (!this.me && this.read(last) == null) this.write(last, `${UNKNOWN_PERSON}:${this.sessionMark()}`);
       }
       key = this._outboxKey;
       saved = keep && unsent ? this.snapshot() : null;
@@ -1261,7 +1275,7 @@ export class Store extends EventTarget {
   // another tab's newer session is left to it.
   dropSession() {
     if (this.sessionCurrent) {
-      for (const key of ["account", "needs_profile"]) this.write(key, null);
+      for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
       for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
       if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
       else this.write("token", null);
@@ -1318,6 +1332,7 @@ export class Store extends EventTarget {
   private forgetWorkspace(id: string) {
     const prefix = `${this.server}|${id}|`;
     this._forgotten.add(prefix);
+    if (this.server) this.write(lastPerson(this.server, id), null);
     this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
       console.warn("Unsent changes for a removed workspace could not be cleared", e);
     });
@@ -3812,6 +3827,9 @@ export class Store extends EventTarget {
       if (this.stale(generation)) return;
       this._outboxKey = key;
       this._outboxText = text;
+      // Set once the earlier person's writes kept before they were known
+      // were left to them, for the next start that does not know who it is.
+      this.write(lastPerson(this.server!, this.accountId!), user);
       this._forgotten.delete(`${this.server}|${this.accountId}|`);
       if (this.held?.key === base) this.write("held_writes", null);
       let kept: Entry[] = [];
