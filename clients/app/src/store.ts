@@ -485,12 +485,17 @@ export class Store extends EventTarget {
     this._token = storage.getItem("token");
     this._account = account ?? session.getItem("account") ?? storage.getItem("account");
     if (account) this.remember("account", account);
-    this._tab = session.getItem("tab") ?? this.newTab();
+    this._tab = this.tabStorage.getItem("tab") ?? this.newTab();
   }
+
+  // The desktop app has one window, whose sessionStorage is new on every
+  // start, so its tab id is kept across starts and it always reads its own
+  // outbox.
+  private get tabStorage() { return inTauri() ? this.storage : this._session; }
 
   private newTab() {
     const id = crypto.randomUUID();
-    this.remember("tab", id);
+    try { this.tabStorage.setItem("tab", id); } catch { /* kept in memory for this page */ }
     return id;
   }
 
