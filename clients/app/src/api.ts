@@ -569,6 +569,11 @@ export class Api {
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
+  // What this device can do for workflows. The server waits for such a
+  // device, seen recently, before it runs a workflow with a key copy.
+  reportCapabilities(capabilities: { runs_workflows: boolean; background: boolean; platform: "desktop" | "browser" | "runner" }) {
+    return this.put<null>("/session/capabilities", capabilities);
+  }
   // The member's own workflows in this workspace.
   workflows() { return this.get<Workflow[]>("/workflows"); }
   createWorkflow(attrs: WorkflowAttrs) { return this.post<Workflow>("/workflows", attrs); }

@@ -7,7 +7,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { LoadState, Row } from "./row";
-import { collectionHint, ServerKeyCopies } from "./workflow_keys";
+import { collectionHint, FALLBACK_NOTICE, ServerKeyCopies } from "./workflow_keys";
 import type { WorkflowKeyEntry } from "../../types";
 
 type CoreCollection = "pages" | "calendar_events";
@@ -79,7 +79,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
 
   async function encryptCore(collection: CoreCollection, name: string, body: string) {
     const ok = await confirm(`Encrypt ${name.toLowerCase()} end to end?`, {
-      body: `${body} Every member's account key gets the key, and MCP clients and the AI assistant need a token that carries it.`,
+      body: `${body} Every member's account key gets the key, and MCP clients and the AI assistant need a token that carries it. ${FALLBACK_NOTICE}`,
       action: "Encrypt"
     });
     if (!ok) return;

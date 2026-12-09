@@ -1,12 +1,13 @@
 // The app is the web frontend in a system webview. It talks to the
 // Aquamarine server over HTTPS directly, so the Rust side only opens the
-// window and the system browser, gives the workspace folder its access, and
+// window, the tray icon and the system browser, gives the workspace folder its access, and
 // holds the keys for encrypted collections (the device key and the session
 // token in the OS keychain, the account and collection keys in this process).
 mod device_key;
 mod keys;
 mod memory;
 mod session_token;
+mod tray;
 mod workspace_folders;
 
 use tauri::{plugin::TauriPlugin, Runtime, Url};
@@ -54,7 +55,21 @@ fn open_workspace_folder<R: Runtime>(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     memory::harden();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // In a release build only, so a debug build can run beside an installed
+    // app (they share the identifier):
+    // - a second launch, such as from the app menu while the app is in the
+    //   tray, shows the running window; two processes would each hold keys;
+    // - the app registers itself to start on login. In a debug build the
+    //   webview's autostart calls fail and the setting is hidden.
+    #[cfg(not(debug_assertions))]
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main(app)))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::HIDDEN_ARG]),
+        ));
+    builder
         .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -63,7 +78,23 @@ pub fn run() {
             workspace_folders::init(app.handle());
             device_key::init(app.handle());
             keys::init(app.handle());
+            tray::init(app.handle())?;
+            #[cfg(not(debug_assertions))]
+            tray::autostart_default(app.handle());
+            // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only.
+            if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
+                tray::show_main(app.handle());
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the main window hides it; the webview saves on the same request (save_on_close.ts).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             open_workspace_folder,
@@ -89,6 +120,7 @@ pub fn run() {
             keys::keys_share,
             keys::keys_key_token,
             keys::keys_workflow_key,
+            keys::keys_workflow_keys,
             keys::keys_forget,
             session_token::session_token_get,
             session_token::session_token_set

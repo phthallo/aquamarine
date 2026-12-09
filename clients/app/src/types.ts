@@ -834,7 +834,7 @@ export interface DeviceContextReach { extension: string; notes: boolean; people:
 // What `aquamarine.workflows.status` answers an extension.
 export interface ExtensionWorkflowStatus {
   enabled: boolean;
-  // Where its runs happen now: a server key copy makes a device workflow run on the server.
+  // "device": the member's devices run it first; with a key copy the server runs it when none does.
   runs_on: "server" | "device";
   due: boolean;
   last_run: { at: string; status: AiRun["status"]; error: string | null } | null;

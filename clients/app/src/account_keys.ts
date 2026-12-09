@@ -151,6 +151,8 @@ export interface KeyBackend {
   keyToken(accountId: string, collections: [string, string, number][]): Promise<KeyTokenBody>;
   // Asks in a native dialog, then wraps the keys to the server's holder key.
   workflowKey(request: WorkflowKeyRequest): Promise<WorkflowKeyGrant>;
+  // The same for several workflows in one dialog; the requests differ only in the workflow and its Changes setting.
+  workflowKeys(requests: WorkflowKeyRequest[]): Promise<WorkflowKeyGrant[]>;
   forget(): Promise<void>;
 }
 
@@ -191,6 +193,7 @@ export function desktopBackend(): KeyBackend {
     share: (accountId, identityKeyId) => invoke("keys_share", { accountId, identityKeyId }),
     keyToken: (accountId, collections) => invoke("keys_key_token", { accountId, collections }),
     workflowKey: (request) => invoke("keys_workflow_key", { request }),
+    workflowKeys: (requests) => invoke("keys_workflow_keys", { requests }),
     forget: () => invoke("keys_forget")
   };
 }
@@ -368,6 +371,7 @@ export function webBackend(storage: { read(key: string): string | null; write(ke
     share: refuse,
     keyToken: refuse,
     workflowKey: refuse,
+    workflowKeys: refuse,
     async forget() {
       for (const k of keys.values()) k.fill(0);
       keys.clear();

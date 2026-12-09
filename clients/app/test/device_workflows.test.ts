@@ -1,6 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { notesSince, runDueWorkflows } from "../src/device_workflows";
+import { notesSince, runDueWorkflows, watchDeviceWorkflows } from "../src/device_workflows";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 
@@ -37,6 +37,20 @@ describe("device workflows", () => {
       context: { notes: [{ id, title: "Diary", body: "Lunch with Anna", cut: false, updated_at: "2026-11-01T10:00:00Z" }] }
     }]);
     expect(sent("POST", "/workflows/d2/run")).toEqual([]);
+    store.stop();
+  });
+
+  it("tells the server once per session that a browser runs workflows only while open", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    watchDeviceWorkflows(store);
+    await store.refresh();
+    await store.refresh();
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/session/capabilities").map((r: { method: string; body: unknown }) => [r.method, r.body]))
+      .toEqual([["PUT", { runs_workflows: true, background: false, platform: "browser" }]]);
+    vi.clearAllTimers();
+    vi.useRealTimers();
     store.stop();
   });
 

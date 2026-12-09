@@ -121,6 +121,7 @@ export function fakeServer(options = {}) {
     if (path === "/session/code" && method === "POST") return json({ ok: true });
     if (path === "/session" && method === "POST") return body.code === "123456" ? json({ token: "tok", user: me.user, accounts: me.accounts }, 201) : json({ error: "That code is wrong" }, 422);
     if (path === "/session" && method === "DELETE") return json(null, 204);
+    if (path === "/session/capabilities" && method === "PUT") return json(null, 204);
     if (path === "/session/github/device") return json({ device_code: "dev", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 1 });
     if (path === "/session/github/token") {
       state.githubPolls += 1;

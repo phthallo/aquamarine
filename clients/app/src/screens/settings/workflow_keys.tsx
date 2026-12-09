@@ -1,11 +1,17 @@
-import { For, Show } from "solid-js";
+import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { Info } from "lucide-solid";
 import type { Store } from "../../store";
-import type { CollectionKeys } from "../../collection_keys";
-import type { WorkflowKey, WorkflowKeyEntry } from "../../types";
+import { keysFor, type CollectionKeys } from "../../collection_keys";
+import type { WorkflowKey, WorkflowKeyEntry, WorkflowKeyHolder } from "../../types";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { attempt } from "../../notify";
 import { fmtDayMonth } from "../../format";
 import { dayOf } from "../../zone";
+import { useStore } from "../../solid";
+import { fallbackOn, setFallback } from "../../workflow_fallback";
 import { confirm } from "../confirm";
 
 // "Notes", "Notes and Calendar", "Notes, Calendar and People people notes".
@@ -50,9 +56,117 @@ export function collectionHint(keys: CollectionKeys, copies: WorkflowKeyEntry[],
   return `End-to-end encrypted, key ${version}${read}${keys.holds(extensionId, collection) ? "" : ". This device has no key"}`;
 }
 
-// Under a collection's row in Settings > Encryption: each workflow whose
+// "a", "a and b", "a, b and c".
+const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
+// The workspace's AI model host, read once per store.
+const holders = new WeakMap<Store, Promise<WorkflowKeyHolder | null>>();
+const holderOf = (store: Store) => {
+  let holder = holders.get(store);
+  if (!holder) holders.set(store, (holder = store.api.workflowKeyHolder().catch(() => null)));
+  return holder;
+};
+
+const SWITCH = "Run workflows while my devices are off";
+
+// The sentence in each encrypt confirm.
+export const FALLBACK_NOTICE = `While your devices are off, the server can run your workflows with a copy of the key that your desktop app gives it. To stop that, turn off "${SWITCH}" under the collection.`;
+
+// What the info button next to the switch says. `hosts`: where runs send
+// what they read, from the workflows' copies and the workspace's AI model.
+export function FallbackInfo(props: { hosts: string[] }) {
+  const [open, setOpen] = createSignal(false);
+  // Opened by a click, a tap or the keyboard: it stays until closed the same way or with Escape.
+  let pinned = false;
+  let pressing = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  const hover = (on: boolean) => {
+    if (pinned) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => setOpen(on), on ? 0 : 150);
+  };
+  const mouse = (e: PointerEvent, on: boolean) => { if (e.pointerType === "mouse") hover(on); };
+  function change(next: boolean) {
+    clearTimeout(timer);
+    const click = pressing;
+    pressing = false;
+    // A click on a popover opened by hovering keeps it open.
+    if (!next && click && !pinned) {
+      pinned = true;
+      return;
+    }
+    pinned = next;
+    setOpen(next);
+  }
+  const host = () => (props.hosts.length ? ` at ${listed(props.hosts)}` : "");
+  return (
+    <Popover open={open()} onOpenChange={change} placement="bottom-start">
+      <PopoverTrigger as={IconButton} size="sm" label="About running workflows while your devices are off" title=""
+        onPointerDown={() => (pressing = true)} onPointerEnter={(e: PointerEvent) => mouse(e, true)} onPointerLeave={(e: PointerEvent) => mouse(e, false)}>
+        <Info size={14} aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent class="fallback-info w-96" onOpenAutoFocus={(e: Event) => { if (!pinned) e.preventDefault(); }}
+        onPointerEnter={(e: PointerEvent) => mouse(e, true)} onPointerLeave={(e: PointerEvent) => mouse(e, false)}>
+        <p>When none of your devices or runners is online, workflows run on the server instead. While this is on, the server stores:</p>
+        <ul class="list-disc pl-5">
+          <li>A copy of this collection's key, which anyone who controls the server can use to read every record here, other members' too. Backups made in that time keep it.</li>
+          <li>Each run's reply, unencrypted. It can quote what the run read.</li>
+          <li>What a run writes to encrypted notes, unencrypted, for at most 30 days, until one of your devices encrypts it.</li>
+          <li>Tasks and events a run creates, unencrypted, like all tasks.</li>
+        </ul>
+        <p>During a run, the records it reads are decrypted in the server's memory and sent to your AI model{host()}. They are not stored.</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+// Under an end-to-end encrypted collection's row: whether the server may run
+// this member's workflows with a copy of its key. Off deletes the copies
+// this member may remove, which for an owner or admin is every member's.
+function FallbackSwitch(props: { store: Store; extensionId: string; collection: string; copies: WorkflowKeyEntry[]; onChange: () => void }) {
+  const store = useStore(props.store);
+  const [holder] = createResource(() => holderOf(props.store));
+  const covering = () => props.copies.filter((e) => covers(e, props.extensionId, props.collection));
+  const hosts = () => [...new Set([holder()?.provider_host, ...covering().map((e) => e.provider_host)].filter((h): h is string => !!h))];
+  const on = () => (store(), fallbackOn(props.store, props.extensionId, props.collection));
+  async function set(next: boolean) {
+    if (next) return setFallback(props.store, props.extensionId, props.collection, true);
+    const removed = covering().filter((e) => e.removable);
+    if (removed.length) {
+      const names = listed(removed.map((e) => `"${e.workflow_name}"`));
+      const ok = await confirm("Stop running workflows on the server?", {
+        body: `The server's key ${removed.length === 1 ? "copy" : "copies"} for ${names} ${removed.length === 1 ? "is" : "are"} deleted, including for any other collection ${removed.length === 1 ? "it covers" : "they cover"}. Runs wait for one of your devices.`,
+        action: "Turn off", danger: true
+      });
+      if (!ok) return;
+      const done = await attempt(async () => { for (const e of removed) await props.store.api.removeWorkflowKey(e.workflow_id); });
+      props.onChange();
+      if (!done) return;
+    }
+    setFallback(props.store, props.extensionId, props.collection, false);
+  }
+  return (
+    <div class="row">
+      <div class="row">
+        <span>{SWITCH}</span>
+        <FallbackInfo hosts={hosts()} />
+      </div>
+      <span class="switch-cell">
+        <Toggle checked={on()} onChange={set}>
+          <SwitchControl size="sm" label={SWITCH}><SwitchThumb /></SwitchControl>
+        </Toggle>
+      </span>
+    </div>
+  );
+}
+
+// Under a collection's row in Settings > Encryption: the switch for the
+// server fallback while it is end-to-end encrypted, then each workflow whose
 // runs can read it with a copy the server holds.
 export function ServerKeyCopies(props: { store: Store; extensionId: string; collection: string; copies: WorkflowKeyEntry[]; onChange: () => void }) {
+  const store = useStore(props.store);
+  const encrypted = () => (store(), keysFor(props.store).encrypted(props.extensionId, props.collection));
   const mine = () => props.copies.filter((e) => covers(e, props.extensionId, props.collection));
   const workflow = (e: WorkflowKeyEntry) => (e.owner_name && e.owner_name !== props.store.userName ? `${e.owner_name}'s workflow "${e.workflow_name}"` : `the workflow "${e.workflow_name}"`);
   const line = (e: WorkflowKeyEntry) => {
@@ -63,11 +177,16 @@ export function ServerKeyCopies(props: { store: Store; extensionId: string; coll
     if (await removeWorkflowKey(props.store, e.workflow_id, e.workflow_name, "Remove")) props.onChange();
   }
   return (
-    <For each={mine()}>{(e) => (
-      <div class="row">
-        <div class="hint">{line(e)}</div>
-        <Show when={e.removable}><Button size="sm" variant="outline" onClick={() => remove(e)}>Remove</Button></Show>
-      </div>
-    )}</For>
+    <>
+      <Show when={encrypted()}>
+        <FallbackSwitch store={props.store} extensionId={props.extensionId} collection={props.collection} copies={props.copies} onChange={props.onChange} />
+      </Show>
+      <For each={mine()}>{(e) => (
+        <div class="row">
+          <div class="hint">{line(e)}</div>
+          <Show when={e.removable}><Button size="sm" variant="outline" onClick={() => remove(e)}>Remove</Button></Show>
+        </div>
+      )}</For>
+    </>
   );
 }
