@@ -9,7 +9,7 @@ import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
 import { acceptVerb, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
-import { Decide, ProposalRow } from "~/ui/proposal-row";
+import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
@@ -114,6 +114,8 @@ const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Don
 // What became of a change in a past run. A write to an encrypted note that
 // a device applies without asking says which side of that it is on.
 function outcome(action: AiAction) {
+  const held = heldReason(action);
+  if (held) return held;
   if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
   if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
   return STATUS[action.status];

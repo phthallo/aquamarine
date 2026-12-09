@@ -294,4 +294,18 @@ describe("a workflow's key to encrypted data", () => {
     expect(document.body.textContent).toContain("Deleted Digest. Its run history goes with it.");
     expect(document.body.textContent).not.toContain("Digest. Its run history goes with it. Its");
   });
+
+  it("says under Save at once that a workflow run on this device holds changes outside encrypted notes", async () => {
+    const helper = "Once this device sends encrypted notes, changes outside them wait for you.";
+    const { el, box, form } = await open({ desktop: true });
+    button(el, "Add workflow").click();
+    await wait();
+    box("Save at once")!.click();
+    box("Run on this device when the app is open")!.click();
+    await wait();
+    expect(form().textContent).toContain(helper);
+    box("Ask me first")!.click();
+    await wait();
+    expect(form().textContent).not.toContain(helper);
+  });
 });

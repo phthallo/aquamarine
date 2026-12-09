@@ -621,6 +621,9 @@ export interface AiAction {
   // A "Save at once" workflow run proposed it for an encrypted note: a
   // device that holds the notes key applies it without asking.
   auto_apply?: boolean;
+  // Set when a "Save at once" run's change was held for a decision because
+  // the run had read encrypted data and the change is not encrypted.
+  wait_reason?: string | null;
   // The workflow whose run made the change; left out for any other run.
   workflow_name?: string;
   // A device run's change made from a note or record its device sent: that

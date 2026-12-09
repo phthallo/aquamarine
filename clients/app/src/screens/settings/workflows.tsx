@@ -682,6 +682,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <Show when={granting() && saves()}>
                 <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
               </Show>
+              <Show when={saves() && runsOnDevice() && encrypted().length}>
+                <div class="hint sub">Once this device sends encrypted notes, changes outside them wait for you.</div>
+              </Show>
               <div class="hint">{fixed() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
             </div>
             <Show when={risky()}>

@@ -1202,16 +1202,18 @@ describe("settings sections", () => {
     }
   });
 
-  it("says in a run whether a write to an encrypted note still waits for a device or was added", async () => {
+  it("says in a run whether a write to an encrypted note still waits for a device or was added, and why a held change waits", async () => {
     vi.useFakeTimers();
     try {
       const write = (id: string, status: string) => ({ id, tool: "notes_append", summary: "Add to a note", arguments: { id: "n1" }, status, auto_apply: true, error: null, remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" });
-      const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied")], created_at: "2026-12-07T07:00:00Z" };
+      const reason = "Waits for you because this run read encrypted notes and tasks are not encrypted.";
+      const held = { ...write("x3", "proposed"), tool: "tasks_create", summary: "Add task", auto_apply: false, wait_reason: reason };
+      const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied"), held], created_at: "2026-12-07T07:00:00Z" };
       const bare = { ...run, reply: null, actions: [] };
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3", asked_by: "Claude" }] } });
       button(rowOf(el, "News"), "Runs").click();
       await wait();
-      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app"]);
+      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app", reason]);
       // A run with no reply and no changes says how it stands after its start
       // time, and a run an outside client asked for names it.
       expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual(["", " · running", " · asked by Claude · no changes"]);
