@@ -432,6 +432,35 @@ impl Session {
         self.presented.as_deref()
     }
 
+    /// Whether this is the member's own full session: no scope list, and not
+    /// an extension's or a key token. Its writes start full runs of the
+    /// member's workflows, and only it may choose the clients that do too.
+    pub fn members_own(&self) -> bool {
+        self.full() && self.extension_id.is_none() && !self.key_token()
+    }
+
+    /// The session as the changes it makes keep it. An extension's token
+    /// reaches its own extension's records whatever its scopes say.
+    pub fn writer(&self) -> crate::changes::Writer {
+        let scopes = (!self.members_own()).then(|| {
+            let mut scopes = match &self.scopes {
+                Some(scopes) => scopes.clone(),
+                None => ALL_SCOPES.iter().map(|s| s.to_string()).collect(),
+            };
+            if let Some(extension) = self.token_extension_id() {
+                for broad in ["read:extensions", "write:extensions"] {
+                    scopes.push(extension_scope(broad, extension));
+                }
+            }
+            scopes
+        });
+        crate::changes::Writer {
+            id: self.id,
+            identity: self.identity_id,
+            scopes,
+        }
+    }
+
     /// A token without a scope list has every scope.
     pub fn full(&self) -> bool {
         self.scopes.is_none()
@@ -721,9 +750,11 @@ pub(crate) async fn authenticate(
     };
     let ip_text = ip.map(|ip| ip.to_string());
     if !token.starts_with("aqm_") {
-        return resume(&state.pool, token, ip_text.as_deref())
+        let session = resume(&state.pool, token, ip_text.as_deref())
             .await?
-            .ok_or_else(ApiError::unauthenticated);
+            .ok_or_else(ApiError::unauthenticated)?;
+        crate::changes::set_writer(session.writer());
+        return Ok(session);
     }
     if state.throttle.blocked(ip) {
         return Err(ApiError::new(
@@ -732,7 +763,10 @@ pub(crate) async fn authenticate(
         ));
     }
     match resume_key_token(&state.pool, token, ip_text.as_deref()).await? {
-        Some(session) => Ok(session),
+        Some(session) => {
+            crate::changes::set_writer(session.writer());
+            Ok(session)
+        }
         None => {
             state.throttle.failed(ip);
             Err(ApiError::unauthenticated())

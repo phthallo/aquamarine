@@ -175,6 +175,13 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         }))
         // Outside the trace layer, so its span has the id.
         .layer(axum::middleware::from_fn(version::request_id))
+        .layer(axum::middleware::from_fn(writer_slot))
+}
+
+/// Gives each request room for the session that signs it in, which the
+/// changes it saves record.
+async fn writer_slot(request: Request<axum::body::Body>, next: axum::middleware::Next) -> Response {
+    changes::with_writer_slot(next.run(request)).await
 }
 
 /// The path as logged: a sign-in link's code signs its holder in.

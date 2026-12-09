@@ -193,8 +193,15 @@ pub(crate) async fn of_workflow(
     let mut out = with_actions(conn, &runs, zone).await?;
     for ((json, run), row) in out.iter_mut().zip(&runs).zip(&rows) {
         json["keyed"] = json!(run.context.get("keyed").and_then(params::boolean) == Some(true));
-        // The scopes a run sent outside input was limited to; null otherwise.
+        // The scopes a run sent outside input, or started by a limited
+        // client's changes, was limited to; null otherwise.
         json["limited_to"] = json!(run.context.as_object().and_then(super::agent::limited_to));
+        // `{id, name}` of the client whose changes started the run.
+        json["started_by"] = run
+            .context
+            .get("started_by_client")
+            .cloned()
+            .unwrap_or(Value::Null);
         let started_by: Option<String> = row.try_get("started_by")?;
         json["asked_by"] = json!(started_by.as_deref().and_then(workflows::asked_by));
     }

@@ -1785,6 +1785,60 @@ Both apply the same rules, over MCP for a full token too:
 A full session's `POST /workflows/:id/run` stays "Run now" and refuses
 `input` with 422 "Only an outside client's ask takes input".
 
+Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
+`clients`, `client_access` in `routes/workflows.rs`; cases
+`ai/workflows-change-limited` and `ai/workflows-change-mixed`).
+
+- `changes` keeps `writer_id`, `writer_identity_id` and `writer_scopes`
+  (migration `20261209092000`). `auth::authenticate` puts the session in a
+  task-local slot that the `writer_slot` layer opens for each request, and
+  MCP's `call_tool` sets it again around the tool, since `rmcp` may serve it
+  in another task. `Changes::save` writes it on every row except the app
+  AI's (origin `agent`), whose rows start no run. `writer_scopes` is null
+  for a full session that is not an extension's or a key token
+  (`Session::members_own`); otherwise it is the token's scopes (every scope
+  for an unscoped one), plus an extension's token's own extension scopes.
+  Background jobs set no writer. The migration moves every workflow's
+  `last_change_id` past the rows written before it.
+- A run is full when the change has no writer, when the writer is the
+  owner's identity with null scopes, or when the writer is one of the
+  owner's clients listed with `access = 'full'` in `workflow_clients`
+  (migration `20261209093000`, cascading from `sessions` and `workflows`).
+  Anything else, another member's full session included, is limited to the
+  stored scopes.
+- `batch` stops before the first passing, non-echo change whose reach
+  differs, and the workflow keeps one cursor. The rest start the next run
+  after the 5-minute gap.
+- A limited run of a workflow with instructions gets the outside ask's
+  `context.limited_to`, `fetches` false and `remote_servers` `[]`, and no
+  key verdict is taken, so it is never keyed. A fixed step runs as saved.
+  `context.started_by_client` `{id, name}` names the client when one
+  client made every change (or the limited writer), and `GET
+  /workflows/:id/runs` answers it as `started_by`, null otherwise.
+- The first limited run per owner's client and workflow (not an
+  extension's) inserts a `told` row and sends `workflow_limited`: "<client>
+  started <workflow> with limited reach", body "It could not reach
+  <kinds>.", the workflow's path, and `data {workflow_id, client {id, name},
+  unreached}`. Notifications answer `data` (null for other kinds). Deleting
+  the workflow deletes it.
+- `PATCH /workflows/:id` takes `full_access_clients`, a list of session
+  ids. From a session that is not `members_own`: 403 "Only you, signed in to
+  the app, can choose which clients start this workflow with full access".
+  In a proposal or from a proposer: 422 "A proposed workflow can't give any
+  client full access". On an extension's workflow: 422 "An extension's
+  workflow can't give any client full access". An id that is not the
+  member's own client (scoped, an extension's or a key token, bound to no
+  workspace or this one): 422 "Full access clients can only name your own
+  clients that are limited to scopes, an extension's token or a token that
+  carries keys". A client taken off the list is kept `limited`.
+- `PUT /workflows/:id/clients/:client_id` `{access: "full" | "limited"}`
+  answers the notification's two buttons with the same checks, and answers
+  the workflow.
+- The workflow JSON has `full_access_clients` (ids) and `writers` (`{id,
+  name, scopes, full_access}` for each of the owner's unexpired clients that
+  could write a record one of its change starts watches). Both are `[]` for a
+  proposer.
+
 Proposals (`propose` and `update_once` in `routes/workflows.rs`, cases
 `ai/workflows-proposed` and `ai/workflows-proposed-refused`). `POST
 /workflows` takes a scoped token with `propose:workflows`

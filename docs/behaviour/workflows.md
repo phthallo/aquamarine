@@ -224,6 +224,28 @@ Conditions sit under "Only if" in the form. They decide whether a start starts t
   - A change that fails the conditions is read and starts nothing. It does not wait for a later run.
   - A template and an archived note start nothing, with or without conditions.
 
+### Changes from outside clients
+
+A change start runs the workflow with everything it can reach only when the change came from someone the member trusts for that workflow:
+
+- the member themself, through the app or any full token of theirs that is neither an extension's nor one that carries keys;
+- a client the member listed under "Full access" on that workflow;
+- the server itself, such as a calendar or task provider's sync, or a routine.
+
+A change from anyone else starts a limited run. That covers a limited API token, an MCP client, a token that carries keys, an extension's token, an integration that writes through a limited token, and another member of the workspace. A limited run reaches only what that client's token can reach, within what the workflow can reach, exactly as an outside ask with text does (see "What a run with input can reach" below). It never fetches web pages, searches the web or uses a remote server. The member's AI instructions, "About me" and memory note are not sent. It never reads with the workflow's key copy, so it can read no end-to-end encrypted record. A workflow that runs one tool is not limited: no text the client wrote reaches it. Another member's full session reaches every kind of record, but nothing outward and none of the owner's own text.
+
+**Who wrote it.** The server records each change with the session that made it and that session's permissions at that moment. Signing the client out later does not turn its changes into a full run. Changes saved before this record existed are never read: when it was added, every workflow moved past them.
+
+**A run's own changes.** A workflow run's changes are the app AI's, so they start no workflow at all, its own or another. That is also why a limit cannot be shed by chaining one workflow into another.
+
+**Mixed changes.** When changes from writers of different reach wait together, they are read in order and each stretch of one reach starts its own run: the client's changes start a limited run, then the member's start a full one on a later tick, after the usual 5-minute gap. Changes that alternate between writers give one run per stretch. No change is skipped, and none is handled with another writer's reach.
+
+**Full access.** The workflow's form lists, under its starts, the member's own clients that could start it: their tokens may change a kind of record one of its change starts watches. Each row shows the client's name and its permissions. Ticking a row asks "<client> will be able to start this workflow with everything the workflow can reach. Text it writes could steer the run." Only the member, signed in to the app or with a full token of theirs, can tick a row. A proposal cannot, and a workflow an extension made has no list. Signing the client out takes it off every list.
+
+**Told once.** The first time a client of the member's starts a limited run of a workflow, the member gets the notification "<client> started <workflow> with limited reach", which names what the run could not reach (kinds only, such as "notes, calendar events, web pages"). It has two buttons: "Allow for this workflow" adds the client to the list, and "Keep limited" keeps it off. Either way, the member is not told about that client and workflow again.
+
+**In the runs list.** A run that a client's changes started reads "Started by <client> · Limited: <kinds> only" when it was limited. Its detail links to the client's row on the form.
+
 ### Outside asks
 
 An outside client is a limited API token or an MCP client. A workflow with the start "An outside client asks" can be started by one that has the permission to run workflows. The member sets the permission when the client connects:

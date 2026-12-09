@@ -476,6 +476,7 @@ pub(crate) async fn by_ids(
                         "title": row.try_get::<String, _>("title")?,
                         "body": row.try_get::<Option<String>, _>("body")?,
                         "path": row.try_get::<Option<String>, _>("path")?,
+                        "data": row.try_get::<Option<Value>, _>("data")?,
                         "read_at": at(row.try_get("read_at")?, zone),
                         "created_at": time::json(row.try_get("created_at")?, zone),
                     }))

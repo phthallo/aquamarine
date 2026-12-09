@@ -29,6 +29,46 @@ pub struct Changes {
     client: Option<String>,
 }
 
+/// The session a request signed in with, as `changes.writer_id`,
+/// `writer_identity_id` and `writer_scopes` keep it. `scopes` is `None` only
+/// for a full session that is neither an extension's nor a key token: the
+/// member's own app, browser or full token. A limited run of a change-started
+/// workflow reaches only what `scopes` do (`workflows::begin`).
+#[derive(Clone, Debug)]
+pub struct Writer {
+    pub id: Uuid,
+    pub identity: Uuid,
+    pub scopes: Option<Vec<String>>,
+}
+
+tokio::task_local! {
+    /// The session of the request being served, set once it signs in. Unset
+    /// in the background jobs, whose changes are the server's own.
+    static WRITER: std::cell::RefCell<Option<Writer>>;
+}
+
+/// Runs a request with room for its writer, which `authenticate` fills in.
+pub async fn with_writer_slot<F: std::future::Future>(request: F) -> F::Output {
+    WRITER.scope(std::cell::RefCell::new(None), request).await
+}
+
+/// Runs `work` with `writer` as the writer of the changes it saves, for
+/// work the request's own task does not run, such as an MCP tool call.
+pub async fn as_writer<F: std::future::Future>(writer: Writer, work: F) -> F::Output {
+    WRITER
+        .scope(std::cell::RefCell::new(Some(writer)), work)
+        .await
+}
+
+/// Sets the writer of the request being served, if there is one.
+pub fn set_writer(writer: Writer) {
+    let _ = WRITER.try_with(|slot| *slot.borrow_mut() = Some(writer));
+}
+
+fn current_writer() -> Option<Writer> {
+    WRITER.try_with(|slot| slot.borrow().clone()).ok().flatten()
+}
+
 /// Who makes a change, as `changes.origin` and `changes.client` keep it. The
 /// default is a person or an API client.
 #[derive(Clone, Default)]
@@ -196,13 +236,18 @@ impl Changes {
                 .execute(&mut *conn)
                 .await?;
         }
+        // A workflow run's changes start no runs, so its writer is not kept.
+        let writer = (self.origin != Some("agent"))
+            .then(current_writer)
+            .flatten();
         for entry in self.entries {
             let (extension_id, collection) = entry.collection.unzip();
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
-                 origin, client, finished, extension_id, collection) \
+                 origin, client, finished, extension_id, collection, writer_id, \
+                 writer_identity_id, writer_scopes) \
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
-                 COALESCE($10, r.collection) FROM (SELECT 1) one \
+                 COALESCE($10, r.collection), $12, $13, $14 FROM (SELECT 1) one \
                  LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
             .bind(self.account_id)
@@ -216,6 +261,9 @@ impl Changes {
             .bind(extension_id)
             .bind(collection)
             .bind(EXTENSION_RECORD)
+            .bind(writer.as_ref().map(|w| w.id))
+            .bind(writer.as_ref().map(|w| w.identity))
+            .bind(writer.as_ref().and_then(|w| w.scopes.as_ref()))
             .execute(&mut *conn)
             .await?;
             events.push_changed(entry.record_type, entry.action, entry.id);
