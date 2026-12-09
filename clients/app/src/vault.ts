@@ -46,7 +46,8 @@ const CUT_SHARE = 0.2;
 const CUT_MIN = 200;
 export const EARLIER_VERSION = " (earlier version)";
 export const FROM_FOLDER = " (from folder)";
-// Past this many differing files, none is kept as a new note unasked.
+// Past this many differing files, or files that would become new notes,
+// none is kept as a new note unasked.
 const FROM_FOLDER_UNASKED = 5;
 // Past this many notes with no file in one run, none is archived unasked.
 const MISSING_UNASKED = 5;
@@ -81,8 +82,8 @@ interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: b
 // `ids`: the notes or files it is about, which an action on it works on.
 export interface FolderNotice { kind: NoticeKind; text: string; ids?: string[] }
 const noticeKey = (text: string, ids?: string[]) => (ids ? [...ids].sort().join("\n") : text);
-type NoticeKind = "differing" | "missing" | "gone" | "archived" | "earlier";
-export const NOTICE_ACTIONS: Partial<Record<NoticeKind, string>> = { differing: "Import as new notes", missing: "Archive those notes", gone: "Remove those files" };
+type NoticeKind = "differing" | "new" | "missing" | "gone" | "archived" | "earlier";
+export const NOTICE_ACTIONS: Partial<Record<NoticeKind, string>> = { differing: "Import as new notes", new: "Import as notes", missing: "Archive those notes", gone: "Remove those files" };
 // A folder's index for one workspace, with the index text and the hashes of
 // the other files as last written there. An unchanged file is not written
 // again: every write wakes the watcher, which would start another run.
@@ -322,6 +323,9 @@ export class Vault extends EventTarget {
   // Held files differing from their notes (IndexEntry.held): the paths the
   // person asked to import.
   private importDiffering: Set<string> | null = null;
+  // Files that would become new notes, past FROM_FOLDER_UNASKED: the paths
+  // the person asked to import.
+  private importNew: Set<string> | null = null;
   // Notes with no file, past MISSING_UNASKED: the ids this session told the
   // person about, and those they asked to archive.
   private toldMissing = "";
@@ -433,6 +437,7 @@ export class Vault extends EventTarget {
     this.dirty = true;
     // An action pressed for another folder or workspace.
     this.importDiffering = null;
+    this.importNew = null;
     this.archiveMissing = null;
     this.removeGone = null;
     this.toldMissing = "";
@@ -661,6 +666,7 @@ export class Vault extends EventTarget {
   async act(kind: NoticeKind) {
     const ids = new Set(this.notices.find((n) => n.kind === kind)?.ids ?? []);
     if (kind === "differing") this.importDiffering = ids;
+    if (kind === "new") this.importNew = ids;
     if (kind === "missing") this.archiveMissing = ids;
     if (kind === "gone") this.removeGone = ids;
     if (this.held) this.untell(this.held.index, kind);
@@ -1371,7 +1377,17 @@ export class Vault extends EventTarget {
       delete index.pages[id];
       added.push([e.path, text]);
     }
-    for (const [rel, text] of added) {
+    // Past FROM_FOLDER_UNASKED such files (a folder with many notes joining
+    // the workspace, many files dropped in at once), none becomes a note or
+    // gets a folder page until the person asks; the mirror leaves them, as
+    // files the index does not track.
+    const toAdd = this.importNew ?? new Set<string>();
+    this.importNew = null;
+    const unaskedNew = added.filter(([rel]) => !toAdd.has(rel));
+    const holdNew = unaskedNew.length > FROM_FOLDER_UNASKED;
+    if (holdNew) this.tell(index, "new", `${unaskedNew.length} files in the folder aren't notes yet.`, unaskedNew.map(([rel]) => rel));
+    else this.untell(index, "new");
+    for (const [rel, text] of added.filter(([rel]) => !holdNew || toAdd.has(rel))) {
       this.stopIfSwitched();
       const parent = this.parentFor(dirOf(rel), dirs);
       // An `id` line an earlier version wrote names a note that is gone.
