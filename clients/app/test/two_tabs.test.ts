@@ -108,6 +108,24 @@ describe("two tabs", () => {
     expect(texts.join()).toContain("Pack bags");
   });
 
+  it("leaves another open tab's unsent writes alone when its own workspace list no longer has their workspace", async () => {
+    webLocks();
+    const { server, storage, a, b } = await twoTabs();
+    await a.switchWorkspace("a2");
+    await vi.waitFor(() => expect(a.syncedAt).not.toBeNull());
+    server.state.down = true;
+    await a.capture("Pack bags");
+    await a.saveNow();
+    a.stop();
+    // Tab b hears a list from before tab a's workspace was joined.
+    server.state.down = false;
+    server.me.accounts = server.me.accounts.filter((x: { id: string }) => x.id !== "a2");
+    await b.refresh();
+    await b.saveNow();
+    const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a2|u1|tab-"));
+    expect(kept.map((k) => storage.getItem(k)).join()).toContain("Pack bags");
+  });
+
   it("stays on its workspace, with its own records and change feed, when another tab switches", async () => {
     const { server, storage, a, b } = await twoTabs();
     const cursor = storage.getItem("cursor:https://s|a1");

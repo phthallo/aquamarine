@@ -811,9 +811,12 @@ export class Store extends EventTarget {
       const held = this.held;
       const heldAccount = held?.key.split("|")[1];
       if (held && heldAccount && !names.get(heldAccount)) names.set(heldAccount, held.workspace);
+      // An open tab's own outbox is left to that tab, whose list may be newer.
+      const open = new Set(((await webLocks()?.query())?.held ?? []).map((l) => l.name));
       for (const key of await this._outboxDb.keys()) {
-        const [s, account, person] = key.split("|");
+        const [s, account, person, tab] = key.split("|");
         if (s !== server || person !== user || !account || mine.has(account)) continue;
+        if (tab?.startsWith("tab-") && open.has(TAB_LOCK + tab.slice("tab-".length))) continue;
         let kept: { outbox?: unknown[]; captures?: unknown[]; count?: unknown } | null = null;
         try { kept = JSON.parse((await this._outboxDb.read(key)) || "null"); } catch { /* unreadable: nothing to count */ }
         const count = Array.isArray(kept?.outbox) ? kept.outbox.length : Array.isArray(kept?.captures) ? kept.captures.length : Number(kept?.count) || 0;
