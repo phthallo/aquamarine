@@ -285,6 +285,45 @@ describe("vault", () => {
     expect(document.getElementById("note").textContent).toContain('The lists were kept as "Unscheduled (earlier version)".');
   });
 
+  it("writes the task lists again before it records them, so a run that stops after adopting them adds no old line later", async () => {
+    const { store, fs, vault } = await setup();
+    fs.files.set("/v/Tasks/Unscheduled.md", "- [ ] Buy milk #home ⏫ 📅 2026-11-04\n- [ ] Call vet\n");
+    // The run stops while it writes the notes, after the lists were adopted.
+    const writeText = fs.writeText;
+    fs.writeText = async (p, t) => { if (p.includes("/Trip.md")) throw new Error("disk full"); return writeText(p, t); };
+    await vault.run().catch(() => {});
+    fs.writeText = writeText;
+    fs.files.set("/v/Tasks/Unscheduled.md", (fs.files.get("/v/Tasks/Unscheduled.md") ?? "") + "- [ ] Feed cat\n");
+    await vault.run();
+    await store.flush();
+    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Feed cat"]);
+  });
+
+  it("reads the other files when one note file can't be read, and says so", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Broken.md", "x");
+    fs.files.set("/v/New idea.md", "Grow basil\n");
+    const readText = fs.readText;
+    fs.readText = async (p) => { if (p === "/v/Broken.md") throw new Error("No such file: the link points nowhere"); return readText(p); };
+    await vault.run();
+    expect(vault.error).toBeNull();
+    expect([...store.pages.values()].some((p) => p.title === "New idea")).toBe(true);
+    expect(document.getElementById("note").textContent).toContain("1 file in the workspace folder could not be read");
+  });
+
+  it("waits to adopt task lists until notes can be written", async () => {
+    const { store, fs, vault } = await setup();
+    fs.files.set("/v/Tasks/Unscheduled.md", "- [ ] Call vet\n");
+    const blocked = vi.spyOn(store, "writeBlockedNow").mockReturnValue("Unlock your notes to save this.");
+    await vault.run();
+    expect([...store.pages.values()].filter((p) => p.title.endsWith("(earlier version)"))).toEqual([]);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toBe("- [ ] Call vet\n");
+    blocked.mockRestore();
+    await vault.run();
+    expect([...store.pages.values()].filter((p) => p.title === "Unscheduled (earlier version)")).toHaveLength(1);
+  });
+
   it("deletes a task whose line is gone with Undo, and nothing from an emptied list", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
