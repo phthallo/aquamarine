@@ -3,6 +3,7 @@ import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
+import type { KeyBackend } from "../src/account_keys";
 import { saveOnClose } from "../src/save_on_close";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
@@ -200,20 +201,32 @@ describe("saving on close", () => {
     store.stop();
   });
 
-  it("closes the desktop window after three seconds when sealing hangs", async () => {
-    const { store, id } = await sealedWorkspace();
-    let closed = false;
-    mockWindows("main");
-    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closed = true; }, { shouldMockEvents: true });
-    stop = await saveOnClose(store);
-    vi.spyOn(keysFor(store), "seal").mockReturnValue(new Promise(() => {}));
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+  it("asks after three seconds when sealing hangs, and closes the desktop window only if told to close anyway", async () => {
+    for (const closeAnyway of [false, true]) {
+      const { store, id } = await sealedWorkspace();
+      let closed = false;
+      let asked = 0;
+      mockWindows("main");
+      mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closed = true; }, { shouldMockEvents: true });
+      stop = await saveOnClose(store, async () => { asked++; return closeAnyway; });
+      const { backend } = keysFor(store) as unknown as { backend: KeyBackend };
+      const seal = vi.spyOn(backend, "seal").mockReturnValue(new Promise(() => {}));
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
 
-    await store.updatePage(id, { body: "Dinner with Bob" });
-    await emit("tauri://close-requested");
-    await vi.advanceTimersByTimeAsync(2900);
-    expect(closed).toBe(false);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(closed).toBe(true);
+      await store.updatePage(id, { body: "Dinner with Bob" });
+      await emit("tauri://close-requested");
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(seal).toHaveBeenCalled();
+      expect([asked, closed]).toEqual([0, false]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(store.unsaved).toBe(true);
+      expect([asked, closed]).toEqual([1, closeAnyway]);
+      stop();
+      stop = undefined;
+      clearMocks();
+      delete window.__TAURI_INTERNALS__;
+      vi.useRealTimers();
+      store.stop();
+    }
   });
 });
