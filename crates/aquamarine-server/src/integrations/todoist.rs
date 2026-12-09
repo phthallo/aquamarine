@@ -121,7 +121,7 @@ async fn apply_project(
     let external_id = format!("project:{}", text(remote.get("id")));
     let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    changes.skip_sync();
+    changes.skip_sync(&connection.provider);
     let link = Link::by_external(&mut tx, connection.id, &external_id).await?;
     let existing = match &link {
         Some(link) => link
@@ -212,7 +212,7 @@ async fn apply_item(
     let external_id = format!("item:{}", text(remote.get("id")));
     let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    changes.skip_sync();
+    changes.skip_sync(&connection.provider);
     let link = Link::by_external(&mut tx, connection.id, &external_id).await?;
     let before = match &link {
         Some(link) if link.record_type == "Task" => {

@@ -254,6 +254,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261209093000",
         include_str!("../migrations/20261209093000_create_workflow_clients.sql"),
     ),
+    (
+        "20261209094000",
+        include_str!("../migrations/20261209094000_create_workflow_integrations.sql"),
+    ),
+    (
+        "20261209095000",
+        include_str!("../migrations/20261209095000_keep_invitation_mails_of_deleted_users.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

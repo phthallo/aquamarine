@@ -137,11 +137,13 @@ async fn lock_account(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiE
 /// `DELETE /settings/members/:id`. The member's collection keys go, and
 /// each collection they held a key for is listed for re-keying
 /// (`Membership` `after_destroy`). Their tokens bound to the workspace are
-/// signed out.
+/// signed out. Refused with 409 while other members' devices have not
+/// opened a key they signed, unless `confirm_unopened_keys`.
 async fn destroy_member(
     ctx: Ctx<MembersController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<StatusCode, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
@@ -162,14 +164,9 @@ async fn destroy_member(
             "The owner cannot be removed.",
         ));
     }
-    remove(
-        &mut tx,
-        account,
-        id,
-        row.try_get("user_id")?,
-        row.try_get("identity_id")?,
-    )
-    .await?;
+    let identity: Uuid = row.try_get("identity_id")?;
+    refuse_unopened_keys(&mut tx, account, identity, confirmed(&params)).await?;
+    remove(&mut tx, account, id, row.try_get("user_id")?, identity).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -180,6 +177,7 @@ async fn destroy_member(
 async fn leave(
     ctx: Ctx<MembersController>,
     State(state): State<AppState>,
+    params: Params,
 ) -> Result<StatusCode, ApiError> {
     if !ctx.session.full() {
         return Err(ApiError::forbidden(
@@ -201,13 +199,82 @@ async fn leave(
             OWNER_CANNOT_LEAVE,
         ));
     }
-    remove(&mut tx, account, id, ctx.user.id, ctx.session.identity_id).await?;
+    let identity = ctx.session.identity_id;
+    refuse_unopened_keys(&mut tx, account, identity, confirmed(&params)).await?;
+    remove(&mut tx, account, id, ctx.user.id, identity).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 const OWNER_CANNOT_LEAVE: &str =
     "The owner cannot leave the workspace. Delete it instead, once it has no other members.";
+
+/// Whether the request sends `confirm_unopened_keys`.
+pub(crate) fn confirmed(params: &Params) -> bool {
+    params
+        .get("confirm_unopened_keys")
+        .is_some_and(crate::preferences::boolean)
+}
+
+/// How many collections of `account` have a current key that the member
+/// with `identity` wrapped and signed for another member, whose device has
+/// not countersigned it yet (`POST /collection_keys/countersign`). Once the
+/// signer is gone, that member's devices no longer trust the copy.
+pub(crate) async fn unopened_keys(
+    conn: &mut PgConnection,
+    account: Uuid,
+    identity: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT (k.extension_id, k.collection)) FROM collection_keys k \
+         JOIN identity_keys s ON s.id = k.signer_id \
+         JOIN identity_keys h ON h.id = k.identity_key_id \
+         WHERE k.account_id = $1 AND s.identity_id = $2 AND h.identity_id <> $2 \
+         AND EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.account_id = $1 AND u.identity_id = h.identity_id) \
+         AND k.key_version = (SELECT MAX(c.key_version) FROM collection_keys c \
+         WHERE c.account_id = k.account_id AND c.extension_id = k.extension_id \
+         AND c.collection = k.collection)",
+    )
+    .bind(account)
+    .bind(identity)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Refuses with 409 when the member with `identity` leaving `account` would
+/// leave keys that other members' devices have not opened, unless
+/// `confirmed`.
+pub(crate) async fn refuse_unopened_keys(
+    conn: &mut PgConnection,
+    account: Uuid,
+    identity: Uuid,
+    confirmed: bool,
+) -> Result<(), ApiError> {
+    if confirmed {
+        return Ok(());
+    }
+    unopened_refusal(unopened_keys(conn, account, identity).await?)
+}
+
+/// The 409 for `n` collections with unopened keys, if any.
+pub(crate) fn unopened_refusal(n: i64) -> Result<(), ApiError> {
+    if n == 0 {
+        return Ok(());
+    }
+    let (collections, have) = if n == 1 {
+        ("collection", "has")
+    } else {
+        ("collections", "have")
+    };
+    Err(ApiError::new(
+        StatusCode::CONFLICT,
+        format!(
+            "{n} encrypted {collections} {have} a key the other members' devices haven't opened \
+             yet. They open it the next time they use the app."
+        ),
+    ))
+}
 
 /// What removing a member does (`Membership` `after_destroy`), with the
 /// account row locked: the membership and the workflows and proposals they

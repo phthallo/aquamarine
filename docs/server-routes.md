@@ -163,7 +163,15 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
   workspace with other members; workspaces they own alone go through the
   same path as `DELETE /accounts/:id`, files and grant revocations
   included; the others they leave as `DELETE /settings/membership`. Case:
-  `settings/profile-delete`)
+  `settings/profile-delete`. `DELETE /profile`, `DELETE
+  /settings/membership` and `DELETE /settings/members/:id` answer 409 "<n>
+  encrypted collections have a key the other members' devices haven't
+  opened yet. They open it the next time they use the app." when the
+  leaver's identity key signed a current-version `collection_keys` row held
+  by another member's identity key that has not been countersigned
+  (`members::unopened_keys`), unless `confirm_unopened_keys` is true; the
+  profile delete counts every workspace the person leaves and its code
+  stays usable after the 409. Case: `keys/member-deleting-account-leaves-keys`)
 - [x] POST /api/v1/accounts
 - [x] DELETE /api/v1/accounts/:id (once the delete commits, one task off
   the request deletes the workspace's files and revokes each connection's
@@ -511,7 +519,9 @@ workspace, and 20 from one workspace, by any member (429 "You can send 20
 invitations an hour. Try again later." or "This workspace can send 20
 invitations an hour. Try again later."). They are counted from
 `invitation_mails`, one row per mail queued, which deleting or declining an
-invitation does not touch (case `settings/invitations-limited-after-delete`).
+invitation does not touch, and deleting the sender's account keeps with
+`sent_by` null (case `settings/invitations-limited-after-delete`). The
+session cleanup job deletes rows older than a day.
 The invite takes the workspace row lock and the member's advisory lock
 before it reads the pending invitation, so two invites at once are counted
 one after the other and the second reads the first as mailed. Both rules
@@ -1805,7 +1815,22 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   owner's clients listed with `access = 'full'` in `workflow_clients`
   (migration `20261209093000`, cascading from `sessions` and `workflows`).
   Anything else, another member's full session included, is limited to the
-  stored scopes.
+  stored scopes. An `mcp` change with no writer is limited to no scopes and
+  names no client.
+- A `sync` change (`changes.client` holds the connection's `provider`; the
+  Slack slash command's capture is one too) is `Reach::Synced`: limited to
+  `read:tasks`/`write:tasks` for `todoist` and `slack`,
+  `read:calendar`/`write:calendar` for `google_calendar`, with
+  `context.started_by_client` `{name}` ("Todoist", "Slack", "Google
+  Calendar") and no id. It is full when `workflow_integrations` (migration
+  `20261209094000`) has `access = 'full'` for the provider. The first such
+  run per provider and workflow inserts a `told` row and sends
+  `workflow_limited` with `data {workflow_id, integration {provider, name},
+  unreached}`. `PUT /workflows/:id/integrations/:provider` `{access}`
+  answers it with the checks of `PUT /workflows/:id/clients/:client_id`
+  (404 for another provider), and the workflow JSON has
+  `full_access_integrations` (`[]` for a proposer). The task `google.rs`
+  unschedules when its event is cancelled is not a sync change.
 - `batch` stops before the first passing, non-echo change whose reach
   differs, and the workflow keeps one cursor. The rest start the next run
   after the 5-minute gap.
@@ -1826,11 +1851,14 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   the app, can choose which clients start this workflow with full access".
   In a proposal or from a proposer: 422 "A proposed workflow can't give any
   client full access". On an extension's workflow: 422 "An extension's
-  workflow can't give any client full access". An id that is not the
-  member's own client (scoped, an extension's or a key token, bound to no
-  workspace or this one): 422 "Full access clients can only name your own
-  clients that are limited to scopes, an extension's token or a token that
-  carries keys". A client taken off the list is kept `limited`.
+  workflow can't give any client full access". The member's own extension
+  token or key token: 422 "An extension's token or a token that carries keys
+  can't start this workflow with full access"; their writes stay within
+  their own scopes. Any other id that is not the member's own scoped client
+  (bound to no workspace or this one): 422 "Full access clients can only
+  name your own clients that are limited to scopes". A client taken off the
+  list is kept `limited`. Neither kind of token is in `writers` or gets a
+  `workflow_limited` notification.
 - `PUT /workflows/:id/clients/:client_id` `{access: "full" | "limited"}`
   answers the notification's two buttons with the same checks, and answers
   the workflow.

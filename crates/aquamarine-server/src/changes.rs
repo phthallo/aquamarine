@@ -25,7 +25,7 @@ pub struct Changes {
     /// for the app's own AI, `mcp` for an MCP client, `sync` for a provider.
     /// A change-triggered workflow never starts from an `agent` change.
     origin: Option<&'static str>,
-    /// The MCP client's name.
+    /// The MCP client's name, or the provider of a `sync` change.
     client: Option<String>,
 }
 
@@ -121,10 +121,18 @@ impl Changes {
         }
     }
 
-    /// Marks these changes as pulled from a provider.
-    pub fn skip_sync(&mut self) {
+    /// Marks these changes as pulled from `provider`, a connection's
+    /// `provider`, which `client` keeps.
+    pub fn skip_sync(&mut self, provider: &str) {
         self.skip_sync = true;
+        self.by_provider(provider);
+    }
+
+    /// Marks these changes as made from what `provider` sent, still pushed
+    /// to the providers connected.
+    pub fn by_provider(&mut self, provider: &str) {
         self.origin = Some("sync");
+        self.client = Some(provider.to_string());
     }
 
     /// Marks these changes as made by the app's own AI: an assistant,

@@ -1054,34 +1054,71 @@ fn invitations_limited(env: &Env) -> Outcome {
         .refused(429, "You can send 20 invitations an hour. Try again later.")
 }
 
-/// Deleting an invitation does not give its mail back: invite and delete
-/// one address 20 times, and the next invite is refused.
+/// Deleting an invitation, or the account of the admin who sent it, does
+/// not give its mail back: an admin invites and deletes one address 20
+/// times, and their next invite is refused. Once they delete their account,
+/// the owner, who has sent none, is refused too.
 fn invitations_limited_after_delete(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let address = format!("zed-{}@contract.test", Uuid::new_v4().simple());
-    let invite = || ws.post("/settings/invitations", json!({ "email_address": address }));
-    for _ in 0..20 {
-        let id = id_of(invite()?.at("/invitations/0"))?;
-        ws.delete(&format!("/settings/invitations/{id}"))?
-            .status(204)?;
-    }
-    invite()?.refused(429, "You can send 20 invitations an hour. Try again later.")?;
-    // Another admin of the workspace has sent none, and is refused too.
-    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    let (_, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
     let membership = env.member(ws.account_id, ana.expect("a user"), 0)?;
     ws.patch(
         &format!("/settings/members/{membership}"),
         json!({ "role": "admin" }),
     )?
     .status(200)?;
-    env.call(
+    let address = format!("zed-{}@contract.test", Uuid::new_v4().simple());
+    let as_ana = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&ana_token),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    let invite = || {
+        as_ana(
+            "POST",
+            "/settings/invitations",
+            json!({ "email_address": address }),
+        )
+    };
+    for _ in 0..20 {
+        let id = id_of(invite()?.at("/invitations/0"))?;
+        as_ana("DELETE", &format!("/settings/invitations/{id}"), json!({}))?.status(204)?;
+    }
+    invite()?.refused(429, "You can send 20 invitations an hour. Try again later.")?;
+
+    let asked = env.call_out(
         "POST",
-        "/settings/invitations",
+        "/api/v1/session/code",
+        &[
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "203.0.113.211"),
+        ],
+        Some(json!({ "email_address": ana_email }).to_string().as_bytes()),
+    )?;
+    asked.status(202)?;
+    let pending = asked.at("/pending").clone();
+    let code = mail::to(&ana_email)?
+        .subject
+        .rsplit(' ')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    env.call(
+        "DELETE",
+        "/profile",
         Some(&ana_token),
-        Some(&ws.account()),
-        Body::Json(
-            &json!({ "email_address": format!("eve-{}@contract.test", Uuid::new_v4().simple()) }),
-        ),
+        None,
+        Body::Json(&json!({ "code": code, "pending": pending })),
+    )?
+    .status(204)?;
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": format!("eve-{}@contract.test", Uuid::new_v4().simple()) }),
     )?
     .refused(
         429,

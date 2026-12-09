@@ -265,7 +265,7 @@ pub(super) async fn handle_event(
             if params::blank(&text) {
                 return Ok(());
             }
-            captures::run(pool, ws, &text, "api", None).await?;
+            captures::run(pool, ws, &text, "api", &connection.provider).await?;
             Ok(())
         }
         Some("event_callback") => {
@@ -335,7 +335,7 @@ async fn capture_message(
     task.f.notes = Some(notes);
     let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    changes.skip_sync();
+    changes.skip_sync(&connection.provider);
     let saved = tasks::insert(&mut tx, &mut changes, ws, task, None).await?;
     Link::create(&mut tx, connection, "Task", saved.id, &external_id, true).await?;
     let events = changes.save(&mut tx).await?;

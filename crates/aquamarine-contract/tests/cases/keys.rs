@@ -902,7 +902,9 @@ fn stored_key(env: &Env, identity: Uuid) -> Result<Account, String> {
     Ok(account)
 }
 
-/// A member who wrapped a collection key to the owner deletes their
+/// A member who wrapped a collection key to the owner, which the owner's
+/// device has not countersigned, cannot leave, be removed or delete their
+/// account without `confirm_unopened_keys`. Confirmed, they delete their
 /// account. The owner keeps the row (its signer gone, as when a member is
 /// removed and the owner's device no longer trusts their key), and the
 /// collection is listed for re-keying, which gives the owner a key their
@@ -924,6 +926,29 @@ fn member_deletes_account(env: &Env) -> Outcome {
         &key_grant(ws.account_id, &lee.key, &lee, "pages", 1)?,
         &lee.key,
     )?;
+
+    // Kim's device has not countersigned the key Lee signed for it, so Lee
+    // leaving, being removed or deleting the account asks first.
+    let unopened = "1 encrypted collection has a key the other members' devices haven't \
+                    opened yet. They open it the next time they use the app.";
+    env.call(
+        "DELETE",
+        "/settings/membership",
+        Some(&lee_token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .refused(409, unopened)?;
+    let membership: Uuid = env.scalar(
+        sqlx::query_scalar(
+            "SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id \
+             WHERE m.account_id = $1 AND u.identity_id = $2",
+        )
+        .bind(ws.account_id)
+        .bind(lee_identity),
+    )?;
+    ws.delete(&format!("/settings/members/{membership}"))?
+        .refused(409, unopened)?;
 
     let asked = env.call_out(
         "POST",
@@ -953,6 +978,15 @@ fn member_deletes_account(env: &Env) -> Outcome {
         Some(&lee_token),
         None,
         Body::Json(&json!({ "code": code, "pending": pending })),
+    )?
+    .refused(409, unopened)?;
+    // The refusal keeps the code, which the confirmed delete then uses.
+    env.call(
+        "DELETE",
+        "/profile",
+        Some(&lee_token),
+        None,
+        Body::Json(&json!({ "code": code, "pending": pending, "confirm_unopened_keys": true })),
     )?
     .status(204)?;
 

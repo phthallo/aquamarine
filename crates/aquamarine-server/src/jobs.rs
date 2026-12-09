@@ -74,12 +74,14 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
 
 /// `SessionCleanupJob`, plus the queue's failed jobs after 30 days, a
 /// notification 30 days after every member it is for has read it, every
-/// notification after 90, and the record of a sent report after 30.
+/// notification after 90, the record of a sent report after 30, and an
+/// invitation mail, which only counts for an hour, after a day.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
-    let statements: [(&str, chrono::NaiveDateTime); 9] = [
+    let statements: [(&str, chrono::NaiveDateTime); 10] = [
+        ("DELETE FROM invitation_mails WHERE sent_at < $1", now - day),
         (
             "DELETE FROM sessions WHERE kind = 'browser' AND created_at < $1",
             browser,

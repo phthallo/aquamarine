@@ -74,6 +74,10 @@ pub fn router() -> Router<AppState> {
         .route("/workflows/extensions/{extension_id}/{key}", put(ensure))
         .route("/workflows/{id}", patch(update).delete(destroy))
         .route("/workflows/{id}/clients/{client_id}", put(client_access))
+        .route(
+            "/workflows/{id}/integrations/{provider}",
+            put(integration_access),
+        )
         .route("/workflows/{id}/claim", post(claim))
         .route("/workflows/{id}/run", post(run_now))
         .route("/workflows/{id}/runs", get(runs_index))
@@ -380,46 +384,47 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         })),
         // Filled in for the owner only ([`clients`]).
         "full_access_clients": [],
+        "full_access_integrations": [],
         "writers": [],
     }))
 }
 
-/// The owner's `full_access_clients` of `workflow` and its `writers`: the
-/// owner's clients whose changes could start it, each `{id, name, scopes,
-/// full_access}`, with a short summary of its scopes. Only the owner's own
-/// views have these, never a proposer's.
+/// Fills in `out`, the owner's view of `workflow`, its
+/// `full_access_clients`, `full_access_integrations` (provider keys) and
+/// `writers`: the owner's clients that may be listed and whose changes could
+/// start it, each `{id, name, scopes, full_access}`, with a short summary of
+/// its scopes. Only the owner's own views have these, never a proposer's.
 async fn clients(
     conn: &mut PgConnection,
     workflow: &Workflow,
     account: Uuid,
     user: Uuid,
-) -> Result<(Value, Value), sqlx::Error> {
-    let wanted: Vec<(String, Option<String>)> = workflow
+    out: &mut Value,
+) -> Result<(), sqlx::Error> {
+    let wanted: Vec<String> = workflow
         .starts
         .iter()
         .filter(|start| start.kind == "change")
         .filter_map(|start| {
             let record = start.on_record.as_deref()?;
             if record == EXTENSION_RECORD {
-                let extension = start.extension_id.clone()?;
-                let scope = crate::auth::extension_scope("write:extensions", &extension);
-                return Some((scope, Some(extension)));
+                let extension = start.extension_id.as_deref()?;
+                return Some(crate::auth::extension_scope("write:extensions", extension));
             }
             let (_, scope, ..) = workflow_starts::RECORDS
                 .iter()
                 .find(|(kind, ..)| *kind == record)?;
-            Some((scope.to_string(), None))
+            Some(scope.to_string())
         })
         .collect();
-    let rows = sqlx::query(
-        "SELECT s.id, s.name, s.kind, s.scopes, s.extension_id, c.access FROM sessions s \
+    let rows = sqlx::query(&format!(
+        "SELECT s.id, s.name, s.scopes, c.access FROM sessions s \
          JOIN users u ON u.identity_id = s.identity_id LEFT JOIN workflow_clients c \
          ON c.session_id = s.id AND c.workflow_id = $2 WHERE u.id = $1 \
          AND (s.account_id IS NULL OR s.account_id = $3) \
-         AND (s.expires_at IS NULL OR s.expires_at > $4) \
-         AND (s.scopes IS NOT NULL OR s.extension_id IS NOT NULL OR s.secret_digest <> '') \
-         ORDER BY s.created_at, s.id",
-    )
+         AND (s.expires_at IS NULL OR s.expires_at > $4) AND {LISTABLE} \
+         ORDER BY s.created_at, s.id"
+    ))
     .bind(user)
     .bind(workflow.id)
     .bind(account)
@@ -434,28 +439,17 @@ async fn clients(
         if listed {
             full.push(id.to_string());
         }
-        let scopes: Option<Vec<String>> = row.try_get("scopes")?;
-        let extension: Option<String> = row.try_get("extension_id")?;
-        let own_extension = (row.try_get::<String, _>("kind")? == "extension")
-            .then_some(extension)
-            .flatten();
+        let scopes: Vec<String> = row.try_get("scopes")?;
         let writes = wanted
             .iter()
-            .any(|(scope, of)| match (&own_extension, &scopes) {
-                (Some(own), _) => of.as_ref() == Some(own),
-                (None, None) => true,
-                (None, Some(scopes)) => scopes.iter().any(|s| crate::auth::covers(s, scope)),
-            });
+            .any(|scope| scopes.iter().any(|s| crate::auth::covers(s, scope)));
         if !writes {
             continue;
         }
-        let summary = match (&own_extension, &scopes) {
-            (Some(own), _) => format!("The {own} extension's records"),
-            (None, None) => "Every scope".to_string(),
-            (None, Some(scopes)) if scopes.len() > 3 => {
-                format!("{} and {} more", scopes[..3].join(", "), scopes.len() - 3)
-            }
-            (None, Some(scopes)) => scopes.join(", "),
+        let summary = if scopes.len() > 3 {
+            format!("{} and {} more", scopes[..3].join(", "), scopes.len() - 3)
+        } else {
+            scopes.join(", ")
         };
         writers.push(json!({
             "id": id.to_string(),
@@ -464,7 +458,10 @@ async fn clients(
             "full_access": listed,
         }));
     }
-    Ok((json!(full), json!(writers)))
+    out["full_access_clients"] = json!(full);
+    out["full_access_integrations"] = json!(full_access_providers(conn, workflow.id).await?);
+    out["writers"] = json!(writers);
+    Ok(())
 }
 
 /// The member's own workflow in this workspace, as stored and as answered.
@@ -514,9 +511,7 @@ async fn find_in(
     } else {
         out["conditions_gone"] =
             json!(workflow_conditions::gone(conn, account, workflow.conditions.as_ref()).await?);
-        let (full, writers) = clients(conn, &workflow, account, user).await?;
-        out["full_access_clients"] = full;
-        out["writers"] = writers;
+        clients(conn, &workflow, account, user, &mut out).await?;
     }
     Ok((workflow, out))
 }
@@ -740,9 +735,14 @@ async fn index(
             starts,
             ..Workflow::from(row)?
         };
-        let (full, writers) = clients(&mut conn, &stored, ctx.account.id, ctx.user.id).await?;
-        workflow["full_access_clients"] = full;
-        workflow["writers"] = writers;
+        clients(
+            &mut conn,
+            &stored,
+            ctx.account.id,
+            ctx.user.id,
+            &mut workflow,
+        )
+        .await?;
         workflow["device_context"] = device_context(&mut conn, &state.pool, &ctx, &stored).await?;
         workflow["conditions_gone"] = json!(
             workflow_conditions::gone(&mut conn, ctx.account.id, stored.conditions.as_ref())
@@ -849,9 +849,16 @@ fn proposal_refusals(params: &Params) -> Vec<String> {
 /// The field that lists the member's clients whose changes start full runs.
 const FULL_ACCESS_CLIENTS: &str = "full_access_clients";
 const NOT_OWN_CLIENT: &str = "Full access clients can only name your own clients that are \
-    limited to scopes, an extension's token or a token that carries keys";
+    limited to scopes";
+const NOT_LISTABLE: &str = "An extension's token or a token that carries keys can't start this \
+    workflow with full access";
 const ONLY_THE_MEMBER: &str = "Only you, signed in to the app, can choose which clients start \
     this workflow with full access";
+/// Whether the session `s` may be listed in `full_access_clients`: a client
+/// limited to scopes. An extension's token stays within the extension's
+/// scopes and a key token within its own, whatever the member chooses.
+const LISTABLE: &str = "s.scopes IS NOT NULL AND s.extension_id IS NULL \
+    AND COALESCE(s.secret_digest, '') = ''";
 
 /// The clients of `identity` among `ids` that may be listed in a workflow
 /// of the workspace `account`: their own sessions whose changes would start
@@ -862,17 +869,21 @@ async fn own_clients(
     account: Uuid,
     ids: &[Uuid],
 ) -> Result<(), ApiError> {
-    let found: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM sessions WHERE id = ANY($1) AND identity_id = $2 \
-         AND (account_id IS NULL OR account_id = $3) \
-         AND (scopes IS NOT NULL OR extension_id IS NOT NULL OR secret_digest <> '')",
-    )
+    let (listable, unlistable): (i64, i64) = sqlx::query_as(&format!(
+        "SELECT COUNT(*) FILTER (WHERE {LISTABLE}), \
+         COUNT(*) FILTER (WHERE s.extension_id IS NOT NULL OR s.secret_digest <> '') \
+         FROM sessions s WHERE s.id = ANY($1) AND s.identity_id = $2 \
+         AND (s.account_id IS NULL OR s.account_id = $3)"
+    ))
     .bind(ids)
     .bind(identity)
     .bind(account)
     .fetch_one(&mut *conn)
     .await?;
-    if usize::try_from(found).ok() != Some(ids.len()) {
+    if unlistable > 0 {
+        return Err(params::invalid(&[NOT_LISTABLE.to_string()]));
+    }
+    if usize::try_from(listable).ok() != Some(ids.len()) {
         return Err(params::invalid(&[NOT_OWN_CLIENT.to_string()]));
     }
     Ok(())
@@ -1064,6 +1075,7 @@ fn for_proposer(out: &mut Value) {
     out["warning"] = Value::Null;
     // The member's own clients, which `add` filled in.
     out["full_access_clients"] = json!([]);
+    out["full_access_integrations"] = json!([]);
     out["writers"] = json!([]);
 }
 
@@ -1398,6 +1410,42 @@ async fn update_once<C>(
         read_from_now(&mut tx, workflow.id).await?;
     }
     let (_, out) = find(&mut tx, ctx, id).await?;
+    tx.commit().await?;
+    Ok(Json(out))
+}
+
+/// `PUT /workflows/:id/integrations/:provider` with `access` `full` or
+/// `limited`: the answer to a `workflow_limited` notification about a
+/// provider's sync, as [`client_access`] is for a client.
+async fn integration_access(
+    ctx: Ctx<WorkflowsController>,
+    State(state): State<AppState>,
+    Path((id, provider)): Path<(String, String)>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let Some(access @ ("full" | "limited")) = params.get("access").and_then(Value::as_str) else {
+        return Err(params::invalid(&[
+            "Access must be full or limited".to_string()
+        ]));
+    };
+    if !PROVIDERS.iter().any(|(key, _)| *key == provider) {
+        return Err(ApiError::not_found());
+    }
+    let mut tx = state.pool.begin().await?;
+    let (workflow, _) = find(&mut tx, &ctx, &id).await?;
+    listable(&ctx.session, &workflow)?;
+    sqlx::query(
+        "INSERT INTO workflow_integrations \
+         (workflow_id, provider, access, created_at, updated_at) VALUES ($1, $2, $3, $4, $4) \
+         ON CONFLICT (workflow_id, provider) DO UPDATE SET access = $3, updated_at = $4",
+    )
+    .bind(workflow.id)
+    .bind(&provider)
+    .bind(access)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    let (_, out) = find(&mut tx, &ctx, &id).await?;
     tx.commit().await?;
     Ok(Json(out))
 }
@@ -2877,9 +2925,9 @@ async fn begin(
         }
         let mut rows = unhandled(conn, account, watched, *cursor).await?;
         sift(conn, account, conditions.as_ref(), &mut rows, now, zone).await?;
-        let (owner, listed) = full_access(conn, workflow_id, user).await?;
+        let trusted = full_access(conn, workflow_id, user).await?;
         for row in &mut rows {
-            row.reach = reach_of(row, owner, &listed);
+            row.reach = reach_of(row, &trusted);
         }
         let (read_to, batch) = batch(&rows);
         let Some(batch) = batch else {
@@ -2912,8 +2960,11 @@ async fn begin(
         extra_prompt = Some(changed_prompt(&batch.records));
         let soon = soon_after(previous, batch.from, batch.until);
         started_by = Some((batch.started_by, soon));
+        // A provider and an MCP change saved without its client name no
+        // session; the run names the provider ([`Reach::Synced`]).
         started_by_client = match &batch.reach {
-            Reach::Limited { client, .. } => Some(*client),
+            Reach::Limited { client, .. } => Some(*client).filter(|c| !c.is_nil()),
+            Reach::Synced { .. } => None,
             Reach::Full => batch.client,
         };
         reach = batch.reach;
@@ -3015,12 +3066,20 @@ async fn begin(
     // Likewise a run that a limited client's changes started, which also
     // opens no key copy (below). A fixed step runs as saved: no text the
     // client wrote reaches it.
-    let limited = matches!(reach, Reach::Limited { .. }) && tool.is_none();
+    let scopes = match &reach {
+        Reach::Full => None,
+        Reach::Limited { scopes, .. } => Some(scopes.clone()),
+        Reach::Synced { provider } => Some(synced_scopes(provider)),
+    };
+    let limited = scopes.is_some() && tool.is_none();
     if let Some(client) = started_by_client {
         let name = client_name(conn, client).await?;
         context["started_by_client"] = json!({ "id": client.to_string(), "name": name });
     }
-    if let (true, Reach::Limited { scopes, .. }) = (limited, &reach) {
+    if let Reach::Synced { provider } = &reach {
+        context["started_by_client"] = json!({ "name": provider_name(provider) });
+    }
+    if let (true, Some(scopes)) = (limited, &scopes) {
         context["limited_to"] = json!(scopes);
         context["fetches"] = json!(false);
         context["remote_servers"] = json!([]);
@@ -3129,20 +3188,20 @@ async fn begin(
         let name: String = row.try_get("name")?;
         pause_if_looping(conn, workflow_id, account, user, &name).await?;
         let listable = !row.try_get::<bool, _>("extension_owned")?;
-        if let (
-            true,
-            true,
+        let who = match &reach {
             Reach::Limited {
-                client,
-                scopes,
-                own: true,
-            },
-        ) = (limited, listable, &reach)
-        {
+                client, own: true, ..
+            } if !client.is_nil() => Some(Limiter::Client(*client)),
+            Reach::Synced { provider } if PROVIDERS.iter().any(|(key, _)| key == provider) => {
+                Some(Limiter::Provider(provider))
+            }
+            _ => None,
+        };
+        if let (true, true, Some(who), Some(scopes)) = (limited, listable, who, &scopes) {
             let fetches: bool = row.try_get("fetches")?;
             let lost = unreached(scopes, fetches, !servers.is_empty());
             let at = (workflow_id, account, user, now);
-            notify_limited(conn, at, &name, *client, &lost).await?;
+            notify_limited(conn, at, &name, who, &lost).await?;
         }
     }
     match provider {
@@ -3426,24 +3485,43 @@ async fn notify_capped(
     Ok(())
 }
 
-/// The identity of the workflow's owner `user` and the clients the owner
-/// listed in its `full_access_clients`.
+/// Whom the workflow's owner `user` trusts with its full reach.
 async fn full_access(
     conn: &mut PgConnection,
     workflow: Uuid,
     user: Uuid,
-) -> Result<(Uuid, Vec<Uuid>), sqlx::Error> {
+) -> Result<Trusted, sqlx::Error> {
     let owner: Uuid = sqlx::query_scalar("SELECT identity_id FROM users WHERE id = $1")
         .bind(user)
         .fetch_one(&mut *conn)
         .await?;
-    let listed = sqlx::query_scalar(
+    let clients = sqlx::query_scalar(
         "SELECT session_id FROM workflow_clients WHERE workflow_id = $1 AND access = 'full'",
     )
     .bind(workflow)
     .fetch_all(&mut *conn)
     .await?;
-    Ok((owner, listed))
+    let providers = full_access_providers(conn, workflow).await?;
+    Ok(Trusted {
+        owner,
+        clients,
+        providers,
+    })
+}
+
+/// The providers whose sync the owner allowed to start full runs of
+/// `workflow`.
+async fn full_access_providers(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT provider FROM workflow_integrations WHERE workflow_id = $1 AND access = 'full' \
+         ORDER BY provider",
+    )
+    .bind(workflow)
+    .fetch_all(&mut *conn)
+    .await
 }
 
 /// A client as the member sees it named: its token's name, as the device
@@ -3492,32 +3570,63 @@ fn unreached(scopes: &[String], fetches: bool, servers: bool) -> Vec<&'static st
     lost
 }
 
-/// Tells the owner, once per client and workflow, that the client's changes
-/// started a limited run, unless they already chose for that client. The
-/// notification's `data` names the workflow, the client and what the run
-/// could not reach, for its "Allow for this workflow" and "Keep limited".
+/// Tells the owner, once per client or provider and workflow, that its
+/// changes started a limited run, unless they already chose for it. The
+/// notification's `data` names the workflow, the `client` or `integration`
+/// and what the run could not reach, for its "Allow for this workflow" and
+/// "Keep limited".
 async fn notify_limited(
     conn: &mut PgConnection,
     (workflow, account, user, now): (Uuid, Uuid, Uuid, NaiveDateTime),
     name: &str,
-    client: Uuid,
+    who: Limiter<'_>,
     lost: &[&str],
 ) -> Result<(), sqlx::Error> {
-    // The client may have been signed out since its change.
-    let first: Option<i32> = sqlx::query_scalar(
-        "INSERT INTO workflow_clients (workflow_id, session_id, access, created_at, updated_at) \
-         SELECT $1, $2, 'told', $3, $3 WHERE EXISTS (SELECT 1 FROM sessions WHERE id = $2) \
-         ON CONFLICT DO NOTHING RETURNING 1",
-    )
-    .bind(workflow)
-    .bind(client)
-    .bind(now)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let first: Option<i32> = match who {
+        // The client may have been signed out since its change, and one
+        // that can't be listed has nothing to choose.
+        Limiter::Client(client) => {
+            sqlx::query_scalar(&format!(
+                "INSERT INTO workflow_clients \
+                 (workflow_id, session_id, access, created_at, updated_at) \
+                 SELECT $1, $2, 'told', $3, $3 WHERE EXISTS (SELECT 1 FROM sessions s \
+                 WHERE s.id = $2 AND {LISTABLE}) ON CONFLICT DO NOTHING RETURNING 1"
+            ))
+            .bind(workflow)
+            .bind(client)
+            .bind(now)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+        Limiter::Provider(provider) => {
+            sqlx::query_scalar(
+                "INSERT INTO workflow_integrations \
+                 (workflow_id, provider, access, created_at, updated_at) \
+                 VALUES ($1, $2, 'told', $3, $3) ON CONFLICT DO NOTHING RETURNING 1",
+            )
+            .bind(workflow)
+            .bind(provider)
+            .bind(now)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+    };
     if first.is_none() {
         return Ok(());
     }
-    let client_name = client_name(conn, client).await?;
+    let mut data = json!({ "workflow_id": workflow.to_string(), "unreached": lost });
+    let shown = match who {
+        Limiter::Client(client) => {
+            let shown = client_name(conn, client).await?;
+            data["client"] = json!({ "id": client.to_string(), "name": shown });
+            shown
+        }
+        Limiter::Provider(provider) => {
+            let shown = provider_name(provider).to_string();
+            data["integration"] = json!({ "provider": provider, "name": shown });
+            shown
+        }
+    };
     let body = if lost.is_empty() {
         "It ran without web pages, remote servers or your own instructions.".to_string()
     } else {
@@ -3529,7 +3638,7 @@ async fn notify_limited(
             account,
             user,
             kind: "workflow_limited",
-            title: &format!("{client_name} started {name} with limited reach"),
+            title: &format!("{shown} started {name} with limited reach"),
             body: Some(&body),
             path: &path(account, workflow),
         },
@@ -3537,14 +3646,19 @@ async fn notify_limited(
     .await?;
     sqlx::query("UPDATE notifications SET data = $2 WHERE id = $1")
         .bind(id)
-        .bind(json!({
-            "workflow_id": workflow.to_string(),
-            "client": { "id": client.to_string(), "name": client_name },
-            "unreached": lost,
-        }))
+        .bind(data)
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Who started a limited run that the owner can choose to allow.
+#[derive(Clone, Copy)]
+enum Limiter<'a> {
+    /// One of the owner's sessions.
+    Client(Uuid),
+    /// A provider's sync, by its key in [`PROVIDERS`].
+    Provider(&'a str),
 }
 
 /// Whether the change row `c` is one the change start `s` (its `on_record`,
@@ -3579,7 +3693,7 @@ struct Change {
     action: String,
     /// `sync` or `mcp`; `None` for a person or an API client.
     origin: Option<String>,
-    /// The MCP client's name.
+    /// The MCP client's name, or the provider of a `sync` change.
     client: Option<String>,
     at: NaiveDateTime,
     /// For a `sync` change: whether a change was made here, and not pulled
@@ -3612,13 +3726,59 @@ enum Reach {
         /// Whether the client is the owner's, who may list it.
         own: bool,
     },
+    /// What a provider's sync wrote: read and write of the kind it syncs
+    /// ([`synced_scopes`]), limited as a client's changes are. The text it
+    /// brings is someone else's: a Slack message or a shared Todoist task.
+    Synced { provider: String },
 }
 
-/// The reach of a run the change `row` starts, for the workflow whose owner
-/// has the identity `owner` and lists the clients `listed`. Another member's
-/// full session is limited too: it reaches every scope, but nothing that
-/// sends data out and none of the owner's own text.
-fn reach_of(row: &Change, owner: Uuid, listed: &[Uuid]) -> Reach {
+/// Whom the owner of a workflow trusts with its full reach: their own
+/// identity, the clients they listed in `full_access_clients` and the
+/// providers they allowed.
+struct Trusted {
+    owner: Uuid,
+    clients: Vec<Uuid>,
+    providers: Vec<String>,
+}
+
+/// The providers whose sync a workflow may be allowed, with the names the
+/// member knows them by.
+const PROVIDERS: [(&str, &str); 3] = [
+    ("todoist", "Todoist"),
+    ("slack", "Slack"),
+    ("google_calendar", "Google Calendar"),
+];
+
+/// The scopes a run that `provider`'s sync started has: the kind of record
+/// the provider syncs. An unknown provider reaches nothing.
+fn synced_scopes(provider: &str) -> Vec<String> {
+    let scopes: &[&str] = match provider {
+        "todoist" | "slack" => &["read:tasks", "write:tasks"],
+        "google_calendar" => &["read:calendar", "write:calendar"],
+        _ => &[],
+    };
+    scopes.iter().map(|s| s.to_string()).collect()
+}
+
+fn provider_name(provider: &str) -> &str {
+    PROVIDERS
+        .iter()
+        .find(|(key, _)| *key == provider)
+        .map_or(provider, |(_, name)| name)
+}
+
+/// The reach of a run the change `row` starts, for the workflow `trusted`
+/// describes. Another member's full session is limited too: it reaches
+/// every scope, but nothing that sends data out and none of the owner's own
+/// text.
+fn reach_of(row: &Change, trusted: &Trusted) -> Reach {
+    if row.origin.as_deref() == Some("sync") {
+        let provider = row.client.clone().unwrap_or_default();
+        if trusted.providers.contains(&provider) {
+            return Reach::Full;
+        }
+        return Reach::Synced { provider };
+    }
     let Some(writer) = &row.writer else {
         // An MCP client's change always has a writer; one without reaches
         // nothing rather than everything.
@@ -3631,9 +3791,9 @@ fn reach_of(row: &Change, owner: Uuid, listed: &[Uuid]) -> Reach {
             _ => Reach::Full,
         };
     };
-    let own = writer.identity == owner;
+    let own = writer.identity == trusted.owner;
     match &writer.scopes {
-        _ if own && listed.contains(&writer.id) => Reach::Full,
+        _ if own && trusted.clients.contains(&writer.id) => Reach::Full,
         None if own => Reach::Full,
         scopes => Reach::Limited {
             client: writer.id,
@@ -4593,7 +4753,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owners_own_full_session_or_a_listed_client_starts_a_full_run() {
+    fn only_the_owners_full_session_a_listed_client_or_an_allowed_provider_starts_a_full_run() {
         let owner = Uuid::from_u128(1);
         let other = Uuid::from_u128(2);
         let by = |id: u128, identity: Uuid, scopes: Option<&[&str]>| Change {
@@ -4604,23 +4764,46 @@ mod tests {
             }),
             ..change(1, 1, None, 0)
         };
+        let trusted = |clients: &[u128], providers: &[&str]| Trusted {
+            owner,
+            clients: clients.iter().map(|id| Uuid::from_u128(*id)).collect(),
+            providers: providers.iter().map(|p| p.to_string()).collect(),
+        };
+        let none = trusted(&[], &[]);
         let tasks: &[&str] = &["write:tasks"];
-        assert_eq!(reach_of(&change(1, 1, None, 0), owner, &[]), Reach::Full);
+        assert_eq!(reach_of(&change(1, 1, None, 0), &none), Reach::Full);
         assert_eq!(
-            reach_of(&change(1, 1, Some("mcp"), 0), owner, &[]),
+            reach_of(&change(1, 1, Some("mcp"), 0), &none),
             Reach::Limited {
                 client: Uuid::nil(),
                 scopes: Vec::new(),
                 own: false,
             }
         );
-        assert_eq!(reach_of(&by(10, owner, None), owner, &[]), Reach::Full);
+        let synced = Change {
+            client: Some("slack".into()),
+            ..change(1, 1, Some("sync"), 0)
+        };
         assert_eq!(
-            reach_of(&by(11, owner, Some(tasks)), owner, &[Uuid::from_u128(11)]),
+            reach_of(&synced, &none),
+            Reach::Synced {
+                provider: "slack".into()
+            }
+        );
+        assert_eq!(
+            reach_of(&synced, &trusted(&[], &["todoist"])),
+            Reach::Synced {
+                provider: "slack".into()
+            }
+        );
+        assert_eq!(reach_of(&synced, &trusted(&[], &["slack"])), Reach::Full);
+        assert_eq!(reach_of(&by(10, owner, None), &none), Reach::Full);
+        assert_eq!(
+            reach_of(&by(11, owner, Some(tasks)), &trusted(&[11], &[])),
             Reach::Full
         );
         assert_eq!(
-            reach_of(&by(11, owner, Some(tasks)), owner, &[]),
+            reach_of(&by(11, owner, Some(tasks)), &none),
             Reach::Limited {
                 client: Uuid::from_u128(11),
                 scopes: vec!["write:tasks".into()],
@@ -4628,7 +4811,7 @@ mod tests {
             }
         );
         // Another member's full session, even one the owner's list names.
-        match reach_of(&by(12, other, None), owner, &[Uuid::from_u128(12)]) {
+        match reach_of(&by(12, other, None), &trusted(&[12], &[])) {
             Reach::Limited {
                 own: false, scopes, ..
             } => {

@@ -404,7 +404,8 @@ fn after_delete(state: &AppState, account: Uuid, grants: Vec<Grant>) {
 /// they own a workspace with other members. A workspace they own alone is
 /// deleted as `DELETE /accounts/:id` deletes it (`confirm_takedown` as
 /// there); every other workspace they leave as `DELETE
-/// /settings/membership` does. Then their user, AI settings and runs, and
+/// /settings/membership` does, refused with 409 as there unless
+/// `confirm_unopened_keys`. Then their user, AI settings and runs, and
 /// their identity with its sessions, keys, passkeys and codes go.
 async fn destroy_profile(
     ctx: Signed<ProfilesController>,
@@ -465,6 +466,15 @@ async fn destroy_profile(
                 ));
             }
             guard(&mut tx, *account, confirmed).await?;
+        }
+        if !super::members::confirmed(&params) {
+            let mut unopened = 0;
+            for (_, account, role, _) in &memberships {
+                if *role != OWNER {
+                    unopened += super::members::unopened_keys(&mut tx, *account, identity).await?;
+                }
+            }
+            super::members::unopened_refusal(unopened)?;
         }
         for (membership, account, role, _) in memberships {
             if role == OWNER {
