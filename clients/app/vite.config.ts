@@ -96,7 +96,15 @@ export default defineConfig({
   // Relative asset paths let one build serve Tauri and the server's web app.
   base: "./",
   resolve: { alias: [{ find: /^~\//, replacement: src }] },
-  server: { port: 1420, strictPort: true, fs: { allow: [repo] } },
+  // `tauri android dev` on a phone sets TAURI_DEV_HOST to this computer's
+  // network address, which the phone loads the dev server from.
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: process.env.TAURI_DEV_HOST || false,
+    hmr: process.env.TAURI_DEV_HOST ? { protocol: "ws", host: process.env.TAURI_DEV_HOST, port: 1421 } : undefined,
+    fs: { allow: [repo] }
+  },
   // site.html carries the script tags of the home and docs pages;
   // recovery.html is the desktop's recovery code window.
   build: {
