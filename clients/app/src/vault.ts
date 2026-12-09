@@ -81,8 +81,12 @@ interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: b
 // `ids`: the notes or files it is about, which an action on it works on.
 export interface FolderNotice { kind: NoticeKind; text: string; ids?: string[] }
 const noticeKey = (text: string, ids?: string[]) => (ids ? [...ids].sort().join("\n") : text);
-type NoticeKind = "differing" | "missing" | "gone" | "archived" | "earlier" | "unreadable";
+type NoticeKind = "differing" | "missing" | "gone" | "archived" | "earlier";
 export const NOTICE_ACTIONS: Partial<Record<NoticeKind, string>> = { differing: "Import as new notes", missing: "Archive those notes", gone: "Remove those files" };
+// A folder's index for one workspace, with the index text and the hashes of
+// the other files as last written there. An unchanged file is not written
+// again: every write wakes the watcher, which would start another run.
+interface Held { root: string; account: string; index: Index; text: string | null; written: Map<string, string> }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
 // A task deleted from a list file, with the tasks of the lines around it
 // and the subtasks deleted with it.
@@ -329,19 +333,14 @@ export class Vault extends EventTarget {
   private alerted = false;
   private keptRoot: string | null = null;
   private runGeneration = 0;
-  private runAccount: string | null = null;
-  // Files this run found and could not read.
-  private unreadable = new Set<string>();
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
-  private cached: Index | null = null;
+  // The index of the current folder and workspace, and the one the run
+  // going works on, which a workspace or folder change does not replace.
+  private held: Held | null = null;
+  private work: Held | null = null;
   // The folder changed since its notes were last read.
   private dirty = true;
-  // Hashes of the files outside the index last written, and the index as
-  // last written. An unchanged file is not written again: every write wakes
-  // the watcher, which would start another run.
-  private written = new Map<string, string>();
-  private writtenIndex: string | null = null;
   // Each directory's entries as first listed in this run, for writeWhole.
   private listed = new Map<string, Promise<DirEntry[]>>();
   // Task lists read back from the folder this run; the mirror rewrites them.
@@ -419,21 +418,19 @@ export class Vault extends EventTarget {
       throw e;
     }
     this.store.write(pathKey(this.account!), path);
-    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.reset();
+    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.changed();
     await this.run();
     this.watch();
   }
 
   private reset() {
-    this.cached = null;
+    this.held = null;
     this.error = null;
     this.notice = null;
     this.mirroredAt = null;
     this.dirty = true;
-    this.written.clear();
-    this.writtenIndex = null;
     // An action pressed for another folder or workspace.
     this.importDiffering = null;
     this.archiveMissing = null;
@@ -481,10 +478,9 @@ export class Vault extends EventTarget {
     this.error = this.watchError;
     this.root = this.path;
     this.listed.clear();
-    this.unreadable.clear();
     const generation = this.store.generation;
     this.runGeneration = generation;
-    this.runAccount = this.account;
+    this.work = null;
     const switched = () => this.stopped();
     try {
       // Once per start, so a folder an earlier version kept is kept by the
@@ -493,34 +489,41 @@ export class Vault extends EventTarget {
         await this.fs!.keepFolder?.(this.root!);
         this.keptRoot = this.root;
       }
-      await this.adoptIds();
-      const blocked = await this.store.writeBlocked("pages");
-      if (switched()) return;
-      // Without a watcher there is no telling when the folder changed.
-      const pulled = this.dirty || !this.unwatch || !!this.watchError;
-      let read = true;
-      if (pulled) {
-        this.dirty = false;
-        try {
-          read = await this.pull(!blocked);
-        } catch (e) {
-          this.dirty = true;
-          throw e;
+      const work = this.work = await this.load();
+      // Each record in the index changes right after its own file write or
+      // removal, so the index written here, also after a run stopped or
+      // failed part way, describes the files as the run left them.
+      try {
+        this.followIds(work.index);
+        const blocked = await this.store.writeBlocked("pages");
+        if (switched()) return;
+        // Without a watcher there is no telling when the folder changed.
+        const pulled = this.dirty || !this.unwatch || !!this.watchError;
+        let read = true;
+        if (pulled) {
+          this.dirty = false;
+          try {
+            read = await this.pull(!blocked);
+            // The app may be closed before the run ends: what was applied
+            // from the folder is recorded first.
+            await this.writeIndex(work);
+          } catch (e) {
+            this.dirty = true;
+            throw e;
+          }
         }
+        if (switched()) return;
+        // Note files not yet read are not written over.
+        await this.mirror(generation, pulled, !blocked && read);
+        if (blocked) {
+          this.dirty = true;
+          throw new Error(blocked);
+        }
+        this.mirroredAt = new Date();
+        this.failing = false;
+      } finally {
+        await this.writeIndex(work);
       }
-      if (switched()) return;
-      // Note files not yet read are not written over.
-      await this.mirror(generation, pulled, !blocked && read);
-      const unreadable = this.unreadable.size;
-      if (unreadable) this.tell("unreadable", `${unreadable === 1 ? "1 file" : `${unreadable} files`} could not be read and ${unreadable === 1 ? "was" : "were"} left as ${unreadable === 1 ? "it is" : "they are"}.`, [...this.unreadable]);
-      else if (pulled) this.untell("unreadable");
-      if (this.cached) await this.writeIndex(this.cached);
-      if (blocked) {
-        this.dirty = true;
-        throw new Error(blocked);
-      }
-      this.mirroredAt = new Date();
-      this.failing = false;
     } catch (e) {
       if (switched()) return;
       this.error = (e as Error)?.message || String(e);
@@ -566,10 +569,11 @@ export class Vault extends EventTarget {
 
   // An index written for another workspace, or none, starts empty: pull
   // matches the files that name a note of this workspace to it and adopts
-  // the rest as new.
-  async index(): Promise<Index> {
-    if (this.cached) return this.cached;
+  // the rest as new. One held for another folder or workspace is not used.
+  private async load(): Promise<Held> {
+    const root = this.root!;
     const account = this.account!;
+    if (this.held?.root === root && this.held.account === account) return this.held;
     let index: Index | null = null;
     try {
       index = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
@@ -578,17 +582,13 @@ export class Vault extends EventTarget {
     }
     if (!index || index.account !== account) index = { pages: {}, account };
     index.pages ||= {};
-    this.cached = index;
-    this.alert();
-    return index;
+    this.held = { root, account, index, text: null, written: new Map() };
+    this.alert(index);
+    return this.held;
   }
 
   // A note made from the folder has a local id until the store sends it;
   // the index follows the id the server gave it.
-  async adoptIds() {
-    this.followIds(await this.index());
-  }
-
   private followIds(index: Index) {
     for (const [id, entry] of Object.entries(index.pages)) {
       if (entry.parent) entry.parent = this.store.serverId(entry.parent);
@@ -599,18 +599,19 @@ export class Vault extends EventTarget {
     }
   }
 
-  async writeIndex(index: Index) {
-    const text = JSON.stringify(index, null, 2);
-    if (text === this.writtenIndex) return;
-    await this.fs!.mkdir(this.file(META));
-    await this.writeWhole(this.file(`${META}/index.json`), text);
-    this.writtenIndex = text;
+  private async writeIndex(held: Held) {
+    const text = JSON.stringify(held.index, null, 2);
+    if (text === held.text) return;
+    await this.fs!.mkdir(`${held.root}/${META}`);
+    await this.writeWhole(`${held.root}/${META}/index.json`, text);
+    held.text = text;
   }
 
   // The workspace changed since the run started: what it read belongs to
   // the last one, and the store holds the next one's records.
   private stopped() {
-    return this.busy && (this.store.stale(this.runGeneration) || this.store.accountId !== this.runAccount);
+    const work = this.work;
+    return this.busy && !!work && (this.store.stale(this.runGeneration) || this.store.accountId !== work.account);
   }
 
   // Stops the run before its next file or store write, with nothing more
@@ -619,30 +620,27 @@ export class Vault extends EventTarget {
     if (this.stopped()) throw new Error("The workspace changed during the run.");
   }
 
-  get notices(): FolderNotice[] { return this.cached?.notices ?? []; }
+  get notices(): FolderNotice[] { return this.held?.index.notices ?? []; }
 
   // Replaces the notice of this kind; it is written with the index.
   // A notice dismissed for the same notes or files is not told again.
   // `ids`: the notes or files it is about.
-  private tell(kind: NoticeKind, text: string, ids?: string[]) {
-    const index = this.cached!;
+  private tell(index: Index, kind: NoticeKind, text: string, ids?: string[]) {
     if (index.dismissed?.[kind] === noticeKey(text, ids)) return;
     index.notices = [...(index.notices ?? []).filter((n) => n.kind !== kind), { kind, text, ...(ids ? { ids } : {}) }];
-    this.alert();
+    this.alert(index);
   }
 
   // What the notice said is no longer so.
-  private untell(kind: NoticeKind) {
-    const index = this.cached;
-    if (!index) return;
+  private untell(index: Index, kind: NoticeKind) {
     if (index.notices?.some((n) => n.kind === kind)) index.notices = index.notices.filter((n) => n.kind !== kind);
     if (!index.notices?.length) delete index.notices;
     if (index.dismissed?.[kind] != null) delete index.dismissed[kind];
     if (index.dismissed && !Object.keys(index.dismissed).length) delete index.dismissed;
   }
 
-  private alert() {
-    if (this.alerted || !this.cached?.notices?.length) return;
+  private alert(index: Index) {
+    if (this.alerted || !index.notices?.length) return;
     this.alerted = true;
     note("The workspace folder needs a look.", "warning", { label: "Show", run: () => { location.hash = "#/settings/members-and-folder"; } });
   }
@@ -652,18 +650,20 @@ export class Vault extends EventTarget {
     if (kind === "differing") this.importDiffering = ids;
     if (kind === "missing") this.archiveMissing = ids;
     if (kind === "gone") this.removeGone = ids;
-    this.untell(kind);
+    if (this.held) this.untell(this.held.index, kind);
     this.dirty = true;
     this.changed();
     await this.run();
   }
 
   async dismiss(kind: NoticeKind) {
+    const held = this.held;
+    if (!held) return;
     const notice = this.notices.find((n) => n.kind === kind);
-    this.untell(kind);
-    if (notice && this.cached) this.cached.dismissed = { ...this.cached.dismissed, [kind]: noticeKey(notice.text, notice.ids) };
+    this.untell(held.index, kind);
+    if (notice) held.index.dismissed = { ...held.index.dismissed, [kind]: noticeKey(notice.text, notice.ids) };
     this.changed();
-    if (this.cached) await this.writeIndex(this.cached);
+    await this.writeIndex(held);
   }
 
   // Writes a copy beside `path` and renames it over, so a crash or a full
@@ -698,13 +698,13 @@ export class Vault extends EventTarget {
   // index entry for a note, this session's last write for any other file.
   async put(rel: string, text: string, entry?: IndexEntry | null) {
     this.stopIfSwitched();
-    if (this.unreadable.has(rel)) return false;
+    const { written } = this.work!;
     const h = hash(text);
-    if (entry ? entry.hash === h : entry === undefined && this.written.get(rel) === h) return false;
+    if (entry ? entry.hash === h : entry === undefined && written.get(rel) === h) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
     if (dir) await this.fs!.mkdir(dir);
     await this.writeWhole(this.file(rel), text);
-    if (entry === undefined) this.written.set(rel, h);
+    if (entry === undefined) written.set(rel, h);
     return true;
   }
 
@@ -712,22 +712,21 @@ export class Vault extends EventTarget {
 
   // `pulled`: the folder was read back during this mirror already. `notes`
   // false leaves the note files and sections.json as they are.
-  async mirror(generation = this.store.generation, pulled = false, notes = true): Promise<void> {
+  private async mirror(generation: number, pulled: boolean, notes = true): Promise<void> {
     const store = this.store;
+    const index = this.work!.index;
     // A create may have flushed since the run started.
-    await this.adoptIds();
-    const index = await this.index();
+    this.followIds(index);
     if (notes && !(await this.mirrorNotes(index, generation, pulled))) return;
     if (store.stale(generation)) return;
-    // Lists written from records not loaded yet would be empty. Tasks
-    // restored from this device's copy are the workspace's as last synced.
-    if (index.tasks && store.tasksLoaded) await this.mirrorTasks(index);
+    // Lists written from records not loaded yet would be empty, and a copy
+    // on this device may hold none for the workspace.
+    if (index.tasks && store.syncedAt) await this.mirrorTasks(index);
     const prefs = store.preferences;
     await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
     await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
-    await this.mirrorFiles(index, generation);
-    await this.writeIndex(index);
+    await this.mirrorFiles(index);
   }
 
   // Note files and sections.json. False when the run has to stop: the
@@ -811,9 +810,9 @@ export class Vault extends EventTarget {
     if (unasked.length > MISSING_UNASKED) {
       for (const [id, old] of unasked) next[id] = old;
       removals.push(...gone.filter(([id]) => !next[id]).map(([, old]) => old));
-      this.tell("gone", `${unasked.length} files belong to notes that are gone. Nothing was changed.`, unasked.map(([id]) => id));
+      this.tell(index, "gone", `${unasked.length} files belong to notes that are gone. Nothing was changed.`, unasked.map(([id]) => id));
     } else {
-      this.untell("gone");
+      this.untell(index, "gone");
       removals.push(...gone.map(([, old]) => old));
     }
     // The watcher reports a folder edit only after it settles, so a file
@@ -824,16 +823,15 @@ export class Vault extends EventTarget {
       if (await this.pull() && !store.stale(generation)) await this.mirror(generation, true);
       return false;
     }
-    // A workspace switch stops the run between two files. The index then
-    // keeps what was done, so the next run does not take a file it wrote
-    // for a new note or one it removed for a deleted note.
+    // A workspace switch stops the run between two files.
     // A file edited since it was written is never removed. Out of the index,
     // the next pull reads it as a new note.
-    const stop = async () => { await this.writeIndex(index); return false; };
     for (const old of removals) {
-      if (store.stale(generation)) return stop();
       if (await this.editedOnDisk([old])) this.dirty = true;
-      else if (!this.unreadable.has(old.path)) await this.fs!.remove(this.file(old.path));
+      else {
+        this.stopIfSwitched();
+        await this.fs!.remove(this.file(old.path));
+      }
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
     // A file at a new path that the index does not track was made in the
@@ -842,7 +840,7 @@ export class Vault extends EventTarget {
     // the note's own under the local id it had before the server's came.
     const tracked = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
     for (const { id, page, text, old } of writes) {
-      if (store.stale(generation)) return stop();
+      this.stopIfSwitched();
       let path = next[id].path;
       if (!old && !tracked.has(path.toLowerCase()) && await this.otherFileAt(path, text)) {
         while (taken.has(path.toLowerCase()) || await this.otherFileAt(path, text)) path = pagePath(page, pages, used);
@@ -850,16 +848,10 @@ export class Vault extends EventTarget {
         next[id] = { ...next[id], path };
         this.dirty = true;
       }
-      if (store.stale(generation)) return stop();
       await this.put(path, text, old);
-      if (this.unreadable.has(path)) {
-        if (old) next[id] = old;
-        else delete next[id];
-        continue;
-      }
       index.pages[id] = next[id];
     }
-    if (store.stale(generation)) return stop();
+    if (store.stale(generation)) return false;
     index.pages = next;
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
     await this.put(`${META}/sections.json`, sections);
@@ -867,23 +859,25 @@ export class Vault extends EventTarget {
     return true;
   }
 
-  async mirrorTasks(index: Index) {
+  private async mirrorTasks(index: Index) {
     const tasks = [...this.store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-    const taskFiles: Record<string, TaskFile> = {};
+    const files = index.taskFiles ??= {};
     for (const [status, rel] of Object.entries(TASK_FILES)) {
-      const head = index.taskFiles?.[rel]?.head || [];
+      const head = files[rel]?.head || [];
       const lines = tasks.filter((t) => t.status === status).map((t) => ({ id: t.id, text: taskLine(t) }));
       const all = [...head, ...lines.map((l) => l.text)];
       const text = all.length ? all.join("\n") + "\n" : "";
       // A list edited in the folder is rewritten even when the result is
       // what was last written, so the file and the index agree again.
       const edited = this.editedTasks.has(rel);
-      if (edited || index.taskFiles?.[rel]?.hash !== hash(text)) await this.put(rel, text, edited ? null : undefined);
-      taskFiles[rel] = { hash: hash(text), lines, head };
+      if (edited || files[rel]?.hash !== hash(text)) await this.put(rel, text, edited ? null : undefined);
+      files[rel] = { hash: hash(text), lines, head };
+      this.editedTasks.delete(rel);
     }
-    this.editedTasks.clear();
-    index.taskFiles = taskFiles;
     index.tasks = true;
+    // Lines the app wrote are never read back as new tasks, even when the app
+    // is closed before the run ends.
+    await this.writeIndex(this.work!);
     await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
   }
@@ -895,17 +889,16 @@ export class Vault extends EventTarget {
   }
 
   // The file's text; null when there is no file. A file there that can't be
-  // read is undefined, and is not written over or removed this run.
-  private async readFile(rel: string): Promise<string | null | undefined> {
+  // read (a link to nothing, no permission) fails the run.
+  private async readFile(rel: string): Promise<string | null> {
     try {
       return await this.fs!.readText(this.file(rel));
-    } catch {
+    } catch (e) {
       const path = this.file(rel);
       const slash = path.lastIndexOf("/");
       const entries = await this.fs!.readDir(path.slice(0, slash)).catch(() => []);
-      if (!entries.some((e) => e.name === path.slice(slash + 1))) return null;
-      this.unreadable.add(rel);
-      return undefined;
+      if (!entries.some((entry) => entry.name === path.slice(slash + 1))) return null;
+      throw e;
     }
   }
 
@@ -925,44 +918,40 @@ export class Vault extends EventTarget {
   // Attachments at the top of the folder by name, each downloaded once and
   // removed when it is deleted. Files added to the folder are not uploaded,
   // and a file there that this did not write is never replaced.
-  async mirrorFiles(index: Index, generation: number) {
+  private async mirrorFiles(index: Index) {
     const fs = this.fs!;
     const attachments = this.store.attachments;
     if (!fs.writeBytes || !attachments.loaded) return;
     const list = attachments.list();
-    // Some files could not be opened (keys locked): those not listed may
-    // still exist, so nothing is removed and what was written is kept.
-    const complete = attachments.complete;
+    const files = index.files ??= {};
     const notes = new Set(Object.values(index.pages).map((e) => e.path.toLowerCase()));
-    const mirrored = new Set(Object.values(index.files ?? {}).map((n) => n.toLowerCase()));
+    const mirrored = new Set(Object.values(files).map((n) => n.toLowerCase()));
     const onDisk = new Set((await fs.readDir(this.file("")).catch(() => [])).filter((e) => !e.isDirectory).map((e) => e.name.toLowerCase()));
-    const written: Record<string, string> = complete ? {} : { ...index.files };
     for (const a of list) {
-      if (this.store.stale(generation)) return;
+      this.stopIfSwitched();
       const lower = a.name.toLowerCase();
-      if (notes.has(lower) || TASK_PATHS.has(a.name)) continue;
-      if (index.files?.[a.id] === a.name) {
-        written[a.id] = a.name;
-        continue;
-      }
-      if (onDisk.has(lower) && !mirrored.has(lower)) continue;
+      // A note or task list is written at that path instead.
+      if (notes.has(lower) || TASK_PATHS.has(a.name)) { delete files[a.id]; continue; }
+      if (files[a.id] === a.name || (onDisk.has(lower) && !mirrored.has(lower))) continue;
       // One that can't be downloaded now (offline) is tried on a later run.
       try {
         await fs.writeBytes(this.file(a.name), await attachments.bytes(a));
-        written[a.id] = a.name;
+        files[a.id] = a.name;
       } catch { /* next run */ }
     }
-    if (complete) {
-      const live = new Set(list.map((a) => a.id));
-      for (const [id, name] of Object.entries(index.files ?? {})) {
-        if (!live.has(id) && !Object.values(written).includes(name)) await fs.remove(this.file(name));
-      }
+    // Some files could not be opened (keys locked): those not listed may
+    // still exist, so nothing is removed.
+    if (!attachments.complete) return;
+    const live = new Set(list.map((a) => a.id));
+    for (const [id, name] of Object.entries(files)) {
+      if (live.has(id)) continue;
+      this.stopIfSwitched();
+      if (!list.some((a) => files[a.id] === name)) await fs.remove(this.file(name));
+      delete files[id];
     }
-    index.files = written;
   }
 
   // Whether any of these files differs from what the index says was written.
-  // A file that can't be read is not counted; it is left as it is.
   async editedOnDisk(entries: IndexEntry[]) {
     for (const entry of entries) {
       const text = await this.readFile(entry.path);
@@ -976,7 +965,7 @@ export class Vault extends EventTarget {
   async readTaskFile(rel: string) {
     const text = await this.readFile(rel);
     this.stopIfSwitched();
-    return text ?? null;
+    return text;
   }
 
   // The lines of a task list that aren't tasks, without trailing blanks.
@@ -1012,9 +1001,8 @@ export class Vault extends EventTarget {
       if (text != null) found.push([rel, text]);
     }
     // An earlier version note cannot be made while notes cannot be written;
-    // a folder with no lists needs none. A list that can't be read is
-    // waited for.
-    if ((found.length && this.store.writeBlockedNow("pages")) || [...TASK_PATHS].some((rel) => this.unreadable.has(rel))) {
+    // a folder with no lists needs none.
+    if (found.length && this.store.writeBlockedNow("pages")) {
       this.dirty = true;
       return;
     }
@@ -1027,7 +1015,9 @@ export class Vault extends EventTarget {
     };
     const read: [string, string, { raw: string; title: string; done: boolean }[]][] = [];
     for (const [rel, text] of found) {
-      await this.put(`${META}/adopted/${rel}`, text);
+      // An adoption that stopped may have rewritten the list already: the
+      // copy made then holds the person's text.
+      if ((await this.readFile(`${META}/adopted/${rel}`)) == null) await this.put(`${META}/adopted/${rel}`, text);
       read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title, done: line.done }] : []; })]);
     }
     const ids = new Map<{ raw: string }, string | undefined>();
@@ -1049,11 +1039,10 @@ export class Vault extends EventTarget {
       if (![...this.store.pages.values()].some((p) => p.title === title && p.body === text)) this.store.createPage(title, text);
       kept.push(`"${title}"`);
     }
-    if (kept.length) this.tell("earlier", `Task lines that match no task were kept as ${kept.join(", ")}.`);
-    // The lists are written from the tasks before the index records them,
-    // so no line of the old lists can ever be read as a new task.
+    if (kept.length) this.tell(index, "earlier", `Task lines that match no task were kept as ${kept.join(", ")}.`);
+    // The lists are written from the tasks before `tasks` is set, so no line
+    // of the old lists can ever be read as a new task.
     await this.mirrorTasks(index);
-    await this.writeIndex(index);
   }
 
   // Task lists edited in the folder. A line still as written is left alone;
@@ -1067,7 +1056,7 @@ export class Vault extends EventTarget {
   // or throws, so no line is applied twice, whether or not the mirror runs.
   async pullTasks(index: Index) {
     const files = index.taskFiles;
-    if (!files) return;
+    if (!index.tasks || !files) return;
     const before: OldLine[] = [];
     const now: NewLine[] = [];
     const read = new Map<string, string>();
@@ -1102,7 +1091,6 @@ export class Vault extends EventTarget {
         files[rel].head = Vault.head(text);
         if (done) files[rel].hash = hash(text);
       }
-      if (read.size) await this.writeIndex(index);
     }
   }
 
@@ -1230,43 +1218,40 @@ export class Vault extends EventTarget {
   // tasks only once the workspace has synced, never against a store that
   // is empty or partly loaded: until then this answers false and the folder
   // stays to be read.
-  async pull(notes = true): Promise<boolean> {
+  private async pull(notes = true): Promise<boolean> {
     const store = this.store;
-    const index = await this.index();
+    const index = this.work!.index;
     if (!index.tasks && !Object.keys(index.pages).length && !store.syncedAt) {
       this.dirty = true;
       return false;
     }
+    // Every note file is read before anything is applied, so a file that
+    // can't be read fails the run with nothing changed.
+    const texts = new Map<string, string>();
+    for (const rel of notes ? await this.notes("") : []) {
+      const text = await this.readFile(rel);
+      if (text != null) texts.set(rel, text);
+    }
+    this.stopIfSwitched();
+    // A folder whose disk is not mounted reads as empty; archiving every
+    // note then would empty the workspace.
+    if (notes && !texts.size && Object.keys(index.pages).length) throw new Error("The workspace folder has no notes in it. Nothing was changed.");
     await this.adoptTasks(index);
     await this.pullTasks(index);
     if (!notes) return true;
-    const files = await this.notes("");
-    // A folder whose disk is not mounted reads as empty; archiving every
-    // note then would empty the workspace.
-    if (!files.length && Object.keys(index.pages).length) throw new Error("The workspace folder has no notes in it. Nothing was changed.");
-    let touched = false;
-    const onDisk = new Set(files);
+    const onDisk = new Set(texts.keys());
     const known = new Set(Object.values(index.pages).map((e) => e.path));
     // A file matched by id alone (hash "") was never applied to its note, so
     // its removal says nothing about the note: only the entry goes.
     for (const [id, e] of Object.entries(index.pages)) {
-      if (e.hash === "" && !onDisk.has(e.path)) { delete index.pages[id]; touched = true; }
+      if (e.hash === "" && !onDisk.has(e.path)) delete index.pages[id];
     }
     const missing = Object.keys(index.pages).filter((id) => !onDisk.has(index.pages[id].path));
-    const relocated: string[] = [];
+    const relocated: [string, string][] = [];
     const added: [string, string][] = [];
     const archived: string[] = [];
-    // A file that can't be read (a link to nothing, no permission) is left
-    // out of this run, and said once at the end of the run.
-    const read = async (rel: string) => {
-      const text = await this.readFile(rel);
-      this.stopIfSwitched();
-      return text ?? null;
-    };
-    for (const rel of files) {
+    for (const [rel, text] of texts) {
       if (known.has(rel)) continue;
-      const text = await read(rel);
-      if (text == null) continue;
       // A moved file names its note in its frontmatter. One whose id line
       // was deleted still holds what was last written to its old path, or
       // was moved to another folder and then edited before this read: it
@@ -1285,22 +1270,19 @@ export class Vault extends EventTarget {
       if (owner?.archived_at && isNote(owner)) { archived.push(rel); continue; }
       if (owner && isNote(owner) && !index.pages[owner.id]) {
         index.pages[owner.id] = { path: rel, hash: "", title: owner.title, parent: owner.parent_id ?? null };
-        touched = true;
         continue;
       }
       // Before the first sync, the note a file names may only not be loaded yet.
       if (at < 0 && (named || legacyId(text)) && !owner && !store.syncedAt) { this.dirty = true; continue; }
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
-      index.pages[id].path = rel;
-      relocated.push(id);
+      relocated.push([id, rel]);
     }
     const toldArchived = archived.sort().join("\n");
     if (toldArchived !== (index.toldArchived ?? "")) {
-      if (archived.length) this.tell("archived", `${archived.length === 1 ? "1 file belongs to an archived note and was" : `${archived.length} files belong to archived notes and were`} left alone.`);
-      else this.untell("archived");
+      if (archived.length) this.tell(index, "archived", `${archived.length === 1 ? "1 file belongs to an archived note and was" : `${archived.length} files belong to archived notes and were`} left alone.`);
+      else this.untell(index, "archived");
       index.toldArchived = toldArchived || undefined;
-      touched = true;
     }
     // Many files gone at once are more likely not here yet (a sync tool that
     // brought the index first, a partial restore) than deleted: past
@@ -1315,34 +1297,33 @@ export class Vault extends EventTarget {
     for (const id of store.syncedAt ? missing : []) {
       if (hold.has(id)) continue;
       this.stopIfSwitched();
-      delete index.pages[id];
       if (active(id)) await store.archivePage(id);
-      touched = true;
+      delete index.pages[id];
     }
     const told = [...hold].sort().join("\n");
     if (hold.size && told !== this.toldMissing) {
       this.toldMissing = told;
-      this.tell("missing", `${hold.size} notes have no file in the folder. Nothing was changed.`, [...hold]);
-      touched = true;
+      this.tell(index, "missing", `${hold.size} notes have no file in the folder. Nothing was changed.`, [...hold]);
     } else if (!hold.size) {
-      this.untell("missing");
+      this.untell(index, "missing");
     }
     const dirs = this.dirs();
-    for (const id of relocated) {
+    for (const [id, rel] of relocated) {
       this.stopIfSwitched();
       const entry = index.pages[id];
       const page = store.pages.get(id);
-      touched = true;
-      if (!page) continue;
-      const title = titleFromPath(entry.path);
-      const parent = this.parentFor(dirOf(entry.path), dirs);
-      // A file name cannot hold every title ("Meeting: Q4" is "Meeting- Q4.md"),
-      // so a move that kept the name keeps the title.
-      if (titleFromPath(`${fileName(page.title)}.md`) !== title) await store.updatePage(id, { title });
-      if ((page.parent_id ?? null) !== parent) store.movePage(id, parent);
-      const now = store.pages.get(id)!;
-      entry.title = now.title;
-      entry.parent = now.parent_id ?? null;
+      if (page) {
+        const title = titleFromPath(rel);
+        const parent = this.parentFor(dirOf(rel), dirs);
+        // A file name cannot hold every title ("Meeting: Q4" is "Meeting- Q4.md"),
+        // so a move that kept the name keeps the title.
+        if (titleFromPath(`${fileName(page.title)}.md`) !== title) await store.updatePage(id, { title });
+        if ((page.parent_id ?? null) !== parent) store.movePage(id, parent);
+        const now = store.pages.get(id)!;
+        entry.title = now.title;
+        entry.parent = now.parent_id ?? null;
+      }
+      entry.path = rel;
     }
     // The file of a note that is gone: a note made from the folder that this
     // device lost before sending it, or one deleted elsewhere whose file was
@@ -1357,8 +1338,7 @@ export class Vault extends EventTarget {
     // note with the file's title and text and no file of its own is it.
     for (const [id, e] of Object.entries(index.pages)) {
       if (store.pages.has(id) || !onDisk.has(e.path) || !store.syncedAt) continue;
-      const text = await read(e.path);
-      if (text == null) continue;
+      const text = texts.get(e.path)!;
       const dropped = isLocal(id) && store.droppedNote(id);
       if ((!isLocal(id) || dropped) && unchanged(text, e)) continue;
       if (isLocal(id) && !dropped) {
@@ -1367,7 +1347,6 @@ export class Vault extends EventTarget {
         if (sent) {
           delete index.pages[id];
           index.pages[sent.id] = { ...e, parent: sent.parent_id ?? null };
-          touched = true;
           continue;
         }
       }
@@ -1381,7 +1360,6 @@ export class Vault extends EventTarget {
       const body = stripId(text, legacyId(text));
       const page = store.createPage(titleFromPath(rel), body, parent);
       index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
-      touched = true;
     }
     // Files matched to their notes by id alone, as when the index was lost:
     // nothing tells an edit from an older copy (a backup, a clone), so such
@@ -1394,12 +1372,10 @@ export class Vault extends EventTarget {
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
       if (e.hash !== "" || !onDisk.has(e.path) || page?.body == null) continue;
-      const text = await read(e.path);
-      if (text == null) continue;
+      const text = texts.get(e.path)!;
       if (sameText(text, page)) {
         Object.assign(e, { hash: hash(text), body: page.body, plain: normal(stripId(text, id)) === normal(page.body) });
         delete e.held;
-        touched = true;
       } else {
         differing.push([e, page, text]);
       }
@@ -1413,12 +1389,9 @@ export class Vault extends EventTarget {
       for (const [e] of unaskedFiles) e.held = true;
       // Held files were told about when they were held: a dismissed notice
       // stays dismissed until another file differs.
-      if (fresh) {
-        touched = true;
-        this.tell("differing", `${unaskedFiles.length} files differ from your notes. Nothing was changed.`, unaskedFiles.map(([e]) => e.path));
-      }
+      if (fresh) this.tell(index, "differing", `${unaskedFiles.length} files differ from your notes. Nothing was changed.`, unaskedFiles.map(([e]) => e.path));
     } else {
-      this.untell("differing");
+      this.untell(index, "differing");
     }
     for (const [e, page, text] of differing.filter(([e]) => !e.held || toImport.has(e.path))) {
       this.stopIfSwitched();
@@ -1431,19 +1404,20 @@ export class Vault extends EventTarget {
       Object.assign(e, { hash: hash(text), body: page.body, plain: false });
       delete e.held;
       fromFolder++;
-      touched = true;
     }
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
       if (!onDisk.has(e.path) || !page || e.hash === "") continue;
-      const text = await read(e.path);
-      if (text == null || unchanged(text, e)) continue;
+      const text = texts.get(e.path)!;
+      if (unchanged(text, e)) continue;
+      this.stopIfSwitched();
       const body = stripId(text, id);
-      e.hash = hash(text);
-      touched = true;
       // A file that differs only by its id line, or by the frontmatter the
       // mirror made for it, has no edit to send.
-      if (e.body != null && [e.body, pageMarkdown({ ...page, body: e.body })].some((was) => normal(was) === normal(body))) continue;
+      if (e.body != null && [e.body, pageMarkdown({ ...page, body: e.body })].some((was) => normal(was) === normal(body))) {
+        e.hash = hash(text);
+        continue;
+      }
       // The edit still goes on the note; what it held is kept as a note of
       // its own.
       const before = page.body ?? e.body;
@@ -1453,14 +1427,12 @@ export class Vault extends EventTarget {
         note(`${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".`, "warning");
       }
       await store.updatePage(id, { body }, { base: e.body ?? page.body });
-      e.body = body;
-      e.plain = true;
+      Object.assign(e, { hash: hash(text), body, plain: true });
     }
     if (fromFolder) {
       note(`${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".`, "warning");
     }
-    if (await this.pullSections(index)) touched = true;
-    if (touched) await this.writeIndex(index);
+    await this.pullSections(index);
     return true;
   }
 
