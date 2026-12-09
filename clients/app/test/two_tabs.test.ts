@@ -248,6 +248,20 @@ describe("writes kept before the person was known", () => {
     if (sent) expect(store.heldWrites).toBe(0);
   });
 
+  it.each([
+    ["a person is on record for the workspace", { last: "u1" }, 1],
+    ["the session that kept them is still the one on this device", { last: "?:m", mark: "m" }, 1],
+    ["the session that kept them signed out", { last: "?:m" }, 0],
+    ["no record says whose they are", {}, 0]
+  ] as const)("are counted on the sign-in screen only while a sign-in can take them: %s", (_, { last, mark }: { last?: string; mark?: string }, count) => {
+    const storage = memoryStorage({
+      server: "https://s", "outbox:https://s|a1|?|tab-x-1": unknown("Typed offline"),
+      held_writes: JSON.stringify({ count: 1, key: "https://s|a1|?", workspace: "Personal" }),
+      ...(last ? { "last_person:https://s|a1": last } : {}), ...(mark ? { session_mark: mark } : {})
+    });
+    expect(new Store(storage, { fetch: fakeServer().fetch }).heldWrites).toBe(count);
+  });
+
   it("are dropped with the person's own when the workspace is no longer theirs", async () => {
     webLocks();
     const server = fakeServer();

@@ -927,7 +927,18 @@ export class Store extends EventTarget {
       return null;
     }
   }
-  get heldWrites() { return this.held?.count ?? 0; }
+  // Writes kept before the person was known count only while a sign-in can
+  // still take them (`unknownIsMine`): a person is on record, or the
+  // session that kept them is. Its mark goes with the session.
+  get heldWrites() {
+    const held = this.held;
+    if (!held) return 0;
+    const [server, account, person] = held.key.split("|");
+    if (person !== UNKNOWN_PERSON) return held.count;
+    const last = this.read(lastPerson(server, account));
+    const takeable = last != null && (!last.startsWith(`${UNKNOWN_PERSON}:`) || last === `${UNKNOWN_PERSON}:${this.read("session_mark")}`);
+    return takeable ? held.count : 0;
+  }
   get leaving() { return this._leaving != null; }
   get heldWorkspace() { return this.held?.workspace ?? ""; }
 
