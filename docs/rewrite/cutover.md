@@ -291,6 +291,17 @@ Done in the repository:
    desktop app. The Rust server renders published pages itself and does not
    read `clients/app/dist`.
 
+### Release notes for later deploys
+
+- Migration `20261209092000` (writers on `changes`) moves every workflow's
+  `last_change_id` past the changes written before it. Changes a workflow
+  had not read yet at deploy start no run: backlogs that clock conditions,
+  the 24-runs-a-day cap or the 5-minute gap held back, and changes that
+  waited for a run still running. Nothing replays them.
+- The server and the app must ship in the same deploy: an emailed sign-in
+  code is accepted only with the `pending` token that `POST /session/code`
+  answers, and the server has no path for an app that does not send it.
+
 Still needs the owner's OK, and whether it was done in production is not
 known here:
 
