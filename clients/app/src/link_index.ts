@@ -85,9 +85,11 @@ class LinkIndex {
     return done;
   }
 
-  // Lands in the index of the workspace it started in, even after a switch.
+  // Lands in the index of the workspace it started in, even after a switch,
+  // but not after a sign-out or into another person's session.
   private async catchUp(source: IndexSource) {
     const saved = this.saved;
+    const token = this.store.token;
     const stamps = await source.api.get<{ id: string; updated_at: string }[]>(source.path, { stamps: "1" });
     const old = saved.sources[source.key] || {};
     const next: Record<string, IndexEntry> = {};
@@ -107,6 +109,7 @@ class LinkIndex {
         if (entry) next[row.id] = { ...entry, at: at.get(row.id)! };
       }
     }
+    if (this.store.token !== token) return;
     saved.sources[source.key] = next;
     this.store.writeCopy("link_index", JSON.stringify({ sources: saved.sources }), saved.account);
   }

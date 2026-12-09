@@ -534,9 +534,12 @@ export class Store extends EventTarget {
     value == null ? this.storage.removeItem(key) : this.storage.setItem(key, String(value));
   }
 
-  // Storage still holds this tab's session: no other tab signed out, or in
-  // as someone else, since. Only then does this tab write what tabs share.
-  private get sessionCurrent() { return this._keychainToken !== undefined || this.read("token") === this._token; }
+  // This tab is signed in and storage still holds its session: no other tab
+  // signed out, or in as someone else, since. Only then does this tab write
+  // what tabs share.
+  private get sessionCurrent() {
+    return this._keychainToken !== undefined ? this._keychainToken != null || this.keychainLocked : this._token != null && this.read("token") === this._token;
+  }
 
   copyKey(part: CopyPart, account = this.accountId) { return `${part}:${this.server}|${account}`; }
   // A full storage keeps it for this session only.
