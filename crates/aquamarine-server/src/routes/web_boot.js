@@ -8,7 +8,9 @@
     var keys = [];
     for (var i = 0; i < ls.length; i++) keys.push(ls.key(i));
     keys.forEach(function (key) {
-      if (/^(last_person|outbox):/.test(key) || (key === "held_writes" && theirs)) return;
+      var outbox = /^outbox:([^|]*\|[^|]*)\|([^|]*)/.exec(key);
+      var known = outbox && (outbox[2] !== "?" || ls.getItem("last_person:" + outbox[1]) === boot.person);
+      if (/^last_person:/.test(key) || known || (key === "held_writes" && theirs)) return;
       ls.removeItem(key);
     });
   }

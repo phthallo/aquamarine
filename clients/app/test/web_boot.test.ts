@@ -69,14 +69,14 @@ describe("web boot", () => {
     };
     const kept = {
       server: "https://s", token: "new", account: "a2", cursor: "0", needs_profile: "false",
-      "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}", "outbox:https://s|a1|?|tab-y-1": "{}"
+      "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}"
     };
 
     it("keeps the unsent writes, whose they are, and the held-writes notice for the same person", () => {
-      expect(signIn("u1")).toEqual({ ...kept, held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }) });
+      expect(signIn("u1")).toEqual({ ...kept, "outbox:https://s|a1|?|tab-y-1": "{}", held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }) });
     });
 
-    it("drops the held-writes notice for another person, and the old session's mark for anyone", () => {
+    it("drops the held-writes notice and the writes kept before the person was known for another person, and the old session's mark for anyone", () => {
       expect(signIn("u2")).toEqual(kept);
     });
   });

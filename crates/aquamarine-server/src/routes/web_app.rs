@@ -147,9 +147,10 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
 
 /// `bootstrap`: keeps the cached snapshot when the same person reopens the
 /// same workspace. A new token or server clears the client's storage except
-/// the unsent writes (`outbox:*`), who last used each workspace
-/// (`last_person:*`), and the held-writes notice when it counts the person
-/// signing in. The old session's `session_mark` goes, so a new sign-in never
+/// who last used each workspace (`last_person:*`), the unsent writes
+/// (`outbox:*`) of known people, those kept before the person was known when
+/// the person signing in last used that workspace, and the held-writes
+/// notice when it counts the person signing in. The old session's `session_mark` goes, so a new sign-in never
 /// takes writes kept before their person was known.
 fn bootstrap(boot: &str) -> String {
     include_str!("web_boot.js").replacen("__BOOT__", boot, 1)
