@@ -1185,6 +1185,21 @@ describe("settings sections", () => {
     }
   });
 
+  it("says on its row that a workflow's conditions could not be read, and why Run now is refused", async () => {
+    vi.useFakeTimers();
+    try {
+      const unreadable = "This workflow's conditions could not be read, so it does not start. Set its conditions again.";
+      const { hint, pick } = await workflows({
+        workflows: [{ ...saved, id: "u1", name: "Broken", starts: [daily()], unreadable: true, warning: { message: unreadable, starts: [] } }]
+      });
+      expect(hint("Broken")).toContain("This workflow's conditions could not be read, so it does not start");
+      await pick("Broken", "Run now");
+      expect(document.querySelector("#note")!.textContent).toBe(unreadable);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a workflow's last and next start on the workspace's clock", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-07T12:00:00+14:00"));

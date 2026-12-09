@@ -512,7 +512,7 @@ The "before extended" column covers the open form and the menu. "While extended"
 - Turning a key copy off, or removing it, while a keyed run is going fails that run with "Access to encrypted data was removed during the run.".
 - A change that a keyed run proposes and that nobody decides in 30 days is skipped and keeps only its ids and the tool's name.
 - A task that is created already done does not start "A task is completed": it was added, not completed. It starts "A task is added".
-- A workflow whose stored conditions the server can no longer read does not start at all. Its `warning` reads "This workflow's conditions could not be read, so it does not start. Set its conditions again.", and "Run now" or an outside ask is refused with the same text. Saving new conditions ends it.
+- A workflow whose stored conditions the server can no longer read does not start at all. Its `warning` reads "This workflow's conditions could not be read, so it does not start. Set its conditions again.", and "Run now" or an outside ask is refused with the same text. The app shows the warning in the workflow's row hint, and a refused "Run now" as an error note with that text. Saving new conditions ends it.
 
 ## Open questions and verification
 

@@ -80,7 +80,7 @@ Renaming or deleting also rewrites note bodies and task titles (`crates/aquamari
 | Server unreachable | The tab shows the error in place of the list. | The change fails with an error note; nothing is queued. |
 | Signed out | The app returns to sign-in. | Same; the typed name is lost. |
 | Key unavailable | Cannot happen. | Cannot happen. |
-| Changed elsewhere | Shown when the tab is opened again. | The action goes ahead against the tag as it is now, since requests name the tag by id. When the tag is renamed or recoloured elsewhere while a rename, recolour or delete is running, the server refuses with "The tag or a record that uses it changed meanwhile. Try again." (409), changes nothing, and an error note shows it. |
+| Changed elsewhere | Shown when the tab is opened again. | The action goes ahead against the tag as it is now, since requests name the tag by id. When the tag is renamed or recoloured elsewhere while a rename, recolour or delete is running, the server refuses with "The tag or a record that uses it changed meanwhile. Try again." (409), changes nothing, and an error note shows it with a "Try again" button, which sends the same rename, recolour or delete once more. |
 | Deleted elsewhere | The row stays until the tab is reopened. | The action is refused as not found. |
 | Input changes | No effect. | No effect. |
 

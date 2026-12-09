@@ -2043,9 +2043,9 @@ export class Store extends EventTarget {
         // Published from another device after this one queued the archive.
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not archived: this note was published from another device.") : e;
-        // A timeout or a rate limit says nothing about the write itself: it
-        // stays queued for the next sync.
-        if (e.unreachable || e.unauthenticated || [408, 425, 429].includes(e.status)) {
+        // A timeout, a rate limit or a write that met another says nothing
+        // about the write itself: it stays queued for the next sync.
+        if (e.unreachable || e.unauthenticated || e.retryable || [408, 425, 429].includes(e.status)) {
           this.fail(refusal);
           this.changed();
           return;

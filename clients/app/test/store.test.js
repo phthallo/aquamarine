@@ -1362,6 +1362,22 @@ describe("outbox", () => {
     expect(server.state.tasks.find((t) => t.id === "t1").title).toBe("Buy oat milk");
   });
 
+  it("keeps a note edit queued, with no conflict copy, when the server met another change twice", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.deadlocks = 1;
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    expect(store.pending).toBe(1);
+    expect(store.error).toBe("The note or one of its tags changed meanwhile. Try again.");
+    expect(store.pages.get("p1").body).toBe("mine");
+
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"]]);
+  });
+
   it("keeps a page out of the trash when it was published from another device before the trash flushed", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

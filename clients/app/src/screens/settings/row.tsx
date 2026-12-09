@@ -189,10 +189,14 @@ export async function removeItem<T extends { id: string }>(
   item: T,
   setList: (update: (list: T[] | null) => T[]) => unknown,
   ask: { title: string; body?: string; action: string },
-  remove: () => Promise<unknown>
+  remove: () => Promise<unknown>,
+  // Run once removed, also when a "Try again" removes it later.
+  after?: () => void
 ): Promise<boolean> {
   if (!(await confirm(ask.title, { body: ask.body, action: ask.action, danger: true }))) return false;
-  if (!(await attempt(remove))) return false;
-  setList((list) => (list || []).filter((x) => x.id !== item.id));
-  return true;
+  return attempt(async () => {
+    await remove();
+    setList((list) => (list || []).filter((x) => x.id !== item.id));
+    after?.();
+  });
 }

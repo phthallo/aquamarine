@@ -96,6 +96,13 @@ export class ApiError extends Error {
   get unreachable(): boolean {
     return this.status === 0 || this.status >= 500;
   }
+
+  // The server met a concurrent change twice and wrote nothing: the same
+  // request can be sent again. It has no code of its own, only these words
+  // (routes/pages.rs `once_more`, routes/settings_tags.rs `tag_changed`).
+  get retryable(): boolean {
+    return this.status === 409 && this.message.endsWith(" changed meanwhile. Try again.");
+  }
 }
 
 type Query = Record<string, string>;

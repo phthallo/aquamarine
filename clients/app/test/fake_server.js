@@ -188,6 +188,9 @@ export function fakeServer(options = {}) {
     down: false,
     // true refuses every write with 422; a number refuses with that status.
     refuse: /** @type {boolean | number} */ (false),
+    // How many of the next note or tag writes meet a concurrent change twice,
+    // and are answered 409 with nothing written.
+    deadlocks: 0,
     onboardingStep: /** @type {string | null} */ (null),
     onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
     comments: /** @type {any[]} */ ([])
@@ -611,6 +614,24 @@ export function fakeServer(options = {}) {
       }
       return json(pages.map(({ body: _b, ...p }) => p));
     }
+    const deadlocked = (/** @type {string} */ text) => state.deadlocks > 0 && (state.deadlocks--, json({ error: `${text} changed meanwhile. Try again.` }, 409));
+    if (/^\/pages(\/[^/]+)?$/.test(path) && ["POST", "PATCH"].includes(method)) {
+      const refused = deadlocked("The note or one of its tags");
+      if (refused) return refused;
+    }
+    if (/^\/settings\/tags\/[^/]+$/.test(path) && ["PATCH", "DELETE"].includes(method)) {
+      const refused = deadlocked("The tag or a record that uses it");
+      if (refused) return refused;
+      const name = decodeURIComponent(path.split("/").pop() || "");
+      const holders = [...state.pages, ...state.tasks, ...state.records].filter((r) => r.tags?.includes(name));
+      if (method === "DELETE") {
+        for (const r of holders) r.tags = r.tags.filter((/** @type {string} */ t) => t !== name);
+        return json(null, 204);
+      }
+      const next = body.name ?? name;
+      for (const r of holders) r.tags = r.tags.map((/** @type {string} */ t) => (t === name ? next : t));
+      return json({ id: name, name: next, color: body.color ?? options.tagColors?.[name] ?? "gray", uses: holders.length });
+    }
     if (path === "/pages" && method === "POST") {
       // A sealed page keeps the id its ciphertext was bound to, and answers its text null.
       const known = repeat(state.pages, body);
@@ -943,6 +964,8 @@ export function fakeServer(options = {}) {
       if (workflowMatch[2] === "run") {
         if (workflow.proposed_by) return json({ error: "This workflow was proposed by an outside client. It runs only after you review and save it." }, 409);
         if (workflow.last_run?.status === "running") return json({ error: "This workflow is already running." }, 422);
+        // `workflow_conditions::UNREADABLE`, which its `warning` carries too.
+        if (workflow.unreadable) return json({ error: "This workflow's conditions could not be read, so it does not start. Set its conditions again." }, 409);
         // A claimed workflow's run is its due start.
         if (workflow.claimed) Object.assign(workflow, { claimed: false, due: false });
         const created_at = new Date().toISOString();

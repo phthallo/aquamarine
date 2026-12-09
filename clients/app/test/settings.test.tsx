@@ -463,12 +463,43 @@ describe("settings lists", () => {
   });
 
   it("puts the old name back in the tag field when a rename is refused", async () => {
-    const { el } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }] });
+    const { el, server } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }] });
     await tick();
+    server.state.refuse = true;
     const field = el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!;
     change(field, { value: "job" });
     await tick(); await tick();
     expect(field.value).toBe("work");
+    expect(document.querySelector("#note button")).toBeNull();
+    el.remove();
+  });
+
+  it("offers Try again when a tag rename or delete met another change, and sends it once more", async () => {
+    const { el, server } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work", "home"] }] });
+    await tick();
+    const noteButton = () => document.querySelector<HTMLButtonElement>("#note button");
+    server.state.deadlocks = 1;
+    change(el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!, { value: "job" });
+    await vi.waitFor(() => expect(document.querySelector("#note")!.textContent).toContain("The tag or a record that uses it changed meanwhile. Try again."));
+    expect(noteButton()!.textContent).toBe("Try again");
+    noteButton()!.click();
+    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #job"]')).not.toBeNull());
+    expect(server.state.tasks[0].tags).toEqual(["job", "home"]);
+
+    server.state.deadlocks = 1;
+    [...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Delete").at(-1)!.click();
+    await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
+    [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Delete")!.click();
+    await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "DELETE")).toBe(true));
+    await tick();
+    expect(noteButton()!.textContent).toBe("Try again");
+    expect(el.querySelector('input[aria-label="Rename #home"]')).not.toBeNull();
+    noteButton()!.click();
+    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #home"]')).toBeNull());
+    expect(server.state.tasks[0].tags).toEqual(["job"]);
+    expect(server.state.requests.filter((r) => r.path.startsWith("/settings/tags/")).map((r) => `${r.method} ${r.path}`)).toEqual([
+      "PATCH /settings/tags/work", "PATCH /settings/tags/work", "DELETE /settings/tags/home", "DELETE /settings/tags/home"
+    ]);
     el.remove();
   });
 

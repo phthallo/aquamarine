@@ -1,6 +1,6 @@
 // A short status line at the bottom of the window, for saves and failures.
 import type { Store } from "./store";
-import { Superseded } from "./api";
+import { ApiError, Superseded } from "./api";
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 // The change whose Undo the note shows, if any.
@@ -210,13 +210,16 @@ export function errorText(e: unknown) {
   return (e as Error)?.message || "That didn't work. Try again.";
 }
 
-// Runs an action and shows an API failure as a note. Resolves true on success.
+// Runs an action and shows an API failure as a note. Resolves true on
+// success. A write that met a concurrent change gets "Try again", which
+// sends it once more.
 export async function attempt(action: () => unknown) {
   try {
     await action();
     return true;
   } catch (e) {
-    if (!(e instanceof Superseded)) note(errorText(e), "error");
+    if (e instanceof ApiError && e.retryable) note(errorText(e), "error", { label: "Try again", run: () => void attempt(action) });
+    else if (!(e instanceof Superseded)) note(errorText(e), "error");
     return false;
   }
 }
