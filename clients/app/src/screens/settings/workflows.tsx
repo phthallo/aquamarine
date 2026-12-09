@@ -15,7 +15,7 @@ import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, use
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
-import { FALLBACK_DAYS, fallbackOn, waitsForCopy } from "../../workflow_fallback";
+import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
 
 const STARTS: { value: WorkflowTrigger; label: string }[] = [
   { value: "manual", label: "Only when I run it" },
@@ -535,7 +535,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // of the copy.
   const defaultPicks = () => {
     if (!runsOnDevice()) return new Set<string>();
-    const ids = offered().map((p) => p.join("|"));
+    const w = editing();
+    const ids = offered().filter(([e, c]) => !w || reaches(w, e, c)).map((p) => p.join("|"));
     const from = copy() ? copy()!.collections.map((c) => `${c.extension_id}|${c.collection}`) : ids;
     return new Set(from.filter((id) => ids.includes(id)));
   };

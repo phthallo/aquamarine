@@ -16,10 +16,12 @@ import { inTauri } from "./platform";
 import { askForCopies } from "./workflow_fallback";
 import { driveDeviceRun, nowLine } from "./device_loop";
 
-// The desktop app also runs in the tray with no window open, so it checks
-// often enough to claim a run before the server's 10 minutes pass.
+// The server runs a device workflow itself when no device claimed it within
+// 10 minutes while one reported it runs workflows, so a browser that reports
+// so checks twice in that time. The desktop app also runs in the tray with no
+// window open.
 const DESKTOP_CHECK_MS = 60_000;
-const CHECK_EVERY_MS = 15 * 60_000;
+const CHECK_EVERY_MS = 5 * 60_000;
 // The server's limits on what a device run reads: at most this many notes,
 // each body cut to NOTE_CHARS and all of them together at most NOTES_CHARS.
 const MAX_NOTES = 40;
@@ -183,19 +185,36 @@ const unreachable = new WeakMap<Store, Set<string>>();
 const reporters = new WeakMap<Store, () => void>();
 const endpointOf = (url: string | null | undefined) => (url ?? "").replace(/\/+$/, "");
 
-// Whether this device can call the member's selected provider. The desktop
-// sends provider requests from the app, which calls any endpoint. A browser
+const loopback = (url: URL) => ["localhost", "[::1]"].includes(url.hostname) || /^127\./.test(url.hostname);
+
+// The desktop sends provider requests from the app, whose HTTP permission
+// allows any HTTPS URL and plain HTTP to localhost and 127.0.0.1 only
+// (src-tauri/capabilities/http.json). The provider's address is saved on the
+// server, so a loopback address names the server's own machine: this
+// computer only when the server runs here too.
+function desktopReaches(url: URL, server: string | null) {
+  const allowed = url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname));
+  if (!allowed || !loopback(url)) return allowed;
+  try {
+    return loopback(new URL(server ?? ""));
+  } catch {
+    return false;
+  }
+}
+
+// Whether this device can call the member's selected provider. A browser
 // calls only the default Anthropic and OpenAI endpoints, the providers known
 // to accept requests from a web page; any other endpoint may refuse them.
+// A run this device can't take goes to another device or the server.
 async function providerUsable(store: Store) {
   const settings = await store.api.aiSettings().catch(() => null);
   const provider = settings?.providers.find((p) => p.selected) ?? settings?.providers[0];
   if (!provider) return false;
   const endpoint = endpointOf(provider.endpoint || provider.base_url);
   if (unreachable.get(store)?.has(endpoint)) return false;
-  if (inTauri()) return true;
   try {
     const url = new URL(endpoint);
+    if (inTauri()) return desktopReaches(url, store.server);
     return url.protocol === "https:" && url.host === BROWSER_HOSTS[provider.kind];
   } catch {
     return false;
@@ -275,8 +294,9 @@ export async function runDueWorkflows(store: Store) {
 }
 
 // On a workspace's first sync, then every minute on the desktop and every
-// 15 minutes in a browser. The capabilities go once per session and
-// workspace, and again when whether this device can take a run changes.
+// 5 minutes in a browser. The capabilities go once per session and
+// workspace, and again when whether this device can take a run changes; a
+// report that failed is sent again on the next check.
 export function watchDeviceWorkflows(store: Store) {
   let checked: string | null = null;
   let seen: string | null = null;
@@ -286,10 +306,15 @@ export function watchDeviceWorkflows(store: Store) {
   async function report() {
     const session = `${store.token}|${store.accountId}`;
     const runs = (await ready(store)) && (await providerUsable(store));
-    if (sent === `${session}|${runs}`) return;
-    sent = `${session}|${runs}`;
+    const state = `${session}|${runs}`;
+    if (sent === state) return;
     const desktop = inTauri();
-    await store.api.reportCapabilities({ runs_workflows: runs, background: desktop, platform: desktop ? "desktop" : "browser" }).catch(() => {});
+    try {
+      await store.api.reportCapabilities({ runs_workflows: runs, background: desktop, platform: desktop ? "desktop" : "browser" });
+      sent = state;
+    } catch {
+      // Sent again on the next check.
+    }
   }
   reporters.set(store, () => void report());
   store.subscribe(() => {
@@ -300,10 +325,15 @@ export function watchDeviceWorkflows(store: Store) {
       seen = state;
       void report();
     }
+    // A desktop asks for key copies once it can give them, which may be
+    // after the first sync, once its keys are unlocked.
+    if (inTauri()) void askForCopies(store);
     if (checked === store.accountId) return;
     checked = store.accountId;
     void runDueWorkflows(store);
-    if (inTauri()) void askForCopies(store);
   });
-  setInterval(() => void runDueWorkflows(store), inTauri() ? DESKTOP_CHECK_MS : CHECK_EVERY_MS);
+  setInterval(() => {
+    void report();
+    void runDueWorkflows(store);
+  }, inTauri() ? DESKTOP_CHECK_MS : CHECK_EVERY_MS);
 }

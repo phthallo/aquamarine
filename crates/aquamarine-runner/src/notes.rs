@@ -48,6 +48,8 @@ pub struct Listed {
     pub kind: String,
     pub template: bool,
     pub parent_id: Option<String>,
+    /// The notes key version a sealed note is sealed with.
+    key_version: Option<u32>,
     at: i64,
     tags: Vec<String>,
 }
@@ -56,6 +58,15 @@ impl Listed {
     pub fn is_note(&self) -> bool {
         self.kind == "page" && !self.template
     }
+}
+
+/// A notes key version some sealed note is sealed with that this runner
+/// does not hold. It claims no run then: the run would miss those notes.
+pub fn missing_key(listed: &[Listed], keys: &Keys) -> Option<u32> {
+    listed
+        .iter()
+        .filter_map(|n| n.key_version)
+        .find(|v| !keys.pages.contains_key(v))
 }
 
 /// The workspace's notes, not templates and not archived, oldest first.
@@ -97,6 +108,10 @@ pub async fn list_all(api: &Api) -> api::Result<Vec<Listed>> {
                     .get("parent_id")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                key_version: p
+                    .get("key_version")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok()),
                 at,
                 tags: p
                     .get("tags")
@@ -123,6 +138,24 @@ pub struct Loaded {
     pub updated_at: Option<String>,
     pub tags: Vec<String>,
     pub archived: bool,
+    /// Sealed with a key this runner does not hold, or damaged: `title` and
+    /// `body` are empty because it did not open, not because it is empty.
+    pub unopened: bool,
+}
+
+impl Loaded {
+    /// A run must not read past a note it could not open: it would skip it
+    /// for good once `through` moved past it.
+    fn opened(self, id: &str) -> api::Result<Self> {
+        if self.unopened {
+            return Err(api::Error {
+                status: None,
+                message: format!("note {id} does not open with the keys this runner holds"),
+                body: Value::Null,
+            });
+        }
+        Ok(self)
+    }
 }
 
 /// `GET /pages/:id`, `None` when it was deleted.
@@ -159,6 +192,7 @@ pub async fn load(api: &Api, keys: &Keys, id: &str) -> api::Result<Option<Loaded
             updated_at,
             tags,
             archived,
+            unopened: opened.is_none(),
         }));
     }
     Ok(Some(Loaded {
@@ -167,6 +201,7 @@ pub async fn load(api: &Api, keys: &Keys, id: &str) -> api::Result<Option<Loaded
         updated_at,
         tags,
         archived,
+        unopened: sealed.is_some(),
     }))
 }
 
@@ -203,7 +238,10 @@ pub async fn since(
         if notes.len() == MAX_NOTES {
             break;
         }
-        let loaded = load(api, keys, &note.id).await?;
+        let loaded = match load(api, keys, &note.id).await? {
+            Some(loaded) => Some(loaded.opened(&note.id)?),
+            None => None,
+        };
         let title = loaded
             .as_ref()
             .map(|l| l.title.trim().to_string())
@@ -351,6 +389,7 @@ async fn context_notes(
         let Some(loaded) = load(api, keys, &note.id).await? else {
             continue;
         };
+        let loaded = loaded.opened(&note.id)?;
         let (Some(whole), Some(updated_at)) = (loaded.body, loaded.updated_at) else {
             continue;
         };

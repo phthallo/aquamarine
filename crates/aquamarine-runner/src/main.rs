@@ -100,7 +100,20 @@ async fn approve(api: &Api, device: &SecretKey) -> Result<Pin, String> {
     }
 }
 
+/// The runner token and the notes go to the server, so plain http is
+/// refused unless the server is on this machine.
+fn check_server(server: &str) -> Result<(), String> {
+    if provider::secure_url(server) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{server} is not an https address; plain http is allowed only to this machine"
+        ))
+    }
+}
+
 async fn init(server: &str) -> Result<(), String> {
+    check_server(server)?;
     let place = store::place();
     if !place.writable {
         return Err("the runner file comes from systemd credentials; run init without them".into());
@@ -146,6 +159,10 @@ async fn run() -> Result<(), String> {
             place.path.display()
         )
     })?;
+    check_server(&state.server)?;
+    if place.writable {
+        store::keep_private(&place.path).map_err(|e| e.to_string())?;
+    }
     let device = device_key(&state)?;
     let client = api::client();
     let api = Api::new(client.clone(), &state.server, &state.token);
@@ -200,6 +217,14 @@ async fn run_due(client: &reqwest::Client, api: &Api, keys: &Keys) -> Result<(),
         let Some(id) = workflow.get("id").and_then(Value::as_str) else {
             continue;
         };
+        let listed = notes::list(api).await.map_err(|e| e.to_string())?;
+        if let Some(version) = notes::missing_key(&listed, keys) {
+            // Unclaimed, the run goes to another device or the server.
+            return Err(format!(
+                "this runner does not hold version {version} of the notes key; \
+                 approve it again on a desktop"
+            ));
+        }
         let claim = match api
             .post(&format!("/workflows/{id}/claim"), &json!({}))
             .await
@@ -208,7 +233,7 @@ async fn run_due(client: &reqwest::Client, api: &Api, keys: &Keys) -> Result<(),
             Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => continue,
             Err(e) => return Err(e.to_string()),
         };
-        run_claimed(client, api, keys, id, &claim)
+        run_claimed(client, api, keys, id, &claim, &listed)
             .await
             .map_err(|e| format!("workflow {id}: {e}"))?;
     }
@@ -221,21 +246,21 @@ async fn run_claimed(
     keys: &Keys,
     id: &str,
     claim: &Value,
+    listed: &[notes::Listed],
 ) -> Result<(), String> {
     let error = |e: api::Error| e.to_string();
     let since = claim.get("since").and_then(Value::as_str);
-    let listed = notes::list(api).await.map_err(error)?;
-    let batch = notes::since(api, keys, &listed, since, Utc::now())
+    let batch = notes::since(api, keys, listed, since, Utc::now())
         .await
         .map_err(error)?;
     let context = match claim.get("device_context") {
-        Some(reach) if reach.is_object() => notes::context(api, keys, &listed, reach)
+        Some(reach) if reach.is_object() => notes::context(api, keys, listed, reach)
             .await
             .map_err(error)?,
         _ => notes::Context::default(),
     };
     let opened = notes::sealed_titles(api, keys).await.map_err(error)?;
-    let (memory_notes, _) = notes::memory(&listed, &opened, &batch, &context.notes, false);
+    let (memory_notes, _) = notes::memory(listed, &opened, &batch, &context.notes, false);
     let mut start = json!({
         "loop": "device",
         "memory_notes": memory_notes,
@@ -255,7 +280,7 @@ async fn run_claimed(
     };
     let text = |key: &str| offer.get(key).and_then(Value::as_str).unwrap_or("");
     let alone = offer.get("alone").and_then(Value::as_bool).unwrap_or(false);
-    let (_, memory) = notes::memory(&listed, &opened, &batch, &context.notes, alone);
+    let (_, memory) = notes::memory(listed, &opened, &batch, &context.notes, alone);
     let zone = text("time_zone")
         .parse::<chrono_tz::Tz>()
         .unwrap_or(chrono_tz::UTC);

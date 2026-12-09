@@ -282,7 +282,30 @@ fn workflow_device_loop(env: &Env) -> Outcome {
         .refused(404, "not found")?;
     let token = ws.scoped(&["read:settings", "write:settings"])?;
     env.call("GET", &key, Some(&token), Some(&ws.account()), Body::None)?
-        .refused(403, "this token cannot use ai/providers")
+        .refused(403, "this token cannot use ai/providers")?;
+    // A token the member makes for a script has every scope and still is
+    // not the app.
+    let made = ws.post("/settings/devices", json!({ "name": "Script" }))?;
+    made.status(201)?;
+    let script = made.at("/token").as_str().ok_or("no token")?.to_string();
+    env.call("GET", &key, Some(&script), Some(&ws.account()), Body::None)?
+        .refused(403, "this token cannot take a provider's key")?;
+    let capabilities =
+        json!({ "runs_workflows": true, "background": false, "platform": "browser" });
+    for refused in [&script, &token] {
+        env.call(
+            "PUT",
+            "/session/capabilities",
+            Some(refused),
+            Some(&ws.account()),
+            Body::Json(&capabilities),
+        )?
+        .refused(
+            403,
+            "only the app's own sessions and runners report capabilities",
+        )?;
+    }
+    Ok(())
 }
 
 /// Where notes are end-to-end encrypted, a run its device drives counts as
@@ -418,7 +441,70 @@ fn device_loop_after_read(env: &Env) -> Outcome {
     {
         return Err(format!("the owner was told {titles:?}"));
     }
-    Ok(())
+    device_loop_reads_people(env)
+}
+
+/// With notes plain and People end-to-end encrypted, a device run of a
+/// workflow that reaches People has read encrypted data from its start too.
+fn device_loop_reads_people(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    super::extensions::install(&ws, "people")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"people\": 1}' \
+             WHERE account_id = $1 AND extension_id = 'people'",
+        )
+        .bind(ws.account_id),
+    )?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    ws.put(
+        "/extensions/journal",
+        json!({
+            "name": "Journal", "version": "1.0.0", "collections": {}, "tools": [],
+            "scopes": ["read:extensions", "write:extensions", "write:tasks"],
+            "workflows": [{
+                "id": "daily", "name": "Update Journal", "purpose": "keep your people up to date",
+                "instructions": "Update the people.", "trigger": "schedule", "days": "daily",
+                "run_at": "07:00", "runs_on": "device",
+            }],
+        }),
+    )?
+    .status(200)?;
+    let workflow = ws.put("/workflows/extensions/journal/daily", json!({}))?;
+    let id = aquamarine_contract::id_of(&workflow.body)?;
+    ws.patch(&format!("/workflows/{id}"), json!({ "saves": true }))?
+        .same("/saves", json!(true))?;
+    let started = ws.post(
+        &format!("/workflows/{id}/run"),
+        json!({ "loop": "device", "context": { "people": [] } }),
+    )?;
+    started.status(201)?;
+    let system = started.at("/system_prompt").as_str().unwrap_or_default();
+    if !system.contains("This run has read encrypted data") {
+        return Err(format!("the device was not told its saves wait: {system}"));
+    }
+    let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+    let answered = ws.post(
+        &format!("/ai/runs/{run}/tool_calls"),
+        json!({ "calls": [{ "id": "t", "name": "tasks_create", "arguments": { "title": "MARK-PEOPLE" } }] }),
+    )?;
+    let told = answered
+        .at("/results/0/content")
+        .as_str()
+        .unwrap_or_default();
+    if !told.contains("It waits for the person") {
+        return Err(format!(
+            "the change after reading People was answered {told:?}"
+        ));
+    }
+    ws.post(
+        &format!("/ai/runs/{run}/finish"),
+        json!({ "reply": "Done." }),
+    )?
+    .same("/status", json!("done"))
 }
 
 /// The newest run of a workflow once it has ended, when the workflow has
@@ -4426,10 +4512,10 @@ fn workflow_device_context(env: &Env) -> Outcome {
         .status(200)?;
         let workflow = ws.put("/workflows/extensions/journal/daily", json!({}))?;
         let id = aquamarine_contract::id_of(&workflow.body)?;
-        ws.get("/workflows")?.same(
-            "/0/device_context",
-            json!({ "extension": "journal", "notes": true, "people": false }),
-        )?;
+        let listed = ws.get("/workflows")?;
+        listed.same("/0/device_context/extension", json!("journal"))?;
+        listed.same("/0/device_context/notes", json!(true))?;
+        listed.same("/0/device_context/people", json!(false))?;
         // The member's own scope choice, not the declaration's, limits the run.
         let scoped =
             |scopes: Value| ws.patch("/workflows/extensions/journal", json!({ "scopes": scopes }));
@@ -4714,10 +4800,23 @@ fn workflow_device_people(env: &Env) -> Outcome {
         let id = aquamarine_contract::id_of(&workflow.body)?;
         ws.patch(&format!("/workflows/{id}"), json!({ "saves": true }))?
             .same("/saves", json!(true))?;
-        ws.get("/workflows")?.same(
-            "/0/device_context",
-            json!({ "extension": "journal", "notes": false, "people": true }),
-        )?;
+        let listed = ws.get("/workflows")?;
+        listed.same("/0/device_context/extension", json!("journal"))?;
+        listed.same("/0/device_context/notes", json!(false))?;
+        listed.same("/0/device_context/people", json!(true))?;
+        // A key copy for it needs People and nothing of the notes or events.
+        let reached = listed.at("/0/device_context/collections");
+        let reaches = |e: &str, c: &str| {
+            reached
+                .as_array()
+                .is_some_and(|all| all.contains(&json!([e, c])))
+        };
+        if !reaches("people", "people")
+            || reaches("aquamarine", "pages")
+            || reaches("aquamarine", "calendar_events")
+        {
+            return Err(format!("the workflow reaches {reached}"));
+        }
 
         let run_on_device = || -> Result<String, String> {
             let read = ws
@@ -7550,6 +7649,17 @@ fn workflow_device_first(env: &Env) -> Outcome {
         if told()? != 1 {
             return Err("the first run on the server was not told".into());
         }
+        // The next device run reads the notes changed since the server's run
+        // started, not those that run already had.
+        overdue(1)?;
+        let since = as_laptop("POST", &claim, json!({}))?;
+        since.status(200)?;
+        if !since.at("/since").is_string() {
+            return Err(format!(
+                "a device run after the server's reads from {}",
+                since.at("/since")
+            ));
+        }
 
         // No device that runs workflows used in 30 minutes: the server runs
         // it at once. The laptop is not used again, which would mark it used.
@@ -8055,6 +8165,18 @@ fn workflow_key(env: &Env) -> Outcome {
         )?
         .same("/key", Value::Null)?;
         let again = || -> Outcome { ws.put(&path, good()?)?.status(200) };
+        again()?;
+        // So does "save after read", which the copy was not given for.
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "save_after_read": true }),
+        )?
+        .same("/key", Value::Null)?;
+        ws.patch(
+            &format!("/workflows/{workflow}"),
+            json!({ "save_after_read": false }),
+        )?
+        .ok()?;
         again()?;
         ws.delete(&path)?.status(204)?;
         if keyed.key()? != Value::Null {

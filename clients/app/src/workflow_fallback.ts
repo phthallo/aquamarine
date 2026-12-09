@@ -46,11 +46,18 @@ export const fallbackCollections = (store: Store, keys: CollectionKeys = keysFor
 export const waitsForCopy = (store: Store, w: Workflow, keys: CollectionKeys = keysFor(store)) =>
   w.enabled && readsOnDevice(w) && !(w.key && !w.key.expired) && keys.encryptedCollections().some(([e, c]) => fallbackOn(store, e, c));
 
+// Whether a run of the workflow can read the collection, so that a copy for
+// it needs that collection's key. The server limits an extension's workflow
+// to the tools its scopes allow and lists the collections they reach
+// (`device_context.collections`); a member's own workflow has every tool.
+export const reaches = (w: Workflow, extensionId: string, collection: string) =>
+  w.device_context?.collections?.some(([e, c]) => e === extensionId && c === collection) ?? true;
+
 type Ask = { workflow: Workflow; ask: WorkflowKeyAsk };
 
 // A new copy for a workflow that has none, with the default choices.
 function newCopy(store: Store, w: Workflow, holder: WorkflowKeyHolder, shared: boolean, keys: CollectionKeys): Ask | null {
-  const collections = fallbackCollections(store, keys);
+  const collections = fallbackCollections(store, keys).filter(([e, c]) => reaches(w, e, c));
   if (!w.enabled || !readsOnDevice(w) || w.key || !collections.length) return null;
   return {
     workflow: w,
@@ -72,7 +79,7 @@ function renewal(store: Store, w: Workflow, holder: WorkflowKeyHolder, shared: b
   if (key.web_search && !holder.search_host) return null;
   const collections = key.collections
     .map((c): [string, string] => [c.extension_id, c.collection])
-    .filter(([e, c]) => keys.holds(e, c) && fallbackOn(store, e, c));
+    .filter(([e, c]) => keys.holds(e, c) && fallbackOn(store, e, c) && reaches(w, e, c));
   if (!collections.length) return null;
   return {
     workflow: w,
@@ -84,20 +91,25 @@ function renewal(store: Store, w: Workflow, holder: WorkflowKeyHolder, shared: b
   };
 }
 
+// Workspaces asked for this app start, and those being asked now.
 const started = new Set<string>();
+const asking = new Set<string>();
 
 // Once per workspace and app start, on a desktop that holds the whole key:
 // one dialog for every workflow saved elsewhere that has no copy yet, and
 // for every copy that ends within 14 days. Copies whose choices differ are
-// asked for in a dialog each.
+// asked for in a dialog each. Until the keys are unlocked here, or with AI
+// off, nothing counts as asked: the next call tries again.
 export async function askForCopies(store: Store, now = Date.now()) {
   const account = store.accountId;
-  if (!account || started.has(account)) return;
-  started.add(account);
+  if (!account || started.has(account) || asking.has(account)) return;
+  asking.add(account);
   const keys = keysFor(store);
   try {
     await keys.ready();
-    if (!keys.grantsWorkflowKeys || !store.aiEnabled || !keys.encryptedCollections().length) return;
+    if (!keys.grantsWorkflowKeys || !store.aiEnabled) return;
+    started.add(account);
+    if (!keys.encryptedCollections().length) return;
     const { members } = await store.api.members();
     const shared = members.length > 1;
     // In a shared workspace only an owner or admin may give the server a key.
@@ -116,6 +128,8 @@ export async function askForCopies(store: Store, now = Date.now()) {
     for (const group of groups.values()) await grant(store, keys, group);
   } catch {
     // A server without a key holder, or one that can't be reached, is asked again at the next start.
+  } finally {
+    asking.delete(account);
   }
 }
 

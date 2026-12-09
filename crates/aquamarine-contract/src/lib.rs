@@ -201,7 +201,8 @@ impl Env {
     }
 
     /// A device token for `identity`, optionally scoped and bound to a
-    /// workspace, as Settings > Account makes them.
+    /// workspace, as Settings > Account makes them. Without either it stands
+    /// for the app's own session, as signing in makes it.
     pub fn session(
         &self,
         identity: Uuid,
@@ -210,13 +211,15 @@ impl Env {
     ) -> Result<String, String> {
         let token =
             format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())[..36].to_string();
+        let interactive = scopes.is_none() && account.is_none();
         let scopes: Option<Vec<String>> = scopes.map(|s| s.iter().map(|x| x.to_string()).collect());
         self.exec(
-            sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, scopes, account_id, created_at, updated_at) VALUES ($1, $2, 'device', 'Contract', $3, $4, now(), now())")
+            sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, scopes, account_id, interactive, created_at, updated_at) VALUES ($1, $2, 'device', 'Contract', $3, $4, $5, now(), now())")
                 .bind(identity)
                 .bind(token_digest(&token))
                 .bind(scopes)
-                .bind(account),
+                .bind(account)
+                .bind(interactive),
         )?;
         Ok(token)
     }

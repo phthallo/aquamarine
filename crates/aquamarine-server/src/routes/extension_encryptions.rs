@@ -122,6 +122,8 @@ fn core(collection: &str) -> Option<&'static Core> {
     }
 }
 
+const RUNNER_REFUSED: &str = "a runner reads only the sealed notes here";
+
 fn conflict() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
@@ -193,12 +195,25 @@ async fn core_records(
     Path(collection): Path<String>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
+    // A runner reads sealed notes here and nothing else: never a plain
+    // record, and never calendar events.
+    let runner = ctx.session.runner();
+    if runner && collection != "pages" {
+        return Err(ApiError::forbidden(RUNNER_REFUSED));
+    }
     let install = core_for(&state.pool, ctx.account.id).await?;
     let core = core(&collection)
         .filter(|_| install.collection(&collection))
         .ok_or_else(ApiError::not_found)?;
     let table = core.table;
-    let scope = core.scope;
+    let scope = if runner {
+        format!(
+            "{} AND ciphertext IS NOT NULL AND ciphertext <> ''",
+            core.scope
+        )
+    } else {
+        core.scope.to_string()
+    };
 
     if params.present("stamps") {
         let rows = sqlx::query(&format!(
@@ -273,7 +288,7 @@ async fn core_records(
             // title) is still plain; the device adds it to what it
             // re-encrypts.
             fields.retain(|_, v| v.as_str().is_some_and(|s| !s.is_empty()));
-            if !fields.is_empty() {
+            if !fields.is_empty() && !runner {
                 item["data"] = Value::Object(fields);
             }
         } else {
@@ -835,6 +850,9 @@ async fn core_attached(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
+    if ctx.session.runner() {
+        return Err(ApiError::forbidden(RUNNER_REFUSED));
+    }
     let offset = to_i(params.get("offset")).max(0);
     let rows = sqlx::query(&format!(
         "SELECT * FROM ({}) a ORDER BY id LIMIT {PAGE} OFFSET $2",

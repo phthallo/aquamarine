@@ -298,43 +298,17 @@ fn unstamp(value: Option<&Value>) -> Option<NaiveDateTime> {
 pub(crate) struct Reach {
     pub(crate) notes: bool,
     pub(crate) people: bool,
+    /// People's people are end-to-end encrypted, so a run sent them has read
+    /// encrypted data.
+    pub(crate) people_sealed: bool,
+    /// The `(extension, collection)` pairs the workflow's tools read or
+    /// write, which a key copy for it needs no more than.
+    pub(crate) collections: Vec<(String, String)>,
 }
 
-/// What a device run of `workflow` may be sent: whether its tools would
-/// include `DEVICE_NOTE_TOOLS` and People's tools, after
-/// `for_extension_workflow` limits them as for the run itself. Only an
-/// extension's workflow is sent anything.
-pub(crate) async fn reach(
-    conn: &mut PgConnection,
-    pool: &PgPool,
-    account: Uuid,
-    user: Uuid,
-    workflow: Uuid,
-) -> Result<Reach, ApiError> {
-    let extension: Option<Option<String>> =
-        sqlx::query_scalar("SELECT extension_id FROM workflows WHERE id = $1")
-            .bind(workflow)
-            .fetch_optional(&mut *conn)
-            .await?;
-    if extension.flatten().is_none() {
-        return Ok(Reach {
-            notes: false,
-            people: false,
-        });
-    }
-    let mut tools: Vec<Tool> = workspace::tools()
-        .into_iter()
-        .filter(|t| DEVICE_NOTE_TOOLS.contains(&t.name))
-        .map(from_workspace)
-        .collect();
-    tools.extend(
-        extension_tools::declared(conn, account)
-            .await?
-            .into_iter()
-            .filter(|d| is_people(d) && (d.updates() || d.reads()))
-            .map(Tool::of_extension),
-    );
-    let mut toolbox = Toolbox {
+/// A toolbox of `tools` for working out what a workflow reaches.
+fn bare(tools: Vec<Tool>, pool: &PgPool, user: Uuid) -> Toolbox {
+    Toolbox {
         tools,
         remote: Vec::new(),
         loaded: Vec::new(),
@@ -353,11 +327,110 @@ pub(crate) async fn reach(
         read_on_device: false,
         device: None,
         limited: None,
-    };
+    }
+}
+
+/// What a device run of `workflow` may be sent: whether its tools would
+/// include `DEVICE_NOTE_TOOLS` and People's tools, after
+/// `for_extension_workflow` limits them as for the run itself, and the
+/// collections all its tools reach. Only an extension's workflow is sent
+/// anything or limited to some collections.
+pub(crate) async fn reach(
+    conn: &mut PgConnection,
+    pool: &PgPool,
+    account: Uuid,
+    user: Uuid,
+    workflow: Uuid,
+) -> Result<Reach, ApiError> {
+    let extension: Option<Option<String>> =
+        sqlx::query_scalar("SELECT extension_id FROM workflows WHERE id = $1")
+            .bind(workflow)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if extension.flatten().is_none() {
+        return Ok(Reach {
+            notes: false,
+            people: false,
+            people_sealed: false,
+            collections: Vec::new(),
+        });
+    }
+    let declared = extension_tools::declared(conn, account).await?;
+    let mut tools: Vec<Tool> = workspace::tools()
+        .into_iter()
+        .filter(|t| DEVICE_NOTE_TOOLS.contains(&t.name))
+        .map(from_workspace)
+        .collect();
+    tools.extend(
+        declared
+            .iter()
+            .filter(|d| is_people(d) && (d.updates() || d.reads()))
+            .cloned()
+            .map(Tool::of_extension),
+    );
+    let mut toolbox = bare(tools, pool, user);
     toolbox.for_extension_workflow(conn, workflow).await?;
+    let people: Vec<&Tool> = toolbox
+        .tools
+        .iter()
+        .filter(|t| t.extension.is_some())
+        .collect();
+
+    let mut every: Vec<Tool> = workspace::tools().into_iter().map(from_workspace).collect();
+    every.extend(declared.into_iter().map(Tool::of_extension));
+    let mut all = bare(every, pool, user);
+    all.for_extension_workflow(conn, workflow).await?;
+    let mut collections: Vec<(String, String)> = Vec::new();
+    for tool in &all.tools {
+        let pair = match &tool.extension {
+            Some(d) => (d.install.extension_id.clone(), d.collection()),
+            // `search` reads plain columns only, so it needs no key.
+            None if tool.name.starts_with("notes_") => {
+                (sealed::CORE.to_string(), "pages".to_string())
+            }
+            None if tool.name.starts_with("events_") => {
+                (sealed::CORE.to_string(), "calendar_events".to_string())
+            }
+            None => continue,
+        };
+        if !collections.contains(&pair) {
+            collections.push(pair);
+        }
+    }
     Ok(Reach {
         notes: toolbox.tools.iter().any(|t| t.extension.is_none()),
-        people: toolbox.tools.iter().any(|t| t.extension.is_some()),
+        people: !people.is_empty(),
+        people_sealed: people
+            .iter()
+            .any(|t| t.extension.as_ref().is_some_and(|d| d.encrypted())),
+        collections,
+    })
+}
+
+/// Whether a run of `workflow` that a device drives, or that was sent what
+/// a device decrypted, counts as having read encrypted data from its start:
+/// notes are end-to-end encrypted, or the workflow reaches People's people
+/// and they are.
+pub(crate) async fn reads_sealed(
+    conn: &mut PgConnection,
+    pool: &PgPool,
+    account: Uuid,
+    user: Uuid,
+    workflow: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    if sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    Ok(match workflow {
+        Some(workflow) => {
+            reach(conn, pool, account, user, workflow)
+                .await?
+                .people_sealed
+        }
+        None => false,
     })
 }
 

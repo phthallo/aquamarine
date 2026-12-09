@@ -700,9 +700,10 @@ async fn index(
 }
 
 /// What a device sends beside the changed notes when it runs an extension's
-/// workflow: `{ extension, notes, people }`, whether the run may be offered
-/// tools for the notes tagged with the extension's id and for People. Null
-/// for any other workflow.
+/// workflow: `{ extension, notes, people, collections }`, whether the run
+/// may be offered tools for the notes tagged with the extension's id and for
+/// People, and the `[extension, collection]` pairs its tools reach, which a
+/// key copy needs no more than. Null for any other workflow.
 async fn device_context<C>(
     conn: &mut PgConnection,
     pool: &PgPool,
@@ -716,7 +717,10 @@ async fn device_context<C>(
         return Ok(Value::Null);
     }
     let reach = device_reach(conn, pool, ctx.account.id, ctx.user.id, workflow.id).await?;
-    Ok(json!({ "extension": extension, "notes": reach.notes, "people": reach.people }))
+    Ok(json!({
+        "extension": extension, "notes": reach.notes, "people": reach.people,
+        "collections": reach.collections,
+    }))
 }
 
 /// `POST /workflows`.
@@ -933,6 +937,7 @@ async fn update_once(
         .await?;
         let redefined = workflow.instructions != before.instructions
             || workflow.saves != before.saves
+            || workflow.save_after_read != before.save_after_read
             || workflow.tool.is_some();
         if keyed && redefined {
             workflow_keys::delete_of_workflow(&mut tx, workflow.id).await?;
@@ -1444,7 +1449,8 @@ pub(crate) async fn forget_device_notes(
 }
 
 /// Where the notes of the next device run start: the newest change the
-/// last successful due run was sent, or when that run started.
+/// last successful due run was sent, or, for a run the server made in place
+/// of a device, when that run started.
 async fn since(
     conn: &mut PgConnection,
     workflow: Uuid,
@@ -1470,7 +1476,9 @@ const CLAIMABLE: &str = "(w.claimed_until IS NULL OR w.claimed_until <= $3) \
 /// with `now` the placeholder of the current time: it is [`CLAIMABLE`], and
 /// it has waited `UNCLAIMED_FOR` or none of its owner's sessions that run
 /// workflows was used in `DEVICE_SEEN_WITHIN`. A session bound to no
-/// workspace counts for every one.
+/// workspace counts for every one. With the owner's AI turned off no session
+/// counts: a runner reports `runs_workflows` from its keys alone, since it
+/// cannot read the setting.
 fn fallback(now: &str) -> String {
     format!(
         "({ON_DEVICE} AND {claimable} \
@@ -1478,7 +1486,8 @@ fn fallback(now: &str) -> String {
          AND k.wrapped_key IS NOT NULL AND k.expires_at > {now}) \
          AND (w.next_run_at <= {now} - make_interval(mins => {unclaimed}) \
          OR NOT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.identity_id = s.identity_id \
-         WHERE u.id = w.user_id AND (s.account_id IS NULL OR s.account_id = w.account_id) \
+         WHERE u.id = w.user_id AND u.ai_enabled \
+         AND (s.account_id IS NULL OR s.account_id = w.account_id) \
          AND s.capabilities->>'runs_workflows' = 'true' \
          AND s.last_used_at > {now} - make_interval(mins => {seen}))))",
         claimable = CLAIMABLE.replace("$3", now),
@@ -2249,6 +2258,11 @@ async fn begin(
             .as_str()
             .unwrap_or("UTC"),
     );
+    // The server's run in place of a device's covers the notes changed until
+    // it starts, so the next device run reads from there, not again.
+    if trigger == Trigger::Fallback && tool.is_none() {
+        context["notes_through"] = json!(time::json(now, zone));
+    }
     // A fixed step reaches no model, so it needs neither AI turned on nor a
     // provider; its run has none.
     let chosen = match tool {

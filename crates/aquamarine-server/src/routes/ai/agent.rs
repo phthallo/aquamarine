@@ -749,6 +749,7 @@ async fn prepare(
         keyed,
         ..
     } = mode(&run.context);
+    let pool = author.pool.clone();
     let mut tools = Toolbox::load(conn, author, run.account_id).await?;
     if let Some(previous) = previous {
         tools.carry(&carried_tools(previous)?);
@@ -778,9 +779,8 @@ async fn prepare(
     // Read live, never from the context: a client cannot lift the hold, and
     // turning the permission off holds the saves still to come.
     if (from_device("device_read") || from_device("device_loop"))
-        && crate::routes::sealed::current_version(conn, run.account_id, "pages")
+        && toolbox::device::reads_sealed(conn, &pool, run.account_id, run.user_id, run.workflow_id)
             .await?
-            .is_some()
     {
         let save: Option<bool> =
             sqlx::query_scalar("SELECT save_after_read FROM workflows WHERE id = $1")

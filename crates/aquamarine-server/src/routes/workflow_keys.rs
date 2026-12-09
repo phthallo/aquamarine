@@ -463,6 +463,7 @@ const RUN_CONTEXT: &[&str] = &[
     "fetches",
     "keyed",
     "ran_on",
+    "notes_through",
 ];
 
 /// The row of a keyed run, as `drive` read it.
