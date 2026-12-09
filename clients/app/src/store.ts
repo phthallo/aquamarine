@@ -1282,6 +1282,13 @@ export class Store extends EventTarget {
     this._api = null;
     this.nextGeneration();
     this.clearRecords();
+    // The copy on this device shows until the refresh lands, and a save
+    // before then keeps it rather than an empty one.
+    this.restore();
+    // With no copy here yet, the person stays known, but not the last
+    // workspace's settings.
+    if (this.me && this.me.account.id !== id) this.me = { ...this.me, account: this.me.accounts.find((a) => a.id === id) ?? { id, name: "" } };
+    if (this._snapshot) void this.openSaved();
     this.start();
   }
 
@@ -2031,8 +2038,12 @@ export class Store extends EventTarget {
       const drafts = this.draftIds();
       const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts));
       if (!entry) break;
-      // Restored sealed: it waits until this device can open it.
-      if (entry.sealed) await this.openSaved();
+      // Restored sealed: it waits until this device can open it. An opening
+      // started before the outbox was read does not cover it.
+      if (entry.sealed) {
+        await this._opening;
+        await this.openSaved();
+      }
       if (this.stale(generation)) return;
       if (entry.sealed) return;
       if (isCreate(entry) && !entry.tried) {
