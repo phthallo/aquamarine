@@ -717,11 +717,30 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .wtab { padding-right: 46px; }
   :root :is(.side nav a, .side nav button.nav) { min-height: var(--row); }
   :root .tl-head .q-chip { min-width: 44px; min-height: 44px; }
-  :root .task-editor .te-add button { min-height: 44px; }
+  :root :is(.task-editor, .event-editor) .te-add button { min-height: 44px; }
+  :root :is(.task-editor, .event-editor) :is(input:not([type="checkbox"], [type="radio"]), select, .tz-trigger) { min-height: 44px; }
+  /* Without :root, so a component that sizes its own inline fields keeps them. */
+  input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select { min-height: 44px; }
+  :root :is(.tz-trigger, .row.subpage-link, .preset) { min-height: 44px; }
+  :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }
   :root .tag-menu .open { min-height: 44px; }
   :root .vfilter :is(input, select) { min-height: 44px; }
-  :root :is(.segment, .ext-toggle) button { min-height: 44px; }
+  :root :is(.segment, .ext-toggle) button { min-height: 44px; min-width: 44px; }
+  :root .split-btn > .split-more { width: 44px; }
+  :root :is(.adaptive-btn.icon-only, .view-picker, .filter-btn) { min-width: 44px; }
+  /* Chips sit 6px apart, so the remove button's area stays narrower than 44px. */
+  :root .chip-remove { position: relative; }
+  :root .chip-remove::after { content: ""; position: absolute; inset: -15px -6px; }
+  :root :is(.search-box, .page-row) { min-height: 44px; }
+  :root .tl-pick { min-height: 44px; align-items: center; }
+  :root .tl-gap-task .tl-pick { justify-content: center; }
+  /* Small controls that keep their drawn size: an invisible area takes the
+     tap, grown only along the sides shorter than 44px. */
+  :root :is(.tl-fold, .tl-now-title, .composer button[type="submit"], .tray-head-actions .link, .more-sync .link, .gate .link) { position: relative; }
+  :root :is(.tl-fold, .tl-now-title, .composer button[type="submit"], .tray-head-actions .link, .more-sync .link, .gate .link)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  /* Above the next timeline row, which is positioned and would cover its lower half. */
+  :root .tl-fold { z-index: 1; }
   /* The 44px add button would leave baseline-aligned text at the top. */
   :root :is(.vlist .vgroup, .vcol) > h2 { align-items: center; }
   :root .publish-url { height: auto; }
