@@ -98,7 +98,7 @@ None of these are sealed. The server reads them.
 | Passkey | `public_key`, `external_id`, `name` | plaintext | `passkeys` in baseline. |
 | Webhook | `url`, `events` | plaintext | `webhooks` in baseline; `EVENTS` in `src/webhooks.rs`. |
 | Webhook | `secret` | server-keyed | `src/routes/settings_webhooks.rs` encrypts it; `src/webhooks.rs` decrypts it to sign each delivery. |
-| Emailed sign-in code | `magic_links.code` | server-keyed | Encrypted when made (`src/routes/sessions.rs`) and decrypted by the mail job (`src/mailer.rs`). The clean-up job deletes it a day after it expires (`src/jobs.rs`). |
+| Emailed sign-in code | `magic_links.code` | server-keyed | Encrypted when made (`src/routes/sessions.rs`) and decrypted by the mail job (`src/mailer.rs`). The clean-up job deletes it a day after it expires (`src/jobs.rs`). Its pending token is kept only as a SHA-256 digest (`magic_links.pending_digest`), and the emailed link's proof is derived from the at-rest key and never stored. |
 | Connection (Google, Slack, Todoist) | `access_token`, `refresh_token`, `secondary_token` | server-keyed | `src/routes/integrations/oauth.rs`; `src/routes/connections.rs`, `decrypt`. |
 | AiProvider, WebSearchProvider | `api_key` | server-keyed | `src/routes/ai/providers.rs`, `src/routes/ai/web_search.rs`. |
 | User | `decision_api_key` | server-keyed | The user's decision model key (TypeSafe, a gateway or a Cloudflare API token); `src/routes/ai/decision.rs`. Migrations `20261115130000` and `20261115140000`. |

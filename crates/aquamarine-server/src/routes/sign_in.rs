@@ -185,12 +185,16 @@ async fn create(
         let mut tx = state.pool.begin().await?;
         let typed = params.text("email_address");
         let email = match sessions::send_magic_link(&mut tx, &typed).await? {
-            sessions::Sent::Mailed(email) => email,
+            sessions::Sent::Mailed { email, pending } => {
+                b.set(PENDING, pending);
+                email
+            }
             sessions::Sent::Invalid => {
                 b.flash("alert", sessions::EMAIL_INVALID);
                 return Ok(redirect("/session/new"));
             }
-            // A code sent earlier still works, so the code form stays open.
+            // A code sent earlier still works with the token this browser
+            // kept for it, so the code form stays open.
             sessions::Sent::Limited(message) => {
                 b.flash("alert", message);
                 sessions::normalize_email(&typed)
@@ -229,30 +233,44 @@ async fn destroy(
 
 /// `GET /session/magic_link/new`.
 async fn magic_link_new(mut b: Browser, params: Result<Params, ApiError>) -> Response {
-    let r = async { Ok(code_form(&mut b, &params?.text("email"), "")) }.await;
+    let r = async { Ok(code_form(&mut b, &params?.text("email"), "", "")) }.await;
     b.finish(r)
 }
+
+/// The browser session key that keeps the token `POST /session` got with
+/// the code it asked for.
+const PENDING: &str = "sign_in_pending";
 
 /// `GET /session/magic_link/{code}`, the link in the email. It fills in the
 /// form instead of signing in, so a mail scanner opening the link does not
 /// use up the code and a link from someone else cannot sign this browser
-/// into their account.
+/// into their account. The link's `proof` goes into the form, so it works
+/// in a browser that did not ask for the code.
 async fn magic_link_show(
     mut b: Browser,
     Path(code): Path<String>,
     params: Result<Params, ApiError>,
 ) -> Response {
-    let r = async { Ok(code_form(&mut b, &params?.text("email"), &code)) }.await;
+    let r = async {
+        let params = params?;
+        Ok(code_form(
+            &mut b,
+            &params.text("email"),
+            &code,
+            &params.text("proof"),
+        ))
+    }
+    .await;
     b.finish(r)
 }
 
 /// sessions/magic_links/new.html.erb.
-fn code_form(b: &mut Browser, email: &str, code: &str) -> Response {
+fn code_form(b: &mut Browser, email: &str, code: &str, proof: &str) -> Response {
     let body = format!(
         r#"<h1>Check your email</h1>
 <p class="muted" style="margin-top:4px">The code sent to {email} works for 15 minutes.</p>
 <form class="stack tight" style="margin-top:16px" action="/session/magic_link" accept-charset="UTF-8" method="post">{csrf}
-  <input value="{email}" autocomplete="off" type="hidden" name="email" id="email" />
+  <input value="{email}" autocomplete="off" type="hidden" name="email" id="email" />{proof}
   <div class="field">
     <label for="code">Code</label>
     <input{value} required="required" autofocus="autofocus" autocomplete="one-time-code" inputmode="text" pattern="[A-Za-z0-9]{{8}}" style="font-family:var(--font-mono);font-size:20px;letter-spacing:0.2em;text-transform:uppercase" type="text" name="code" id="code" />
@@ -265,6 +283,15 @@ fn code_form(b: &mut Browser, email: &str, code: &str) -> Response {
             String::new()
         } else {
             format!(r#" value="{}""#, esc(code))
+        },
+        proof = if proof.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"
+  <input value="{}" autocomplete="off" type="hidden" name="proof" id="proof" />"#,
+                esc(proof)
+            )
         },
         csrf = b.csrf_field(),
     );
@@ -295,7 +322,13 @@ async fn magic_link_create(
 async fn redeem(b: &mut Browser, state: &AppState, params: &Params) -> Answer {
     let mut tx = state.pool.begin().await?;
     let (code, email) = (params.text("code"), params.text("email"));
-    let refusal = match sessions::redeem_magic_link(&mut tx, &code, &email)
+    let proof = params.text("proof");
+    let pending = if proof.is_empty() {
+        b.get(PENDING).unwrap_or_default().to_string()
+    } else {
+        proof
+    };
+    let refusal = match sessions::redeem_magic_link(&mut tx, &code, &email, &pending)
         .await?
         .identity()
     {

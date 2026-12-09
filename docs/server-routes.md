@@ -135,16 +135,25 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 `workspace/onboarding-show`, `workspace/onboarding-update`,
 `workspace/onboarding-first-step`, `workspace/onboarding-validates`.
 
-- [x] POST /api/v1/session
+- [x] POST /api/v1/session (new in Rust: needs `pending`, the token
+  `POST /session/code` answered, or the emailed link's `proof`; a guess
+  without one that names a live code of the address answers as an expired
+  code and counts nothing, and a wrong guess counts only against the code
+  it names, so someone who knows the address cannot end its codes. Cases
+  `auth/session-code-mails-the-code`, `signin/magic-link-other-browser`.)
 - [x] DELETE /api/v1/session
-- [x] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`)
+- [x] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`;
+  new in Rust: answers `pending`, stored as `magic_links.pending_digest`,
+  the same answer for every valid address; the browser's `POST /session`
+  keeps it in the cookie session, and the mail's link carries `proof`, an
+  HMAC of the code's id under a key derived from the at-rest key)
 - [x] POST /api/v1/session/github/device (calls GitHub through `GithubSignIn`)
 - [x] POST /api/v1/session/github/token (calls GitHub)
 - [x] POST /api/v1/session/github/web
 - [x] POST /api/v1/session/github/web/token
 - [x] POST /api/v1/profile
 - [x] DELETE /api/v1/profile (new in Rust: deletes one's own account,
-  confirmed with a fresh sign-in code; refused while the person owns a
+  confirmed with a fresh sign-in code and its `pending` token; refused while the person owns a
   workspace with other members; workspaces they own alone go through the
   same path as `DELETE /accounts/:id`, files and grant revocations
   included; the others they leave as `DELETE /settings/membership`. Case:

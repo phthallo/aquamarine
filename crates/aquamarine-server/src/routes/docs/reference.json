@@ -82,7 +82,7 @@
           ],
           "path": "/session/code",
           "scope": "none",
-          "description": "Emails a sign-in code to `email_address`. Answers 202. An address gets at most one code a minute and five an hour; past either, 429 with a message saying which. Earlier codes keep working until they expire. The answers are the same whether or not the address has an account. No sign-in needed."
+          "description": "Emails a sign-in code to `email_address`. Answers 202 with `pending`, a token that `POST /session` must send with this code; the server keeps only its digest. An address gets at most one code a minute and five an hour; past either, 429 with a message saying which. Earlier codes keep working until they expire. The answers are the same whether or not the address has an account. No sign-in needed."
         },
         {
           "verbs": [
@@ -130,7 +130,7 @@
           ],
           "path": "/session",
           "scope": "none",
-          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`, cleaned as `POST /settings/devices` cleans `name` (one starting with `Workflow:` answers 422). With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. A wrong code counts against every live code of the address; a code with 10 wrong guesses stops working (401 \"Too many wrong codes. Request a new code.\"). Answers the token, the user and their workspaces. No sign-in needed."
+          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`, cleaned as `POST /settings/devices` cleans `name` (one starting with `Workflow:` answers 422). With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. Needs `pending`, the token `POST /session/code` answered with the code, or the proof in the emailed link; without one that matches a live code of the address the answer is 401 \"That code has expired. Request a new one.\" and nothing is counted. A wrong code counts only against the code `pending` names; a code with 10 wrong guesses stops working (401 \"Too many wrong codes. Request a new code.\"). Answers the token, the user and their workspaces. No sign-in needed."
         }
       ]
     },
@@ -177,7 +177,7 @@
           ],
           "path": "/profile",
           "scope": "full",
-          "description": "Deletes the signed-in person's account, confirmed with `code`, a sign-in code from `POST /session/code` for their own address; a missing, wrong or expired code answers 422 with the sign-in message, and a wrong one counts as a wrong guess. Answers 422 while they own a workspace with other members. A workspace they own alone is deleted as `DELETE /accounts/:id` deletes it (409 with its live publications unless `confirm_takedown` is true); every other workspace they leave as `DELETE /settings/membership`. Then their user, AI providers, search provider, remote servers, runs, sessions, keys, passkeys and codes are deleted. A token bound to a workspace or made for an extension cannot."
+          "description": "Deletes the signed-in person's account, confirmed with `code`, a sign-in code from `POST /session/code` for their own address, and the `pending` token that request answered; a missing, wrong or expired code, or a missing `pending`, answers 422 with the sign-in message, and a wrong code counts as a wrong guess against the code `pending` names. Answers 422 while they own a workspace with other members. A workspace they own alone is deleted as `DELETE /accounts/:id` deletes it (409 with its live publications unless `confirm_takedown` is true); every other workspace they leave as `DELETE /settings/membership`. Then their user, AI providers, search provider, remote servers, runs, sessions, keys, passkeys and codes are deleted. A token bound to a workspace or made for an extension cannot."
         }
       ]
     },

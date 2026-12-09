@@ -399,7 +399,8 @@ fn after_delete(state: &AppState, account: Uuid, grants: Vec<Grant>) {
 }
 
 /// `DELETE /profile`: the signed-in person deletes their account, confirmed
-/// with a fresh sign-in code (`code`) sent to their address. Refused while
+/// with a fresh sign-in code (`code`) sent to their address, with the
+/// `pending` token `POST /session/code` answered. Refused while
 /// they own a workspace with other members. A workspace they own alone is
 /// deleted as `DELETE /accounts/:id` deletes it (`confirm_takedown` as
 /// there); every other workspace they leave as `DELETE
@@ -415,9 +416,13 @@ async fn destroy_profile(
     let mut tx = state.pool.begin().await?;
     // Codes are found by the session's own address, so a right one is
     // always this identity's.
-    let redeemed =
-        super::sessions::redeem_magic_link(&mut tx, &params.text("code"), &ctx.email_address)
-            .await?;
+    let redeemed = super::sessions::redeem_magic_link(
+        &mut tx,
+        &params.text("code"),
+        &ctx.email_address,
+        &params.text("pending"),
+    )
+    .await?;
     if let Err(message) = redeemed.identity() {
         // A wrong guess counts against the code.
         tx.commit().await?;

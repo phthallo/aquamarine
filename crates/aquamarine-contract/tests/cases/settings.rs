@@ -792,8 +792,8 @@ fn profile_delete(env: &Env) -> Outcome {
     let (_, cy, _, _) = env.identity("cy", Some("Cy"))?;
     env.member(shared, cy.ok_or("a user")?, 0)?;
     env.member(ws.account_id, ana, 0)?;
-    let code = || -> Result<String, String> {
-        env.call_out(
+    let code = || -> Result<(String, String), String> {
+        let asked = env.call_out(
             "POST",
             "/api/v1/session/code",
             &[
@@ -802,15 +802,18 @@ fn profile_delete(env: &Env) -> Outcome {
                 ("X-Forwarded-For", "203.0.113.200"),
             ],
             Some(json!({ "email_address": ana_email }).to_string().as_bytes()),
-        )?
-        .status(202)?;
+        )?;
+        asked.status(202)?;
+        let pending = asked.at("/pending").as_str().ok_or("no pending token")?;
         let sent = mail::to(&ana_email)?;
-        Ok(sent
-            .subject
-            .rsplit(' ')
-            .next()
-            .unwrap_or_default()
-            .to_string())
+        Ok((
+            sent.subject
+                .rsplit(' ')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            pending.to_string(),
+        ))
     };
     let delete = |body: Value| {
         env.call(
@@ -822,10 +825,11 @@ fn profile_delete(env: &Env) -> Outcome {
         )
     };
     delete(json!({}))?.refused(422, "That code has expired. Request a new one.")?;
-    let first = code()?;
-    delete(json!({ "code": "WRONG123" }))?
+    let (first, pending) = code()?;
+    delete(json!({ "code": first }))?.refused(422, "That code has expired. Request a new one.")?;
+    delete(json!({ "code": "WRONG123", "pending": pending }))?
         .refused(422, "That code is not right. Check it and try again.")?;
-    delete(json!({ "code": first }))?.refused(
+    delete(json!({ "code": first, "pending": pending }))?.refused(
         422,
         "You own Ana's club, which has other members. Remove them or delete that workspace first.",
     )?;
@@ -835,7 +839,7 @@ fn profile_delete(env: &Env) -> Outcome {
             .bind(shared)
             .bind(ana),
     )?;
-    delete(json!({ "code": first }))?.status(204)?;
+    delete(json!({ "code": first, "pending": pending }))?.status(204)?;
     let left: i64 = env.scalar(
         sqlx::query_scalar("SELECT count(*) FROM accounts WHERE id = ANY($1)")
             .bind(vec![own, shared]),
