@@ -3174,6 +3174,17 @@ async fn begin(
         }
         extra_prompt = call.input.as_deref().map(|input| input_prompt(call, input));
         started_by = Some((format!("{CALL_PREFIX}{}", call.client), false));
+        // Names the asking client by id only where the member can list it,
+        // so the run offers it full access.
+        if !call.trusted {
+            let listable: bool = sqlx::query_scalar(&format!(
+                "SELECT EXISTS (SELECT 1 FROM sessions s WHERE s.id = $1 AND {LISTABLE})"
+            ))
+            .bind(call.session)
+            .fetch_one(&mut *conn)
+            .await?;
+            started_by_client = listable.then_some(call.session);
+        }
     }
     if let Some((watched, cursors)) = &watched {
         let at = (workflow_id, account, user, now);

@@ -10915,6 +10915,8 @@ fn workflow_key_call_unlisted(env: &Env) -> Outcome {
         let listed = ask()?;
         if listed["keyed"] != json!(false)
             || listed["limited_to"] != json!(["read:tasks", "run:workflows"])
+            || listed["started_by"]["id"] != json!(client_id)
+            || listed["asked_by"].is_null()
         {
             return Err(format!("an unlisted client's ask ran as {listed}"));
         }

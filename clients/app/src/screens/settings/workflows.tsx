@@ -594,14 +594,16 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   };
   // Whose access a run held to its starter's scopes ran with, after the
   // reply, and the way to give that starter full access: a client of the
-  // member's (by id), or a connected account (no id, found by its name).
+  // member's (by id), or a connected account (no id, found by its name). A
+  // client that asked is named by id only when it can be listed, and need
+  // not be one of the workflow's writers.
   const limits = (r: AiRun, w: Workflow) => {
     const scopes = r.limited_to;
     if (!scopes) return undefined;
-    const client = !r.asked_by ? r.started_by : null;
+    const client = !r.asked_by || r.started_by?.id ? r.started_by : null;
     const kinds = scopeKinds(scopes) || "nothing";
     const trusts = !!client && !w.extension && (client.id
-      ? !!w.writers?.some((x) => x.id === client.id) && !w.full_access_clients?.includes(client.id)
+      ? (!!r.asked_by || !!w.writers?.some((x) => x.id === client.id)) && !w.full_access_clients?.includes(client.id)
       : true);
     return (
       <p class="ai-run-limits">

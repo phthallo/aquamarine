@@ -1353,19 +1353,20 @@ describe("settings sections", () => {
         const { server, el, wait } = await workflows({
           // A copy: an earlier test's save changed the shared one.
           devices, connections, workflows: [{ ...tidy, writers: writers.map((w) => ({ ...w })), full_access_clients: ["d3"] }],
-          workflowRuns: { w1: [run("r1", { started_by: { id: "d2", name: "Claude" }, limited_to: limited }), run("r2", { asked_by: "Claude", limited_to: limited }), run("r3", { started_by: { id: "d3", name: "Cursor" } }), run("r4", { started_by: { name: "Todoist" }, limited_to: limited })] }
+          workflowRuns: { w1: [run("r1", { started_by: { id: "d2", name: "Claude" }, limited_to: limited }), run("r2", { asked_by: "Claude", limited_to: limited }), run("r3", { started_by: { id: "d3", name: "Cursor" } }), run("r4", { started_by: { name: "Todoist" }, limited_to: limited }), run("r5", { asked_by: "Zed", started_by: { id: "d4", name: "Zed" }, limited_to: limited })] }
         });
         const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body.access]);
         const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
         button(rowOf(el, "Tidy tasks"), "Runs").click();
         await wait();
         const runs = () => [...el.querySelectorAll<HTMLElement>(".ai-history-thread .ai-run")];
-        expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist"]);
+        expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist", " · asked by Zed"]);
         expect(runs().map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
           "Ran with Claude's access (tasks only) Give full access",
           "Ran with limited access (tasks only)",
           undefined,
-          "Ran with Todoist's access (tasks only) Give full access"
+          "Ran with Todoist's access (tasks only) Give full access",
+          "Ran with Zed's access (tasks only) Give full access"
         ]);
         expect(runs()[0].querySelector(".ai-reply")!.nextElementSibling!.className).toBe("ai-run-limits");
 
@@ -1382,6 +1383,13 @@ describe("settings sections", () => {
         confirmButton("Allow").click();
         await wait();
         expect(puts()).toEqual([["/workflows/w1/clients/d2", "full"], ["/workflows/w1/integrations/todoist", "full"]]);
+
+        button(runs()[4], "Give full access").click();
+        await wait();
+        confirmButton("Allow").click();
+        await wait();
+        expect(puts().at(-1)).toEqual(["/workflows/w1/clients/d4", "full"]);
+        expect(document.getElementById("note")?.textContent).toBe("Zed has full access to Tidy tasks");
         el.remove();
       } finally {
         vi.useRealTimers();
