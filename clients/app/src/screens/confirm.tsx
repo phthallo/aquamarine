@@ -21,11 +21,10 @@ export interface ConfirmOptions {
 
 // The server's 409 when the person leaving gave another member a key that
 // member's devices have not opened yet (`members::unopened_refusal`), as
-// what going ahead does. The answer has no code, so it is known by its
-// text, and the count is read from its start.
+// what going ahead does.
 export function unopenedKeys(e: unknown): string | null {
-  if (!(e instanceof ApiError && e.status === 409 && e.message.includes("haven't opened yet"))) return null;
-  const n = Number(e.message.match(/^(\d+) /)?.[1] ?? 0);
+  if (!(e instanceof ApiError && e.status === 409 && e.data?.code === "unopened_keys")) return null;
+  const n = Number(e.data.count) || 0;
   return n === 1
     ? "1 encrypted collection has a key you shared that other members haven't opened yet. If you go now, they lose access to that collection until someone shares the key again."
     : `${n || "Some"} encrypted collections have a key you shared that other members haven't opened yet. If you go now, they lose access to those collections until someone shares the key again.`;

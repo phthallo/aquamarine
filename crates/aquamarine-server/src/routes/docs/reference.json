@@ -1955,7 +1955,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed. Answers 409 \"<n> encrypted collections have a key the other members' devices haven't opened yet. They open it the next time they use the app.\" while the member signed the current key of a collection for another member whose devices have not countersigned it; `confirm_unopened_keys: true` removes them anyway."
+          "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed. Answers 409 \"<n> encrypted collections have a key the other members' devices haven't opened yet. They open it the next time they use the app.\", with `code` \"unopened_keys\" and the number as `count`, while the member signed the current key of a collection for another member whose devices have not countersigned it; `confirm_unopened_keys: true` removes them anyway."
         },
         {
           "verbs": [

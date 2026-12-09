@@ -409,7 +409,7 @@ export function fakeServer(options = {}) {
     const you = () => state.members.find((m) => m.you);
     // `members::unopened_keys`: keys the leaver gave that other members' devices haven't opened.
     const stranded = () => state.unopenedKeys > 0 && !body?.confirm_unopened_keys
-      && json({ error: `${state.unopenedKeys} encrypted collection${state.unopenedKeys === 1 ? " has" : "s have"} a key the other members' devices haven't opened yet. They open it the next time they use the app.` }, 409);
+      && json({ error: `${state.unopenedKeys} encrypted collection${state.unopenedKeys === 1 ? " has" : "s have"} a key the other members' devices haven't opened yet. They open it the next time they use the app.`, code: "unopened_keys", count: state.unopenedKeys }, 409);
     if (path === "/settings/membership" && method === "DELETE") {
       if (you()?.role === "owner") return json({ error: "The owner cannot leave the workspace. Delete it instead, once it has no other members." }, 422);
       const refused = stranded();

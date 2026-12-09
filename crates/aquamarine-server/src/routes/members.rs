@@ -257,7 +257,8 @@ pub(crate) async fn refuse_unopened_keys(
     unopened_refusal(unopened_keys(conn, account, identity).await?)
 }
 
-/// The 409 for `n` collections with unopened keys, if any.
+/// The 409 for `n` collections with unopened keys, if any, with
+/// `code: "unopened_keys"` and the count for clients to read.
 pub(crate) fn unopened_refusal(n: i64) -> Result<(), ApiError> {
     if n == 0 {
         return Ok(());
@@ -267,12 +268,16 @@ pub(crate) fn unopened_refusal(n: i64) -> Result<(), ApiError> {
     } else {
         ("collections", "have")
     };
-    Err(ApiError::new(
+    Err(ApiError::with(
         StatusCode::CONFLICT,
-        format!(
-            "{n} encrypted {collections} {have} a key the other members' devices haven't opened \
-             yet. They open it the next time they use the app."
-        ),
+        serde_json::json!({
+            "error": format!(
+                "{n} encrypted {collections} {have} a key the other members' devices haven't \
+                 opened yet. They open it the next time they use the app."
+            ),
+            "code": "unopened_keys",
+            "count": n,
+        }),
     ))
 }
 

@@ -945,14 +945,18 @@ fn member_deletes_account(env: &Env) -> Outcome {
     // leaving, being removed or deleting the account asks first.
     let unopened = "1 encrypted collection has a key the other members' devices haven't \
                     opened yet. They open it the next time they use the app.";
-    env.call(
+    let asks_first = |resp: Resp| -> Outcome {
+        resp.refused(409, unopened)?;
+        resp.same("/code", json!("unopened_keys"))?;
+        resp.same("/count", json!(1))
+    };
+    asks_first(env.call(
         "DELETE",
         "/settings/membership",
         Some(&lee_token),
         Some(&ws.account()),
         Body::None,
-    )?
-    .refused(409, unopened)?;
+    )?)?;
     let membership: Uuid = env.scalar(
         sqlx::query_scalar(
             "SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id \
@@ -961,8 +965,7 @@ fn member_deletes_account(env: &Env) -> Outcome {
         .bind(ws.account_id)
         .bind(lee_identity),
     )?;
-    ws.delete(&format!("/settings/members/{membership}"))?
-        .refused(409, unopened)?;
+    asks_first(ws.delete(&format!("/settings/members/{membership}"))?)?;
 
     let asked = env.call_out(
         "POST",
@@ -986,14 +989,13 @@ fn member_deletes_account(env: &Env) -> Outcome {
         .next()
         .unwrap_or_default()
         .to_string();
-    env.call(
+    asks_first(env.call(
         "DELETE",
         "/profile",
         Some(&lee_token),
         None,
         Body::Json(&json!({ "code": code, "pending": pending })),
-    )?
-    .refused(409, unopened)?;
+    )?)?;
     // The refusal keeps the code, which the confirmed delete then uses.
     env.call(
         "DELETE",
