@@ -311,7 +311,7 @@ export interface Notification {
   created_at: string;
   // `workflow_limited`: the workflow, the client or connected account whose
   // changes started it and the kinds the run could not reach.
-  data?: { workflow_id?: string; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[] } | null;
+  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[] } | null;
 }
 
 // What the search endpoint answers for one query; pages come without bodies.

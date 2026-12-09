@@ -1030,7 +1030,7 @@
           "scope": [
             "read:notifications"
           ],
-          "description": "The 50 latest notifications, unread first. `data` is null except on `workflow_limited`, where it is `{workflow_id, client {id, name}, unreached}`: the workflow a client's changes started with limited reach, the client, and the kinds of record and outward services the run could not reach."
+          "description": "The 50 latest notifications, unread first. `data` is null except on `workflow_limited`, where it is `{workflow_id, workflow_name, ran, client {id, name} or integration {provider, name}, unreached}`: the workflow a client's or provider's change or ask started with limited reach, or did not run when `ran` is false, the client or provider, and the kinds of record and outward services the run could not reach."
         },
         {
           "verbs": [

@@ -4024,9 +4024,9 @@ fn unreached(scopes: &[String], fetches: bool, servers: bool) -> Vec<&'static st
 
 /// Tells the owner, once per client or provider and workflow, that its
 /// changes started a limited run, unless they already chose for it. The
-/// notification's `data` names the workflow, the `client` or `integration`
-/// and what the run could not reach, for its "Allow for this workflow" and
-/// "Keep limited".
+/// notification's `data` names the workflow, the `client` or `integration`,
+/// whether the workflow `ran` and what it could not reach, for its "Allow
+/// for this workflow" and "Keep limited".
 async fn notify_limited(
     conn: &mut PgConnection,
     (workflow, account, user, now): (Uuid, Uuid, Uuid, NaiveDateTime),
@@ -4070,7 +4070,12 @@ async fn notify_limited(
     if first.is_none() {
         return Ok(());
     }
-    let mut data = json!({ "workflow_id": workflow.to_string(), "unreached": lost });
+    let mut data = json!({
+        "workflow_id": workflow.to_string(),
+        "workflow_name": name,
+        "ran": matches!(told, Told::Ran(_)),
+        "unreached": lost,
+    });
     let shown = match who {
         Limiter::Client(client) => {
             let shown = client_name(conn, client).await?;

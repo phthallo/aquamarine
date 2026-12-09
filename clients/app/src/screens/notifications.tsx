@@ -34,30 +34,35 @@ export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | unde
 
 // The starter is a client of the member's (`client` holds its id) or a
 // connected account (`provider`).
-type Limited = { workflow_id: string; name: string; client?: string; provider?: string; unreached: string[] };
+// `ran` is false when the workflow's step was not run for the starter.
+type Limited = { workflow_id: string; workflow?: string; ran: boolean; name: string; client?: string; provider?: string; unreached: string[] };
 
 // A `workflow_limited` notification's data, when it has all of it.
 function limited(n: Notification): Limited | null {
   const d = n.data;
   if (n.kind !== "workflow_limited" || !d?.workflow_id) return null;
-  const base = { workflow_id: d.workflow_id, unreached: d.unreached ?? [] };
+  const base = { workflow_id: d.workflow_id, workflow: d.workflow_name, ran: d.ran !== false, unreached: d.unreached ?? [] };
   if (d.client) return { ...base, name: d.client.name, client: d.client.id };
   if (d.integration) return { ...base, name: d.integration.name, provider: d.integration.provider };
   return null;
 }
 
-// The server titles it "<client> started <workflow> with limited reach".
+// Older notifications have no `workflow_name`; their title reads
+// "<client> started <workflow> with limited reach".
 function workflowName(n: Notification, l: Limited) {
+  if (l.workflow) return l.workflow;
   const prefix = `${l.name} started `;
   const suffix = " with limited reach";
   return n.title.startsWith(prefix) && n.title.endsWith(suffix) ? n.title.slice(prefix.length, -suffix.length) : null;
 }
 function limitedTitle(n: Notification, l: Limited) {
   const name = workflowName(n, l);
-  return name ? `${name} ran with limited access` : n.title;
+  if (!name) return n.title;
+  return l.ran ? `${name} ran with limited access` : `${name} did not run`;
 }
 
-function limitedBody(l: Limited, devices: Device[]) {
+function limitedBody(n: Notification, l: Limited, devices: Device[]) {
+  if (!l.ran) return n.body ?? "";
   const scopes = l.provider ? syncedScopes(l.provider) : devices.find((d) => d.id === l.client)?.scopes;
   const started = scopes ? `Started by ${l.name}, which can only reach ${scopeKinds(scopes) || "nothing"}.` : `Started by ${l.name}, with its own access.`;
   return l.unreached.length ? started : `${started} It ran without web pages, remote servers or your Behaviour instructions.`;
@@ -126,7 +131,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
               <button type="button" class="title" onClick={() => open(n)}>{limitedTitle(n, l())}</button>
               <span class="when">{fmtRelative(n.created_at)}</span>
             </span>
-            <span class="text">{limitedBody(l(), devices() ?? [])}</span>
+            <span class="text">{limitedBody(n, l(), devices() ?? [])}</span>
             <Show when={!n.read_at}>
               <span class="notif-actions">
                 <Button size="sm" variant="outline" onClick={() => answer(n, l(), "full")}>Give full access</Button>

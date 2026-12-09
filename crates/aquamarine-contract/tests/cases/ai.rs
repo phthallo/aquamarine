@@ -8022,6 +8022,8 @@ fn workflow_fixed_step_outward_limited(env: &Env) -> Outcome {
             != json!(
                 "Its step uses another service or publishes, which a change with limited access does not run."
             )
+        || told["data"]["ran"] != json!(false)
+        || told["data"]["workflow_name"] != json!("Share")
     {
         return Err(format!("the notification: {told}"));
     }
@@ -10932,7 +10934,10 @@ fn workflow_key_call_unlisted(env: &Env) -> Outcome {
         }
         drop(sent);
         let told = notified(ws, &ws.token, "workflow_limited")?;
-        if told.len() != 1 || told[0]["data"]["client"]["id"] != json!(client_id) {
+        if told.len() != 1
+            || told[0]["data"]["client"]["id"] != json!(client_id)
+            || told[0]["data"]["ran"] != json!(true)
+        {
             return Err(format!("the member was told {told:?}"));
         }
 

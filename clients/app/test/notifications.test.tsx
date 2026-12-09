@@ -183,9 +183,14 @@ describe("a workflow_limited notification", () => {
     id: "n1", kind: "workflow_limited", title: `${"client" in starter ? starter.client.name : starter.integration.name} started Tidy tasks with limited reach`, body: "It could not reach notes.", path: "/a1/settings/ai?workflow=w1",
     read_at: null, created_at: "2026-12-09T09:00:00Z", data: { workflow_id: "w1", ...starter, unreached }
   });
-  async function popover(unreached: string[], starter: Starter = { client: { id: "d2", name: "Claude" } }) {
+  // What the server sends when a client's change did not run a fixed step.
+  const skippedNote = {
+    id: "n1", kind: "workflow_limited", title: "Claude's change did not run Tidy tasks", body: "Its step uses another service or publishes, which a change with limited access does not run.", path: "/a1/settings/ai?workflow=w1",
+    read_at: null, created_at: "2026-12-09T09:00:00Z", data: { workflow_id: "w1", workflow_name: "Tidy tasks", ran: false, client: { id: "d2", name: "Claude" }, unreached: [] }
+  };
+  async function popover(unreached: string[], starter: Starter = { client: { id: "d2", name: "Claude" } }, note: object = limitedNote(unreached, starter)) {
     const server = fakeServer({
-      notifications: [limitedNote(unreached, starter)],
+      notifications: [note],
       devices: [claude],
       workflows: [{ id: "w1", name: "Tidy tasks", instructions: "Tidy", saves: false, fetches: true, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null, writers: [{ id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false }], full_access_clients: [] }]
     });
@@ -195,7 +200,7 @@ describe("a workflow_limited notification", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    await vi.waitFor(() => expect(el.querySelector(".notif .text")!.textContent).toContain("can only reach"));
+    await vi.waitFor(() => expect(el.querySelector(".notif .text")!.textContent).toContain(note === skippedNote ? "does not run" : "can only reach"));
     const answer = (text: string) => [...el.querySelectorAll<HTMLButtonElement>(".notif button")].find((b) => b.textContent === text);
     const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
     const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body]);
@@ -211,6 +216,15 @@ describe("a workflow_limited notification", () => {
     expect(row.querySelector(".text")!.textContent).toBe("Started by Claude, which can only reach tasks.");
     row.querySelector<HTMLButtonElement>(".title")!.click();
     expect(nav.go).toHaveBeenCalledWith("settings/models-and-tools?workflow=w1");
+    dispose();
+  });
+
+  it("says a workflow that did not run did not run, with the server's reason, and still offers full access", async () => {
+    const { el, answer, dispose } = await popover([], undefined, skippedNote);
+    const row = el.querySelector<HTMLElement>(".notif")!;
+    expect(row.querySelector(".head .title")!.textContent).toBe("Tidy tasks did not run");
+    expect(row.querySelector(".text")!.textContent).toBe("Its step uses another service or publishes, which a change with limited access does not run.");
+    expect(answer("Give full access")).toBeDefined();
     dispose();
   });
 
