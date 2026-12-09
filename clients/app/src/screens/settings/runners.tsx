@@ -3,7 +3,7 @@ import type { Store } from "../../store";
 import type { Runner } from "../../types";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "~/ui/dialog";
-import { attempt, deleteNote, undoWindow } from "../../notify";
+import { attempt, deleteNote, note, undoWindow } from "../../notify";
 import { fmtRelative } from "../../format";
 import { keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
@@ -60,15 +60,16 @@ export function Runners(props: { store: Store }) {
   // One that was never approved holds no key, so it is signed out after
   // the Undo window. An approved one holds the decrypting half of the
   // account key, so the key is replaced and every collection re-keyed.
+  async function revoke(r: Runner) {
+    const ok = await confirm(`Remove ${r.name}?`, {
+      body: "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this.",
+      action: "Remove", danger: true
+    });
+    if (ok && (await attempt(() => keys().revokeDevice(r.id)))) { changed(); load(); }
+  }
+
   async function remove(r: Runner) {
-    if (r.approved) {
-      const ok = await confirm(`Remove ${r.name}?`, {
-        body: "Signs it out, replaces the account key and moves every encrypted collection to a new key. The keys it kept can't open anything written after this.",
-        action: "Remove", danger: true
-      });
-      if (ok && (await attempt(() => keys().revokeDevice(r.id)))) { changed(); load(); }
-      return;
-    }
+    if (r.approved) return revoke(r);
     let settle!: () => void;
     const settled = new Promise<void>((done) => (settle = done));
     const current = () => held.get(r.id) === commit;
@@ -77,7 +78,23 @@ export function Runners(props: { store: Store }) {
       if (!current()) return;
       held.delete(r.id);
       settle();
+      // A desktop may have approved it during the Undo window; the server
+      // then refuses to sign it out without a new account key.
+      const latest = await api().runners().then((all) => all.find((x) => x.id === r.id), () => r);
+      if (!latest) {
+        setList((list() || []).filter((x) => x.id !== r.id));
+        show();
+        return;
+      }
+      if (latest.approved) {
+        show();
+        if (whole()) await revoke(latest);
+        else note(`${r.name} was approved meanwhile. Remove it from a desktop that holds your whole account key.`, "error");
+        load();
+        return;
+      }
       if (await attempt(() => api().deleteRunner(r.id))) { setList((list() || []).filter((x) => x.id !== r.id)); changed(); }
+      else load();
       show();
     };
     held.set(r.id, commit);

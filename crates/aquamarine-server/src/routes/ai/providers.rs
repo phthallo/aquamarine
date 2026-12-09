@@ -489,12 +489,9 @@ async fn destroy(
 
 /// Whether `session` may take a provider's key, to call the provider from
 /// the member's own device or self-hosted runner in a workflow run that
-/// device drives.
+/// device drives. A token the member made for a script never does.
 fn takes_key(session: &Session) -> bool {
-    (session.full() || session.runner())
-        && !session.key_token()
-        && session.kind() != "extension"
-        && session.extension_id().is_none()
+    session.app() || session.runner()
 }
 
 /// `GET /ai/providers/:id/key`: `{ kind, base_url, model, api_key }` of

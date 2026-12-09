@@ -461,8 +461,8 @@ impl Browser {
         let token = token::secure_token(36)?;
         let now = time::now();
         sqlx::query(
-            "INSERT INTO sessions (identity_id, token, kind, user_agent, ip_address, created_at, updated_at) \
-             VALUES ($1, $2, 'browser', $3, $4, $5, $5)",
+            "INSERT INTO sessions (identity_id, token, kind, user_agent, ip_address, interactive, \
+             created_at, updated_at) VALUES ($1, $2, 'browser', $3, $4, true, $5, $5)",
         )
         .bind(identity)
         .bind(crate::auth::token_digest(&token))

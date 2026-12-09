@@ -4,7 +4,7 @@
 //! and never written.
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use aquamarine_core::trust::Pin;
@@ -90,7 +90,23 @@ pub fn create(path: &Path, state: &State) -> io::Result<()> {
     let mut bytes = encode(state)?;
     let written = write_new(path, &bytes);
     bytes.zeroize();
-    written
+    written?;
+    keep_private(path)
+}
+
+/// Sets the file's directory to 0700 when the file's user owns it too. A
+/// directory that was there before, such as one systemd made for
+/// `StateDirectory=`, may let others list it; one owned by someone else is
+/// left alone.
+pub fn keep_private(path: &Path) -> io::Result<()> {
+    let Some(dir) = path.parent() else {
+        return Ok(());
+    };
+    let (dir_meta, file_meta) = (fs::metadata(dir)?, fs::metadata(path)?);
+    if dir_meta.uid() == file_meta.uid() && dir_meta.permissions().mode() & 0o777 != 0o700 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 /// Replaces the file that is there, through a new file renamed over it.
@@ -104,7 +120,8 @@ pub fn replace(path: &Path, state: &State) -> io::Result<()> {
     let written = write_new(&next, &bytes);
     bytes.zeroize();
     written?;
-    fs::rename(&next, path)
+    fs::rename(&next, path)?;
+    keep_private(path)
 }
 
 pub fn read(path: &Path) -> io::Result<State> {
@@ -137,6 +154,9 @@ mod tests {
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         let path = dir.join("state").join(FILE);
+        // A state directory that was there before, open to others.
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::set_permissions(path.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
         create(&path, &state()).unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&path), 0o600);

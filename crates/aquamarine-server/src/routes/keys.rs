@@ -1259,9 +1259,12 @@ async fn show(
         .bind(current.id)
         .fetch_all(&mut *conn)
         .await?;
+        // A runner gets its own grant and its workspace's keys, never the
+        // recovery grant or another workspace's keys.
+        let runner = ctx.session.runner();
         for row in &rows {
             match row.try_get::<Option<Uuid>, _>("session_id")? {
-                None if recovery_grant.is_null() => recovery_grant = grant_json(row)?,
+                None if recovery_grant.is_null() && !runner => recovery_grant = grant_json(row)?,
                 None => {}
                 Some(session) => {
                     if session == ctx.session.id {
@@ -1276,7 +1279,8 @@ async fn show(
                 }
             }
         }
-        held = collection_keys(&mut conn, "identity_key_id", current.id, None).await?;
+        let account = runner.then_some(ctx.account.id);
+        held = collection_keys(&mut conn, "identity_key_id", current.id, account).await?;
     }
     let devices = sqlx::query(
         "SELECT id, kind, name, user_agent, public_key, created_at, last_used_at FROM sessions \

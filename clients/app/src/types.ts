@@ -844,8 +844,9 @@ export interface Workflow extends WorkflowAttrs {
 }
 
 // Whether a device run may be sent the notes tagged with the extension's id,
-// and People's people, as far as the extension's scopes reach.
-export interface DeviceContextReach { extension: string; notes: boolean; people: boolean }
+// and People's people, as far as the extension's scopes reach, and the
+// `[extension_id, collection]` pairs the workflow's tools reach.
+export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; collections?: [string, string][] }
 
 // A tool as the server offers it, in Anthropic's format.
 export interface DeviceTool { name: string; description: string; input_schema: Record<string, unknown> }
