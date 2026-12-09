@@ -196,12 +196,16 @@ struct Upload {
     name: Option<String>,
     ciphertext: Option<String>,
     key_version: Option<i32>,
+    replaces: Option<String>,
 }
 
 /// `POST /attachments?id=<uuid>&name=<file name>` with the file as the
 /// body and its type as `Content-Type`; sealed, `ciphertext` and
 /// `key_version` in place of the name. The device names the id, so a retry
-/// after a lost answer gets the attachment it already made.
+/// after a lost answer gets the attachment it already made. `replaces=<id>`
+/// names a plain attachment of the workspace the upload is a copy of: its
+/// bytes do not count against the quota for this upload, and nothing else
+/// changes (the device deletes it after checking the copy).
 async fn create(
     ctx: AttachmentCtx,
     State(state): State<AppState>,
@@ -228,6 +232,43 @@ async fn create(
     let mut conn = state.pool.acquire().await?;
     if let Some(row) = find(&mut conn, account, id).await? {
         return Ok((StatusCode::OK, axum::Json(json(&row, ctx.zone)?)).into_response());
+    }
+    let replaces = match upload.replaces.as_deref().filter(|r| !r.is_empty()) {
+        None => None,
+        Some(raw) => {
+            let replaced = Uuid::parse_str(raw).map_err(|_| params::bad_request())?;
+            let plain: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = $1 AND account_id = $2 \
+                 AND NOT sealed)",
+            )
+            .bind(replaced)
+            .bind(account)
+            .fetch_one(&mut *conn)
+            .await?;
+            if !plain {
+                return Err(params::invalid(&[
+                    "Replaces must name a plain attachment in this workspace".into(),
+                ]));
+            }
+            Some(replaced)
+        }
+    };
+    // Refused before the body is read when its declared size cannot fit,
+    // unless a file of that size may be one the workspace holds already.
+    // Counted again under the quota lock once the bytes are in.
+    if let Some(size) = declared {
+        let used = stored_bytes(&mut conn, account).await?;
+        let freed = freed_by(&mut conn, account, replaces).await?;
+        let same_size: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND size = $2)",
+        )
+        .bind(account)
+        .bind(i64::try_from(size).unwrap_or(i64::MAX))
+        .fetch_one(&mut *conn)
+        .await?;
+        if !same_size {
+            check_quota(used.saturating_sub(freed), size, files.workspace_bytes)?;
+        }
     }
     let current = sealed::current_version(&mut conn, account, "pages").await?;
     let kind = match (&upload.ciphertext, current) {
@@ -271,7 +312,7 @@ async fn create(
         Err(PutError::Body) => return Err(params::bad_request()),
         Err(PutError::Store(e)) => return Err(store_error(e)),
     };
-    let saved = save(&state, &ctx, id, &kind, &stored).await;
+    let saved = save(&state, &ctx, id, &kind, &stored, replaces).await;
     // Gone already when it was promoted.
     let _ = files.discard(&stored).await;
     let row = saved?;
@@ -295,6 +336,7 @@ async fn save(
     id: Uuid,
     kind: &Kind,
     stored: &crate::files::Upload,
+    replaces: Option<Uuid>,
 ) -> Result<PgRow, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
@@ -307,11 +349,12 @@ async fn save(
     .bind(&stored.sha256)
     .fetch_one(&mut *tx)
     .await?;
-    reserve(
+    reserve_freeing(
         &mut tx,
         &state.files,
         account,
         if kept { 0 } else { stored.size },
+        replaces,
     )
     .await?;
     // A plain name is sealed data too, so a plain upload fails once pages
@@ -451,12 +494,46 @@ pub(crate) async fn reserve(
     account: Uuid,
     adding: u64,
 ) -> Result<(), ApiError> {
+    reserve_freeing(tx, files, account, adding, None).await
+}
+
+/// [`reserve`], less the bytes the plain attachment `replaces` takes, as
+/// the workspace will once the device deletes it.
+async fn reserve_freeing(
+    tx: &mut PgConnection,
+    files: &Files,
+    account: Uuid,
+    adding: u64,
+    replaces: Option<Uuid>,
+) -> Result<(), ApiError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(format!("workspace-files:{account}"))
         .execute(&mut *tx)
         .await?;
     let used = stored_bytes(tx, account).await?;
-    check_quota(used, adding, files.workspace_bytes)
+    let freed = freed_by(tx, account, replaces).await?;
+    check_quota(used.saturating_sub(freed), adding, files.workspace_bytes)
+}
+
+/// The bytes deleting the plain attachment `replaces` would free: its size,
+/// unless another attachment of the workspace holds the same bytes.
+async fn freed_by(
+    conn: &mut PgConnection,
+    account: Uuid,
+    replaces: Option<Uuid>,
+) -> Result<i64, sqlx::Error> {
+    let Some(replaces) = replaces else {
+        return Ok(0);
+    };
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT a.size FROM attachments a WHERE a.id = $1 AND a.account_id = $2 \
+         AND NOT a.sealed AND NOT EXISTS (SELECT 1 FROM attachments b WHERE b.account_id = $2 \
+         AND b.sha256 = a.sha256 AND b.id <> a.id)), 0)::bigint",
+    )
+    .bind(replaces)
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 /// The 413 for a workspace whose files, `used` bytes, would pass `limit`

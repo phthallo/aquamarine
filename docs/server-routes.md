@@ -46,6 +46,12 @@ workspace's attachments (each distinct file once, sealed or not) and
 extension files' ciphertext hold together, default 5120 (5 GB); an upload
 that would pass it answers 413 with `error`, `used` and `limit`, checked
 under a per-workspace advisory lock so concurrent uploads cannot pass it.
+An upload whose `Content-Length` passes it is refused before its body is
+read. `POST /attachments?replaces=<id>` leaves out the bytes of the plain
+attachment it copies, so moving a full workspace to sealed copies does not
+stop halfway; the plain row stays until the device deletes it. An extension
+file sent again under an id it already has answers 409 before the limit is
+checked. Case `attachments/workspace-limit`.
 `GET /settings/members` answers both as `files`.
 
 Run the suite once the server answers `GET /up`:
