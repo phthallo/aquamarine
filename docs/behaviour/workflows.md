@@ -230,7 +230,10 @@ A change start runs the workflow with everything it can reach only when the chan
 
 - the member themself, through the app or any full token of theirs that is neither an extension's nor one that carries keys;
 - a client the member listed under "Full access" on that workflow;
-- the server itself, such as a calendar or task provider's sync, or a routine.
+- the server itself, such as a routine;
+- a connected Todoist, Slack or Google Calendar account that the member allowed for that workflow.
+
+**Changes from a connected account.** What Todoist, Slack and Google Calendar bring in may have been written by someone else: a shared Todoist task, a Slack message captured with a reaction or the slash command, an invitation on a shared calendar. Such a change starts a run that can only read and write the kind of record that account syncs: tasks for Todoist and Slack, calendar events for Google Calendar. It never fetches web pages, searches the web or uses a remote server, gets none of the member's own text, and never reads with the workflow's key copy. The runs list names the account ("Started by Slack"). The first time it happens on a workflow, the member is told "<Slack> started <workflow> with limited reach", with the same two buttons as for a client; "Allow for this workflow" lets that account start full runs of that workflow. A task the app unschedules because its Google Calendar event was cancelled is the app's own change and starts a full run.
 
 A change from anyone else starts a limited run. That covers a limited API token, an MCP client, a token that carries keys, an extension's token, an integration that writes through a limited token, and another member of the workspace. A limited run reaches only what that client's token can reach, within what the workflow can reach, exactly as an outside ask with text does (see "What a run with input can reach" below). It never fetches web pages, searches the web or uses a remote server. The member's AI instructions, "About me" and memory note are not sent. It never reads with the workflow's key copy, so it can read no end-to-end encrypted record. A workflow that runs one tool is not limited: no text the client wrote reaches it. Another member's full session reaches every kind of record, but nothing outward and none of the owner's own text.
 

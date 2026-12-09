@@ -1805,7 +1805,22 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   owner's clients listed with `access = 'full'` in `workflow_clients`
   (migration `20261209093000`, cascading from `sessions` and `workflows`).
   Anything else, another member's full session included, is limited to the
-  stored scopes.
+  stored scopes. An `mcp` change with no writer is limited to no scopes and
+  names no client.
+- A `sync` change (`changes.client` holds the connection's `provider`; the
+  Slack slash command's capture is one too) is `Reach::Synced`: limited to
+  `read:tasks`/`write:tasks` for `todoist` and `slack`,
+  `read:calendar`/`write:calendar` for `google_calendar`, with
+  `context.started_by_client` `{name}` ("Todoist", "Slack", "Google
+  Calendar") and no id. It is full when `workflow_integrations` (migration
+  `20261209094000`) has `access = 'full'` for the provider. The first such
+  run per provider and workflow inserts a `told` row and sends
+  `workflow_limited` with `data {workflow_id, integration {provider, name},
+  unreached}`. `PUT /workflows/:id/integrations/:provider` `{access}`
+  answers it with the checks of `PUT /workflows/:id/clients/:client_id`
+  (404 for another provider), and the workflow JSON has
+  `full_access_integrations` (`[]` for a proposer). The task `google.rs`
+  unschedules when its event is cancelled is not a sync change.
 - `batch` stops before the first passing, non-echo change whose reach
   differs, and the workflow keeps one cursor. The rest start the next run
   after the 5-minute gap.
