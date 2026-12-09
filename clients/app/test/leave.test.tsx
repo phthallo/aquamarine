@@ -97,4 +97,24 @@ describe("leaving a workspace", () => {
     expect(deleted || /"kind":"task.delete","id":"t1"/.test(kept), "held delete").toBe(true);
     store.stop();
   }, 15000);
+
+  it("keeps a write queued before the person was known, and sends it once on coming back", async () => {
+    const server = fakeServer();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    server.state.down = true;
+    // A first start offline: no copy on this device, so no `me` either.
+    const store = await Store.open(memoryStorage({ server: "https://s", token: "tok", account: "a1" }) as never, { fetch: server.fetch, session: memoryStorage() as never });
+    await store.capture("Call mum");
+    expect(store.me).toBeNull();
+    await store.switchWorkspace("a2");
+    server.state.down = false;
+    await store.refresh();
+    expect(server.state.requests.filter((r) => r.path === "/captures")).toEqual([]);
+    await store.switchWorkspace("a1");
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    await store.flush();
+    const sends = server.state.requests.filter((r) => r.method === "POST" && r.path === "/captures");
+    expect(sends.map((r) => [r.headers?.["X-Aquamarine-Account"], r.body?.text])).toEqual([["a1", "Call mum"]]);
+    store.stop();
+  });
 });

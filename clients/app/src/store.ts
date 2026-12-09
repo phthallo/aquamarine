@@ -80,6 +80,9 @@ type CopyPart = (typeof COPY)[number];
 // version before.
 const TAB_LOCK = "aquamarine:tab:";
 const baseOf = (key: string) => key.replace(/\|tab-[^|]*$/, "");
+// The person part of an outbox kept on leaving before the person was known;
+// the next tab to load an outbox for that workspace takes it over.
+const UNKNOWN_PERSON = "?";
 interface Locks {
   request(name: string, options: { ifAvailable?: boolean }, run: (lock: unknown) => Promise<unknown>): Promise<unknown>;
   query(): Promise<{ held?: { name?: string }[] }>;
@@ -495,14 +498,15 @@ export class Store extends EventTarget {
   // for the same workspace and person: theirs first, as they are older.
   private async readOutbox(key: string): Promise<string | null> {
     const base = baseOf(key);
+    const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
     const run = async () => {
       const own = await this._outboxDb.read(key);
-      const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`));
+      const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || k.startsWith(`${unknown}|tab-`));
       let left = (await this._outboxDb.keys()).filter(ours);
       const locks = webLocks();
       if (locks && left.length) {
         const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
-        left = left.filter((k) => k === base || !held.has(TAB_LOCK + k.slice(base.length + "|tab-".length)));
+        left = left.filter((k) => k === base || !held.has(TAB_LOCK + k.slice(k.indexOf("|tab-") + "|tab-".length)));
       }
       const taken: string[] = [];
       const entries: unknown[] = [];
@@ -873,30 +877,37 @@ export class Store extends EventTarget {
     this.stop();
     const online = reason === "switch" || reason === "signout";
     const keep = reason !== "gone";
-    this._flushHalted = true;
-    // After a 401 the write being sent has its answer already; with the
-    // token gone it may never get one.
-    if (reason !== "token" && this._flushing) await within(this._flushing, online ? SEND_WAIT : HOLD_WAIT);
-    const chat = this.captureChat;
-    if (chat.keepsPending) {
-      if (online) await within(chat.settled, HOLD_WAIT);
-      chat.abandonWrites();
-      if (chat.keepsPending) await within(chat.keeping, HOLD_WAIT);
-    }
-    // Read in first, so the save covers what was kept before. Without `me`
-    // that needs the server, and there is nothing to keep yet.
-    if (keep && (this.me || this.outbox.length)) await within(this.loadOutbox(), HOLD_WAIT);
     let sent: Promise<unknown> = Promise.resolve();
     let saved: Promise<void> | null = null;
-    const key = this._outboxKey;
+    let key = this._outboxKey;
     let unsent = this.outbox.length;
     // A failure here must still end the workspace, or sync stays halted.
     try {
+      this._flushHalted = true;
+      // After a 401 the write being sent has its answer already; with the
+      // token gone it may never get one.
+      if (reason !== "token" && this._flushing) await within(this._flushing, online ? SEND_WAIT : HOLD_WAIT);
+      const chat = this.captureChat;
+      if (chat.keepsPending) {
+        if (online) await within(chat.settled, HOLD_WAIT);
+        chat.abandonWrites();
+        if (chat.keepsPending) await within(chat.keeping, HOLD_WAIT);
+      }
+      // Read in first, so the save covers what was kept before. Without `me`
+      // that needs the server, and there is nothing to keep yet.
+      if (keep && (this.me || this.outbox.length)) await within(this.loadOutbox(), HOLD_WAIT);
       if (keep) {
         this.dispatchEvent(new Event("save-drafts"));
         sent = this.commitHolds();
       }
       unsent = this.outbox.length;
+      // Not read in (the read timed out, or the person is unknown offline):
+      // the writes go under a key no outbox has yet. No tab holds its lock,
+      // so the next load of an outbox for the workspace takes it over.
+      if (keep && this._outboxKey == null && unsent && this.server && this.accountId) {
+        this._outboxKey = `${this.server}|${this.accountId}|${this.me?.user?.id ?? UNKNOWN_PERSON}|tab-${this._tab}-${crypto.randomUUID()}`;
+      }
+      key = this._outboxKey;
       saved = keep && unsent ? this.snapshot() : null;
     } catch (e) {
       console.error("Leaving the workspace", e);
@@ -3756,9 +3767,10 @@ export class Store extends EventTarget {
       } catch {
         // Unreadable: the next save replaces it.
       }
-      // Writes an earlier session here could not keep sealed come after them.
-      const unkept = this._unkept.get(key) ?? [];
-      this._unkept.delete(key);
+      // Writes an earlier session here could not keep sealed come after them,
+      // also those it left under a key of their own (runLeave).
+      const left = `${this.server}|${this.accountId}|${UNKNOWN_PERSON}|tab-${this._tab}-`;
+      const unkept = [...this._unkept].flatMap(([k, list]) => (k === key || k.startsWith(`${key}-`) || k.startsWith(left) ? (this._unkept.delete(k), list) : []));
       if (kept.length || unkept.length) {
         this.outbox = [...kept, ...unkept, ...this.outbox];
         this.changed();
