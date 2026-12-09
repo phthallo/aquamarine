@@ -101,11 +101,13 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
 
   // The plain attachments still to be uploaded again sealed.
   const [filesSealed, setFilesSealed] = createSignal<string | null>(null);
-  const [plainLeft, setPlainLeft] = createSignal(props.store.attachments.plainLeft);
-  onCleanup(props.store.attachments.watch(() => setPlainLeft(props.store.attachments.plainLeft)));
+  const files = () => ({ left: props.store.attachments.plainLeft, taken: props.store.attachments.nameTaken });
+  const [plainLeft, setPlainLeft] = createSignal(files(), { equals: (a, b) => a.left === b.left && a.taken === b.taken });
+  onCleanup(props.store.attachments.watch(() => setPlainLeft(files())));
   const filesHint = () => {
     if (filesSealed()) return filesSealed();
-    const left = plainLeft();
+    const { left, taken } = plainLeft();
+    if (taken) return `${taken === 1 ? "1 attachment" : `${taken} attachments`} could not be encrypted because another file has the same name`;
     return left ? `${left === 1 ? "1 attachment is" : `${left} attachments are`} still being encrypted` : null;
   };
 

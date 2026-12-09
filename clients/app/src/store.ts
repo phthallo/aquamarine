@@ -318,6 +318,7 @@ export class Store extends EventTarget {
   attachments = new Attachments({
     api: () => this.api,
     account: () => this.accountId,
+    generation: () => this._generation,
     changed: () => this.changed(),
     noteId: (id) => this.serverId(id),
     editNote: (id, edit) => {
@@ -329,18 +330,28 @@ export class Store extends EventTarget {
         if (body !== page.body) await this.updatePage(id, { body });
       })().catch(() => {});
     },
-    keys: () => ({
-      encrypted: () => this.api.sealing!.encrypts("pages"),
-      sealing: () => {
-        const keys = keysFor(this);
-        return keys.loaded && keys.encrypted(CORE, "pages") && keys.holds(CORE, "pages");
-      },
-      seal: (id, data) => keysFor(this).seal(CORE, "pages", id, data),
-      open: async (rows) => {
-        const records = rows.map((r) => ({ id: r.id, extension_id: CORE, collection: "pages", created_at: r.created_at, updated_at: r.created_at, ciphertext: r.ciphertext, key_version: r.key_version }));
-        return (await keysFor(this).openAll(records)).map((r) => r.data ?? null);
-      }
-    })
+    keys: () => {
+      const generation = this._generation;
+      const current = () => { if (this.stale(generation)) throw new Superseded(); };
+      return {
+        encrypted: () => this.api.sealing!.encrypts("pages"),
+        sealing: () => {
+          const keys = keysFor(this);
+          return keys.loaded && keys.encrypted(CORE, "pages") && keys.holds(CORE, "pages");
+        },
+        seal: async (id, data) => {
+          current();
+          return keysFor(this).seal(CORE, "pages", id, data);
+        },
+        open: async (rows) => {
+          current();
+          const records = rows.map((r) => ({ id: r.id, extension_id: CORE, collection: "pages", created_at: r.created_at, updated_at: r.created_at, ciphertext: r.ciphertext, key_version: r.key_version }));
+          const opened = await keysFor(this).openAll(records);
+          current();
+          return opened.map((r) => r.data ?? null);
+        }
+      };
+    }
   });
   today: Today | null = null;
   tasks = new Map<string, Task>();

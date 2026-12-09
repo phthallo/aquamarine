@@ -22,6 +22,7 @@ function server() {
   const posts: { query: URLSearchParams; type: string; body: Uint8Array }[] = [];
   let refuse: string | null = null;
   let loseAnswer = false;
+  let onRead: (() => void) | null = null;
   const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
   const fetch = async (input: string, init: RequestInit = {}) => {
     const url = new URL(input);
@@ -55,9 +56,13 @@ function server() {
       bytes.delete(id);
       return new Response(null, { status: 204 });
     }
+    onRead?.();
     return new Response(new Uint8Array(bytes.get(id)!), { status: 200 });
   };
-  return { rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; }, loseAnswers: (on: boolean) => { loseAnswer = on; } };
+  return {
+    rows, bytes, posts, fetch, refuse: (reason: string | null) => { refuse = reason; }, loseAnswers: (on: boolean) => { loseAnswer = on; },
+    reading: (fn: (() => void) | null) => { onRead = fn; }
+  };
 }
 
 // The pages key of an encrypted workspace, sealing as the key store does.
@@ -74,13 +79,14 @@ function sealedKeys(): AttachmentKeys {
 
 const plainKeys: AttachmentKeys = { encrypted: async () => false, sealing: () => false, seal: async () => { throw new Error("plain"); }, open: async (rows) => rows.map(() => null) };
 
-// `held.keys` can be swapped later, as when notes become encrypted.
+// `held.keys` can be swapped later, as when notes become encrypted, and
+// `held.account` with `held.generation` as a workspace switch changes them.
 function setUp(keys: AttachmentKeys = plainKeys) {
   const srv = server();
   const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
   const changed = vi.fn();
-  const held = { keys };
-  const attachments = new Attachments({ api: () => api, keys: () => held.keys, account: () => ACCOUNT, changed, noteId: (id) => id, editNote: () => {} });
+  const held = { keys, account: ACCOUNT, generation: 0 };
+  const attachments = new Attachments({ api: () => api, keys: () => held.keys, account: () => held.account, generation: () => held.generation, changed, noteId: (id) => id, editNote: () => {} });
   return { srv, attachments, changed, held };
 }
 
@@ -190,7 +196,7 @@ describe("attachments", () => {
 
     // Another device with the same key lists and reads it.
     const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {} });
     await other.load();
     const found = other.find("Photo.PNG")!;
     expect(found.content_type).toBe("image/png");
@@ -259,6 +265,43 @@ describe("attachments", () => {
     expect([...(await attachments.bytes(attachments.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
   });
 
+  it("stops encrypting plain files when the workspace changes part way, deleting none and sealing none with the other workspace's key", async () => {
+    const { srv, attachments, held } = setUp();
+    attachments.add(png(), note().edit);
+    attachments.add(new File([new Uint8Array([1, 2])], "plan.pdf", { type: "application/pdf" }), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    held.keys = sealedKeys();
+    // The person moves to another workspace while the first file is read.
+    srv.reading(() => { held.keys = sealedKeys(); held.account = "acc-2"; held.generation++; });
+    await attachments.sealPlain();
+    expect(srv.rows.map((r) => r.sealed)).toEqual([false, false]);
+    expect(srv.posts.filter((p) => p.query.has("ciphertext"))).toEqual([]);
+  });
+
+  it("deletes a sealed copy whose details do not open, so each try leaves no copy behind", async () => {
+    const { srv, attachments, held } = setUp();
+    attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    held.keys = { ...sealedKeys(), open: async (rows) => rows.map(() => null) };
+    await attachments.sealPlain();
+    await attachments.sealPlain();
+    expect(srv.posts.filter((p) => p.query.has("ciphertext"))).toHaveLength(2);
+    expect(srv.rows.map((r) => r.sealed)).toEqual([false]);
+  });
+
+  it("leaves a plain file whose name a different sealed file has, and counts it as not encrypted", async () => {
+    const { srv, attachments, held } = setUp();
+    attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    const keys = sealedKeys();
+    held.keys = keys;
+    const other = await keys.seal("s1", { name: "photo.png", content_type: "image/png", key: "k", sha256: "other" });
+    srv.rows.push({ id: "s1", name: null, content_type: "application/octet-stream", size: 1, sha256: "x", sealed: true, ...other, created_at: "" });
+    await attachments.sealPlain();
+    expect(srv.rows.map((r) => r.sealed)).toEqual([false, true]);
+    expect([attachments.plainLeft, attachments.nameTaken]).toEqual([1, 1]);
+  });
+
   it("cleans a sealed name another device wrote, so it cannot point outside the workspace folder", async () => {
     const keys = sealedKeys();
     const { srv, attachments } = setUp(keys);
@@ -301,7 +344,7 @@ describe("rich editor, opened before the file list", () => {
     const { srv, attachments } = setUp();
     await attachments.add(png(), note().edit).sent;
     const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-    const later = new Attachments({ api: () => api, keys: () => plainKeys, account: () => ACCOUNT, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    const later = new Attachments({ api: () => api, keys: () => plainKeys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {} });
     const host = document.createElement("div");
     document.body.append(host);
     const view = createView(host, createState(fromMarkdown("![[photo.png]]").doc, { placeholder: "" }), {
