@@ -594,6 +594,21 @@ describe("vault", () => {
     expect(archived()).toBe(6);
   });
 
+  it("keeps the folder by its stored path before the first run of a start reads it, and stops when that is refused", async () => {
+    const { fs, vault } = await setup();
+    const calls = [];
+    const readText = fs.readText;
+    fs.readText = async (p) => { calls.push("read"); return readText(p); };
+    fs.keepFolder = async (p) => { calls.push(`keep ${p}`); throw new Error("Choose the folder again."); };
+    await vault.run();
+    expect(calls).toEqual(["keep /v"]);
+    expect(vault.error).toBe("Choose the folder again.");
+    fs.keepFolder = async (p) => { calls.push(`keep ${p}`); };
+    await vault.run();
+    await vault.run();
+    expect(calls.filter((c) => c.startsWith("keep"))).toEqual(["keep /v", "keep /v"]);
+  });
+
   it("removes no file, and asks, when more than five notes are gone at once", async () => {
     const { server, store, fs, vault } = await setup();
     for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });

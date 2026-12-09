@@ -14,7 +14,27 @@ use tauri_plugin_fs::FsExt;
 const FILE: &str = "workspace_folders.json";
 const META: &str = ".aquamarine";
 
-struct Folders(Mutex<Vec<PathBuf>>);
+// A folder as kept: the path it was picked by, and that path with links
+// resolved when it was kept. Earlier versions kept the resolved path alone.
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+#[serde(untagged)]
+enum Kept {
+    Both { path: PathBuf, canonical: PathBuf },
+    Canonical(PathBuf),
+}
+
+struct Folders(Mutex<Vec<Kept>>);
+
+// The picked path is allowed again only while it still leads to the folder
+// that was kept; a link changed since then could lead anywhere.
+fn allow_kept(scope: &Scope, kept: &Kept) -> Result<(), String> {
+    match kept {
+        Kept::Both { path, canonical } if fs::canonicalize(path).ok().as_ref() == Some(canonical) => {
+            allow_by_both_paths(scope, path)
+        }
+        Kept::Both { canonical, .. } | Kept::Canonical(canonical) => allow_workspace_folder(scope, canonical),
+    }
+}
 
 fn list_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app
@@ -43,19 +63,19 @@ fn allow_workspace_folder(scope: &Scope, folder: &Path) -> Result<(), String> {
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
-    let folders: Vec<PathBuf> = list_file(app)
+    let folders: Vec<Kept> = list_file(app)
         .ok()
         .and_then(|path| fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let scope = app.fs_scope();
     for folder in &folders {
-        let _ = allow_by_both_paths(&scope, folder);
+        let _ = allow_kept(&scope, folder);
     }
     app.manage(Folders(Mutex::new(folders)));
 }
 
-fn save<R: Runtime>(app: &AppHandle<R>, folders: &[PathBuf]) -> Result<(), String> {
+fn save<R: Runtime>(app: &AppHandle<R>, folders: &[Kept]) -> Result<(), String> {
     let path = list_file(app)?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -64,11 +84,13 @@ fn save<R: Runtime>(app: &AppHandle<R>, folders: &[PathBuf]) -> Result<(), Strin
     fs::write(path, json).map_err(|e| e.to_string())
 }
 
-fn remember<R: Runtime>(app: &AppHandle<R>, folder: &Path) -> Result<(), String> {
+fn remember<R: Runtime>(app: &AppHandle<R>, folder: &Path, canonical: PathBuf) -> Result<(), String> {
     let state = app.state::<Folders>();
     let mut folders = state.0.lock().map_err(|e| e.to_string())?;
-    if !folders.iter().any(|f| f == folder) {
-        folders.push(folder.to_path_buf());
+    let kept = Kept::Both { path: folder.to_path_buf(), canonical };
+    if !folders.contains(&kept) {
+        folders.retain(|f| !matches!(f, Kept::Both { path, .. } | Kept::Canonical(path) if path == folder));
+        folders.push(kept);
         save(app, &folders)?;
     }
     Ok(())
@@ -112,7 +134,8 @@ pub fn create_workspace_folder<R: Runtime>(
         Err(e) => return Err(e.to_string()),
     }
     allow_workspace_folder(&app.fs_scope(), &folder)?;
-    remember(&app, &folder)?;
+    let canonical = fs::canonicalize(&folder).map_err(|e| e.to_string())?;
+    remember(&app, &folder, canonical)?;
     Ok(folder)
 }
 
@@ -150,9 +173,9 @@ fn allow_by_both_paths(scope: &Scope, path: &Path) -> Result<(), String> {
 // Keeps a folder allowed after a restart, and allows its `.aquamarine` now.
 #[tauri::command]
 pub fn keep_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> Result<(), String> {
-    kept_path(&app.fs_scope(), &path)?;
+    let canonical = kept_path(&app.fs_scope(), &path)?;
     allow_by_both_paths(&app.fs_scope(), &path)?;
-    remember(&app, &path)
+    remember(&app, &path, canonical)
 }
 
 // Stops allowing a folder the workspace moved away from, from the next
@@ -164,7 +187,7 @@ pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> 
     let state = app.state::<Folders>();
     let mut folders = state.0.lock().map_err(|e| e.to_string())?;
     let before = folders.len();
-    folders.retain(|f| f != &path && f != &kept);
+    folders.retain(|f| !matches!(f, Kept::Both { path: p, .. } | Kept::Canonical(p) if p == &path || p == &kept));
     if folders.len() != before {
         save(&app, &folders)?;
     }
@@ -173,7 +196,7 @@ pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{allow_by_both_paths, allow_workspace_folder, kept_path, single_name, META};
+    use super::{allow_by_both_paths, allow_kept, allow_workspace_folder, kept_path, single_name, Kept, META};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -335,8 +358,10 @@ mod tests {
         }
     }
 
-    // Picked in the dialog through a linked parent, kept as `keep_workspace_folder`
-    // keeps it, then allowed again from the kept path as `init` does.
+    // Allowed by the path with links resolved (as a workspace folder kept
+    // before is, or an earlier version kept it), kept by the linked path as
+    // `keep_workspace_folder` keeps it, then allowed again from what was
+    // kept as `init` does.
     #[cfg(unix)]
     #[test]
     fn a_kept_folder_picked_through_a_link_takes_a_run_by_that_path_now_and_after_a_restart() {
@@ -344,17 +369,38 @@ mod tests {
         fs::create_dir_all(root.0.join("real").join("Notes")).unwrap();
         std::os::unix::fs::symlink(root.0.join("real"), root.0.join("home")).unwrap();
         let folder = root.0.join("home").join("Notes");
+        let canonical = fs::canonicalize(&folder).unwrap();
         let scope = plugin_scope();
-        scope.allow_directory(&folder, true).unwrap();
-        kept_path(&scope, &folder).unwrap();
+        allow_workspace_folder(&scope, &canonical).unwrap();
+        assert_eq!(kept_path(&scope, &folder), Ok(canonical.clone()));
         allow_by_both_paths(&scope, &folder).unwrap();
         assert_run_allowed(&scope, &folder);
         fs::remove_dir_all(folder.join(META)).unwrap();
         fs::remove_file(folder.join("Note.md")).unwrap();
         fs::remove_file(folder.join("Note.md.aquamarine-tmp")).unwrap();
         let restarted = plugin_scope();
-        allow_by_both_paths(&restarted, &folder).unwrap();
+        allow_kept(&restarted, &Kept::Both { path: folder.clone(), canonical }).unwrap();
         assert_run_allowed(&restarted, &folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_path_whose_link_was_changed_since_is_not_allowed_after_a_restart() {
+        let root = TempDir::new("retargeted");
+        fs::create_dir_all(root.0.join("real").join("Notes")).unwrap();
+        fs::create_dir_all(root.0.join("other").join("Notes")).unwrap();
+        fs::write(root.0.join("other").join("Notes").join("secret.md"), "x").unwrap();
+        std::os::unix::fs::symlink(root.0.join("real"), root.0.join("home")).unwrap();
+        let folder = root.0.join("home").join("Notes");
+        let kept = Kept::Both { path: folder.clone(), canonical: fs::canonicalize(&folder).unwrap() };
+        fs::remove_file(root.0.join("home")).unwrap();
+        std::os::unix::fs::symlink(root.0.join("other"), root.0.join("home")).unwrap();
+        let restarted = plugin_scope();
+        allow_kept(&restarted, &kept).unwrap();
+        assert!(!restarted.is_allowed(folder.join("secret.md")));
+        assert!(!restarted.is_allowed(folder.join("New.md")));
+        assert!(!restarted.is_allowed(root.0.join("other").join("Notes").join("secret.md")));
+        assert!(restarted.is_allowed(root.0.join("real").join("Notes").join("Note.md")));
     }
 
     #[test]

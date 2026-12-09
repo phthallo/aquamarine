@@ -319,6 +319,7 @@ export class Vault extends EventTarget {
   private removeGone: Set<string> | null = null;
   // The note pointing to the folder row is shown once per start.
   private alerted = false;
+  private keptRoot: string | null = null;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
   private cached: Index | null = null;
@@ -467,6 +468,12 @@ export class Vault extends EventTarget {
     const account = this.account;
     const switched = () => this.store.stale(generation) || this.store.accountId !== account;
     try {
+      // Once per start, so a folder an earlier version kept is kept by the
+      // path it is used by, through the same checks as a folder picked now.
+      if (this.keptRoot !== this.root) {
+        await this.fs!.keepFolder?.(this.root!);
+        this.keptRoot = this.root;
+      }
       await this.adoptIds();
       const blocked = await this.store.writeBlocked("pages");
       if (switched()) return;
