@@ -2637,6 +2637,12 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 [data-tile="compact"] .page > header:has(.overflow-menu) h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-tile="compact"] .page > header:has(.overflow-menu) .actions { flex: none; flex-wrap: nowrap; }
 [data-tile="compact"] .page > header .sub { display: none; }
+/* Touch buttons are 44px with the icon centred, which already spaces them;
+   the gaps would leave a 360px phone too little room for the title. */
+@media (pointer: coarse) {
+  [data-tile="compact"] .page > header:has(.overflow-menu) :is(.actions, .overflow-menu, .stepper) { gap: 0; }
+  [data-tile="compact"] .page > header .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 0; margin-left: 0; }
+}
 [data-tile-short] .page > header { margin-bottom: 10px; }
 [data-tile-short] .doc .doc-status { display: none; }
 [data-tile-short] .doc .title-input { font-size: var(--text-3xl); margin-bottom: 4px; }
