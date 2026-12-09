@@ -7,7 +7,7 @@ import { Button } from "~/ui/button";
 import { fmtMinutes, fmtDay, isoDate } from "../format";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { taskEditor } from "./task_editor";
+import { discardDraft, taskEditor } from "./task_editor";
 import { TaskChanges } from "./ai_inline";
 
 // A task the server refused to make: why, with Try again and Discard. Its
@@ -20,7 +20,7 @@ export function DraftNotice(props: { store: Store; id: string }) {
       <div class="draft-error" onClick={(e) => e.stopPropagation()}>
         <span>Not saved: {reason()}</span>
         <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.retryDraft(props.id))}>Try again</Button>
-        <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.discardDraft(props.id)}>Discard</Button>
+        <Button variant="link" size="sm" class="h-auto p-0" onClick={() => discardDraft(props.store, props.id)}>Discard</Button>
       </div>
     )}</Show>
   );

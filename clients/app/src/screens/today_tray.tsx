@@ -14,7 +14,7 @@ import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { BodyClass } from "../ui/body-class";
-import { NARROW } from "../ui/responsive";
+import { COMPACT_SCREEN_WIDTH, NARROW, useBox } from "../ui/responsive";
 import { journalEntries, journalEntry, entryAnchor, withJournalEntry } from "../journal";
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
@@ -90,6 +90,15 @@ export function DayTray(props: {
   // The newest entry is at the bottom.
   createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
   let tray!: HTMLElement;
+  // Today in a pane this narrow hides the tray (app.css), so the capture
+  // button is the way to add. The tray is laid out in a detached page
+  // first, so the pane is looked up again whenever the timeline resizes.
+  const around = useBox(() => (props.docked ? undefined : tray?.parentElement ?? undefined));
+  const hidden = createMemo(() => {
+    if (!around().width) return false;
+    const pane = Math.floor(tray.closest(".leaf-body")?.getBoundingClientRect().width ?? 0);
+    return pane > 0 && pane <= COMPACT_SCREEN_WIDTH;
+  });
   // Docked, the tray hands focus back to what had it before it opened.
   let before: Element | null = null;
   onMount(() => {
@@ -151,7 +160,7 @@ export function DayTray(props: {
     <aside class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
       onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
       {/* The tray has its own write box, so the capture button goes. */}
-      <BodyClass name="capture-hidden" />
+      <Show when={!hidden()}><BodyClass name="capture-hidden" /></Show>
       <h2 class="tray-head">
         {heading()}
         <span class="tray-head-actions">

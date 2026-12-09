@@ -296,7 +296,7 @@ function Workspace(props: { store: Store }) {
           <Row label="Files">
             <div class="storage-use">
               <span>{storageSize(files().used)} of {storageSize(files().limit)} used</span>
-              <Show when={files().used > files().limit * 0.8}><Progress value={files().used} max={files().limit} label="Files used" /></Show>
+              <Show when={files().used > files().limit * 0.8}><Progress value={files().used} max={files().limit} label="Files used" tone="warn" /></Show>
             </div>
           </Row>
         )}</Show>
@@ -313,9 +313,7 @@ function Workspace(props: { store: Store }) {
       {/* Only once the list says the person is a member other than the owner. */}
       <Show when={members()?.members.some((m) => m.you && m.role !== "owner")}>
         <div class="group">
-          <Row label="Leave this workspace">
-            <Button size="sm" variant="outline" onClick={leave}>Leave</Button>
-          </Row>
+          <Button size="sm" variant="danger-quiet" class="-ml-(--btn-pad-sm)" onClick={leave}>Leave {store().workspaceName || "this workspace"}</Button>
         </div>
       </Show>
     </>

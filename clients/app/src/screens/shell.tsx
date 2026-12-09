@@ -132,7 +132,7 @@ export function Shell(props: { store: Store }) {
   createEffect(on(offline, (now, before) => {
     // One note: while writes are held only in memory, the usual promise is false.
     if (now) note(s.withheld || s.outboxAtRisk
-      ? "Can't reach the server. Some changes aren't kept on this device yet. Keep the app open until you're back online."
+      ? "Can't reach the server. Some changes aren't saved on this device yet. Keep the app open until you're back online."
       : "Can't reach the server. Changes are saved on this device and sync once you're back online.", "warning");
     else if (before) note("Back online.");
   }));
@@ -541,9 +541,8 @@ export function Shell(props: { store: Store }) {
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
-  const shortcuts = () => [
-    { label: "Search and commands", keys: paletteKeys() },
-    ...(s.aiEnabled ? [] : [{ label: "Search and commands", keys: "Mod+J" }]),
+  const shortcuts = (): { label: string; keys: string; also?: string }[] => [
+    { label: "Search and commands", keys: paletteKeys(), also: s.aiEnabled ? undefined : "Mod+J" },
     { label: "Undo", keys: "Mod+Z" },
     { label: "Redo", keys: "Mod+Shift+Z" },
     { label: "Insert link (editor)", keys: "Mod+Shift+K" },
@@ -805,7 +804,7 @@ export function Shell(props: { store: Store }) {
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <Show when={keysOpen()}>
             <div class="stack tight">
-              <For each={shortcuts()}>{(k) => <div class="row" style={{ "justify-content": "space-between" }}><span>{k.label}</span><kbd>{keyLabel(k.keys)}</kbd></div>}</For>
+              <For each={shortcuts()}>{(k) => <div class="row" style={{ "justify-content": "space-between" }}><span>{k.label}</span><span><kbd>{keyLabel(k.keys)}</kbd><Show when={k.also}>{(also) => <>{" "}<kbd>{keyLabel(also())}</kbd></>}</Show></span></div>}</For>
             </div>
           </Show>
         </DialogContent>

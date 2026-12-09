@@ -171,6 +171,26 @@ describe("sign-in", () => {
     }
   });
 
+  it("keeps a workspace's copy on this device through an offline switch away and back", async () => {
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncing).toBe(false));
+    await store.switchWorkspace("a1");
+    await vi.waitFor(() => expect(store.syncing).toBe(false));
+    server.state.down = true;
+    await store.capture("Call mum");
+    await store.switchWorkspace("a2");
+    await store.switchWorkspace("a1");
+    await store.saveNow();
+    store.stop();
+
+    const reloaded = new Store(store.storage, { fetch: server.fetch, session });
+    reloaded.restore();
+    expect(reloaded.me?.account.id).toBe("a1");
+    expect([...reloaded.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum"]);
+  });
+
   it("a refresh started before a workspace switch does not land in the new one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     let release;

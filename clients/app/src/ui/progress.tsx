@@ -4,7 +4,7 @@ type ProgressProps = {
   value: number
   max: number
   label: string
-  tone?: "accent" | "ok"
+  tone?: "accent" | "ok" | "warn"
   over?: boolean
   class?: string
 }
@@ -21,7 +21,7 @@ const Progress = (props: ProgressProps) => {
       aria-valuenow={props.value}
     >
       <span
-        class={cn("meter-fill", props.tone === "ok" && "ok", props.over && "over")}
+        class={cn("meter-fill", props.tone === "ok" && "ok", props.tone === "warn" && "warn", props.over && "over")}
         style={{ transform: `scaleX(${fraction()})` }}
       />
     </div>

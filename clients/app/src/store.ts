@@ -18,7 +18,7 @@ import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
-import { clearUndo, errorText, note, undoWindow } from "./notify";
+import { clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
@@ -534,7 +534,8 @@ export class Store extends EventTarget {
   // for the same workspace and person, merged in the order the writes were
   // made. Without the Web Locks API no tab can tell another is closed, so
   // only an earlier version's outbox and those this tab left are taken.
-  private async readOutbox(key: string): Promise<string | null> {
+  // `taken` is the writes taken over, in the order they were made.
+  private async readOutbox(key: string): Promise<{ text: string | null; taken: unknown[] }> {
     const base = baseOf(key);
     const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
     const run = async () => {
@@ -559,14 +560,29 @@ export class Store extends EventTarget {
         taken.push(k);
         lists.push(list);
       }
-      if (!taken.length) return own;
+      if (!taken.length) return { text: own, taken: [] };
       const text = JSON.stringify({ outbox: byAge([...lists, keptEntries(own) ?? []]) });
       await this._outboxDb.write(key, text, taken);
       if (this.held?.key === unknown && taken.some((k) => k.startsWith(`${unknown}|`))) this.write("held_writes", null);
-      return text;
+      return { text, taken: byAge(lists) };
     };
     const locks = webLocks();
-    return locks ? ((await locks.request(`aquamarine:outbox:${base}`, {}, run)) as string | null) : run();
+    return locks ? ((await locks.request(`aquamarine:outbox:${base}`, {}, run)) as Awaited<ReturnType<typeof run>>) : run();
+  }
+
+  // Takes over the outboxes of tabs closed since this one loaded its own, so
+  // their writes are sent now, merged with this tab's in the order they were
+  // made, rather than at the next page load.
+  private async takeClosedTabs() {
+    const key = this._outboxKey;
+    if (key == null || !webLocks() || this._secondCopy || this._outboxUnread) return;
+    const generation = this._generation;
+    const { text, taken } = await this.readOutbox(key);
+    if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
+    this._outboxText = text;
+    this.outbox = byAge([taken, this.outbox]) as Entry[];
+    this.changed();
+    void this.snapshot();
   }
 
   // Whether the outboxes kept for workspace and person `base` before the
@@ -1266,6 +1282,13 @@ export class Store extends EventTarget {
     this._api = null;
     this.nextGeneration();
     this.clearRecords();
+    // The copy on this device shows until the refresh lands, and a save
+    // before then keeps it rather than an empty one.
+    this.restore();
+    // With no copy here yet, the person stays known, but not the last
+    // workspace's settings.
+    if (this.me && this.me.account.id !== id) this.me = { ...this.me, account: this.me.accounts.find((a) => a.id === id) ?? { id, name: "" } };
+    if (this._snapshot) void this.openSaved();
     this.start();
   }
 
@@ -1533,6 +1556,8 @@ export class Store extends EventTarget {
     this.syncing = true;
     try {
       await this.loadOutbox();
+      await this._flushing?.catch(() => {});
+      await this.takeClosedTabs().catch((e) => console.warn("The unsent changes of closed tabs could not be read", e));
       if (this.stale(generation)) return;
       // A sync that sent and received nothing leaves the snapshot as it was.
       let received = this.outbox.length > 0;
@@ -1747,7 +1772,14 @@ export class Store extends EventTarget {
   // workspace, signing out and a 401 end the window early and queue them.
   // `closing`: the page is going, so a request sent now must outlive it.
   // `dead`: the session's token no longer works, so nothing is sent.
-  private holds = new Map<string, { commit: (closing?: boolean, dead?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void>; end?: () => unknown } }>();
+  private holds = new Map<string, { commit: (closing?: boolean, dead?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void>; end?: () => unknown }; until?: Promise<unknown> }>();
+
+  // Commits the holds whose Undo window has run out while a timer of the
+  // page, put in the background, was stopped: a mobile browser may close it
+  // there without a pagehide.
+  commitEndedHolds() {
+    for (const { commit, until } of [...this.holds.values()]) if (until && undoWindowOver(until)) commit(true);
+  }
 
   private heldBack(id: string) {
     for (const key of this.holds.keys()) if (key === id || this.serverId(key) === id) return true;
@@ -1788,7 +1820,7 @@ export class Store extends EventTarget {
       },
       settled
     };
-    this.holds.set(id, { commit, handle });
+    this.holds.set(id, { commit, handle, until });
     void until.then(commit, commit);
     this.snapshot();
     this.changed();
@@ -1837,8 +1869,9 @@ export class Store extends EventTarget {
       settled,
       end
     };
-    this.holds.set(key, { commit, handle });
-    void (wait ?? undoWindow()).then(end, end);
+    const until = wait ?? undoWindow();
+    this.holds.set(key, { commit, handle, until });
+    void until.then(end, end);
     return handle;
   }
 
@@ -2013,8 +2046,12 @@ export class Store extends EventTarget {
       const drafts = this.draftIds();
       const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts));
       if (!entry) break;
-      // Restored sealed: it waits until this device can open it.
-      if (entry.sealed) await this.openSaved();
+      // Restored sealed: it waits until this device can open it. An opening
+      // started before the outbox was read does not cover it.
+      if (entry.sealed) {
+        await this._opening;
+        await this.openSaved();
+      }
       if (this.stale(generation)) return;
       if (entry.sealed) return;
       if (isCreate(entry) && !entry.tried) {
@@ -3858,7 +3895,7 @@ export class Store extends EventTarget {
       if (this.stale(generation)) return;
       let text: string | null;
       try {
-        text = await this.readOutbox(key);
+        text = (await this.readOutbox(key)).text;
       } catch (e) {
         // What IndexedDB holds stays there for a later session; this one
         // keeps its writes in localStorage, which that session reads too.

@@ -129,6 +129,8 @@
   --ink-2: #b8bdc7;
   --ink-3: #9ba1ad;
   --danger: #f08a90;
+  /* 7.4:1 on --danger; white is 2.3:1. */
+  --danger-ink: #15181f;
   --danger-bg: #382427;
   --ok: #7ccf9c;
   --ok-bg: #1b2f28;
@@ -152,6 +154,7 @@
     --ink-2: #b8bdc7;
     --ink-3: #9ba1ad;
     --danger: #f08a90;
+    --danger-ink: #15181f;
     --danger-bg: #382427;
     --ok: #7ccf9c;
     --ok-bg: #1b2f28;

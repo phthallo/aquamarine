@@ -134,7 +134,7 @@ type SignInStep = "probe" | "start" | "github" | "email" | "code";
 // The link in a sign-in email, `<server>/session/magic_link/<code>?email=…&proof=…`:
 // the server takes its proof in place of the token of the request that asked
 // for the code, so the link works where that request was refused or made elsewhere.
-function signInLink(text: string): { code: string; email: string; proof: string } | null {
+export function signInLink(text: string): { code: string; email: string; proof: string } | null {
   let url: URL;
   try {
     url = new URL(text.trim());
@@ -308,9 +308,12 @@ export function SignIn(props: { store: Store }) {
     if (!value) return setError("Enter the code from the email.");
     const link = signInLink(value);
     if (link) return request(() => props.store.redeemCode(link.email, link.code, link.proof));
-    const pending = codeToken?.email === email() ? codeToken.pending : "";
-    return request(() => props.store.redeemCode(email(), value, pending));
+    // A code works only with the token of the request that sent it.
+    if (!token()) return setError("Paste the link from the email, not the code.");
+    return request(() => props.store.redeemCode(email(), value, token()));
   }
+  const token = () => (codeToken?.email === email() ? codeToken.pending : "");
+  const codeLabel = () => !refused() ? "Code" : token() ? "Code or link from the email" : "Link from the email";
 
   if (props.store.signInKnown) begin();
   else probe();
@@ -325,7 +328,7 @@ export function SignIn(props: { store: Store }) {
   const changeServer = () => <Button variant="link" class="h-auto p-0" onClick={() => props.store.clearServer()}>Change server</Button>;
   const backButton = () => <Button variant="ghost" size="sm" onClick={back}>Back</Button>;
   const spinner = (text: string) => <div class="muted"><span class="spinner" />{text}</div>;
-  const err = () => <Show when={error()}><div class="error">{error()}</div></Show>;
+  const err = () => <Show when={error()}><div class="error" role="alert">{error()}</div></Show>;
 
   return (
     <Gate>
@@ -412,12 +415,11 @@ export function SignIn(props: { store: Store }) {
           <Match when={step() === "code"}>
             <p class="muted">Code sent to {email()}</p>
             <TextField class="field" value={code()} onChange={setCode}>
-              <TextFieldLabel>Code</TextFieldLabel>
+              <TextFieldLabel>{codeLabel()}</TextFieldLabel>
               <TextFieldInput type="text" autocomplete="one-time-code" spellcheck={false} ref={focusOnMount} onKeyDown={onEnter(redeem)} />
             </TextField>
             <Button onClick={redeem} disabled={busy()}>{busy() ? "Signing in" : "Sign in"}</Button>
             {err()}
-            <Show when={refused()}><p class="muted">Paste the link from the email instead.</p></Show>
             <div class="row">
               <Button variant="ghost" size="sm" onClick={() => set("email")}>Back</Button>
               <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>

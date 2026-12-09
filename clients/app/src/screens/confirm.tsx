@@ -15,17 +15,25 @@ export interface ConfirmOptions {
   typed?: string;
   // The action as plain text after Cancel, for going ahead against advice.
   quiet?: boolean;
+  // Focus Cancel, as for danger, without a red action.
+  focusCancel?: boolean;
 }
 
 // The server's 409 when the person leaving gave another member a key that
-// member's devices have not opened yet (`members::unopened_keys`).
+// member's devices have not opened yet (`members::unopened_refusal`), as
+// what going ahead does. The answer has no code, so it is known by its
+// text, and the count is read from its start.
 export function unopenedKeys(e: unknown): string | null {
-  return e instanceof ApiError && e.status === 409 && e.message.includes("haven't opened yet") ? e.message : null;
+  if (!(e instanceof ApiError && e.status === 409 && e.message.includes("haven't opened yet"))) return null;
+  const n = Number(e.message.match(/^(\d+) /)?.[1] ?? 0);
+  return n === 1
+    ? "1 encrypted collection has a key you shared that other members haven't opened yet. If you go now, they lose access to that collection until someone shares the key again."
+    : `${n || "Some"} encrypted collections have a key you shared that other members haven't opened yet. If you go now, they lose access to those collections until someone shares the key again.`;
 }
 
 // Runs `act`, and when the server answers that the person leaving would
-// strand keys, asks with its message whether to go ahead; then `act` runs
-// again with `confirmUnopened` set. Resolves false when the person backs out.
+// strand keys, asks whether to go ahead; then `act` runs again with
+// `confirmUnopened` set. Resolves false when the person backs out.
 export async function withUnopenedKeys(title: string, anyway: string, act: (confirmUnopened: boolean) => Promise<unknown>): Promise<boolean> {
   try {
     await act(false);
@@ -107,7 +115,7 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
     // Enter must not confirm something that cannot be undone.
     const focus = (e: Event) => {
       e.preventDefault();
-      (field ?? (options.danger || options.quiet ? cancel : action))?.focus();
+      (field ?? (options.danger || options.quiet || options.focusCancel ? cancel : action))?.focus();
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>

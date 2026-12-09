@@ -99,6 +99,39 @@ describe("saving on close", () => {
     expect(deletes()).toEqual(["/tasks/t1"]);
   });
 
+  it("sends a held delete when the page is hidden after its Undo window ran out with its timer stopped, and not before", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    stop = await saveOnClose(store);
+    const deletes = () => server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path);
+    // A background tab's timers stop; only the clock moves on.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const start = Date.now();
+    store.holdDelete("task", "t1");
+    const hide = () => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      try {
+        document.dispatchEvent(new Event("visibilitychange"));
+      } finally {
+        delete (document as { hidden?: boolean }).hidden;
+      }
+    };
+
+    vi.setSystemTime(start + 5000);
+    hide();
+    vi.useRealTimers();
+    await store.flush();
+    expect(deletes()).toEqual([]);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start + 11000);
+    hide();
+    vi.useRealTimers();
+    await store.flush();
+    expect(deletes()).toEqual(["/tasks/t1"]);
+  });
+
   it("never holds the page for a workspace that saves without sealing", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -188,24 +221,30 @@ describe("saving on close", () => {
 
     let closed = false;
     let focused = false;
+    // The tray's fallback exit stops only while the quit is held.
+    const holds: boolean[] = [];
     mockWindows("main");
-    mockIPC((cmd) => {
+    mockIPC((cmd, args) => {
       if (cmd === "plugin:window|destroy") closed = true;
       if (cmd === "plugin:window|set_focus") focused = true;
+      if (cmd === "quit_hold") holds.push((args as { hold: boolean }).hold);
     }, { shouldMockEvents: true });
     let answer!: (close: boolean) => void;
     let asked = 0;
-    stop = await saveOnClose(store, () => { asked++; return new Promise((r) => { answer = r; }); });
+    let heldWhenAsked: boolean[] = [];
+    stop = await saveOnClose(store, () => { asked++; heldWhenAsked = [...holds]; return new Promise((r) => { answer = r; }); });
 
     await emit("quit-requested");
     await vi.waitFor(() => expect(asked).toBe(1));
     expect(focused).toBe(true);
+    expect(heldWhenAsked).toEqual([true]);
     await emit("quit-requested");
     await new Promise((r) => setTimeout(r, 20));
     expect(asked).toBe(1);
     answer(false);
     await new Promise((r) => setTimeout(r, 20));
     expect(closed).toBe(false);
+    expect(holds).toEqual([true, false]);
     store.stop();
   });
 

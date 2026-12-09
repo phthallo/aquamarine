@@ -89,7 +89,7 @@ describe("command palette", () => {
   });
 
   it.each([
-    ["off", false, ["Search and commandsAlt+K", "Search and commandsCtrl+J"]],
+    ["off", false, ["Search and commandsAlt+K Ctrl+J"]],
     ["on", true, ["Search and commandsAlt+K"]]
   ])("lists the keys for Search and commands in the shortcut list with AI %s", async (_name, ai, keys) => {
     const { store } = await boot();

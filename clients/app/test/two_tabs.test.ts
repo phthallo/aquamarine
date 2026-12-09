@@ -61,31 +61,33 @@ async function twoTabs() {
 const made = (server: ReturnType<typeof fakeServer>, title: string) => server.state.tasks.filter((t: { title: string }) => t.title === title);
 
 describe("two tabs", () => {
-  it("keeps and sends once the writes both tabs queued offline in one workspace, after one of them closes", async () => {
+  it("sends once, at the open tab's next sync and in the order they were made, the writes a tab closed offline queued", async () => {
     const locks = webLocks();
-    const { server, storage, a, b } = await twoTabs();
-    const [lockA] = locks.tabs();
+    const { server, a, b } = await twoTabs();
+    const [, lockB] = locks.tabs();
     server.state.down = true;
-    await a.capture("Call mum");
-    await b.capture("Pack bags");
-    // Unlike a create, an update sent twice reaches the server twice.
-    await a.updateTask("t1", { title: "From a" });
-    await b.updateTask("t1", { title: "From b" });
-    await a.saveNow();
-    await b.saveNow();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // Unlike a create, an update sent twice reaches the server twice.
+      for (const [tab, step, at] of [[a, () => a.capture("Call mum"), 1], [b, () => b.capture("Pack bags"), 2], [a, () => a.updateTask("t1", { title: "From a" }), 3], [b, () => b.updateTask("t1", { title: "From b" }), 4]] as const) {
+        vi.setSystemTime(Date.UTC(2026, 11, 9, 10, at));
+        await step();
+        await tab.saveNow();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
 
-    a.stop();
-    locks.close(lockA);
+    b.stop();
+    locks.close(lockB);
     server.state.down = false;
     const online = server.state.requests.length;
-    const c = await open(storage, server.fetch);
-    stores.push(c);
-    await b.flush();
-    await vi.waitFor(() => expect([c.pending, b.pending]).toEqual([0, 0]));
-    await vi.waitFor(() => expect(made(server, "Call mum")).toHaveLength(1));
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(a.pending).toBe(0));
+    expect(made(server, "Call mum")).toHaveLength(1);
     expect(made(server, "Pack bags")).toHaveLength(1);
     const updates = server.state.requests.slice(online).filter((r) => r.method === "PATCH" && r.path === "/tasks/t1").map((r) => r.body?.title);
-    expect(updates.sort()).toEqual(["From a", "From b"]);
+    expect(updates).toEqual(["From a", "From b"]);
   });
 
   it("sends the offline writes of closed tabs in the order they were made", async () => {

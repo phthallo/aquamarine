@@ -962,17 +962,24 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
-   Today and Lists): the count done, the Now task with its main action, and
-   the next two rows on one line each. The pane's tab names the day. Scoped
-   to .tl-main: the Routine widget reuses .tl rows. `< 341px` matches the
-   code's whole-pixel check for a fractional width such as 340.4px. */
+   Today and Lists): the day with its arrows, the count done, the Now task
+   with its main action (with none, the first task that fits a gap, with Do
+   now), and the next two rows on one line each. The tray goes, and with it
+   its hold on the capture button (today_tray.tsx). Scoped to .tl-main: the
+   Routine widget reuses .tl rows. `< 341px` matches the code's whole-pixel
+   check for a fractional width such as 340.4px. */
 @container pane (width < 341px) {
-  .page > header.tl-head, .today-timeline > .today-tray, .tl-main > .tl-extras { display: none; }
+  .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
   .tl-main > .tl-progress { white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
   .tl-main > .tl::before { display: none; }
-  .tl-main > .tl > :is(.gap, .ai-pending, .tl-earlier, .done, .missed) { display: none; }
+  .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
+  .tl-main > .tl:has(> .now) > .gap, .tl-main > .tl > .gap:not(:has(.tl-gap-task)), .tl-main > .tl > .gap:has(.tl-gap-task) ~ .gap { display: none; }
+  .tl-main > .tl > .gap :is(.tl-meta, .tl-gap-task ~ .tl-gap-task) { display: none; }
+  .tl-main > .tl > .tl-row.gap { grid-template-columns: minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row.gap > time { display: none; }
+  .tl-main > .tl > .gap > .tl-gap { grid-column: 1 / -1; margin-left: 0; }
   .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.gap, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
   .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
   .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
@@ -985,7 +992,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
   @media (pointer: coarse) {
     .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
-    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; }
+    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title, .tl-main > .tl > .gap :is(.tl-pick, .tl-do-now) { min-height: 44px; }
   }
 }
 .tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
@@ -1229,6 +1236,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .notif button.title:hover { text-decoration: underline; text-underline-offset: 2px; } }
 .notif .meta:has(> button) { flex-wrap: wrap; }
 @media (pointer: coarse) { .notif .meta > button { min-height: 44px; } }
+/* A limited run's row: the time beside the title, the answers on a row of their own. */
+.notif.limited .head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.notif.limited .when { flex: none; color: var(--ink-3); font-size: var(--text-xs); }
+.notif-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+@media (pointer: coarse) { .notif-actions > button { min-height: 44px; } }
 
 /* Routine cards */
 .routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); }
@@ -1723,6 +1735,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .meter { --meter-h: 4px; height: var(--meter-h); border-radius: calc(var(--meter-h) / 2); background: var(--surface-2); overflow: hidden; }
 .meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform 300ms var(--ease-out); }
 .meter-fill.ok { background: var(--ok); }
+.meter-fill.warn { background: var(--warn); }
 .meter-fill.over { background: var(--danger); }
 @media (prefers-reduced-motion: reduce) { .meter-fill { transition: none; } }
 .settings .swatches { display: flex; gap: 6px; }
@@ -1748,6 +1761,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row .row { gap: 8px; }
 .settings .check-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .settings .check-list .hint { max-width: 36ch; padding-left: 22px; }
+.settings .check-list .check:has(.sub) { align-items: flex-start; }
+.settings .check-list .check:has(.sub) input { margin-top: 3px; }
+.settings .check-list .check .sub { display: block; color: var(--ink-3); font-size: var(--text-sm); }
 .settings label.check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .settings label.check:has(input:disabled) { color: var(--ink-3); cursor: default; }
 /* Rank: section title, group heading, row label, hint. Groups are set apart

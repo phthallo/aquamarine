@@ -81,7 +81,6 @@ describe("sign-in gate", () => {
 });
 
 describe("an emailed sign-in code", () => {
-  const PASTE = "Paste the link from the email instead.";
   const press = (root: HTMLElement, label: string) => fireEvent.click([...root.querySelectorAll("button")].find((b) => b.textContent === label)!);
   const typeIn = (root: HTMLElement, label: string, value: string) => fireEvent.input(field(root, label), { target: { value } });
   const signIns = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r) => r.method === "POST" && r.path === "/session").map((r) => ({ code: r.body.code, pending: r.body.pending, email: r.body.email_address }));
@@ -99,7 +98,6 @@ describe("an emailed sign-in code", () => {
 
   it("is sent with the token its request was answered", async () => {
     const { server, store, container } = await codeForm();
-    expect(container.textContent).not.toContain(PASTE);
     typeIn(container, "Code", SIGN_IN_CODE.toLowerCase());
     press(container, "Sign in");
     await wait(50);
@@ -113,9 +111,8 @@ describe("an emailed sign-in code", () => {
     server.state.codeRefusal = limit;
     press(container, "Send a new code");
     await wait();
-    expect(container.querySelector(".error")?.textContent).toBe(CODE_REFUSALS[limit]);
-    expect(container.textContent).toContain(PASTE);
-    typeIn(container, "Code", SIGN_IN_CODE);
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(CODE_REFUSALS[limit]);
+    typeIn(container, "Code or link from the email", SIGN_IN_CODE);
     press(container, "Sign in");
     await wait(50);
     expect(signIns(server).map((s) => s.pending)).toEqual(["pending-1"]);
@@ -146,7 +143,7 @@ describe("an emailed sign-in code", () => {
     store.stop();
   });
 
-  it("opens the code form when the first request is refused, and signs in with the emailed link pasted into it", async () => {
+  it("opens a link field when the first request is refused, sends no typed code from it, and signs in with the emailed link pasted into it", async () => {
     const server = fakeServer({ signIn: { github: false } });
     // A code asked for earlier, on another device.
     server.state.codes.push({ email: "sam@example.com", pending: "elsewhere", proof: "proof-earlier", wrong: 0, used: false });
@@ -157,9 +154,13 @@ describe("an emailed sign-in code", () => {
     typeIn(container, "Email", "sam@example.com");
     press(container, "Send code");
     await wait();
-    expect(container.querySelector(".error")?.textContent).toBe(CODE_REFUSALS.many);
-    expect(container.textContent).toContain(PASTE);
-    typeIn(container, "Code", ` https://s/session/magic_link/${SIGN_IN_CODE}?email=Sam%40example.com&proof=proof-earlier `);
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(CODE_REFUSALS.many);
+    typeIn(container, "Link from the email", SIGN_IN_CODE);
+    press(container, "Sign in");
+    await wait(50);
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("Paste the link from the email, not the code.");
+    expect(signIns(server)).toEqual([]);
+    typeIn(container, "Link from the email", ` https://s/session/magic_link/${SIGN_IN_CODE}?email=Sam%40example.com&proof=proof-earlier `);
     press(container, "Sign in");
     await wait(50);
     expect(signIns(server)).toEqual([{ code: SIGN_IN_CODE, pending: "proof-earlier", email: "Sam@example.com" }]);

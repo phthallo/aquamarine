@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "keys_forget",
     "session_token_get",
     "session_token_set",
+    "quit_hold",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<String>) {

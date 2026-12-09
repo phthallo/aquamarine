@@ -195,7 +195,7 @@ describe("a workflow_limited notification", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    await vi.waitFor(() => expect(el.querySelector(".notif .text")!.textContent).toContain("can only"));
+    await vi.waitFor(() => expect(el.querySelector(".notif .text")!.textContent).toContain("can only reach"));
     const answer = (text: string) => [...el.querySelectorAll<HTMLButtonElement>(".notif button")].find((b) => b.textContent === text);
     const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
     const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body]);
@@ -206,34 +206,46 @@ describe("a workflow_limited notification", () => {
     const { el, nav, dispose } = await popover(["notes", "web pages"]);
     const row = el.querySelector<HTMLElement>(".notif")!;
     expect(row.tagName).toBe("DIV");
-    expect(row.querySelector(".title")!.textContent).toBe("Tidy tasks ran with limited access");
-    expect(row.querySelector(".text")!.textContent).toBe(" Claude started it and can only write tasks, so the run couldn't read notes or fetch web pages.");
+    expect(row.querySelector(".head .title")!.textContent).toBe("Tidy tasks ran with limited access");
+    expect(row.querySelector(".head .when")).not.toBeNull();
+    expect(row.querySelector(".text")!.textContent).toBe("Started by Claude, which can only reach tasks.");
     row.querySelector<HTMLButtonElement>(".title")!.click();
     expect(nav.go).toHaveBeenCalledWith("settings/models-and-tools?workflow=w1");
     dispose();
   });
 
-  it("gives the client full access after the confirm, and a cancelled confirm sends nothing", async () => {
+  it("gives the client full access after the confirm, which names what runs gain, says so, and a cancelled confirm sends nothing", async () => {
     const { server, store, answer, confirmButton, puts, dispose } = await popover(["notes"]);
-    answer("Allow for this workflow")!.click();
+    answer("Give full access")!.click();
     await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Give Claude full access to this workflow?"));
-    expect(document.querySelector(".confirm")!.textContent).toContain("Claude will be able to start this workflow with everything the workflow can reach. Text it writes could steer the run.");
+    expect(document.querySelector(".confirm")!.textContent).toContain("Its runs can then also reach notes.");
     confirmButton("Cancel").click();
     await wait(10);
     expect(puts()).toEqual([]);
-    answer("Allow for this workflow")!.click();
+    answer("Give full access")!.click();
     await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
     confirmButton("Allow").click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     expect(puts()).toEqual([["/workflows/w1/clients/d2", { access: "full" }]]);
     expect(server.state.workflows[0].full_access_clients).toEqual(["d2"]);
+    expect(document.getElementById("note")?.textContent).toBe("Claude has full access to Tidy tasks");
     expect(answer("Keep limited")).toBeUndefined();
+    dispose();
+  });
+
+  it("marks the notification read and says so when the workflow is gone", async () => {
+    const { server, store, answer, puts, dispose } = await popover(["notes"]);
+    server.state.workflows.length = 0;
+    answer("Keep limited")!.click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    expect(puts()).toHaveLength(1);
+    expect(document.getElementById("note")?.textContent).toBe("That workflow or client no longer exists.");
     dispose();
   });
 
   it("keeps the client limited without asking, and says what a run with nothing missing went without", async () => {
     const { store, el, answer, puts, dispose } = await popover([]);
-    expect(el.querySelector(".notif .text")!.textContent).toBe(" Claude started it and can only write tasks, so it ran without web pages, remote servers or your own instructions.");
+    expect(el.querySelector(".notif .text")!.textContent).toBe("Started by Claude, which can only reach tasks. It ran without web pages, remote servers or your Behaviour instructions.");
     answer("Keep limited")!.click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     expect(puts()).toEqual([["/workflows/w1/clients/d2", { access: "limited" }]]);
@@ -244,9 +256,9 @@ describe("a workflow_limited notification", () => {
   it("names a connected account's reach, warns that it brings in others' text, and answers through its own route", async () => {
     const { server, store, el, answer, confirmButton, puts, dispose } = await popover(["notes"], { integration: { provider: "todoist", name: "Todoist" } });
     expect(el.querySelector(".notif .title")!.textContent).toBe("Tidy tasks ran with limited access");
-    expect(el.querySelector(".notif .text")!.textContent).toBe(" Todoist started it and can only write tasks, so the run couldn't read notes.");
-    answer("Allow for this workflow")!.click();
-    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Todoist brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach."));
+    expect(el.querySelector(".notif .text")!.textContent).toBe("Started by Todoist, which can only reach tasks.");
+    answer("Give full access")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Text in Todoist could steer the run. Its runs can then also reach notes."));
     confirmButton("Allow").click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     expect(puts()).toEqual([["/workflows/w1/integrations/todoist", { access: "full" }]]);

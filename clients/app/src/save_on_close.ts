@@ -15,12 +15,17 @@ const CLOSE_WAIT_MS = 3000;
 // Deletes waiting out their Undo window are sent only once the page is
 // really going (pagehide, the desktop window closing to the tray or
 // quitting): a hidden page, or one whose "leave site?" is answered with
-// stay, can still undo them.
+// stay, can still undo them. A page hidden after their window ran out sends
+// them then, as a mobile browser may close it without a pagehide.
 // Resolves to a function that removes the listeners.
 export async function saveOnClose(store: Store, closeAnyway: () => Promise<boolean> = async () => false): Promise<() => void> {
   const save = () => { void store.saveNow(); };
   const gone = () => { void store.saveNow(true); };
-  const hidden = () => { if (document.hidden) save(); };
+  const hidden = () => {
+    if (!document.hidden) return;
+    store.commitEndedHolds();
+    save();
+  };
   const leaving = (e: BeforeUnloadEvent) => {
     save();
     if (store.unsaved) e.preventDefault();
@@ -36,6 +41,7 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
   if (inTauri()) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const { listen } = await import("@tauri-apps/api/event");
+    const { invoke } = await import("@tauri-apps/api/core");
     const win = getCurrentWindow();
     const saved = async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -57,13 +63,19 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
       await saved();
       if (store.unsaved) {
         asking = true;
+        // The tray ends the app on its own if the webview never answers; this
+        // stops it while the person decides.
+        await invoke("quit_hold", { hold: true }).catch(() => {});
+        let quitting = false;
         try {
           await win.show().catch(() => {});
           await win.setFocus().catch(() => {});
-          if (!(await closeAnyway())) return;
+          quitting = await closeAnyway();
         } finally {
           asking = false;
+          if (!quitting) await invoke("quit_hold", { hold: false }).catch(() => {});
         }
+        if (!quitting) return;
       }
       await win.destroy();
     });

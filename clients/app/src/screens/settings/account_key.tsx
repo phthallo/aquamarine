@@ -109,10 +109,10 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
     if (filesSealed()) return filesSealed();
     const { left, taken, unopened } = plainLeft();
     const failed = [
-      taken ? `${attachments(taken)} could not be encrypted because another file has the same name` : "",
-      unopened ? `${attachments(unopened)} could not be encrypted on this device` : ""
+      taken ? `${taken === 1 ? "1 attachment wasn't" : `${taken} attachments weren't`} encrypted: another file has the same name. Rename one.` : "",
+      unopened ? `${attachments(unopened)} could not be encrypted on this device.` : ""
     ].filter(Boolean);
-    if (failed.length) return failed.join(". ");
+    if (failed.length) return failed.join(" ");
     return left ? `${left === 1 ? "1 attachment is" : `${left} attachments are`} still being encrypted` : null;
   };
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
+import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
@@ -14,6 +14,7 @@ import { keysFor } from "../src/collection_keys";
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const leaveButton = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Leave Personal");
 
 async function open(preferences: Record<string, unknown>, tab?: string, options: Record<string, unknown> = {}) {
   const server = fakeServer({ preferences, ...options });
@@ -146,7 +147,7 @@ describe("settings", () => {
     it("is offered to a member other than the owner, asks first, and leaves", async () => {
       const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
       await tick();
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.textContent).toContain("Leave Personal?"));
       dialogButton("Leave").click();
       await vi.waitFor(() => expect(store.accountId).toBeNull());
@@ -158,7 +159,7 @@ describe("settings", () => {
       const { el, rowOf } = await open({}, "members-and-folder");
       await tick();
       expect(rowOf("Delete this workspace")).toBeDefined();
-      expect(rowOf("Leave this workspace")).toBeUndefined();
+      expect(leaveButton(el)).toBeUndefined();
       el.remove();
     });
 
@@ -169,7 +170,7 @@ describe("settings", () => {
       await store.capture("Call mum");
       server.state.down = false;
       server.state.refuse = 503;
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(document.querySelector("[role=dialog]")).not.toBeNull());
       dialogButton("Leave").click();
       await vi.waitFor(() => expect(document.body.textContent).toContain("1 change hasn't synced yet. Try again once it has."));
@@ -236,13 +237,41 @@ describe("settings", () => {
       el.remove();
     });
 
-    it("says when other members' devices haven't opened a key yet, and goes ahead with the same code only on Delete anyway", async () => {
+    it("accepts the link from an earlier email when the first code request is refused, and no typed code", async () => {
+      const opened = await open({}, "sign-in-and-devices");
+      const { server, store, el } = opened;
+      await tick();
+      // A code asked for earlier, from the sign-in screen.
+      server.state.codes.push({ email: "ada@example.com", pending: "elsewhere", proof: "proof-earlier", wrong: 0, used: false });
+      server.state.codeRefusal = "many";
+      opened.button("Delete my account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Delete your account?"));
+      dialogButton("Email me a code").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Link from the email"));
+      expect(dialog()?.querySelector("[role=alert]")?.textContent).toBe(CODE_REFUSALS.many);
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Paste the link from the email, not the code."));
+      expect(deletes(server)).toEqual([]);
+      typeCode(`https://s/session/magic_link/${SIGN_IN_CODE}?email=ada%40example.com&proof=proof-earlier`);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "proof-earlier" }]);
+      el.remove();
+    });
+
+    it("says when other members haven't opened a key yet, moves to Cancel, ignores Enter, and goes ahead with the same code only on Delete anyway", async () => {
       const { server, store, el } = await codeAsked({ unopenedKeys: 2 });
       typeCode(SIGN_IN_CODE);
       dialogButton("Delete account").click();
-      await vi.waitFor(() => expect(dialog()?.textContent).toContain("2 encrypted collections have a key the other members' devices haven't opened yet. They open it the next time they use the app."));
+      await vi.waitFor(() => expect(dialog()?.querySelector("p[role=alert]")?.textContent).toBe("2 encrypted collections have a key you shared that other members haven't opened yet. If you go now, they lose access to those collections until someone shares the key again."));
       expect(dialogButton("Delete account")).toBeUndefined();
       expect(dialogButton("Delete anyway").dataset.variant).toBe("danger-quiet");
+      expect(document.activeElement).toBe(dialogButton("Cancel"));
+      expect(dialogButton("Send a new code")).toBeDefined();
+      dialog()!.querySelector("form")!.requestSubmit();
+      await tick();
+      expect(deletes(server)).toHaveLength(1);
       dialogButton("Delete anyway").click();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1", confirm_unopened_keys: true }]);
@@ -252,7 +281,7 @@ describe("settings", () => {
 
   describe("leaving keys other members' devices haven't opened", () => {
     const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text);
-    const warning = "1 encrypted collection has a key the other members' devices haven't opened yet. They open it the next time they use the app.";
+    const warning = "1 encrypted collection has a key you shared that other members haven't opened yet. If you go now, they lose access to that collection until someone shares the key again.";
     const owner = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: false, created_at: "2026-11-01T10:00:00Z" };
     const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: true, created_at: "2026-11-02T10:00:00Z" };
     const sent = (server: ReturnType<typeof fakeServer>, path: string) => server.state.requests.filter((r) => r.method === "DELETE" && r.path === path).map((r) => r.body);
@@ -266,13 +295,13 @@ describe("settings", () => {
     it("asks again with the server's message before leaving, and Cancel keeps the membership", async () => {
       const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo], unopenedKeys: 1 });
       await tick();
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(dialogButton("Leave")).toBeDefined());
       dialogButton("Leave")!.click();
       await answerWarning("Cancel");
       await tick();
       expect(store.accountId).toBe("a1");
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(dialogButton("Leave")).toBeDefined());
       dialogButton("Leave")!.click();
       await answerWarning("Leave anyway");
