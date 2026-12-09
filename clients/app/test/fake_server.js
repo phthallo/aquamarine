@@ -1,3 +1,123 @@
+// `workflow_blocks` of GET /ai/settings, as routes/workflow_starts.rs and
+// routes/workflow_conditions.rs answer it.
+const WORKFLOW_RECORDS = [["Task", "task"], ["CalendarEvent", "calendar event"], ["Page", "note"]];
+const CONDITION_KINDS = /** @type {const} */ ([
+  ["time_between", "clock", []], ["day_in", "clock", []], ["made_by", "maker", ["Task", "CalendarEvent", "Page"]], ["tag", "record", ["Task", "CalendarEvent", "Page"]],
+  ...["task_project", "task_priority", "task_completed", "task_has_due", "task_due_within", "task_title_contains"].map((k) => [k, "record", ["Task"]]),
+  ...["event_starts_within", "event_all_day", "event_source", "event_title_contains"].map((k) => [k, "record", ["CalendarEvent"]]),
+  ...["note_folder", "note_daily", "note_favorite", "note_category", "note_title_contains"].map((k) => [k, "record", ["Page"]]),
+  ["record_field", "record", ["ExtensionRecord"]]
+]);
+export const WORKFLOW_BLOCKS = {
+  records: WORKFLOW_RECORDS.map(([record, label]) => ({ record, label, actions: ["created", "updated", "deleted", ...(record === "Task" ? ["completed"] : [])], sealed: false })),
+  conditions: CONDITION_KINDS.map(([kind, group, records]) => ({ kind, group, records, reads_text: kind.endsWith("_title_contains"), fields: [] }))
+};
+
+// The server's `Array#to_sentence` of several refusals (params.rs).
+const sentence = (/** @type {string[]} */ m) => (m.length < 3 ? m.join(" and ") : `${m.slice(0, -1).join(", ")}, and ${m.at(-1)}`);
+
+// The `starts` and `conditions` a workflow write sends, checked and filled
+// in as the server stores them, or the 422 message. The fields of a
+// workflow before it had starts are refused, even when null.
+// `known`: the workspace's tags, the record kinds whose titles are sealed,
+// the installed extensions' collections (`workflow_blocks.records` entries),
+// and the starts and conditions stored before, which are not checked again
+// unchanged.
+function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; sealed: string[]; projects?: string[]; folders?: string[]; collections?: any[]; before?: any; starts?: any[] }} */ known = { tags: [], sealed: [] }) {
+  const collections = known.collections ?? [];
+  const collectionOf = (/** @type {any} */ s) => collections.find((r) => r.extension_id === s.extension_id && r.collection === s.collection);
+  if (["trigger", "days", "run_at", "every_hours", "on_record", "on_action"].some((key) => key in body)) return "Send starts in place of trigger, days, run_at, every_hours, on_record and on_action";
+  /** @type {any} */
+  const out = {};
+  /** @type {string[]} */
+  const errors = [];
+  const add = (/** @type {string} */ m) => { if (!errors.includes(m)) errors.push(m); };
+  if ("starts" in body) {
+    const sent = body.starts ?? [];
+    if (!Array.isArray(sent)) return "Starts must be a list";
+    if (sent.length > 5) add("A workflow can have at most 5 starts");
+    // A start on a collection no longer installed is refused only when the
+    // starts or conditions change.
+    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection"];
+    const unchanged = !!known.starts && JSON.stringify(body.conditions ?? null) === JSON.stringify(known.before ?? null) && sent.length === known.starts.length && sent.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null)));
+    /** @type {any[]} */
+    const starts = [];
+    for (const s of sent) {
+      if (!["schedule", "interval", "change", "call"].includes(s?.kind)) { add("Start kind must be schedule, interval, change or call"); continue; }
+      const start = { id: `ws${++startIds}`, kind: s.kind, days: null, run_at: null, every_hours: null, on_record: null, on_action: null, extension_id: null, collection: null };
+      if (s.kind === "schedule") {
+        if (/^(daily|weekdays|(MO|TU|WE|TH|FR|SA|SU)(,(MO|TU|WE|TH|FR|SA|SU))*)$/.test(s.days ?? "")) start.days = s.days;
+        else add("Days must be daily, weekdays or day codes such as MO,WE");
+        if (/^([01]\d|2[0-3]):[0-5]\d$/.test(s.run_at ?? "")) start.run_at = s.run_at;
+        else add("Run at must be a time such as 07:00");
+      } else if (s.kind === "interval") {
+        if (Number.isInteger(s.every_hours) && s.every_hours >= 1 && s.every_hours <= 168) start.every_hours = s.every_hours;
+        else add("Every hours must be a whole number from 1 to 168");
+      } else if (s.kind === "change") {
+        if (!WORKFLOW_RECORDS.some(([r]) => r === s.on_record) && s.on_record !== "ExtensionRecord") add("On record must be Task, CalendarEvent, Page or ExtensionRecord");
+        else if (!["created", "updated", "deleted", ...(s.on_record === "Task" ? ["completed"] : [])].includes(s.on_action)) add("On action must be created, updated or deleted, or completed for a task");
+        else if (s.on_record === "ExtensionRecord" && !collectionOf(s) && !unchanged) add("A start on ExtensionRecord needs the extension_id and collection of an installed extension");
+        Object.assign(start, { on_record: s.on_record, on_action: s.on_action });
+        if (s.on_record === "ExtensionRecord") Object.assign(start, { extension_id: s.extension_id ?? null, collection: s.collection ?? null });
+      }
+      Object.assign(start, { missing: s.on_record === "ExtensionRecord" && !collectionOf(s) });
+      const same = (/** @type {any} */ a) => KEYS.every((k) => a[k] === start[/** @type {keyof typeof start} */ (k)]);
+      if (starts.some(same)) add("The same start can't be added twice");
+      starts.push(start);
+    }
+    out.starts = starts;
+  }
+  if ("conditions" in body) {
+    const c = body.conditions;
+    const items = c?.items ?? [];
+    const conditions = items.flatMap((/** @type {any} */ i) => (i && !("kind" in i) && i.items ? i.items : [i]));
+    if (conditions.length > 8 || items.filter((/** @type {any} */ i) => !("kind" in i)).length > 4) add("A workflow can have at most 8 conditions in at most 4 groups");
+    if ([...(c?.clock ?? []), ...conditions].some((/** @type {any} */ x) => !CONDITION_KINDS.some(([kind]) => kind === x?.kind))) add(`Condition kind must be one of ${CONDITION_KINDS.map(([kind]) => kind).join(", ")}`);
+    const clock = c?.clock ?? [];
+    if (clock.some((/** @type {any} */ x, /** @type {number} */ i) => clock.findIndex((/** @type {any} */ y) => y.kind === x.kind) !== i)) add("Clock can have one time_between and one day_in");
+    if (clock.some((/** @type {any} */ x) => x.kind === "time_between" && x.from === x.to)) add("time_between needs two different times");
+    // Checked again when the conditions or the starts change (`reconditioned`).
+    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection"];
+    const restarted = "starts" in body && !(known.starts && body.starts?.length === known.starts.length
+      && body.starts.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null))));
+    if (restarted || JSON.stringify(c ?? null) !== JSON.stringify(known.before ?? null)) {
+      for (const x of conditions) {
+        if (x.kind === "tag" && !known.tags.includes(x.tag)) add(`There is no tag named ${x.tag} in this workspace`);
+        if (x.kind === "task_project" && known.projects && !known.projects.includes(x.project_id)) add("A condition names a project that no longer exists. Remove it.");
+        if (x.kind === "note_folder" && known.folders && !known.folders.includes(x.page_id)) add("A condition names a folder that no longer exists. Remove it.");
+        const record = x.kind === "event_title_contains" ? "CalendarEvent" : x.kind === "note_title_contains" ? "Page" : null;
+        if (record && known.sealed.includes(record)) add(`Title contains can't be used for a ${record === "Page" ? "note" : "calendar event"}: they are end-to-end encrypted in this workspace, so the server can't read their titles`);
+        if (x.kind === "record_field") {
+          const op = x.op;
+          const v = x.value;
+          const valid = op === "is" ? v != null : op === "contains" ? typeof v === "string" : op === "lt" || op === "gt" ? typeof v === "number" : Number.isInteger(v) && v >= 0 && v <= 365;
+          if (!valid) { add("record_field value must be text for contains, a number for lt and gt, and a whole number from 0 to 365 for within_days"); continue; }
+          const watched = (out.starts ?? known.starts ?? []).map(collectionOf).filter(Boolean);
+          const sealedOne = watched.find((/** @type {any} */ r) => r.sealed);
+          const types = watched.flatMap((/** @type {any} */ r) => r.fields ?? []).filter((/** @type {any} */ f) => f.field === x.field).map((/** @type {any} */ f) => f.type);
+          // The type the test fits, as `FieldTest::fits` reads it.
+          const fits = op === "is" ? (typeof v === "string" ? "text" : typeof v === "boolean" ? "bool" : "number") : op === "contains" ? "text" : op === "within_days" ? "date" : "number";
+          if (!watched.length) add("record_field needs a start on an extension collection");
+          else if (sealedOne) add(`record_field can't be used for ${sealedOne.collection}: it is end-to-end encrypted in this workspace, so the server can't read its fields. Use tag instead`);
+          else if (!types.length) add(`record_field names ${x.field}, which no collection this workflow starts on declares`);
+          else if (!types.includes(fits)) add(`record_field can't test ${x.field} with ${op}`);
+        }
+      }
+    }
+    out.conditions = !c || (!c.clock?.length && !items.length) ? null : { clock: c.clock ?? [], match: c.match === "any" ? "any" : "all", items };
+  }
+  return errors.length ? sentence(errors) : out;
+}
+let startIds = 0;
+
+// The code every emailed sign-in code is in the fake server.
+export const SIGN_IN_CODE = "AB12CD34";
+// The 429s of POST /session/code (sessions.rs `CODE_TOO_SOON`, `CODE_TOO_MANY`).
+export const CODE_REFUSALS = {
+  soon: "A code was sent to this address less than a minute ago. Wait a minute, then request another.",
+  many: "Too many codes were sent to this address in the last hour. Use the last one sent, or try again later."
+};
+
 // A fetch stand-in that answers the API routes the store uses, with
 // records kept in memory.
 export function fakeServer(options = {}) {
@@ -8,6 +128,11 @@ export function fakeServer(options = {}) {
     githubPolls: 0,
     githubReady: options.githubReady ?? 1,
     githubSlowDown: options.githubSlowDown ?? false,
+    // Emailed sign-in codes, each with the pending token its request was
+    // answered and the proof its email link carries. Every code is SIGN_IN_CODE.
+    codes: /** @type {{ email: string, pending: string, proof: string, wrong: number, used: boolean }[]} */ ([]),
+    // While set, POST /session/code is refused with that limit's 429.
+    codeRefusal: /** @type {"soon" | "many" | null} */ (null),
     cursor: 3,
     changes: [],
     tasks: options.tasks || [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }],
@@ -28,6 +153,8 @@ export function fakeServer(options = {}) {
     // The tools GET /workflows/tools offers a workflow to run by itself.
     workflowTools: /** @type {any[]} */ (options.workflowTools || []),
     events: options.events || [],
+    // Tokens answered 401, as the server does once it signs them out.
+    signedOut: /** @type {(string | null)[]} */ ([]),
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     /** @type {any[]} */
     runners: options.runners || [],
@@ -35,6 +162,8 @@ export function fakeServer(options = {}) {
     connections: options.connections || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
+    // The bytes the workspace's files take and its limit, as the member routes answer them.
+    storage: options.storage || { used: 0, limit: 5 * 1024 ** 3 },
     passkeys: options.passkeys || [],
     decisions: /** @type {any[]} */ ([]),
     // Registered extension declarations by id, and their records.
@@ -56,9 +185,17 @@ export function fakeServer(options = {}) {
     identity: /** @type {any} */ (null),
     requests: /** @type {{ method: string, path: string, query: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
+    // DELETE /profile went through: the person's tokens are gone.
+    accountDeleted: false,
     down: false,
     // true refuses every write with 422; a number refuses with that status.
     refuse: /** @type {boolean | number} */ (false),
+    // How many of the next note or tag writes meet a concurrent change twice,
+    // and are answered 409 with nothing written.
+    deadlocks: 0,
+    // The encrypted collections whose key the person leaving gave other
+    // members whose devices haven't opened it (`members::unopened_keys`).
+    unopenedKeys: options.unopenedKeys || 0,
     onboardingStep: /** @type {string | null} */ (null),
     onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
     comments: /** @type {any[]} */ ([])
@@ -76,6 +213,16 @@ export function fakeServer(options = {}) {
   // record with 200 and makes nothing.
   const repeat = (list, body) => (body.id ? list.find((r) => r.id === body.id) : null);
   const captures = new Map();
+
+  // `redeem_magic_link`: the unused code of `email` that `pending` (the
+  // token POST /session/code answered, or its email link's proof) names,
+  // or why there is none.
+  function redeemCode(email, pending) {
+    const found = pending ? state.codes.find((c) => !c.used && c.email === String(email || "").trim().toLowerCase() && (c.pending === pending || c.proof === pending)) : null;
+    if (!found) return "That code has expired. Request a new one.";
+    if (found.wrong >= 10) return "Too many wrong codes. Request a new code.";
+    return found;
+  }
 
   // A distinct updated_at per write, as the server's would be.
   let clock = 0;
@@ -117,11 +264,26 @@ export function fakeServer(options = {}) {
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
     if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, state.refuse === true ? 422 : state.refuse);
-    if (state.unauthorized) return json({ error: "Sign in again" }, 401);
+    if (state.unauthorized || (state.accountDeleted && path !== "/server")) return json({ error: "Sign in again" }, 401);
+    if (state.signedOut.includes(init.headers?.Authorization?.replace(/^Bearer /, ""))) return json({ error: "unauthenticated" }, 401);
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
-    if (path === "/session/code" && method === "POST") return json({ ok: true });
-    if (path === "/session" && method === "POST") return body.code === "123456" ? json({ token: "tok", user: me.user, accounts: me.accounts }, 201) : json({ error: "That code is wrong" }, 422);
+    if (path === "/session/code" && method === "POST") {
+      if (state.codeRefusal) return json({ error: CODE_REFUSALS[state.codeRefusal] }, 429);
+      const sent = { email: String(body.email_address || "").trim().toLowerCase(), pending: `pending-${state.codes.length + 1}`, proof: `proof-${state.codes.length + 1}`, wrong: 0, used: false };
+      state.codes.push(sent);
+      return json({ pending: sent.pending }, 202);
+    }
+    if (path === "/session" && method === "POST") {
+      const found = redeemCode(body.email_address, body.pending);
+      if (typeof found === "string") return json({ error: found }, 401);
+      if (String(body.code || "").trim().toUpperCase() !== SIGN_IN_CODE) {
+        found.wrong++;
+        return json({ error: "That code is not right. Check it and try again." }, 401);
+      }
+      found.used = true;
+      return json({ token: "tok", user: me.user, accounts: me.accounts }, 201);
+    }
     if (path === "/session" && method === "DELETE") return json(null, 204);
     if (path === "/session/capabilities" && method === "PUT") return json(null, 204);
     if (path === "/session/github/device") return json({ device_code: "dev", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 1 });
@@ -151,7 +313,7 @@ export function fakeServer(options = {}) {
       }
       return json(onboarding());
     }
-    if (path === "/profile") {
+    if (path === "/profile" && method === "POST") {
       // Like the server, the first workspace takes the given name or one made from the person's.
       me.account.name = me.accounts[0].name = String(body.workspace || "").trim() || `${body.name}'s workspace`;
       return json({ user: { id: "u1", name: body.name }, accounts: me.accounts }, 201);
@@ -244,17 +406,56 @@ export function fakeServer(options = {}) {
         return json(null, 204);
       }
     }
-    if (path === "/settings/members") return json({ members: state.members, invitations: state.invitations });
+    const membersPayload = () => ({ members: state.members, invitations: state.invitations, files: state.storage });
+    if (path === "/settings/members") return json(membersPayload());
+    const you = () => state.members.find((m) => m.you);
+    // `members::unopened_keys`: keys the leaver gave that other members' devices haven't opened.
+    const stranded = () => state.unopenedKeys > 0 && !body?.confirm_unopened_keys
+      && json({ error: `${state.unopenedKeys} encrypted collection${state.unopenedKeys === 1 ? " has" : "s have"} a key the other members' devices haven't opened yet. They open it the next time they use the app.`, code: "unopened_keys", count: state.unopenedKeys }, 409);
+    if (path === "/settings/membership" && method === "DELETE") {
+      if (you()?.role === "owner") return json({ error: "The owner cannot leave the workspace. Delete it instead, once it has no other members." }, 422);
+      const refused = stranded();
+      if (refused) return refused;
+      state.members = state.members.filter((m) => !m.you);
+      me.accounts = me.accounts.filter((a) => a.id !== me.account.id);
+      return json(null, 204);
+    }
+    // As `destroy_profile`: the code first, which a refusal after it leaves unused.
+    if (path === "/profile" && method === "DELETE") {
+      const found = redeemCode(you()?.email_address, body.pending);
+      if (typeof found === "string") return json({ error: found }, 422);
+      if (String(body.code || "").trim().toUpperCase() !== SIGN_IN_CODE) {
+        found.wrong++;
+        return json({ error: "That code is not right. Check it and try again." }, 422);
+      }
+      if (you()?.role === "owner" && state.members.length > 1) return json({ error: `You own ${me.account.name}, which has other members. Remove them or delete that workspace first.` }, 422);
+      const refused = stranded();
+      if (refused) return refused;
+      const live = state.pages.filter((p) => p.publication?.live);
+      if (live.length && !body.confirm_takedown) {
+        return json({ error: `This takes ${live.length === 1 ? "a published page" : `${live.length} published pages`} offline.`, publications: live.map((p) => ({ title: p.title, path: p.publication.path, url: `https://s${p.publication.path}` })), linked_from: [] }, 409);
+      }
+      found.used = true;
+      state.accountDeleted = true;
+      return json(null, 204);
+    }
     const membership = path.match(/^\/settings\/members\/([^/]+)$/);
+    if (membership && method === "DELETE") {
+      if (!state.members.some((m) => m.id === membership[1])) return json({ error: "not found" }, 404);
+      const refused = stranded();
+      if (refused) return refused;
+      state.members = state.members.filter((m) => m.id !== membership[1]);
+      return json(null, 204);
+    }
     if (membership && method === "PATCH") {
       const record = state.members.find((m) => m.id === membership[1]);
       if (!record) return json({ error: "not found" }, 404);
       record.role = body.role;
-      return json({ members: state.members, invitations: state.invitations });
+      return json(membersPayload());
     }
     if (path === "/settings/invitations" && method === "POST") {
       state.invitations.push({ id: `i${state.invitations.length + 1}`, email_address: body.email_address, created_at: new Date().toISOString() });
-      return json({ members: state.members, invitations: state.invitations }, 201);
+      return json(membersPayload(), 201);
     }
     if (path === "/settings/passkeys/options" && method === "POST") {
       return json({ challenge: "AQID", challenge_token: "signed", rp: { name: "Aquamarine", id: "s" }, user: { id: "ab12", name: "ada@example.com", displayName: "Ada" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], excludeCredentials: [{ type: "public-key", id: "BAUG" }] });
@@ -450,6 +651,24 @@ export function fakeServer(options = {}) {
       }
       return json(pages.map(({ body: _b, ...p }) => p));
     }
+    const deadlocked = (/** @type {string} */ text) => state.deadlocks > 0 && (state.deadlocks--, json({ error: `${text} changed meanwhile. Try again.` }, 409));
+    if (/^\/pages(\/[^/]+)?$/.test(path) && ["POST", "PATCH"].includes(method)) {
+      const refused = deadlocked("The note or one of its tags");
+      if (refused) return refused;
+    }
+    if (/^\/settings\/tags\/[^/]+$/.test(path) && ["PATCH", "DELETE"].includes(method)) {
+      const refused = deadlocked("The tag or a record that uses it");
+      if (refused) return refused;
+      const name = decodeURIComponent(path.split("/").pop() || "");
+      const holders = [...state.pages, ...state.tasks, ...state.records].filter((r) => r.tags?.includes(name));
+      if (method === "DELETE") {
+        for (const r of holders) r.tags = r.tags.filter((/** @type {string} */ t) => t !== name);
+        return json(null, 204);
+      }
+      const next = body.name ?? name;
+      for (const r of holders) r.tags = r.tags.map((/** @type {string} */ t) => (t === name ? next : t));
+      return json({ id: name, name: next, color: body.color ?? options.tagColors?.[name] ?? "gray", uses: holders.length });
+    }
     if (path === "/pages" && method === "POST") {
       // A sealed page keeps the id its ciphertext was bound to, and answers its text null.
       const known = repeat(state.pages, body);
@@ -496,6 +715,10 @@ export function fakeServer(options = {}) {
       if (attrs.ciphertext) delete page.body;
       Object.assign(page, attrs, { updated_at: stamp() });
       return json(page.ciphertext ? { ...page, body: null } : page);
+    }
+    if (pageMatch && method === "DELETE") {
+      state.pages = state.pages.filter((p) => p.id !== pageMatch[1]);
+      return json(null, 204);
     }
     if (path === "/routines" && method === "GET") return json(state.routines);
     if (path === "/routines" && method === "POST") {
@@ -588,7 +811,7 @@ export function fakeServer(options = {}) {
     }
     // `options.ai`: the member's AI settings; without it the route is missing.
     if (path === "/ai/settings" && method === "GET" && options.ai) {
-      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change"], ...options.ai });
+      return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change", "call"], workflow_blocks: WORKFLOW_BLOCKS, ...options.ai });
     }
     // Stops a workflow's running run; one that has ended is answered as it is.
     const cancelled = method === "POST" && path.match(/^\/ai\/runs\/([^/]+)\/cancel$/);
@@ -603,7 +826,24 @@ export function fakeServer(options = {}) {
     // Workflows. A run ends at once, and no next start is worked out.
     // `waiting_for_device` counts, across its runs, the changes a device applies by itself.
     const waitingForDevice = (/** @type {any} */ w) => (state.workflowRuns[w.id] || []).flatMap((r) => r.actions || []).filter((a) => a.auto_apply && a.status === "proposed").length;
-    if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...w })));
+    const tagNames = () => [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || []);
+    // The places of the conditions whose tag, project or folder is gone (`workflow_conditions::gone`).
+    const conditionsGone = (/** @type {any} */ w) => {
+      const gone = (/** @type {any} */ c) => (c.kind === "tag" && !tagNames().includes(c.tag))
+        || (c.kind === "task_project" && !state.projects.some((p) => p.id === c.project_id))
+        || (c.kind === "note_folder" && !state.pages.some((p) => p.id === c.page_id));
+      return (w.conditions?.items ?? []).flatMap((/** @type {any} */ item, /** @type {number} */ i) => ("kind" in item ? (gone(item) ? [[i]] : [])
+        : item.items.flatMap((/** @type {any} */ c, /** @type {number} */ j) => (gone(c) ? [[i, j]] : []))));
+    };
+    const answer = (/** @type {any} */ w) => ({ ...w, conditions_gone: conditionsGone(w) });
+    // Sets a workflow's `full_access_clients` and its writers' `full_access`.
+    const trust = (/** @type {any} */ w, /** @type {string[]} */ ids) => {
+      w.full_access_clients = [...new Set(ids)];
+      for (const writer of w.writers || []) writer.full_access = ids.includes(writer.id);
+    };
+    // A member's own workflows, not an extension's; waiting proposals don't count.
+    const tooMany = () => state.workflows.filter((w) => !w.proposed_by && !w.extension).length >= 20 && json({ error: "You can have at most 20 workflows. Delete one first." }, 422);
+    if (path === "/workflows" && method === "GET") return json(state.workflows.map((w) => ({ waiting_for_device: waitingForDevice(w), ...answer(w) })));
     if (path === "/workflows/tools" && method === "GET") return json(state.workflowTools);
     // A workflow has instructions or one tool to run, never both. The tool
     // must be offered, with its required arguments, and a remote one's
@@ -621,12 +861,36 @@ export function fakeServer(options = {}) {
       return missing.length === 1 ? `${missing[0]} is required` : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)} are required`;
     };
     const stepSent = (/** @type {any} */ b) => ["instructions", "tool", "tool_arguments"].some((key) => key in b);
+    const known =(/** @type {any} */ before, /** @type {any[] | undefined} */ starts = undefined) => ({
+      tags: tagNames(),
+      projects: state.projects.map((p) => p.id),
+      folders: state.pages.map((p) => p.id),
+      sealed: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.sealed && r.record !== "ExtensionRecord").map((/** @type {any} */ r) => r.record) ?? [],
+      collections: (options.ai?.workflow_blocks ?? WORKFLOW_BLOCKS).records?.filter((/** @type {any} */ r) => r.record === "ExtensionRecord") ?? [],
+      before,
+      starts
+    });
+    // Proposals, from an outside client with propose:workflows: a body with
+    // `proposed_by` stands for one here.
+    const REVIEW_EVERY_SETTING = "A proposed workflow is turned on only by a save that sends every setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions or tool with tool_arguments.";
+    const reviewed = (/** @type {any} */ b) => ["name", "starts", "conditions", "saves", "fetches", "remote_server_ids"].every((k) => k in b) && (b.tool != null ? "tool_arguments" in b : "instructions" in b);
+    if (path === "/workflows" && method === "POST" && body?.proposed_by) {
+      if (state.workflows.filter((w) => w.proposed_by).length >= 10) return json({ error: "10 proposed workflows already wait for review. Withdraw one first." }, 422);
+      const workflow = { id: `w${state.workflows.length + 1}`, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null, ...body, enabled: false, saves: false, fetches: false, proposed_saves: !!body.saves, proposed_fetches: !!body.fetches };
+      // Stored as sent: nothing it names is looked up until the review save.
+      state.workflows.push(workflow);
+      return json({ ...workflow, conditions_gone: [] }, 201);
+    }
     if (path === "/workflows" && method === "POST") {
+      const full = tooMany();
+      if (full) return full;
+      const blocks = workflowBlocks(body, known(null));
+      if (typeof blocks === "string") return json({ error: blocks }, 422);
       const refusal = stepRefusal(body);
       if (refusal) return json({ error: refusal }, 422);
-      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body };
+      const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body, starts: [], conditions: null, ...blocks };
       state.workflows.push(workflow);
-      return json(workflow, 201);
+      return json(answer(workflow), 201);
     }
     if (path === "/workflows/writers" && method === "GET") {
       const writers = state.workflowWriters[u.searchParams.get("record")] ?? [];
@@ -716,9 +980,12 @@ export function fakeServer(options = {}) {
         if (body?.scopes) state.workflowScopes[found.id] = body.scopes;
         return json(Object.assign(found, { enabled: true, failures: 0 }));
       }
-      const { id: _id, purpose, ...fields } = declared;
+      // A manifest names its one start with `trigger` and that kind's fields.
+      const { id: _id, purpose, trigger, days, run_at, every_hours, on_record, on_action, ...fields } = declared;
+      const declaredStarts = !trigger || trigger === "manual" ? [] : [{ kind: trigger, days, run_at, every_hours, on_record, on_action }];
       const workflow = {
         id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, saves: false, runs_on: "server", ...fields,
+        starts: /** @type {any} */ (workflowBlocks({ starts: declaredStarts })).starts, conditions: null,
         extension: { id: extensionId, key, name: extensionId, purpose }
       };
       state.workflows.push(workflow);
@@ -733,10 +1000,30 @@ export function fakeServer(options = {}) {
         workflow.key = null;
         return json(null, 204);
       }
+      if (workflow.proposed_by) return json({ error: "A proposed workflow can't hold a key copy. Review and save it first." }, 422);
       const key = grantFor(workflow, body);
       if (Array.isArray(key)) return json({ error: key[1] }, key[0]);
       workflow.key = key;
       return json(workflow);
+    }
+    const clientMatch = path.match(/^\/workflows\/([^/]+)\/clients\/([^/]+)$/);
+    if (clientMatch && method === "PUT") {
+      const workflow = state.workflows.find((w) => w.id === clientMatch[1]);
+      if (!workflow) return json({ error: "Not found" }, 404);
+      if (!["full", "limited"].includes(body?.access)) return json({ error: "Access must be full or limited" }, 422);
+      const others = (workflow.full_access_clients || []).filter((/** @type {string} */ id) => id !== clientMatch[2]);
+      trust(workflow, body.access === "full" ? [...others, clientMatch[2]] : others);
+      return json(answer(workflow));
+    }
+    // As `integration_access`: only the three syncs that start limited runs.
+    const integrationMatch = path.match(/^\/workflows\/([^/]+)\/integrations\/([^/]+)$/);
+    if (integrationMatch && method === "PUT") {
+      const workflow = state.workflows.find((w) => w.id === integrationMatch[1]);
+      if (!workflow || !["todoist", "slack", "google_calendar"].includes(integrationMatch[2])) return json({ error: "Not found" }, 404);
+      if (!["full", "limited"].includes(body?.access)) return json({ error: "Access must be full or limited" }, 422);
+      const others = (workflow.full_access_integrations || []).filter((/** @type {string} */ p) => p !== integrationMatch[2]);
+      workflow.full_access_integrations = body.access === "full" ? [...others, integrationMatch[2]] : others;
+      return json(answer(workflow));
     }
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {
@@ -745,7 +1032,10 @@ export function fakeServer(options = {}) {
       const runs = (state.workflowRuns[workflow.id] ||= []);
       if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
       if (workflowMatch[2] === "run") {
+        if (workflow.proposed_by) return json({ error: "This workflow was proposed by an outside client. It runs only after you review and save it." }, 409);
         if (workflow.last_run?.status === "running") return json({ error: "This workflow is already running." }, 422);
+        // `workflow_conditions::UNREADABLE`, which its `warning` carries too.
+        if (workflow.unreadable) return json({ error: "This workflow's conditions could not be read, so it does not start. Set its conditions again." }, 409);
         // A claimed workflow's run is its due start.
         if (workflow.claimed) Object.assign(workflow, { claimed: false, due: false });
         const created_at = new Date().toISOString();
@@ -772,9 +1062,25 @@ export function fakeServer(options = {}) {
       }
       // Pausing clears the next start; resuming clears a possible loop.
       if (method === "PATCH") {
-        const { key: grant, ...attrs } = body;
+        const { key: grant, full_access_clients: full, ...sent } = body;
+        // As `clients`: the whole list, each id one of the member's own writers.
+        if (full) {
+          if (full.some((/** @type {string} */ id) => !workflow.writers?.some((/** @type {any} */ x) => x.id === id))) return json({ error: "Not found" }, 404);
+          trust(workflow, full);
+        }
+        if (workflow.proposed_by && grant) return json({ error: "A proposed workflow can't hold a key copy. Review and save it first." }, 422);
+        if (workflow.proposed_by && !reviewed(sent) && sent.enabled) return json({ error: REVIEW_EVERY_SETTING }, 422);
+        // The review save looks up all the proposal names, and counts toward 20.
+        const review = workflow.proposed_by && reviewed(sent);
+        if (review) {
+          const full = tooMany();
+          if (full) return full;
+        }
+        const blocks = workflowBlocks(sent, review ? known(null) : known(workflow.conditions, workflow.starts));
+        if (typeof blocks === "string") return json({ error: blocks }, 422);
+        const attrs = { ...sent, ...blocks };
         const next = { ...workflow, ...attrs };
-        const refusal = stepSent(attrs) && stepRefusal(next);
+        const refusal = (stepSent(attrs) || review) && stepRefusal(next);
         if (refusal) return json({ error: refusal }, 422);
         // Without a grant, a change to what the copies were given for deletes them.
         let key = workflow.key ?? null;
@@ -786,7 +1092,9 @@ export function fakeServer(options = {}) {
         } else if (key && (next.fetches || next.remote_server_ids?.length)) {
           return json({ error: "A workflow that reads encrypted data can't fetch web pages or use remote servers." }, 422);
         }
-        return json(Object.assign(workflow, attrs, { key }, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {}));
+        // A save with every setting is the review: it clears the mark.
+        const cleared = review ? { proposed_by: null, proposed_saves: false, proposed_fetches: false } : {};
+        return json(answer(Object.assign(workflow, attrs, { key }, cleared, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {})));
       }
       if (method === "DELETE") {
         state.workflows = state.workflows.filter((w) => w !== workflow);
@@ -878,7 +1186,8 @@ export function fakeServer(options = {}) {
     if (path === "/tasks" && method === "POST") {
       const known = repeat(state.tasks, body);
       if (known) return json(known);
-      const task = { id: `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, ...body };
+      // A task made with the person's own token names no maker.
+      const task = { id: `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body };
       state.tasks.push(task);
       return json(task, 201);
     }

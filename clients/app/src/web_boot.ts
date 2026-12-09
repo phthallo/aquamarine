@@ -30,6 +30,20 @@ export function flashToasts(raw: unknown): Flash[] {
   });
 }
 
+// The workspace a /<workspace>/app address opens, which the page's boot
+// script was written for.
+export function pathAccount(pathname = location.pathname) {
+  return /^\/([^/]+)\/app(?:\/|$)/.exec(pathname)?.[1] ?? null;
+}
+
+// Keeps the address naming the workspace the tab has open, so a reload
+// opens that one.
+export function followAccountPath(account: string | null) {
+  const named = pathAccount();
+  if (!account || !named || named === account) return;
+  history.replaceState(history.state, "", `/${account}${location.pathname.slice(named.length + 1)}${location.search}${location.hash}`);
+}
+
 // Moves a /<workspace>/app/<route> address to /<workspace>/app#/<route>
 // unless a hash route is already set. Run before the app first renders.
 export function adoptPathRoute() {

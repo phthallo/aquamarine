@@ -1627,6 +1627,20 @@ pub(crate) async fn take_down(
     Ok((publication.serialize(&draft.page, by.zone), events))
 }
 
+/// Before `page` is deleted: its publication goes offline as an unpublished
+/// one does, without its snapshot, so that no text of the page stays on
+/// the server.
+pub(crate) async fn forget_page(conn: &mut PgConnection, page: Uuid) -> Result<(), ApiError> {
+    let Some(mut publication) = of_page(conn, page).await? else {
+        return Ok(());
+    };
+    publication.row.taken_down_at.get_or_insert_with(time::now);
+    publication.row.takedown_reason = Some("unpublished".into());
+    publication.clear_snapshot();
+    publication.write(conn).await?;
+    publication.release_slugs(conn).await
+}
+
 /// Drops the snapshot of every expired page that is not archived, for the
 /// daily clean-up.
 pub(crate) async fn clear_expired(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {

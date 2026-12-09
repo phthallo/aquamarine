@@ -34,7 +34,7 @@ The AI opens on Ctrl/Cmd+J or from the palette entry "Ask AI" (also found as "as
 
 - **Docked panel**: a panel docked under the screen; the field reads "Ask, or describe a change".
 - **Command box**: a box over the screen with the same field. A click outside closes it.
-- **Beside changes**: a small pill with the field "Ask, or describe a change" is always on screen. Ctrl/Cmd+J puts the cursor in it. Each conversation is a card placed next to what it changed or was asked about. The pill's "+" button, and the "+" on a card, can be dragged onto any record or day to start a conversation about it; with the keyboard, Enter or Space on "+" starts one about what had focus.
+- **Beside changes**: a small pill with the field "Ask, or describe a change" is always on screen, at the bottom right; while Today's write box is shown it sits higher, above that box's send button. Ctrl/Cmd+J puts the cursor in it. Each conversation is a card placed next to what it changed or was asked about. The pill's "+" button, and the "+" on a card, can be dragged onto any record or day to start a conversation about it; with the keyboard, Enter or Space on "+" starts one about what had focus.
 - **In place**: one line "Ask AI" in the status bar. Changes show only where they land, with "Accept all" beside the line. An answer opens above it only when it has something to read.
 
 On send, the screen is read for context: the tasks, events and notes on screen that the selection or focus touches, and the selected text, up to 8,000 characters. The docked panel and the command box list what the next message carries as chips labelled "Sent with the message", such as "Selection: 3 lines", "Note: Trip plan" or "2 tasks". A click on a chip switches that part off for the next message and back on. The chips reset after a send. A follow-up in the same conversation sends only the context that changed since the first run.
@@ -71,7 +71,7 @@ The run ends when the assistant gives its answer. The answer is a list of blocks
 
 A block type the app does not know shows its text, if it has any. Tab moves through the record rows, the card's fields and buttons, the question's choices and "Other", then the next steps, then the input; Enter activates the focused button.
 
-The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error. A run whose job never finished is marked failed 15 minutes after it started. A reply from the model provider that sends no data for 60 seconds, or runs longer than 15 minutes, fails the run.
+The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error; when it is the latest and nothing is running, "Try again" after the error sends the same message again, with the context it was first sent with (the screen, selection and records of then, not of where the user is now). Once an answer finishes, a screen reader reads it out once (its reply, its question, or "N changes proposed"); answers already shown and the words as they stream are not read. A run whose job never finished is marked failed 15 minutes after it started. A reply from the model provider that sends no data for 60 seconds, or runs longer than 15 minutes, fails the run.
 
 After a reload the conversations are gone. The proposals still waiting, and changes applied in the last 24 hours that can be undone, come back from the server and show where they apply.
 

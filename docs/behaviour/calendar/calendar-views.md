@@ -2,7 +2,7 @@
 
 ## Summary
 
-The Calendar screen (Alt+2 in the web app, Mod+2 in the desktop app) shows time as columns of days with a vertical hour axis. Events and scheduled tasks are drawn as blocks at their time. Tasks that are due that day with no time, and all-day events, sit in a row above the hours. The user picks how many days to show (day, three days, week), moves backward and forward, fits the whole day into the pane, and can show the calendar in another timezone. This document covers what the screen shows and how it changes. Making, editing and deleting events and scheduling tasks is in [calendar events](calendar-events.md).
+The Calendar screen (Alt+2 in the web app, Mod+2 in the desktop app) shows time as columns of days with a vertical hour axis. Events and scheduled tasks are drawn as blocks at their time. Tasks that are due that day with no time, and all-day events, sit in a row above the hours. Each item takes one line, cut short with "…" when it is long. A day shows at most three: all-day events first, then proposed all-day events, then due tasks. When a day has more, a "+N more" button sits under the three (its screen-reader name is "N more all-day items on <day>"); it opens a list of all of that day's all-day items under the day's date. Clicking an item there opens it as in the row. The row is as tall as its fullest day, for every day. The user picks how many days to show (day, three days, week), moves backward and forward, fits the whole day into the pane, and can show the calendar in another timezone. This document covers what the screen shows and how it changes. Making, editing and deleting events and scheduling tasks is in [calendar events](calendar-events.md).
 
 The Calendar is a screen, so it opens in a tab or a pane like any other ([navigation](../foundations/navigation.md)).
 
@@ -45,8 +45,8 @@ Moving the arrows, "Today", or the view switch asks for events and tasks for the
 
 - The range asked for is at most 31 days. A longer range is cut by the server.
 - Blocks are drawn on quarter-hour rows. Blocks that overlap share the width in lanes; short blocks are widened so their title is readable, and a free strip is left on the right so a new block can still be started there.
-- The visible hours cover the workday set in preferences, widened to include any block outside it.
-- A line marks the current time, only when it falls inside the rows shown.
+- The visible hours cover the workday set in preferences, widened to include any block outside it and, when today is among the days shown, the current hour.
+- A line marks the current time on today's column.
 - Weeks start on the workspace's week start preference.
 
 ### Finishing
@@ -126,6 +126,6 @@ After an interrupt the user is left on the same range, or on the screen they wen
 ## Open questions and verification
 
 - Not confirmed: how events that cannot be decrypted are drawn.
-- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "places clicks, blocks, the current time and a parsed date on the wall clock of the zone shown"; "finds the week start by the workspace's week start preference". Server contract cases `calendar/show` and `calendar/show-range`.
+- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "widens the visible hours to the current hour %s" (late at night, early in the morning, inside the workday, in the zone shown); "places clicks, blocks, the current time and a parsed date on the wall clock of the zone shown"; "finds the week start by the workspace's week start preference". Server contract cases `calendar/show` and `calendar/show-range`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -2,6 +2,7 @@ import { createSignal, For, Show, type Component, type JSX } from "solid-js"
 import { Ellipsis, type LucideProps } from "lucide-solid"
 
 import { Button } from "~/ui/button"
+import { BodyClass } from "~/ui/body-class"
 import { cn } from "~/lib/utils"
 
 // The parts a note suggestion is shown with: the card it is acted on from
@@ -36,6 +37,7 @@ export function SuggestCard(props: {
   const hasMore = () => !!props.more?.length || !!props.extra
   return (
     <section class={cn("sg-card", props.class)} role={props.role ?? "group"} aria-label={props.label} onKeyDown={props.onKeyDown}>
+      <Show when={props.role === "dialog"}><BodyClass name="capture-hidden" /></Show>
       <div class="sg-head">
         <props.icon class="sg-icon" aria-hidden="true" />
         {props.head}

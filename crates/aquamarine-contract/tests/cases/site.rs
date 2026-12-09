@@ -253,7 +253,7 @@ fn start(env: &Env) -> Outcome {
 /// build's relative asset paths resolve against, then the boot script.
 const BOOT_SCRIPT: &str = r#"<head><base href="/client/"><script nonce=""#;
 
-/// The server, token and workspace the boot script stores for the client.
+/// The server, token, workspace and person the boot script hands the client.
 fn boot(resp: &Resp) -> Result<Value, String> {
     let json = body(resp)
         .split_once(BOOT_SCRIPT)
@@ -347,10 +347,11 @@ fn web_app(env: &Env) -> Outcome {
         "server": server.trim_end_matches('/'),
         "token": token,
         "account": account.to_string(),
+        "person": ws.user_id.to_string(),
     });
     if boot(&first)? != expected {
         return Err(format!(
-            "{app}: the boot JSON is not the server, token and workspace"
+            "{app}: the boot JSON is not the server, token, workspace and person"
         ));
     }
     if body(&first).matches(token.as_str()).count() != 1 {

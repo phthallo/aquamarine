@@ -17,11 +17,16 @@ use uuid::Uuid;
 
 const DEFAULT_DIR: &str = "storage/files";
 const DEFAULT_MAX_MB: u64 = 25;
+/// 5 GB.
+const DEFAULT_WORKSPACE_MB: u64 = 5 * 1024;
 
 pub struct Files {
     store: Arc<dyn ObjectStore>,
     /// The largest file an upload may hold, in bytes.
     pub max_bytes: u64,
+    /// What one workspace's attachments and extension files may hold
+    /// together, in bytes (`routes::attachments::stored_bytes`).
+    pub workspace_bytes: u64,
 }
 
 /// An upload written under a temporary key, before [`Files::promote`].
@@ -49,21 +54,24 @@ impl From<object_store::Error> for PutError {
 impl Files {
     /// The S3 settings, else `AQUAMARINE_FILES_DIR` (default
     /// `storage/files` under the working directory), and
-    /// `AQUAMARINE_ATTACHMENT_MAX_MB` (default 25).
+    /// `AQUAMARINE_ATTACHMENT_MAX_MB` (default 25) and
+    /// `AQUAMARINE_WORKSPACE_FILES_MB` (default 5120, 5 GB).
     pub fn from_env() -> Result<Self, String> {
         Self::from_vars(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
     }
 
     fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let max_mb = match var("AQUAMARINE_ATTACHMENT_MAX_MB") {
+        let megabytes = |name: &str, default: u64| match var(name) {
             Some(mb) => mb
                 .parse::<u64>()
                 .ok()
                 .filter(|mb| *mb > 0)
-                .ok_or_else(|| format!("AQUAMARINE_ATTACHMENT_MAX_MB is not a number: {mb}"))?,
-            None => DEFAULT_MAX_MB,
+                .ok_or_else(|| format!("{name} is not a number: {mb}")),
+            None => Ok(default),
         };
-        let max_bytes = max_mb * 1024 * 1024;
+        let max_bytes = megabytes("AQUAMARINE_ATTACHMENT_MAX_MB", DEFAULT_MAX_MB)? * 1024 * 1024;
+        let workspace_bytes =
+            megabytes("AQUAMARINE_WORKSPACE_FILES_MB", DEFAULT_WORKSPACE_MB)? * 1024 * 1024;
         let store: Arc<dyn ObjectStore> = match var("AQUAMARINE_S3_BUCKET") {
             Some(bucket) => Arc::new(s3(&var, &bucket)?),
             None => {
@@ -76,7 +84,11 @@ impl Files {
                 )
             }
         };
-        Ok(Self { store, max_bytes })
+        Ok(Self {
+            store,
+            max_bytes,
+            workspace_bytes,
+        })
     }
 
     #[cfg(test)]
@@ -84,6 +96,7 @@ impl Files {
         Self {
             store: Arc::new(object_store::memory::InMemory::new()),
             max_bytes,
+            workspace_bytes: DEFAULT_WORKSPACE_MB * 1024 * 1024,
         }
     }
 
@@ -344,6 +357,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aquamarine-files-{}", Uuid::new_v4()));
         let files = local(&dir.join("nested"), "1");
         assert_eq!(files.max_bytes, 1024 * 1024);
+        assert_eq!(files.workspace_bytes, 5 * 1024 * 1024 * 1024);
         round_trip(&files).await;
 
         let account = Uuid::new_v4();
@@ -371,6 +385,10 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error, "AQUAMARINE_ATTACHMENT_MAX_MB is not a number: lots");
+        let error = Files::from_vars(vars(&[("AQUAMARINE_WORKSPACE_FILES_MB", "0")]))
+            .err()
+            .unwrap();
+        assert_eq!(error, "AQUAMARINE_WORKSPACE_FILES_MB is not a number: 0");
         let error = Files::from_vars(vars(&[
             ("AQUAMARINE_S3_BUCKET", "notes"),
             ("AQUAMARINE_S3_ACCESS_KEY_ID", "key"),

@@ -28,7 +28,7 @@ stateDiagram-v2
 - **Click on a favourite note** opens it ([page tree](../notes/page-tree.md)). A note with no title shows as "Untitled"; one with no icon shows a star.
 - **Right click on a link** opens its context menu: "Open in new tab", "Move up", "Move down", "Hide", "Show hidden" (a submenu listing the hidden links, present only when some are hidden; "Routines", "Unscheduled", "Notes", "Focus" and "Search" are listed there until shown) and, on an extension view's link, "Extension settings". "Move up" is disabled on the first link, "Move down" on the last, and "Hide" when only one link is visible.
 - **Press on the right edge** (the "Resize sidebar" handle) starts a resize. Double-clicking the handle sets the width back to 220 px. With the handle focused, Left and Right change the width by 16 px and save it.
-- **Workspace button** at the top (the workspace name, tooltip "Switch workspace") opens the "Workspaces" dialog ([workspaces](../start/workspaces.md)).
+- **Workspace button** at the top (the workspace name, cut short when it does not fit; tooltip and accessible name "Switch workspace: <name>", with ", pending invitation" added to the name while one waits) opens the "Workspaces" dialog ([workspaces](../start/workspaces.md)).
 - **Ctrl+1 to Ctrl+4** (Cmd on macOS) in the desktop app, and **Alt+1 to Alt+4** in the web app, open "Today", "Calendar", "Lists" and "Notes" in that fixed order, whatever order the sidebar shows. Other digits do nothing, and "Routines" has no key. The palette shows these keys on its "Go" rows. On a Mac in the web app, Option plus a digit types a character, so the keys act only outside text fields.
 - **Narrow window.** The "Open sidebar" button in the bar at the top opens the drawer.
 

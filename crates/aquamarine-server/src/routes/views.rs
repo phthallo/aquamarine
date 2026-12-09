@@ -93,7 +93,7 @@ fn family(record_type: &str) -> Option<&'static str> {
         "Routine" | "RoutineStep" | "RoutineRun" => "routines",
         "Tag" => "tags",
         "Notification" => "notifications",
-        "ExtensionRecord" => "extensions",
+        crate::changes::EXTENSION_RECORD => "extensions",
         _ => return None,
     })
 }

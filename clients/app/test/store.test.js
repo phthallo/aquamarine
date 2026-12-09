@@ -1,14 +1,23 @@
 import { describe, it, expect, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+// Asks for an emailed code and signs in with it and its request's token.
+async function signIn(store, email) {
+  const { pending } = await store.requestCode(email);
+  await store.redeemCode(email, SIGN_IN_CODE, pending);
+}
+
 function make(options = {}, initial = {}) {
   const server = fakeServer(options);
-  const store = new Store(memoryStorage(initial), { fetch: server.fetch });
-  return { server, store };
+  // Kept across a restart that models a reload: jsdom has no Web Locks, so
+  // a store takes over only its own tab's outbox.
+  const session = memoryStorage();
+  const store = new Store(memoryStorage(initial), { fetch: server.fetch, session });
+  return { server, store, session };
 }
 
 describe("connection", () => {
@@ -43,8 +52,7 @@ describe("connection", () => {
 describe("sign-in", () => {
   it("signs in with an email code and picks the only workspace", async () => {
     const { store } = make({}, { server: "https://s" });
-    await store.requestCode("ada@example.com");
-    await store.redeemCode("ada@example.com", "123456");
+    await signIn(store, "ada@example.com");
     expect(store.signedIn).toBe(true);
     expect(store.needsProfile).toBe(false);
     expect(store.accountId).toBe("a1");
@@ -100,11 +108,11 @@ describe("sign-in", () => {
       await store.flush();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       expect(store.tasks.size).toBe(0);
-      expect(store.read("snapshot")).toBeNull();
+      expect(store.read("snapshot:https://s|a1")).toBeNull();
       expect(store.heldWrites).toBe(2);
 
       server.state.unauthorized = false;
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       const captures = () => server.state.requests.filter((r) => r.method === "POST" && r.body?.text === "x");
       await vi.waitFor(() => expect(captures()).toHaveLength(2));
       await vi.waitFor(() => expect(store.pending).toBe(0));
@@ -128,7 +136,7 @@ describe("sign-in", () => {
       server.state.down = false;
 
       server.me.user = { id: "u2", name: "Bo", ai_enabled: false };
-      await store.redeemCode("bo@example.com", "123456");
+      await signIn(store, "bo@example.com");
       await vi.waitFor(() => expect(store.syncing).toBe(false));
       expect(server.state.tasks.map((t) => t.title)).not.toContain("Call mum");
       expect(store.heldWrites).toBe(1);
@@ -136,7 +144,7 @@ describe("sign-in", () => {
       await store.signOut();
 
       server.me.user = { id: "u1", name: "Ada", ai_enabled: false };
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Call mum"));
       expect(store.heldWrites).toBe(0);
     } finally {
@@ -163,12 +171,61 @@ describe("sign-in", () => {
     }
   });
 
+  it("keeps a workspace's copy on this device through an offline switch away and back", async () => {
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(store.syncing).toBe(false));
+    await store.switchWorkspace("a1");
+    await vi.waitFor(() => expect(store.syncing).toBe(false));
+    server.state.down = true;
+    await store.capture("Call mum");
+    await store.switchWorkspace("a2");
+    await store.switchWorkspace("a1");
+    await store.saveNow();
+    store.stop();
+
+    const reloaded = new Store(store.storage, { fetch: server.fetch, session });
+    reloaded.restore();
+    expect(reloaded.me?.account.id).toBe("a1");
+    expect([...reloaded.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum"]);
+  });
+
+  it("on a switch, shows no copy another person saved on this device, and keeps its writes under this person", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    // Saved by someone else who used Work in this browser.
+    const theirs = { id: "u9", name: "Bo" };
+    store.storage.setItem("snapshot:https://s|a2", JSON.stringify({ me: { user: theirs, account: { id: "a2", name: "Work" }, accounts: [{ id: "a2", name: "Work" }] }, tasks: [{ id: "x1", title: "Bo's task", status: "inbox", position: 1, tags: [] }] }));
+    const accounts = store.accounts;
+    server.state.down = true;
+    await store.switchWorkspace("a2");
+    expect(store.me?.user.id).toBe("u1");
+    expect(store.accounts).toEqual(accounts);
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Bo's task");
+    await store.capture("Call mum");
+    await store.saveNow();
+    const outboxes = Array.from({ length: store.storage.length }, (_, i) => store.storage.key(i)).filter((k) => k.startsWith("outbox:https://s|a2|"));
+    expect(outboxes).toEqual([expect.stringMatching(/^outbox:https:\/\/s\|a2\|u1\|/)]);
+    store.stop();
+  });
+
+  it("at a sign-in, shows no copy saved on this device before the server says who signed in", async () => {
+    const { store, server } = make({}, { server: "https://s" });
+    store.storage.setItem("snapshot:https://s|a1", JSON.stringify({ me: { user: { id: "u9", name: "Bo" }, account: { id: "a1", name: "Home" }, accounts: [{ id: "a1", name: "Home" }] }, tasks: [{ id: "x1", title: "Bo's task", status: "inbox", position: 1, tags: [] }] }));
+    server.state.down = true;
+    store.takeAccounts({ accounts: [{ id: "a1", name: "Home" }] });
+    expect(store.me).toBeNull();
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Bo's task");
+    store.stop();
+  });
+
   it("a refresh started before a workspace switch does not land in the new one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     let release;
     server.state.hold = new Promise((r) => { release = r; });
     const pending = store.refresh();
-    store.switchWorkspace("a2");
+    await store.switchWorkspace("a2");
     expect(store.accountId).toBe("a2");
     server.state.hold = null;
     release();
@@ -176,10 +233,78 @@ describe("sign-in", () => {
     await tick();
     const accounts = server.state.requests.filter((r) => r.path === "/me").map((r) => r.headers["X-Aquamarine-Account"]);
     expect(accounts).toEqual(["a1", "a2"]);
-    expect(store.read("cursor")).toBe("3");
+    expect(store.read("cursor:https://s|a2")).toBe("3");
     expect(store.syncing).toBe(false);
     expect(store.tasks.size).toBe(1);
     store.stop();
+  });
+
+  it("still switches, and sends the next workspace's writes, when keeping the last one's fails", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    await store.capture("Pack bags");
+    await store.flush();
+    server.state.down = false;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = vi.spyOn(store, "snapshot").mockImplementation(() => { throw new Error("storage gone"); });
+    try {
+      await store.switchWorkspace("a2");
+    } finally {
+      failing.mockRestore();
+      error.mockRestore();
+    }
+    expect(store.accountId).toBe("a2");
+    await store.capture("Call mum");
+    await store.flush();
+    const posted = server.state.requests.filter((r) => r.method === "POST" && r.path === "/captures" && r.headers["X-Aquamarine-Account"] === "a2");
+    expect(posted.map((r) => r.body.text)).toEqual(["Call mum"]);
+    store.stop();
+  });
+
+  it("sends a workflow delete still in its Undo window to the workspace left, before the switch", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const hold = store.holdWorkflowDelete("w9", new Promise(() => {}));
+    await store.switchWorkspace("a2");
+    const deletes = server.state.requests.filter((r) => r.method === "DELETE" && r.path === "/workflows/w9");
+    expect(deletes.map((r) => r.headers["X-Aquamarine-Account"])).toEqual(["a1"]);
+    await expect(hold.sent).resolves.toBe(true);
+    store.stop();
+  });
+
+  it("sends no held tag or workflow delete to a workspace that is gone or with a token that no longer works, and says nothing", async () => {
+    for (const leave of ["gone", "401"]) {
+      const server = fakeServer();
+      server.me.accounts.push({ id: "a2", name: "Work" });
+      let gone = false;
+      const deletes = [];
+      const fetch = async (url, init = {}) => {
+        const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+        if (init.method === "DELETE" && /^\/(workflows|settings\/tags)\//.test(path)) deletes.push(path);
+        if (gone && init.headers?.["X-Aquamarine-Account"] === "a1") return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+        return server.fetch(url, init);
+      };
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+      await store.refresh();
+      const hold = store.holdWorkflowDelete("w9", new Promise(() => {}));
+      store.holdTagDelete({ id: "tg1", name: "home" }, new Promise(() => {}));
+      if (leave === "gone") {
+        gone = true;
+        server.me.accounts = [{ id: "a2", name: "Work" }];
+        await store.refresh();
+        await vi.waitFor(() => expect(store.accountId).toBe("a2"));
+      } else {
+        server.state.unauthorized = true;
+        await store.refresh();
+        await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      }
+      await store.flush();
+      expect(deletes, leave).toEqual([]);
+      await expect(hold.sent, leave).resolves.toBe(false);
+      expect(document.getElementById("note")?.textContent ?? "", leave).not.toContain("wasn't deleted");
+      store.stop();
+    }
   });
 
   // A create repeats harmlessly by its client id; a stretch or a completion
@@ -208,7 +333,7 @@ describe("sign-in", () => {
     await vi.waitFor(() => expect(server.state.tasks.map((t) => t.title)).toContain("Pack"));
     await tick();
     expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Pack");
-    expect(store.read("snapshot")).not.toContain("Pack");
+    expect(store.read("snapshot:https://s|a2")).not.toContain("Pack");
 
     await store.switchWorkspace("a1");
     const creates = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/tasks");
@@ -222,7 +347,7 @@ describe("sign-in", () => {
     server.state.unauthorized = true;
     await store.signOut();
     expect(store.signedIn).toBe(false);
-    expect(store.read("snapshot")).toBeNull();
+    expect([store.read("snapshot"), store.read("snapshot:https://s|a1")]).toEqual([null, null]);
     expect(store.server).toBe("https://s");
   });
 
@@ -298,6 +423,59 @@ describe("sign-in", () => {
 });
 
 describe("sync", () => {
+  it("keeps the feed's place no further than the offline copy saved, and refreshes in full after a copy that did not fit", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const server = fakeServer();
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const cursor = storage.getItem("cursor:https://s|a1");
+    const setItem = storage.setItem;
+    storage.setItem = (k, v) => {
+      if (k.startsWith("snapshot:")) throw new DOMException("full", "QuotaExceededError");
+      setItem(k, v);
+    };
+    server.change("Task", { id: "t9", title: "New", status: "inbox", position: 0, tags: [] });
+    await store.sync();
+    await store.saveNow();
+    expect(store.cursor).toBe(server.state.cursor);
+    expect(storage.getItem("cursor:https://s|a1")).toBe(cursor);
+    expect(storage.getItem("refreshed_at:https://s|a1")).toBeNull();
+  });
+
+  it("starts from what an earlier version kept: one offline copy, one outbox and its count", async () => {
+    for (const full of [false, true]) {
+      const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Plan", updated_at: "2026-11-01T10:00:00Z" }] });
+      const before = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await before.refresh();
+      await before.saveNow();
+      before.stop();
+      const copy = before.storage.getItem("snapshot:https://s|a1");
+      expect(copy).toContain("Trip");
+      const outbox = JSON.stringify({ outbox: [{ kind: "task.update", id: "t1", attrs: { title: "Buy oat milk" } }, { kind: "page.favorite", id: "p1" }] });
+      const storage = memoryStorage({
+        server: "https://s", token: "tok", account: "a1", snapshot: copy, cursor: "1", refreshed_at: String(Date.now()),
+        "outbox:https://s|a1|u1": outbox, held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" })
+      });
+      if (full) {
+        const setItem = storage.setItem;
+        storage.setItem = (k, v) => {
+          if (k.startsWith("snapshot:")) throw new DOMException("full", "QuotaExceededError");
+          setItem(k, v);
+        };
+      }
+      server.state.down = true;
+      const store = Store.load(storage, { fetch: server.fetch });
+      expect(store.pages.get("p1")?.title, `full: ${full}`).toBe("Trip");
+      server.state.down = false;
+      await store.refresh();
+      await store.flush();
+      const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+      expect(sent, `full: ${full}`).toEqual(["PATCH /tasks/t1", "POST /pages/p1/favorite"]);
+      expect(store.heldWrites, `full: ${full}`).toBe(0);
+      store.stop();
+    }
+  });
+
   it("applies the change feed and refetches today when records change", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
@@ -358,10 +536,10 @@ describe("sync", () => {
     await store.refresh();
     const writes = () => server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH");
     store.updatePreferences({ accent: "teal" });
+    // Once the first is on the wire, the other two wait as one entry.
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
     store.updatePreferences({ accent: "rose" });
     store.updatePreferences({ accent: "green", font: "serif" });
-    // The first is on the wire; the other two wait as one entry.
-    expect(store.pending).toBe(2);
     const seen = [];
     const off = store.subscribe(() => seen.push(store.pref("accent")));
     await store.flush();
@@ -458,6 +636,8 @@ describe("sync", () => {
   it("restores the snapshot before the first sync", async () => {
     const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
+    // The first save waits for the sync to learn that nothing is encrypted.
+    await store.saveNow();
     const again = new Store(store.storage, { fetch: async () => { throw new TypeError("offline"); } });
     again.restore();
     expect(again.inbox.map((t) => t.title)).toEqual(["Buy milk"]);
@@ -467,6 +647,7 @@ describe("sync", () => {
   it("starts from the change feed after a recent refresh and refetches everything after an old one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
+    await store.saveNow();
     server.change("Task", { id: "t9", title: "New", status: "inbox", position: 0, tags: [] });
     const paths = () => server.state.requests.map((r) => r.path);
     const relaunch = async () => {
@@ -485,7 +666,7 @@ describe("sync", () => {
     expect(recent.inbox.map((t) => t.id)).toContain("t9");
     await vi.waitFor(() => expect(recent.attachments.find("map.png")?.id).toBe("f1"));
 
-    store.storage.setItem("refreshed_at", String(Date.now() - 2 * 24 * 60 * 60 * 1000));
+    store.storage.setItem("refreshed_at:https://s|a1", String(Date.now() - 2 * 24 * 60 * 60 * 1000));
     await relaunch();
     expect(paths()).toContain("/tasks");
   });
@@ -573,7 +754,7 @@ describe("held deletes", () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     store.holdDelete("task", "t1", new Promise(() => {}));
-    await store.saveNow();
+    await store.saveNow(true);
     await store.flush();
     expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/tasks/t1"]);
   });
@@ -674,7 +855,7 @@ describe("held deletes", () => {
       await store.refresh();
       store.holdDelete("task", "t1", new Promise(() => {}));
       await store.signOut();
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
     } finally {
       store.stop();
@@ -690,7 +871,7 @@ describe("held deletes", () => {
       await store.refresh();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       server.state.unauthorized = false;
-      await store.redeemCode("ada@example.com", "123456");
+      await signIn(store, "ada@example.com");
       await vi.waitFor(() => expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toContain("/tasks/t1"));
     } finally {
       store.stop();
@@ -700,7 +881,7 @@ describe("held deletes", () => {
 
 describe("outbox", () => {
   it("keeps writes made while the server is down and sends them in order when it is back", async () => {
-    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     const made = await store.createTask({ title: "Pack" });
@@ -715,7 +896,7 @@ describe("outbox", () => {
 
     // The outbox survives a restart.
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     await again.loadOutbox();
     expect(again.pending).toBe(3);
@@ -779,21 +960,21 @@ describe("outbox", () => {
   });
 
   it("keeps the outbox apart from the snapshot, so it outlives a dropped snapshot", async () => {
-    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     await store.capture("Call mum");
     await store.saveNow();
-    store.storage.removeItem("snapshot");
+    store.storage.removeItem("snapshot:https://s|a1");
     server.state.down = false;
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     await again.refresh();
     expect(again.pending).toBe(0);
     expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum"]);
   });
 
   it("shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is", async () => {
-    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     const made = await store.capture("Shopping\n- milk\n- eggs\n- bread");
@@ -801,7 +982,7 @@ describe("outbox", () => {
     await store.deleteTask(made[1].id);
     await store.completeTask(made[2].id);
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     await again.loadOutbox();
     server.state.down = false;
@@ -912,7 +1093,7 @@ describe("outbox", () => {
 
   it("shows the calendar while the server is down, from the last fetch and the tasks on this device", async () => {
     const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
-    const { store, server } = make({ events: [standup] }, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({ events: [standup] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     await store.calendar("2026-11-02", "2026-11-08");
 
@@ -926,7 +1107,7 @@ describe("outbox", () => {
     expect(offline.hours[0]).toBe(8);
 
     // Survives a restart with the server still down.
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     const restored = await again.calendar("2026-11-02", "2026-11-08");
     expect(restored.days.find((d) => d.date === "2026-11-05").events.map((e) => e.title)).toEqual(["Standup"]);
@@ -935,7 +1116,7 @@ describe("outbox", () => {
   it("keeps calendar event writes made while the server is down and sends them once it is back", async () => {
     const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
     const review = { id: "e2", title: "Review", starts_at: "2026-11-06T15:00:00", ends_at: "2026-11-06T16:00:00", all_day: false };
-    const { store, server } = make({ events: [standup, review] }, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({ events: [standup, review] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     await store.calendar("2026-11-02", "2026-11-08");
 
@@ -951,7 +1132,7 @@ describe("outbox", () => {
     expect(titles(offline, "2026-11-06")).toEqual(["Standup"]);
 
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     expect(titles(await again.calendar("2026-11-02", "2026-11-08"), "2026-11-04")).toEqual(["Lunch"]);
 
@@ -1060,7 +1241,7 @@ describe("outbox", () => {
   });
 
   it("runs a focus session and marks notifications offline, sending the session with its own times once back", async () => {
-    const { store, server } = make({ notifications: [{ id: "n1", kind: "due", title: "Milk", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session: tab } = make({ notifications: [{ id: "n1", kind: "due", title: "Milk", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     const session = await store.startFocus("t1", 10);
@@ -1077,7 +1258,7 @@ describe("outbox", () => {
     expect(store.pending).toBe(4);
 
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session: tab });
     again.restore();
     server.state.down = false;
     const before = server.state.requests.length;
@@ -1125,11 +1306,32 @@ describe("outbox", () => {
       { id: "n1", kind: "page", title: "Daily notes", body: "How I keep my days", updated_at: "2026-11-03T10:00:00Z" }
     ] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
-    const daily = store.dailyPageFor("2026-11-04");
+    const daily = await store.dailyPageFor("2026-11-04");
     const parent = store.pages.get(daily.parent_id);
     expect(parent.kind).toBe("folder");
     expect(parent.id).not.toBe("n1");
-    expect(store.dailyPageFor("2026-11-05").parent_id).toBe(parent.id);
+    expect((await store.dailyPageFor("2026-11-05")).parent_id).toBe(parent.id);
+    store.stop();
+  });
+
+  it("makes no note for another day while it may exist but isn't here, or is archived", async () => {
+    const { store } = make({ pages: [
+      { id: "n1", kind: "page", title: "2026-11-01", body: "", archived_at: "2026-11-02T10:00:00Z", updated_at: "2026-11-02T10:00:00Z" }
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await expect(store.dailyPageFor("2026-11-02", { sure: true })).rejects.toThrow("The note for 2026-11-02 isn't on this device yet.");
+    await store.refresh();
+    await expect(store.dailyPageFor("2026-11-01")).rejects.toThrow("The note for 2026-11-01 is archived.");
+    expect(store.pageList.filter((p) => p.title.startsWith("2026-11-0"))).toEqual([]);
+    store.stop();
+  });
+
+  it("asks to unlock the notes before making another day's note while a locked one may be it", async () => {
+    const { store } = make({ pages: [
+      { id: "l", kind: "page", title: "", locked: true, updated_at: "2026-11-02T10:00:00Z" }
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await expect(store.dailyPageFor("2026-11-02", { sure: true })).rejects.toThrow("Unlock your notes to try again.");
+    expect(store.pageList.filter((p) => p.title === "2026-11-02")).toEqual([]);
     store.stop();
   });
 
@@ -1209,6 +1411,22 @@ describe("outbox", () => {
     expect(server.state.tasks.find((t) => t.id === "t1").title).toBe("Buy oat milk");
   });
 
+  it("keeps a note edit queued, with no conflict copy, when the server met another change twice", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.deadlocks = 1;
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    expect(store.pending).toBe(1);
+    expect(store.error).toBe("The note or one of its tags changed meanwhile. Try again.");
+    expect(store.pages.get("p1").body).toBe("mine");
+
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"]]);
+  });
+
   it("keeps a page out of the trash when it was published from another device before the trash flushed", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
@@ -1222,7 +1440,7 @@ describe("outbox", () => {
     await store.sync();
     expect(store.pending).toBe(0);
     expect(store.pages.get("p1").archived_at).toBeFalsy();
-    expect(refusals).toEqual(["Not archived: this page was published from another device."]);
+    expect(refusals).toEqual(["Not archived: this note was published from another device."]);
 
     await store.archivePage("p1", { confirmTakedown: true });
     await store.flush();
@@ -1237,7 +1455,7 @@ describe("outbox", () => {
     server.state.down = true;
     await store.updatePage("p1", { body: "latest" });
     await store.flush();
-    await expect(store.publish("p1", {}, false)).rejects.toThrow("Not published: this page has edits that haven't synced yet.");
+    await expect(store.publish("p1", {}, false)).rejects.toThrow("Not published: this note has edits that haven't synced yet.");
     expect(server.state.pages.find((p) => p.id === "p1").published_body).toBeUndefined();
 
     server.state.down = false;

@@ -63,7 +63,8 @@ Optional, with the default when unset:
 | `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
 | `AQUAMARINE_WEB_DIST` | Where the client build (`/:account/app` and `/client/*`) is read from. Default `clients/app/dist`, relative to the working directory. The image sets `/app/clients/app/dist`. |
 | `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. The image sets `/app/community`. |
-| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
+| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets AI provider, web search, remote MCP server and integration URLs use http and reach private or local addresses. Unset means off. A workflow's "Fetch web pages" ignores it. |
+| `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` | Lets webhooks be saved for and delivered to private or local addresses. Unset means off. Leave it unset in production. Webhooks used to follow `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`: a deploy that turns that on for a local model no longer lets webhooks reach private addresses, and needs this one as well only if private webhook targets are wanted. The server logs a warning at start while it is on (`outbound.rs`, `webhook_private_hosts_allowed`). |
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
 | `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
 | `ANTHROPIC_BASE_URL` | Overrides the Anthropic API base URL (`routes/ai/ask.rs`). |
@@ -73,6 +74,7 @@ Optional, with the default when unset:
 | `AQUAMARINE_S3_ACCESS_KEY_ID`, `AQUAMARINE_S3_SECRET_ACCESS_KEY` | Required when the bucket is set. The key needs get, put, delete and copy on the bucket. |
 | `AQUAMARINE_FILES_DIR` | Attachments without S3. Default `storage/files`, relative to the working directory; the image sets `/app/storage/files`. The server makes it at start and refuses to start if it cannot. |
 | `AQUAMARINE_ATTACHMENT_MAX_MB` | Largest attachment, in MB. Default 25. |
+| `AQUAMARINE_WORKSPACE_FILES_MB` | What one workspace's attachments and extension files may hold together, in MB. Default 5120 (5 GB). |
 
 Copy the provider and GitHub values from the Rails environment. Providers
 left blank answer "not set up", as in Rails.
@@ -289,6 +291,39 @@ Done in the repository:
    desktop app. The Rust server renders published pages itself and does not
    read `clients/app/dist`.
 
+### Release notes for later deploys
+
+- Migration `20261209092000` (writers on `changes`) moves every workflow's
+  `last_change_id` past the changes written before it. Changes a workflow
+  had not read yet at deploy start no run: backlogs that clock conditions,
+  the 24-runs-a-day cap or the 5-minute gap held back, and changes that
+  waited for a run still running. Nothing replays them.
+- The server and the app must ship in the same deploy: an emailed sign-in
+  code is accepted only with the `pending` token that `POST /session/code`
+  answers, and the server has no path for an app that does not send it.
+  The desktop app has no updater, so an installed desktop build cannot sign
+  in with an emailed code until it is rebuilt and installed again.
+- Back up the database before deploying the workflow and sign-in work.
+  There is no rollback to the previous image without restoring that backup:
+  migration `20261208210000` moves workflow triggers to `workflow_starts`
+  and drops the old columns (`trigger`, `days`, `run_at`, `every_hours`,
+  `on_record`, `on_action`, `next_run_at`), which the previous server reads.
+- Do not let the old and the new server run at the same time. The old one
+  fails on the dropped columns, and the changes it writes carry no writer
+  (`changes.writer_id`): the new server starts a full run for a scoped REST
+  client's change saved that way, as for the owner's own.
+- The new migrations' versions sort before some that main has already
+  applied (`20261209100000`, `20261209120000`, `20261209140000`). That is
+  expected: the runner checks each version against `schema_migrations` and
+  applies every one not recorded, in version order (`migrate.rs`, `run`).
+- `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` is new: webhooks no longer
+  follow `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`, so a deploy that needs
+  webhooks to reach private addresses has to set it (section 1).
+- `AQUAMARINE_WORKSPACE_FILES_MB` is new, with a default of 5120 (5 GB) per
+  workspace for attachments and extension files together. A workspace
+  already over it is refused new files, except a copy of one it already
+  holds, until it frees space or the limit is raised.
+
 Still needs the owner's OK, and whether it was done in production is not
 known here:
 
@@ -303,4 +338,4 @@ Two matter at cutover:
 
 - Webhook deliveries are tokio tasks, so a restart loses pending ones.
 - The Rust server applies the outbound-address block list to webhooks
-  (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.
+  (`AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.

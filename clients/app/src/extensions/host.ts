@@ -21,7 +21,7 @@ import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
-import { Api, ApiError, secureAddress } from "../api";
+import { Api, ApiError, Superseded, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
 import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
 import type { LocalFs } from "../platform";
@@ -203,6 +203,9 @@ export class ExtensionHost extends EventTarget {
   // offered this session, so a failure is not retried on every change.
   private busy = new Set<string>();
   private autoTried = new Set<string>();
+  // `<account>:<id>` of extensions stopped here because the server refused
+  // their token.
+  private ended = new Set<string>();
 
   constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame }: HostOptions = {}) {
     super();
@@ -610,22 +613,36 @@ export class ExtensionHost extends EventTarget {
     this.busy.add(id);
     const picked = this.choiceField(id, choice);
     const scopes = this.scopesOf(id, picked.choice ?? null);
+    // Fixed now: the token is kept for the workspace it was minted in.
+    const account = this.store.accountId;
+    const key = (name: string) => this.key(name, id);
+    const moved = () => {
+      if (this.store.accountId !== account) throw new Superseded();
+    };
     try {
-      if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest, scopes);
-      if (!this.store.read(this.key("ext_token", id))) {
+      if (this.store.read(key("ext_registered")) !== ext.manifest.version) await this.registerData(ext.manifest, scopes);
+      moved();
+      if (!this.store.read(key("ext_token"))) {
         const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
           name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
         });
-        this.store.write(this.key("ext_token", id), device.token);
-        this.store.write(this.key("ext_device", id), device.id);
-        this.store.write(this.key("ext_scopes", id), JSON.stringify(scopes));
-        this.store.write(this.key("ext_choice", id), picked.choice ?? null);
+        if (this.store.accountId !== account) {
+          // Minted for the workspace left: revoked, not kept under the next one.
+          new Api({ server: this.store.server!, token: device.token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
+          throw new Superseded();
+        }
+        this.store.write(key("ext_token"), device.token);
+        this.store.write(key("ext_device"), device.id);
+        this.store.write(key("ext_scopes"), JSON.stringify(scopes));
+        this.store.write(key("ext_choice"), picked.choice ?? null);
       }
       if (!followed) this.approve(id, { scopes, source: this.sourceOf(id), ...picked });
       this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
     } finally {
       if (owned) this.busy.delete(id);
     }
+    // Turned on again, so an earlier end of access no longer applies.
+    this.ended.delete(key("ended"));
     this.errors.delete(id);
     this.start(id);
     this.changed();
@@ -707,6 +724,7 @@ export class ExtensionHost extends EventTarget {
   // and the server's registration alone.
   private async turnOffHere(id: string) {
     this.stop(id);
+    this.ended.delete(this.key("ended", id));
     this.setList(this.enabledKey, this.list(this.enabledKey).filter((i) => i !== id));
     const device = this.store.read(this.key("ext_device", id));
     for (const name of TOKEN_KEYS) this.store.write(this.key(name, id), null);
@@ -720,6 +738,7 @@ export class ExtensionHost extends EventTarget {
   // in every workspace, running or not, and so do extension settings.
   private revokeAll() {
     for (const id of [...this.running.keys()]) this.stop(id);
+    this.ended.clear();
     for (const key of this.storedKeys("ext_token:")) {
       const token = this.store.read(key);
       if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
@@ -759,12 +778,15 @@ export class ExtensionHost extends EventTarget {
   private start(id: string) {
     const ext = this.installed.get(id);
     const token = this.store.read(this.key("ext_token", id));
-    if (!ext || !token || this.running.has(id)) return;
+    if (!ext || !token || this.running.has(id) || this.ended.has(this.key("ended", id))) return;
     const { manifest } = ext;
     const granted = this.list(this.key("ext_scopes", id));
     const added = this.scopesOf(id).filter((s) => !granted.includes(s));
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")} and stays off until you choose Allow access.`); return; }
-    const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
+    const api = new Api({
+      server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn,
+      onUnauthenticated: () => this.accessEnded(id, token)
+    });
     // An extension granted notes or calendar access reads and writes them
     // decrypted, as the app does; the keys never enter its frame.
     api.sealing = this.store.api.sealing;
@@ -779,6 +801,59 @@ export class ExtensionHost extends EventTarget {
       this.registerData(manifest).catch((e) => { this.errors.set(id, `The server did not take its data: ${(e as Error).message}`); this.changed(); });
     }
     if (manifest.scopes.includes("read:notes")) void this.warnPlainCollections(manifest);
+  }
+
+  // The server no longer takes its token, as after the person was removed
+  // from the workspace or signed the token out. It stops until the person
+  // chooses Reconnect; a new token is never minted unasked.
+  private accessEnded(id: string, token: string) {
+    if (this.store.read(this.key("ext_token", id)) !== token || this.ended.has(this.key("ended", id))) return;
+    this.ended.add(this.key("ended", id));
+    this.stop(id);
+    this.errors.set(id, "Its access ended.");
+    this.changed();
+  }
+
+  // Whether Reconnect is offered: one with scopes waiting for approval goes
+  // through Allow access instead.
+  canReconnect(id: string) {
+    return this.ended.has(this.key("ended", id)) && this.list(this.enabledKey).includes(id) && !this.missingScopes(id).length;
+  }
+
+  // A new token with the scopes approved for the old one that the current
+  // manifest still declares, and the extension started again. A scope an
+  // update dropped is dropped from the approval too.
+  async reconnect(id: string) {
+    const ext = this.installed.get(id);
+    if (!ext || !this.canReconnect(id)) throw new Error("It can't reconnect. Turn it off and on again.");
+    if (this.busy.has(id)) throw this.stillSwitching(id);
+    this.busy.add(id);
+    // Fixed now: the token is kept for the workspace it was minted in.
+    const account = this.store.accountId;
+    const key = (name: string) => this.key(name, id);
+    try {
+      const old = this.store.read(key("ext_device"));
+      const declared = this.scopesOf(id);
+      const scopes = this.list(key("ext_scopes")).filter((s) => declared.includes(s));
+      const api = this.store.api;
+      const device = await api.post<{ id: string; token: string }>("/settings/devices", {
+        name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
+      });
+      if (this.store.accountId !== account) {
+        new Api({ server: this.store.server!, token: device.token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
+        throw new Superseded();
+      }
+      this.store.write(key("ext_scopes"), JSON.stringify(scopes));
+      this.store.write(key("ext_token"), device.token);
+      this.store.write(key("ext_device"), device.id);
+      if (old && old !== device.id) api.deleteDevice(old).catch(() => { /* it is refused already */ });
+    } finally {
+      this.busy.delete(id);
+    }
+    this.ended.delete(key("ended"));
+    this.errors.delete(id);
+    this.start(id);
+    this.changed();
   }
 
   // The server refuses its writes to a plain collection while notes are end

@@ -670,7 +670,7 @@ async fn create(
         }
         None => None,
     };
-    let (made, repeat) = capture(&state.pool, &ws, &text, source, entry, id).await?;
+    let (made, repeat) = capture(&state.pool, &ws, &text, source, entry, id, None).await?;
     let mut conn = state.pool.acquire().await?;
     let body: Vec<Task> = tasks::serialize(&mut conn, &ws, &made).await?;
     let status = if repeat {
@@ -681,15 +681,17 @@ async fn create(
     Ok((status, Json(json!({ "tasks": body }))))
 }
 
-/// `Capture.run!`: also used by the Slack slash command.
+/// `Capture.run!` for the Slack slash command: its tasks are changes from
+/// `provider`.
 pub(crate) async fn run(
     pool: &PgPool,
     ws: &Ws,
     text: &str,
     source: &str,
-    entry: Option<(Uuid, Option<String>)>,
+    provider: &str,
 ) -> Result<Vec<Stored>, ApiError> {
-    Ok(capture(pool, ws, text, source, entry, None).await?.0)
+    let made = capture(pool, ws, text, source, None, None, Some(provider)).await?;
+    Ok(made.0)
 }
 
 /// `run` under the capture id a device picked, answering whether the
@@ -702,6 +704,7 @@ async fn capture(
     source: &str,
     entry: Option<(Uuid, Option<String>)>,
     id: Option<Uuid>,
+    provider: Option<&str>,
 ) -> Result<(Vec<Stored>, bool), ApiError> {
     if text.chars().count() > MAX_TEXT {
         return Err(params::invalid(&[format!(
@@ -729,6 +732,9 @@ async fn capture(
     // retry does not make the earlier ones twice.
     let mut made = Vec::with_capacity(lines.len());
     let mut changes = Changes::new(ws.account_id);
+    if let Some(provider) = provider {
+        changes.by_provider(provider);
+    }
     for (index, line) in lines.iter().enumerate() {
         let parsed = parse_candidate(line, today, ws.zone, &projects)?;
         let mut task = Stored::new();

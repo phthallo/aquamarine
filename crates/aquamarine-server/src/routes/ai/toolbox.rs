@@ -193,6 +193,10 @@ pub(super) async fn workspace_tool(
     key_ring: bool,
     app: bool,
 ) -> Result<Option<Tool>, ApiError> {
+    // `endpoint::call` answers these itself; no saved action may name one.
+    if workspace::MCP_TOOLS.contains(&name) {
+        return Ok(None);
+    }
     if let Some(tool) = workspace::tools().into_iter().find(|t| t.name == name) {
         return Ok(Some(from_workspace(tool)));
     }
@@ -401,8 +405,16 @@ pub(super) struct Toolbox {
     journal: bool,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
-    /// Set once a read of this run opened a key copy; never cleared.
+    /// Set once a read of this run opened a key copy, or from the run's row
+    /// when it had read encrypted data before (`read_encrypted`); never
+    /// cleared.
     read: AtomicBool,
+    /// The kinds of encrypted record the run reads, such as "notes", for
+    /// the reason a held change gives.
+    read_kinds: Vec<String>,
+    /// Of `read_kinds`, those keyed reads reached; or what the run's row or
+    /// its device says it read.
+    read_now: std::sync::Mutex<Vec<String>>,
     /// What a keyed run may still do once `read` is set, and a device run
     /// once `read_on_device` is.
     after_read: AfterRead,
@@ -414,28 +426,51 @@ pub(super) struct Toolbox {
     /// For a run of an extension's workflow: that extension and the scopes
     /// the run is limited to.
     limited: Option<(String, Vec<String>)>,
+    /// For a run sent outside input: the scopes of the token that sent it.
+    caller: Option<Vec<String>>,
 }
 
 /// What `search` reads, so all of them are needed for it.
 const SEARCHED: &[&str] = &["read:notes", "read:tasks", "read:projects", "read:routines"];
 
-/// Whether an extension workflow's run, limited to `scopes`, may use `tool`.
-/// `scope` is the workspace tool's scope, or `None` for any other tool.
-/// Extension tools: its own, and others' by `read:extensions` or
-/// `write:extensions`, or those scopes narrowed to that extension.
-fn extension_allows(tool: &Tool, scope: Option<&str>, extension: &str, scopes: &[String]) -> bool {
+/// What the member calls the records of a collection, as a held change's
+/// reason names them.
+pub(crate) fn kind_label(extension: &str, collection: &str) -> String {
+    match (extension, collection) {
+        ("aquamarine", "pages") => "notes".into(),
+        ("aquamarine", "calendar_events") => "calendar events".into(),
+        (_, collection) => collection.replace('_', " "),
+    }
+}
+
+/// Whether a run limited to `scopes` may use `tool`: never one that sends
+/// data out. `scope` is the workspace tool's scope, or `None` for any other
+/// tool. Extension tools by `read:extensions` or `write:extensions`, or
+/// those scopes narrowed to that extension.
+fn scopes_allow(tool: &Tool, scope: Option<&str>, scopes: &[String]) -> bool {
     if tool.server.is_some() || tool.name == WEB_FETCH || tool.name == WEB_SEARCH {
         return false;
     }
     let has = |s: &str| scopes.iter().any(|granted| crate::auth::covers(granted, s));
     if let Some(declared) = &tool.extension {
-        return declared.install.extension_id == extension || has(&declared.extension_scope());
+        return has(&declared.extension_scope());
     }
     match scope {
         Some(workspace::ANY_READ) => SEARCHED.iter().all(|s| has(s)),
         Some(workspace::ANY_WRITE) | None => false,
         Some(scope) => has(scope),
     }
+}
+
+/// Whether an extension workflow's run, limited to `scopes`, may use `tool`:
+/// as [`scopes_allow`], and the extension's own tools too.
+fn extension_allows(tool: &Tool, scope: Option<&str>, extension: &str, scopes: &[String]) -> bool {
+    let own = tool.server.is_none()
+        && tool
+            .extension
+            .as_ref()
+            .is_some_and(|declared| declared.install.extension_id == extension);
+    own || scopes_allow(tool, scope, scopes)
 }
 
 /// A keyed run's refusal of `web_search` once it has read encrypted data.
@@ -544,10 +579,13 @@ impl Toolbox {
             journal: false,
             reads: None,
             read: AtomicBool::new(false),
+            read_kinds: Vec::new(),
+            read_now: Default::default(),
             after_read: AfterRead::default(),
             read_on_device: false,
             device: None,
             limited: None,
+            caller: None,
         })
     }
 
@@ -574,9 +612,10 @@ impl Toolbox {
                         .as_ref()
                         .is_some_and(|d| &d.install.extension_id == id)
                 });
-                let (own, scopes) = match &self.limited {
-                    Some((extension, scopes)) => (extension == id, Some(scopes)),
-                    None => (false, None),
+                let (own, scopes) = match (&self.limited, &self.caller) {
+                    (Some((extension, scopes)), _) => (extension == id, Some(scopes)),
+                    (None, Some(scopes)) => (false, Some(scopes)),
+                    (None, None) => (false, None),
                 };
                 let allows = |scope: &str| {
                     scopes.is_none_or(|scopes| {
@@ -597,7 +636,8 @@ impl Toolbox {
     /// anywhere but the model stays, whatever the context asked for: no
     /// remote servers, no `web_fetch`, and `web_search` only when the grant
     /// allows it and the search is still the one it was given with: the same
-    /// kind, address and key.
+    /// kind, address and key. For an extension's workflow, after
+    /// `for_extension_workflow`, only the held collections its scopes reach.
     pub(super) async fn keyed(
         &mut self,
         conn: &mut PgConnection,
@@ -607,6 +647,11 @@ impl Toolbox {
     ) -> Result<(), ApiError> {
         self.reads = Some(workflow);
         self.after_read = held.after_read;
+        self.read_kinds = held
+            .collections
+            .iter()
+            .map(|(extension, collection)| kind_label(extension, collection))
+            .collect();
         self.no_remote();
         let same_search = match &self.search {
             Some(search) => {
@@ -652,6 +697,13 @@ impl Toolbox {
                 continue;
             }
             let mut tool = Tool::of_extension(declared);
+            // An extension's workflow reads only what both its key copies
+            // and the scopes its member approved reach.
+            if let Some((extension, scopes)) = &self.limited
+                && !extension_allows(&tool, None, extension, scopes)
+            {
+                continue;
+            }
             tool.description = format!("{} {KEYED_NOTE}", tool.description)
                 .chars()
                 .take(1_200)
@@ -705,6 +757,13 @@ impl Toolbox {
         out
     }
 
+    /// Whether the run has read encrypted data: a keyed run with a key copy,
+    /// a device run its device sent decrypted records, or a device run where
+    /// notes are end-to-end encrypted, from its start.
+    pub(super) fn has_read(&self) -> bool {
+        self.read_on_device || self.read.load(Ordering::SeqCst)
+    }
+
     /// For a device run where notes are end-to-end encrypted: it counts as
     /// having read them from its start, and `save` is the workflow's "save
     /// after read". It searches nothing, as `no_outbound` left it.
@@ -714,12 +773,49 @@ impl Toolbox {
             search: false,
             save,
         };
+        let mut read = self.read_now.lock().unwrap_or_else(|e| e.into_inner());
+        if read.is_empty() {
+            read.push("notes".into());
+        }
     }
 
-    /// Whether this run has read encrypted data: a keyed run once it read
-    /// with a key copy, a device run where notes are encrypted from its start.
-    pub(super) fn has_read(&self) -> bool {
-        self.read_on_device || (self.reads.is_some() && self.read.load(Ordering::SeqCst))
+    /// For a run whose row says it read encrypted data (`read_encrypted`):
+    /// the run holds to that in every turn, also after a rebuild.
+    pub(super) fn already_read(&mut self, kinds: Vec<String>) {
+        self.read.store(true, Ordering::SeqCst);
+        if !kinds.is_empty() {
+            *self.read_now.lock().unwrap_or_else(|e| e.into_inner()) = kinds;
+        }
+    }
+
+    /// The kinds the run has read encrypted, for its row's
+    /// `read_encrypted`: those its keyed reads reached, or else all its
+    /// copies cover, or what its row or its device says.
+    pub(super) fn read_kinds(&self) -> Vec<String> {
+        let read = self.read_now.lock().unwrap_or_else(|e| e.into_inner());
+        if read.is_empty() {
+            self.read_kinds.clone()
+        } else {
+            read.clone()
+        }
+    }
+
+    /// Why `tool`'s change waits although the workflow saves at once.
+    pub(super) fn wait_reason(&self, tool: &Tool) -> String {
+        let read = match self.read_kinds().as_slice() {
+            [] => "data".to_string(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        let changed = match tool.action_tool().split('_').next().unwrap_or_default() {
+            "tasks" => "tasks are",
+            "events" => "calendar events are",
+            "notes" => "notes are",
+            "projects" => "projects are",
+            "routines" => "routines are",
+            _ => "this change is",
+        };
+        format!("Waits for you because this run read encrypted {read} and {changed} not encrypted.")
     }
 
     /// Whether `web_search` is refused now: the run has read and the grant
@@ -762,7 +858,12 @@ impl Toolbox {
             };
         }
         if self.reads.is_none() {
-            return String::new();
+            // A device run read what its device decrypted before it began.
+            return if saves && self.has_read() {
+                "\n\nThis run has read encrypted data, so its changes outside encrypted records wait for the person instead of being saved.".into()
+            } else {
+                String::new()
+            };
         }
         let searches = self.search.is_some() && !self.after_read.search;
         let holds = saves && !self.after_read.save;
@@ -830,6 +931,42 @@ impl Toolbox {
         self.search = None;
         self.limited = Some((extension, scopes));
         Ok(())
+    }
+
+    /// Whether the run is an extension's workflow, limited to its scopes.
+    pub(super) fn for_extension(&self) -> bool {
+        self.limited.is_some()
+    }
+
+    /// For a run sent outside input: only the tools the scopes of the token
+    /// that sent it reach, within what the run already had, and nothing
+    /// that sends data out.
+    pub(super) fn for_caller(&mut self, scopes: Vec<String>) {
+        let scope_of: std::collections::HashMap<&str, &str> = workspace::tools()
+            .into_iter()
+            .map(|t| (t.name, t.scope))
+            .collect();
+        // A full token reaches every tool the run has; only those that send
+        // data out go.
+        let full = crate::auth::ALL_SCOPES
+            .iter()
+            .all(|wanted| scopes.iter().any(|s| crate::auth::covers(s, wanted)));
+        self.tools.retain(|t| {
+            if full {
+                t.server.is_none() && t.name != WEB_FETCH && t.name != WEB_SEARCH
+            } else {
+                scopes_allow(t, scope_of.get(t.name.as_str()).copied(), &scopes)
+            }
+        });
+        self.remote.clear();
+        self.loaded.clear();
+        self.search = None;
+        self.caller = Some(scopes);
+    }
+
+    /// Whether the run is limited to the scopes of a client that sent input.
+    pub(super) fn for_caller_only(&self) -> bool {
+        self.caller.is_some()
     }
 
     /// For a run nobody watches: without `ask_user` and the display blocks,
@@ -1025,7 +1162,33 @@ impl Toolbox {
             let reply = workspace::run(conn, ws, keys_from, &mut writes, &tool.name, &args).await?;
             workspace::for_model(reply)
         };
+        if keys_from.is_some() && self.has_read() {
+            self.note_read(tool);
+        }
         Ok((text.chars().take(RESULT_LIMIT).collect(), error))
+    }
+
+    /// Keeps the kind a keyed read of `tool` reached, among those the run's
+    /// copies cover, for the reason a held change gives. Only the notes and
+    /// events tools and extension tools open copies (`workspace::run`,
+    /// `extension_tools::run`).
+    fn note_read(&self, tool: &Tool) {
+        let kind = if tool.name.starts_with("notes_") {
+            kind_label(sealed::CORE, "pages")
+        } else if tool.name.starts_with("events_") {
+            kind_label(sealed::CORE, "calendar_events")
+        } else if let Some(declared) = &tool.extension {
+            kind_label(&declared.install.extension_id, &declared.collection())
+        } else {
+            return;
+        };
+        if !self.read_kinds.contains(&kind) {
+            return;
+        }
+        let mut read = self.read_now.lock().unwrap_or_else(|e| e.into_inner());
+        if !read.contains(&kind) {
+            read.push(kind);
+        }
     }
 
     async fn web_search(&self, args: &Map<String, Value>) -> Result<(String, bool), ApiError> {

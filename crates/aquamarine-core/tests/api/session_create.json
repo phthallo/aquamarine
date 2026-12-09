@@ -5,7 +5,8 @@
   "request": {
     "code": "fake-code",
     "email_address": "kim@example.com",
-    "device_name": "Phone"
+    "device_name": "Phone",
+    "pending": "fake-pending"
   },
   "response": {
     "token": "fake-token",

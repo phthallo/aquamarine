@@ -60,6 +60,15 @@ describe("calendar placement", () => {
     expect(visibleHours(hours, [timed("x", at(22), at(23, 59))])).toEqual([...hours, 19, 20, 21, 22, 23]);
   });
 
+  it.each([
+    ["late at night", at(23, 40), undefined, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]],
+    ["early in the morning", at(2, 10), undefined, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]],
+    ["inside the workday", at(12), undefined, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]],
+    ["on the wall clock of the zone shown", new Date("2026-11-04T08:30:00Z"), "Pacific/Honolulu", [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]
+  ])("widens the visible hours to the current hour %s", (_name, now, tz, want) => {
+    expect(visibleHours([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], [], tz, now)).toEqual(want);
+  });
+
   it("turns a click in a column into a quarter-hour slot", () => {
     expect(slotAt("2026-11-04", 0, 8)).toEqual(at(8));
     expect(slotAt("2026-11-04", 48 * 1.5 + 10, 8)).toEqual(at(9, 30));

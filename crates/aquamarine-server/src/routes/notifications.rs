@@ -44,6 +44,7 @@ const KINDS: &[&str] = &[
     "workflow_key_search",
     "workflow_limit",
     "workflow_loop",
+    "workflow_proposed",
     "workflow_review",
     "workflow_waiting",
 ];
@@ -119,8 +120,8 @@ pub(crate) async fn logged(
 
 /// The notifications member `$2` of workspace `$1` sees, with their own
 /// `read_at`.
-pub(crate) const VISIBLE: &str = "SELECT n.id, n.kind, n.title, n.body, n.path, r.read_at, \
-     n.created_at FROM notifications n LEFT JOIN notification_reads r \
+pub(crate) const VISIBLE: &str = "SELECT n.id, n.kind, n.title, n.body, n.path, n.data, \
+     r.read_at, n.created_at FROM notifications n LEFT JOIN notification_reads r \
      ON r.notification_id = n.id AND r.user_id = $2 \
      WHERE n.account_id = $1 AND (n.user_id IS NULL OR n.user_id = $2)";
 
@@ -131,6 +132,7 @@ fn json(row: &PgRow, zone: Tz) -> Result<Notification, sqlx::Error> {
         title: row.try_get("title")?,
         body: row.try_get("body")?,
         path: row.try_get("path")?,
+        data: row.try_get("data")?,
         read_at: row
             .try_get::<Option<NaiveDateTime>, _>("read_at")?
             .map(|t| time::json(t, zone)),

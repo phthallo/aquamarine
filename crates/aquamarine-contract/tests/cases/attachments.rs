@@ -9,6 +9,7 @@ pub const CASES: &[Case] = &[
     case("attachments/upload-and-download", upload_and_download),
     case("attachments/scoped-to-the-workspace", scoped),
     case("attachments/size-limit", size_limit),
+    case("attachments/workspace-limit", workspace_limit),
 ];
 
 pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really an image";
@@ -217,3 +218,143 @@ fn size_limit(env: &Env) -> Outcome {
     )?
     .status(201)
 }
+
+/// A workspace's attachments and extension files together hold at most
+/// 5 GB. Rows seeded in SQL stand for the bytes no case can upload.
+fn workspace_limit(env: &Env) -> Outcome {
+    const LIMIT: i64 = 5 * 1024 * 1024 * 1024;
+    let ws = env.workspace()?;
+    let account = Uuid::parse_str(&ws.account()).map_err(|e| e.to_string())?;
+    ws.get("/settings/members")?
+        .same("/files", json!({ "used": 0, "limit": LIMIT }))?;
+    upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "a.txt",
+        "text/plain",
+        b"abc",
+    )?
+    .status(201)?;
+    // An extension file made while there is room, sent again at the limit.
+    super::extensions::install(&ws, "recipes")?;
+    let held = Uuid::new_v4().to_string();
+    ws.post(FILES, json!({ "id": held, "ciphertext": FILE }))?
+        .status(201)?;
+    let seed = Uuid::new_v4();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO attachments (id, account_id, name, content_type, size, sha256, sealed, \
+             created_by, created_at) VALUES ($1, $2, 'seed.bin', 'application/octet-stream', $3, \
+             'seeded', false, $4, now())",
+        )
+        .bind(seed)
+        .bind(account)
+        .bind(LIMIT - 1003 - FILE.len() as i64)
+        .bind(ws.user_id),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_files (account_id, extension_id, ciphertext, byte_size, \
+             created_at, updated_at) VALUES ($1, 'seeded', 'seeded', 1000, now(), now())",
+        )
+        .bind(account),
+    )?;
+    ws.get("/settings/members")?
+        .same("/files", json!({ "used": LIMIT, "limit": LIMIT }))?;
+    // Bytes the workspace holds already take no room.
+    upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "again.txt",
+        "text/plain",
+        b"abc",
+    )?
+    .status(201)?;
+    let refused = upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "b.txt",
+        "text/plain",
+        b"x",
+    )?;
+    refused.status(413)?;
+    refused.same(
+        "",
+        json!({
+            "error": "This workspace's files would pass its 5 GB limit. Delete some files to make room.",
+            "used": LIMIT,
+            "limit": LIMIT,
+        }),
+    )?;
+    ws.get("/attachments")?
+        .same("/attachments/3", Value::Null)?;
+
+    // Extension files count too, and a retry of one already made answers
+    // as that file, not as the limit.
+    ws.post(
+        FILES,
+        json!({ "id": Uuid::new_v4().to_string(), "ciphertext": FILE }),
+    )?
+    .status(413)?;
+    ws.post(FILES, json!({ "id": held, "ciphertext": FILE }))?
+        .refused(409, "a file with that id already exists")?;
+
+    // A copy that replaces a plain attachment counts without it; the plain
+    // one stays until the device deletes it.
+    let copy = |replaces: &str, bytes: &'static [u8]| {
+        ws.call(
+            "POST",
+            &format!(
+                "/attachments?id={}&name=copy.bin&replaces={replaces}",
+                Uuid::new_v4()
+            ),
+            Body::Raw("application/octet-stream", bytes),
+        )
+    };
+    copy(&Uuid::new_v4().to_string(), b"copy")?.refused(
+        422,
+        "Replaces must name a plain attachment in this workspace",
+    )?;
+    copy(&seed.to_string(), b"copy")?.status(201)?;
+    ws.get("/attachments")?
+        .same("/attachments/4", Value::Null)?;
+
+    // Copies that name the same plain attachment share the room it frees:
+    // with 4 bytes left once it is gone, a second 4-byte copy fits and a
+    // third is refused, so the workspace holds at most the limit plus that
+    // attachment until the device deletes it.
+    let used = ws
+        .get("/settings/members")?
+        .at("/files/used")
+        .as_i64()
+        .ok_or("no used bytes")?;
+    let others = used - (LIMIT - 1003 - FILE.len() as i64);
+    env.exec(
+        sqlx::query(
+            "INSERT INTO attachments (id, account_id, name, content_type, size, sha256, sealed, \
+             created_by, created_at) VALUES ($1, $2, 'filler.bin', 'application/octet-stream', $3, \
+             'filler', false, $4, now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(account)
+        .bind(LIMIT - 4 - others)
+        .bind(ws.user_id),
+    )?;
+    copy(&seed.to_string(), b"cop2")?.status(201)?;
+    copy(&seed.to_string(), b"cop3")?.status(413)?;
+    let held = ws
+        .get("/settings/members")?
+        .at("/files/used")
+        .as_i64()
+        .ok_or("no used bytes")?;
+    let seed_size = LIMIT - 1003 - FILE.len() as i64;
+    if held != LIMIT + seed_size {
+        return Err(format!(
+            "copies of one attachment hold {held} bytes, not the limit plus it"
+        ));
+    }
+    Ok(())
+}
+
+const FILES: &str = "/extensions/recipes/files";
+const FILE: &str = "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAA";

@@ -1,16 +1,16 @@
 //! `/settings/members` and `/settings/invitations`
 //! (`Api::V1::Settings::MembersController` and `InvitationsController`).
 //! Both answer the whole member and invitation list.
-use std::sync::LazyLock;
-
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use chrono::NaiveDateTime;
 use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 use super::{ADMIN, OWNER, ROLES, require_manager};
@@ -18,6 +18,14 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
 use crate::{ApiError, AppState, jobs, time};
+
+/// Per user, in any workspace: invitations they created or mailed in the
+/// last hour, each counted once.
+const INVITATIONS_PER_HOUR: i64 = 20;
+
+/// Inviting the same address again within this answers as usual but mails
+/// nothing.
+const REMAIL_GAP: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 pub struct MembersController;
 
@@ -42,6 +50,7 @@ pub fn router() -> Router<AppState> {
             "/settings/members/{id}",
             delete(destroy_member).patch(update_member),
         )
+        .route("/settings/membership", delete(leave))
         .route("/settings/invitations", post(invite))
         .route("/settings/invitations/{id}", delete(destroy_invitation))
 }
@@ -54,8 +63,13 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// `Settings::BaseController#members_payload`.
-async fn payload<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Value, ApiError> {
+/// `Settings::BaseController#members_payload`, with the bytes the
+/// workspace's files take and its limit.
+async fn payload<C>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+    files: &crate::files::Files,
+) -> Result<Value, ApiError> {
     let rows = sqlx::query(
         "SELECT m.id, m.role, m.user_id, m.created_at, u.name, i.email_address FROM memberships m \
          JOIN users u ON u.id = m.user_id JOIN identities i ON i.id = u.identity_id \
@@ -93,7 +107,12 @@ async fn payload<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Value, ApiE
             "created_at": time::json(row.try_get("created_at")?, ctx.zone),
         }));
     }
-    Ok(json!({ "members": members, "invitations": invitations }))
+    let used = super::attachments::stored_bytes(conn, ctx.account.id).await?;
+    Ok(json!({
+        "members": members,
+        "invitations": invitations,
+        "files": { "used": used, "limit": files.workspace_bytes },
+    }))
 }
 
 /// `GET /settings/members`: any member may list them.
@@ -102,7 +121,7 @@ async fn index(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    Ok(Json(payload(&mut conn, &ctx).await?))
+    Ok(Json(payload(&mut conn, &ctx, &state.files).await?))
 }
 
 /// `Account#lock!` / `with_lock`: a re-key holds this row while it checks
@@ -117,11 +136,14 @@ async fn lock_account(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiE
 
 /// `DELETE /settings/members/:id`. The member's collection keys go, and
 /// each collection they held a key for is listed for re-keying
-/// (`Membership` `after_destroy`).
+/// (`Membership` `after_destroy`). Their tokens bound to the workspace are
+/// signed out. Refused with 409 while other members' devices have not
+/// opened a key they signed, unless `confirm_unopened_keys`.
 async fn destroy_member(
     ctx: Ctx<MembersController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<StatusCode, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
@@ -143,12 +165,141 @@ async fn destroy_member(
         ));
     }
     let identity: Uuid = row.try_get("identity_id")?;
-    lock_account(&mut tx, account).await?;
+    refuse_unopened_keys(&mut tx, account, identity, confirmed(&params)).await?;
+    remove(&mut tx, account, id, row.try_get("user_id")?, identity).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /settings/membership`: the signed-in member leaves the
+/// workspace, with the same clean-up as being removed. The owner cannot
+/// leave; alone, they delete the workspace instead.
+async fn leave(
+    ctx: Ctx<MembersController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(
+            "Only a full sign-in can leave a workspace.",
+        ));
+    }
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let (id, role): (Uuid, i32) =
+        sqlx::query_as("SELECT id, role FROM memberships WHERE account_id = $1 AND user_id = $2")
+            .bind(account)
+            .bind(ctx.user.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+    if role == OWNER {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            OWNER_CANNOT_LEAVE,
+        ));
+    }
+    let identity = ctx.session.identity_id;
+    refuse_unopened_keys(&mut tx, account, identity, confirmed(&params)).await?;
+    remove(&mut tx, account, id, ctx.user.id, identity).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+const OWNER_CANNOT_LEAVE: &str =
+    "The owner cannot leave the workspace. Delete it instead, once it has no other members.";
+
+/// Whether the request sends `confirm_unopened_keys`.
+pub(crate) fn confirmed(params: &Params) -> bool {
+    params
+        .get("confirm_unopened_keys")
+        .is_some_and(crate::preferences::boolean)
+}
+
+/// How many collections of `account` have a current key that the member
+/// with `identity` wrapped and signed for another member, whose device has
+/// not countersigned it yet (`POST /collection_keys/countersign`). Once the
+/// signer is gone, that member's devices no longer trust the copy.
+pub(crate) async fn unopened_keys(
+    conn: &mut PgConnection,
+    account: Uuid,
+    identity: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT (k.extension_id, k.collection)) FROM collection_keys k \
+         JOIN identity_keys s ON s.id = k.signer_id \
+         JOIN identity_keys h ON h.id = k.identity_key_id \
+         WHERE k.account_id = $1 AND s.identity_id = $2 AND h.identity_id <> $2 \
+         AND EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.account_id = $1 AND u.identity_id = h.identity_id) \
+         AND k.key_version = (SELECT MAX(c.key_version) FROM collection_keys c \
+         WHERE c.account_id = k.account_id AND c.extension_id = k.extension_id \
+         AND c.collection = k.collection)",
+    )
+    .bind(account)
+    .bind(identity)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Refuses with 409 when the member with `identity` leaving `account` would
+/// leave keys that other members' devices have not opened, unless
+/// `confirmed`.
+pub(crate) async fn refuse_unopened_keys(
+    conn: &mut PgConnection,
+    account: Uuid,
+    identity: Uuid,
+    confirmed: bool,
+) -> Result<(), ApiError> {
+    if confirmed {
+        return Ok(());
+    }
+    unopened_refusal(unopened_keys(conn, account, identity).await?)
+}
+
+/// The 409 for `n` collections with unopened keys, if any, with
+/// `code: "unopened_keys"` and the count for clients to read.
+pub(crate) fn unopened_refusal(n: i64) -> Result<(), ApiError> {
+    if n == 0 {
+        return Ok(());
+    }
+    let (collections, have) = if n == 1 {
+        ("collection", "has")
+    } else {
+        ("collections", "have")
+    };
+    Err(ApiError::with(
+        StatusCode::CONFLICT,
+        serde_json::json!({
+            "error": format!(
+                "{n} encrypted {collections} {have} a key the other members' devices haven't \
+                 opened yet. They open it the next time they use the app."
+            ),
+            "code": "unopened_keys",
+            "count": n,
+        }),
+    ))
+}
+
+/// What removing a member does (`Membership` `after_destroy`), with the
+/// account row locked: the membership and the workflows and proposals they
+/// made here go (their key copies with them); their collection keys here
+/// go, each collection listed for re-keying; and their tokens bound to this
+/// workspace (scoped, MCP, key and extension tokens) are signed out, which
+/// takes the key grants to those sessions with them.
+pub(crate) async fn remove(
+    tx: &mut PgConnection,
+    account: Uuid,
+    membership: Uuid,
+    user: Uuid,
+    identity: Uuid,
+) -> Result<(), ApiError> {
+    lock_account(&mut *tx, account).await?;
     sqlx::query("DELETE FROM memberships WHERE id = $1")
-        .bind(id)
+        .bind(membership)
         .execute(&mut *tx)
         .await?;
-    super::workflows::delete_of_member(&mut tx, account, row.try_get("user_id")?).await?;
+    super::workflows::delete_of_member(&mut *tx, account, user).await?;
     let theirs = "account_id = $1 AND (identity_key_id IN (SELECT id FROM identity_keys WHERE identity_id = $2) \
                   OR session_id IN (SELECT id FROM sessions WHERE identity_id = $2))";
     let held = sqlx::query(&format!(
@@ -191,8 +342,16 @@ async fn destroy_member(
         .bind(&rekey)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    // Their tokens bound to this workspace (scoped, MCP and key tokens) go
+    // too, so that being invited back does not bring them back. Grants and
+    // collection keys to them go by cascade. After the re-key list, which
+    // reads those collection keys.
+    sqlx::query("DELETE FROM sessions WHERE identity_id = $1 AND account_id = $2")
+        .bind(identity)
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
 }
 
 /// `PATCH /settings/members/:id`: the owner makes a member an admin or an
@@ -249,7 +408,7 @@ async fn update_member(
             super::workflow_keys::delete_of_member(&mut tx, account, user).await?;
         }
     }
-    let out = payload(&mut tx, &ctx).await?;
+    let out = payload(&mut tx, &ctx, &state.files).await?;
     tx.commit().await?;
     Ok(Json(out))
 }
@@ -279,6 +438,13 @@ async fn invite(
     let normalized = params::strip(&email).to_lowercase();
     let mut tx = state.pool.begin().await?;
     lock_account(&mut tx, account).await?;
+    // Two invites at once from one member are counted one after the other,
+    // whichever workspaces they are in, and the second reads the first's
+    // invitation as already mailed.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('invitations:' || $1::text))")
+        .bind(ctx.user.id)
+        .execute(&mut *tx)
+        .await?;
     let member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM identities i JOIN users u ON u.identity_id = i.id \
          JOIN memberships m ON m.user_id = u.id WHERE i.email_address = $1 AND m.account_id = $2)",
@@ -294,38 +460,106 @@ async fn invite(
                 "That email address does not look right.",
             ));
         }
-        let pending: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM invitations \
+        let pending: Option<(Uuid, Option<NaiveDateTime>)> = sqlx::query_as(
+            "SELECT id, mailed_at FROM invitations \
              WHERE account_id = $1 AND email_address = $2 AND accepted_at IS NULL",
         )
         .bind(account)
         .bind(&normalized)
         .fetch_optional(&mut *tx)
         .await?;
+        let now = time::now();
+        let mails = match pending {
+            Some((_, Some(mailed))) => mailed + REMAIL_GAP <= now,
+            _ => true,
+        };
+        if mails {
+            // Counted from the mails sent, which deleting or declining an
+            // invitation leaves, by this member anywhere and in this
+            // workspace by anyone.
+            let (by_member, in_workspace): (i64, i64) = sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE sent_by = $1), count(*) FILTER (WHERE account_id = $2) \
+                 FROM invitation_mails WHERE (sent_by = $1 OR account_id = $2) AND sent_at > $3",
+            )
+            .bind(ctx.user.id)
+            .bind(account)
+            .bind(now - chrono::TimeDelta::hours(1))
+            .fetch_one(&mut *tx)
+            .await?;
+            if by_member >= INVITATIONS_PER_HOUR {
+                return Err(ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    format!(
+                        "You can send {INVITATIONS_PER_HOUR} invitations an hour. Try again later."
+                    ),
+                ));
+            }
+            if in_workspace >= INVITATIONS_PER_HOUR {
+                return Err(ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    format!(
+                        "This workspace can send {INVITATIONS_PER_HOUR} invitations an hour. Try again later."
+                    ),
+                ));
+            }
+        }
         let invitation = match pending {
-            Some(id) => id,
+            Some((id, _)) => {
+                if mails {
+                    sqlx::query(
+                        "UPDATE invitations SET mailed_by = $2, mailed_at = $3 WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(ctx.user.id)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                id
+            }
             None => {
-                let stamp = time::now();
                 sqlx::query_scalar(
-                    "INSERT INTO invitations (account_id, email_address, token, created_at, updated_at) \
-                     VALUES ($1, $2, $3, $4, $4) RETURNING id",
+                    "INSERT INTO invitations (account_id, email_address, token, created_at, \
+                     updated_at, created_by, mailed_by, mailed_at) \
+                     VALUES ($1, $2, $3, $4, $4, $5, $5, $4) RETURNING id",
                 )
                 .bind(account)
                 .bind(&normalized)
                 .bind(crate::token::secure_token(24)?)
-                .bind(stamp)
+                .bind(now)
+                .bind(ctx.user.id)
                 .fetch_one(&mut *tx)
                 .await?
             }
         };
-        let job = Job::new(
-            jobs::INVITATION_MAIL,
-            json!({ "invitation_id": invitation }),
-        )
-        .attempts(3);
-        queue::enqueue(&mut tx, job).await?;
+        if mails {
+            // Only the last hour counts, so older rows of this member and
+            // this workspace go.
+            sqlx::query(
+                "DELETE FROM invitation_mails WHERE (sent_by = $1 OR account_id = $2) AND sent_at < $3",
+            )
+            .bind(ctx.user.id)
+            .bind(account)
+            .bind(now - chrono::TimeDelta::days(1))
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO invitation_mails (account_id, sent_by, sent_at) VALUES ($1, $2, $3)",
+            )
+            .bind(account)
+            .bind(ctx.user.id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            let job = Job::new(
+                jobs::INVITATION_MAIL,
+                json!({ "invitation_id": invitation }),
+            )
+            .attempts(3);
+            queue::enqueue(&mut tx, job).await?;
+        }
     }
-    let out = payload(&mut tx, &ctx).await?;
+    let out = payload(&mut tx, &ctx, &state.files).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(out)).into_response())
 }

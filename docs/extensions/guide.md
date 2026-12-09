@@ -37,6 +37,19 @@ something that needs one. Every scope is shown to the person when they
 enable the extension. To let them pick between more and less access, see
 [Let the person choose what it reaches](#let-the-person-choose-what-it-reaches).
 
+The app names the extension's token after `name`. A `name` that starts with
+"Workflow:", also written with look-alike letters, cannot get a token. This
+is a courtesy so that task labels do not confuse people: the server marks a
+workflow's tasks by how they were made, never by the name. An extension's
+token cannot have `run:workflows` or `propose:workflows`.
+
+If the server stops taking the token, for example because the person was
+removed from the workspace or signed the token out, the extension stops and
+its row in Settings says "Its access ended." with a "Reconnect" button. The
+app never makes a new token without that press. Reconnect makes one with
+the scopes the person approved before, never more. When a newer version
+asks for more scopes, the row offers "Allow access" instead.
+
 `description` also reaches the AI assistant. When the extension declares
 collections or workflows, the app sends it to the server with them, and the
 assistant's system prompt and an MCP client's server instructions list the
@@ -422,11 +435,14 @@ instructions for their AI model:
   `weekdays` or `MO,WE`, and `run_at`, `HH:MM`), `interval` (with
   `every_hours`, 1 to 168) or `change` (with `on_record`, `Task`,
   `CalendarEvent` or `Page`, and `on_action`, `created`, `updated` or
-  `deleted`).
+  `deleted`, or `completed` for a task). The server keeps it as the
+  workflow's one start, which `GET /workflows` lists in `starts`.
 - `saves`: `true` saves changes at once; the default asks first.
 - `runs_on`: `device` runs it from the person's open app, which sends the
   notes changed since the last run, so it works in an end-to-end
-  encrypted workspace without giving the server a key. Only `manual`,
+  encrypted workspace without giving the server a key. The notes reach the
+  run only when the extension's scopes include `read:notes`; notes that
+  changed while they did not are not sent later. Only `manual`,
   `schedule` and `interval` can run on a device. The default is `server`.
 
 Declaring a workflow sets nothing up. Call

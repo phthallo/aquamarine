@@ -2,7 +2,7 @@
 use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::{Value, json};
 
-use super::{Case, case, today};
+use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("routines/create", create),
@@ -192,9 +192,11 @@ fn runs(env: &Env) -> Outcome {
     let routine = morning(&ws)?;
     let id = routine["id"].as_str().unwrap_or_default();
     let base = format!("/routines/{id}/runs");
+    // Ahead of now at any hour, as a fixed time today is not after 23:30.
+    let finish_by = chrono::Utc::now() + chrono::TimeDelta::hours(2);
     let run = ws.post(
         &base,
-        json!({ "finish_by": format!("{}T23:30:00Z", today()) }),
+        json!({ "finish_by": finish_by.format("%Y-%m-%dT%H:%M:%SZ").to_string() }),
     )?;
     env.expect(&run, "routine_runs_create")?;
     run.same("/status", json!("running"))?;

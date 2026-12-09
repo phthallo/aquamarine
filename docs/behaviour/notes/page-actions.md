@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-The context menu of a note offers, among others, "Add icon" or "Change icon", "Add to favorites" or "Remove from favorites", "Duplicate" and "Open in new tab". A folder offers the icon item. A section offers none of these. Items run after the menu closes ([actions and input](../foundations/actions-and-input.md#starting)). In the page editor the star button in the toolbar ("Add to favorites" or "Remove from favorites") and the palette commands "Add to favorites", "Remove from favorites" and "Duplicate page" do the same; the editor has no icon item.
+The context menu of a note offers, among others, "Add icon" or "Change icon", "Add to favorites" or "Remove from favorites", "Duplicate" and "Open in new tab". A folder offers the icon item. A section offers none of these. Items run after the menu closes ([actions and input](../foundations/actions-and-input.md#starting)). In the page editor the star button in the toolbar ("Add to favorites" or "Remove from favorites") and the palette commands "Add to favorites", "Remove from favorites" and "Duplicate note" do the same; the editor has no icon item.
 
 ### Ending at once
 

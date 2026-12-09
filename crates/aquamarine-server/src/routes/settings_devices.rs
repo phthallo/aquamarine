@@ -86,7 +86,10 @@ fn serialize(
     Ok(Session {
         id: id.to_string(),
         kind: row.try_get("kind")?,
-        name: row.try_get("name")?,
+        // As the session reads it (`auth::session_from`).
+        name: row
+            .try_get::<Option<String>, _>("name")?
+            .and_then(|name| crate::auth::token_name(&name).ok()),
         user_agent: row.try_get("user_agent")?,
         ip_address: row.try_get("ip_address")?,
         last_used_at: at("last_used_at")?,
@@ -195,6 +198,18 @@ fn earlier(a: Option<NaiveDateTime>, b: Option<NaiveDateTime>) -> Option<NaiveDa
     }
 }
 
+/// The new token's `name`, or `default` when none or a blank one is sent.
+fn name_param(params: &Params, default: &str) -> Result<String, ApiError> {
+    match params
+        .get("name")
+        .filter(|v| params::present(v))
+        .and_then(params::string)
+    {
+        Some(name) => crate::auth::token_name(&name).map_err(|e| params::invalid(&[e.into()])),
+        None => Ok(default.into()),
+    }
+}
+
 /// `Array(params[:scopes]).map(&:to_s)`.
 pub(crate) fn scope_list(value: &Value) -> Vec<String> {
     match value {
@@ -256,6 +271,27 @@ async fn create(
         requested_kind,
         requested_extension,
     )?;
+    // Without scopes a token made for an extension would be a full one,
+    // whatever its kind.
+    if (kind == "extension" || extension_id.is_some())
+        && (scopes.is_none() || extension_id.is_none())
+    {
+        return Err(params::invalid(&[
+            "An extension's token needs its scopes and extension_id".to_string(),
+        ]));
+    }
+    // As an extension's install refuses them: these scopes are for outside
+    // clients.
+    if extension_id.is_some()
+        && scopes
+            .iter()
+            .flatten()
+            .any(|s| crate::auth::OUTSIDE_SCOPES.contains(&s.as_str()))
+    {
+        return Err(params::invalid(&[
+            "An extension's token cannot run or propose workflows".to_string(),
+        ]));
+    }
     let expires_at = child_ends_at(
         session.unrestricted(),
         session.ends_at(),
@@ -281,11 +317,7 @@ async fn create(
     {
         return Err(params::invalid(&[scopes_message()]));
     }
-    let name = params
-        .get("name")
-        .filter(|v| params::present(v))
-        .and_then(params::string)
-        .unwrap_or_else(|| "Device".into());
+    let name = name_param(&params, "Device")?;
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
     let row = sqlx::query(&format!(
@@ -448,11 +480,7 @@ async fn create_key_token(
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
-    let name = params
-        .get("name")
-        .filter(|v| params::present(v))
-        .and_then(params::string)
-        .unwrap_or_else(|| "MCP client".into());
+    let name = name_param(params, "MCP client")?;
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
     let row = sqlx::query(&format!(

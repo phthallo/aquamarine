@@ -53,6 +53,8 @@ const ALL_TOOLS: &[&str] = &[
     "events_delete",
     "search",
     "workflows_list",
+    "workflows_run",
+    "workflows_propose",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
@@ -813,6 +815,15 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     register(json!({ "redirect_uris": ["http://client.example/cb"] }))?
         .same("/error", json!("invalid_redirect_uri"))?;
     let redirect_uri = "https://client.example/cb";
+    // Its tasks would look like a workflow's.
+    let posing =
+        register(json!({ "client_name": " workflow: Tidy", "redirect_uris": [redirect_uri] }))?;
+    posing.status(400)?;
+    posing.same("/error", json!("invalid_client_metadata"))?;
+    posing.same(
+        "/error_description",
+        json!("A token's name can't start with \"Workflow:\""),
+    )?;
     let registered =
         register(json!({ "client_name": "Contract client", "redirect_uris": [redirect_uri] }))?;
     registered.status(201)?;
@@ -838,35 +849,37 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     let mut browser = Browser::new(env);
     redirects_to_path(&browser.get(&authorize)?, "/session/new")?;
     page(&browser.get("/session/new")?)?;
-    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
-    env.exec(
-        sqlx::query(
-            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
-             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
-        )
-        .bind(identity)
-        .bind(code.clone()),
-    )?;
+    let (code, proof) = super::signin::known_code(env, identity)?;
     let signed_in = browser.form(
         "POST",
         "/session/magic_link",
-        &format!("code={code}&email={}", encode(&email)),
+        &format!("code={code}&email={}&proof={proof}", encode(&email)),
     )?;
     redirects_to_path(&signed_in, &authorize)?;
     let consent = browser.get(&authorize)?;
     page(&consent)?;
-    if !String::from_utf8_lossy(&consent.bytes).contains("Connect Contract client?") {
-        return Err("the consent page does not name the client".into());
+    let consent = String::from_utf8_lossy(&consent.bytes);
+    for text in [
+        "Connect Contract client?",
+        r#"<input type="checkbox" name="run_workflows" value="1" /> Start workflows that allow it"#,
+        r#"<input type="checkbox" name="propose_workflows" value="1" /> Propose workflows for you to review"#,
+    ] {
+        if !consent.contains(text) {
+            return Err(format!("the consent page does not show {text:?}"));
+        }
     }
 
-    let allowed = browser.form(
-        "POST",
-        "/oauth/authorize",
-        &format!(
-            "decision=allow&account_id={account}&response_type=code&client_id={client_id}&redirect_uri={}&state=st4te&code_challenge={challenge}&code_challenge_method=S256",
-            encode(redirect_uri)
-        ),
-    )?;
+    let allow = |browser: &mut Browser, ticked: &str| {
+        browser.form(
+            "POST",
+            "/oauth/authorize",
+            &format!(
+                "decision=allow&account_id={account}&response_type=code&client_id={client_id}&redirect_uri={}&state=st4te&code_challenge={challenge}&code_challenge_method=S256{ticked}",
+                encode(redirect_uri)
+            ),
+        )
+    };
+    let allowed = allow(&mut browser, "")?;
     let back = location(&allowed)?.to_string();
     if !back.starts_with(&format!("{redirect_uri}?code="))
         || query_param(&back, "state").as_deref() != Some("st4te")
@@ -899,22 +912,108 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     let bound: Option<Uuid> = env.scalar(
         sqlx::query_scalar("SELECT account_id FROM sessions WHERE token = $1").bind(digest.clone()),
     )?;
-    let publish: bool = env.scalar(
-        sqlx::query_scalar("SELECT 'publish:notes' = ANY(scopes) FROM sessions WHERE token = $1")
-            .bind(digest),
+    // Nothing the user did not tick: no publishing and no workflows.
+    let unticked: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT scopes::text[] && ARRAY['publish:notes', 'run:workflows', 'propose:workflows'] \
+             FROM sessions WHERE token = $1",
+        )
+        .bind(digest),
     )?;
-    if bound != Some(account) || publish {
+    if bound != Some(account) || unticked {
         return Err(format!(
-            "the token is bound to {bound:?} with publish {publish}"
+            "the token is bound to {bound:?} with an unticked scope {unticked}"
         ));
     }
+
+    // The two workflow scopes only when ticked; without them the tools are
+    // neither listed nor answered.
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let tool_names = |token: &str| -> Result<Vec<Value>, String> {
+        Ok(post(env, Some(token), None, list)?.pluck("/result/tools", "name"))
+    };
+    let call = |token: &str, name: &str, arguments: Value| {
+        let body = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments } });
+        post(env, Some(token), None, &body.to_string())
+    };
+    let names = tool_names(&token)?;
+    if names.contains(&json!("workflows_run")) || names.contains(&json!("workflows_propose")) {
+        return Err(format!("a default grant lists {names:?}"));
+    }
+    let workflow = env.call(
+        "POST",
+        "/workflows",
+        Some(&device),
+        Some(&account.to_string()),
+        Body::Json(&json!({
+            "name": "Called", "tool": "tasks_create", "tool_arguments": { "title": "Asked for" },
+            "starts": [{ "kind": "call" }],
+        })),
+    )?;
+    workflow.status(201)?;
+    let workflow = workflow
+        .at("/id")
+        .as_str()
+        .ok_or("a workflow id")?
+        .to_string();
+    let proposal = json!({ "name": "Weekly", "instructions": "Plan the week." });
+    env.exec(
+        sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(user.ok_or("a user")?),
+    )?;
+    call(&token, "workflows_run", json!({ "workflow": workflow }))?
+        .refused(403, "scope run:workflows required")?;
+    call(&token, "workflows_propose", proposal.clone())?
+        .refused(403, "scope propose:workflows required")?;
+
+    let back = location(&allow(
+        &mut browser,
+        "&run_workflows=1&propose_workflows=1",
+    )?)?
+    .to_string();
+    let code = query_param(&back, "code").ok_or("a code")?;
+    let body = format!(
+        "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri={}&code_verifier={verifier}",
+        encode(redirect_uri)
+    );
+    let ticked = env.call_out("POST", "/oauth/token", &form_headers, Some(body.as_bytes()))?;
+    ticked.status(200)?;
+    let ticked = ticked
+        .at("/access_token")
+        .as_str()
+        .ok_or("an access_token")?
+        .to_string();
+    let names = tool_names(&ticked)?;
+    if !names.contains(&json!("workflows_run")) || !names.contains(&json!("workflows_propose")) {
+        return Err(format!("a grant with both boxes ticked lists {names:?}"));
+    }
+    let ran = call(&ticked, "workflows_run", json!({ "workflow": workflow }))?;
+    ran.same("/result/isError", json!(false))?;
+    if !ran.at("/result/structuredContent/run_id").is_string() {
+        return Err(format!("the run was answered {}", ran.at("/result")));
+    }
+    let proposed = call(&ticked, "workflows_propose", proposal)?;
+    proposed.same("/result/isError", json!(false))?;
+    proposed.same(
+        "/result/structuredContent/proposed_by",
+        json!("Contract client"),
+    )?;
+    proposed.same("/result/structuredContent/enabled", json!(false))?;
 
     // Settings, Account lists the client, and signing it out ends its access.
     let devices = env.call("GET", "/settings/devices", Some(&device), None, Body::None)?;
     let listed = devices
         .at("")
         .as_array()
-        .and_then(|items| items.iter().find(|d| d["name"] == "Contract client"))
+        .and_then(|items| {
+            // The first grant, without the workflow scopes ticked.
+            items.iter().find(|d| {
+                d["name"] == "Contract client"
+                    && !d["scopes"]
+                        .as_array()
+                        .is_some_and(|s| s.contains(&json!("run:workflows")))
+            })
+        })
         .ok_or("Settings, Account does not list the client")?;
     let id = listed["id"].as_str().ok_or("a device id")?;
     env.call(
@@ -930,5 +1029,15 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     if revoked.header("www-authenticate").is_none() {
         return Err("the 401 after sign-out has no WWW-Authenticate".into());
     }
-    Ok(())
+
+    // A code approved before the person left the workspace makes no token.
+    let back = location(&allow(&mut browser, "")?)?.to_string();
+    let code = query_param(&back, "code").ok_or("a code")?;
+    env.exec(sqlx::query("DELETE FROM memberships WHERE account_id = $1").bind(account))?;
+    let body = format!(
+        "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri={}&code_verifier={verifier}",
+        encode(redirect_uri)
+    );
+    env.call_out("POST", "/oauth/token", &form_headers, Some(body.as_bytes()))?
+        .same("/error", json!("invalid_grant"))
 }

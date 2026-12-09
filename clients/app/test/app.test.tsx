@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { App, screenFor } from "../src/app";
 import { navigateTo } from "../src/platform";
 
@@ -74,10 +74,10 @@ describe("app", () => {
     type(container, "Code", "000000");
     fireEvent.click(button(container, "Sign in"));
     await wait();
-    expect(container.querySelector(".error")?.textContent).toBe("That code is wrong");
+    expect(container.querySelector(".error")?.textContent).toBe("That code is not right. Check it and try again.");
     expect(store.signedIn).toBe(false);
 
-    type(container, "Code", "123456");
+    type(container, "Code", SIGN_IN_CODE);
     fireEvent.click(button(container, "Sign in"));
     await wait(50);
     expect(store.accountId).toBe("a1");
@@ -442,14 +442,18 @@ describe("app", () => {
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await wait();
+    // The double-click window is a timer; real ones let a slow run lapse it between two clicks.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const tabs = () => [...container.querySelectorAll(".tab-list [role=tab]")].map((t) => `${t.getAttribute("aria-selected") === "true" ? "*" : ""}${t.textContent}`);
     const tab = (name: string) => [...container.querySelectorAll<HTMLElement>(".tab-list [role=tab]")].find((t) => t.textContent === name)!;
     const link = (route: string) => container.querySelector<HTMLElement>(`.side nav a[href="#/${route}"]`)!;
     const click = (el: HTMLElement, detail: number) => fireEvent.click(el, { detail, button: 0 });
-    const settle = () => wait(200);
+    const pass = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
+    const settle = () => pass(200);
 
     click(link("tasks"), 1);
-    await wait();
+    await pass();
     expect(tabs()).toEqual(["*Today"]);
     await settle();
     expect(tabs()).toEqual(["*Lists"]);
@@ -478,13 +482,13 @@ describe("app", () => {
 
     // Enter on a focused link is a click with detail 0 and opens at once.
     click(link("today"), 0);
-    await wait();
+    await pass();
     expect(tabs()).toEqual(["*Today", "Calendar"]);
 
     await store.updatePreferences({ double_click_new_tab: false });
     click(link("tasks"), 1);
     click(link("tasks"), 2);
-    await wait();
+    await pass();
     expect(tabs()).toEqual(["*Lists", "Calendar"]);
     store.stop();
   });

@@ -41,6 +41,10 @@
         "email_address": "zoe@example.com",
         "created_at": "2026-11-12T00:00:00.000Z"
       }
-    ]
+    ],
+    "files": {
+      "used": 0,
+      "limit": 5368709120
+    }
   }
 }

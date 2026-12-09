@@ -2,7 +2,7 @@
 // the server). Pages and events arrive with `ciphertext` and `key_version`
 // in place of their text; the Api opens them before anyone else sees them,
 // and seals the text it sends while the workspace encrypts it.
-import { ApiError } from "./api";
+import { ApiError, Superseded } from "./api";
 import { CORE, keysFor, type KeyOwner, type StoredRecord } from "./collection_keys";
 import { derivedFields } from "./markdown";
 import { recordError } from "./diagnostics";
@@ -32,7 +32,22 @@ export function keyProblem(collection: "pages" | "calendar_events", e: unknown):
   return "Couldn't encrypt this. Reload the app, then try again.";
 }
 
-export const NO_PAGE_KEY = "This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
+// Why a write is refused while the keys cannot load for want of the server.
+export const OFFLINE = {
+  pages: "Go online to unlock your notes.",
+  calendar_events: "Go online to unlock your calendar events."
+} as const;
+// A workspace this device has never seen online: which text it encrypts is not known.
+export const NOT_SET_UP = "Go online once to finish setting up this workspace.";
+export const SERVER_ERROR = "The server didn't answer, so this device can't check this workspace's encryption. Try again in a moment.";
+
+// A refusal that ends once the keys load, with nothing to change in Settings.
+export function waitingForKeys(problem: string | null | undefined) {
+  return problem === NOT_SET_UP || problem === SERVER_ERROR || problem === OFFLINE.pages || problem === OFFLINE.calendar_events;
+}
+
+const UNREAD_PAGE = "Not saved: this note's current version could not be opened on this device.";
+export const NO_PAGE_KEY ="This note is end-to-end encrypted and this device has no key for it. Approve this device in Settings > Encryption.";
 
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar
@@ -68,10 +83,25 @@ function collect(value: unknown, out: Row[], plain: Row[]) {
 
 export class Sealing {
   private owner: KeyOwner;
+  // Told the id of each calendar event that arrives with its text sealed.
+  private sealedEvent: (id: string) => void;
+  // The workspace whose requests this seals and opens: its Api's.
+  private account: string | null;
 
-  constructor(owner: KeyOwner) { this.owner = owner; }
+  constructor(owner: KeyOwner, sealedEvent: (id: string) => void = () => {}, account = owner.accountId) {
+    this.owner = owner;
+    this.sealedEvent = sealedEvent;
+    this.account = account;
+  }
 
-  private get keys() { return keysFor(this.owner); }
+  // The keys follow the open workspace; once another one opens, they are
+  // not this workspace's, and a write still on its way is stopped before it
+  // is sealed or sent, plain or sealed. It stays in its own workspace's
+  // outbox. Read again after every wait.
+  private get keys() {
+    if (this.owner.accountId !== this.account) throw new Superseded();
+    return keysFor(this.owner);
+  }
 
   // Waits for the workspace's encryption state on first use, so a write
   // made right after start-up is not sent as plain text.
@@ -89,6 +119,7 @@ export class Sealing {
     try {
       return await this.keys.seal(CORE, collection, id, data);
     } catch (e) {
+      if (e instanceof Superseded) throw e;
       throw new ApiError(403, `Not saved. ${keyProblem(collection, e)}`, { locked: true });
     }
   }
@@ -98,19 +129,34 @@ export class Sealing {
   // the person keeps what they typed instead of the write being refused
   // after the fact.
   async blocked(collection: "pages" | "calendar_events"): Promise<string | null> {
-    // Offline the state cannot be read; the write queues and is checked
-    // when it is sent.
-    const encrypted = await this.encrypts(collection).catch(() => false);
     let problem: string | null = null;
-    if (encrypted) {
-      try {
-        await this.keys.seal(CORE, collection, crypto.randomUUID(), {});
-      } catch (e) {
-        problem = keyProblem(collection, e);
+    try {
+      if (await this.encrypts(collection)) {
+        try {
+          await this.keys.seal(CORE, collection, crypto.randomUUID(), {});
+        } catch (e) {
+          if (e instanceof Superseded) throw e;
+          problem = keyProblem(collection, e);
+        }
       }
+    } catch (e) {
+      if (e instanceof Superseded) throw e;
+      problem = this.unloaded(collection, e);
     }
     this.lastBlocked.set(collection, problem);
     return problem;
+  }
+
+  // The keys could not load, as on a start with no network. A collection
+  // this device saw encrypted, or a workspace whose encryption it has never
+  // seen, is refused: a write queued now could be kept only in memory.
+  private unloaded(collection: "pages" | "calendar_events", e: unknown): string | null {
+    const keys = this.keys;
+    const unknown = keys.stateUnknown;
+    if (!unknown && !keys.encrypted(CORE, collection)) return null;
+    if (!(e instanceof ApiError) || !e.unreachable) return keyProblem(collection, e);
+    if (e.status !== 0) return SERVER_ERROR;
+    return unknown ? NOT_SET_UP : OFFLINE[collection];
   }
 
   private lastBlocked = new Map<string, string | null>();
@@ -120,6 +166,8 @@ export class Sealing {
   // full check, which also catches an old key that only fails when used.
   blockedNow(collection: "pages" | "calendar_events"): string | null {
     const keys = this.keys;
+    // Keys still loading: the write queues, and the snapshot holds it until they load.
+    if (!keys.loaded) return this.lastBlocked.get(collection) ?? null;
     if (keys.encrypted(CORE, collection) && !keys.holds(CORE, collection)) return keyProblem(collection, new Error("no key"));
     return this.lastBlocked.get(collection) ?? null;
   }
@@ -136,6 +184,7 @@ export class Sealing {
       for (const row of plain) Object.assign(row, { title: "", body: null, locked: true });
     }
     if (!rows.length) return json;
+    for (const row of rows) if (collectionOf(row) === "calendar_events" && typeof row.id === "string") this.sealedEvent(row.id);
     await this.keys.ready();
     const records: StoredRecord[] = rows.map((r) => ({
       id: r.id, extension_id: CORE, collection: collectionOf(r)!, created_at: "", updated_at: "", ciphertext: r.ciphertext, key_version: r.key_version
@@ -177,6 +226,10 @@ export class Sealing {
     const title = "title" in attrs ? newTitle : current.title;
     const body = "body" in attrs ? newBody : current.body;
     if (typeof body !== "string") throw new ApiError(403, NO_PAGE_KEY, { locked: true });
+    // The half this write leaves out could not be opened, and would be
+    // sealed blank. Not marked locked, so a typed body is kept as a
+    // conflict copy.
+    if ((current as Row).locked && !("title" in attrs && "body" in attrs)) throw new ApiError(403, UNREAD_PAGE);
     const sealed = await this.seal("pages", id, { title: typeof title === "string" ? title : "", body });
     const parsed = derivedFields(body);
     const listed = typeof rest.tag_names === "string" ? rest.tag_names.split(",").map((t: string) => t.trim()).filter(Boolean) : tags;
@@ -198,7 +251,9 @@ export class Sealing {
   }
 
   // The body of an event write. A sealed event's text is replaced as a
-  // whole, so `attrs` must carry all of it when it carries any.
+  // whole, so `attrs` must carry all of it when it carries any. `external`:
+  // the event's text arrived plain from a connected calendar (see
+  // Store.plainEvent), and stays plain.
   async event(id: string, attrs: Row, external = false) {
     if (external || !EVENT_FIELDS.some((f) => f in attrs) || !(await this.encrypts("calendar_events"))) return attrs;
     const rest = { ...attrs };

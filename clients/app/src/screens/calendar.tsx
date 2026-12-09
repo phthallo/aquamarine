@@ -25,6 +25,7 @@ import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } fr
 import { CalendarSources } from "./settings/connections";
 import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Globe, Link2, MapPin, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -33,6 +34,7 @@ import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, par
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
+import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
 
 type Mode = "day" | "three" | "week";
@@ -60,6 +62,8 @@ let lastMode: Mode = "week";
 // a narrow calendar shows fewer days than the mode picked.
 const MIN_COLUMN = 80;
 const GUTTER = 48;
+// All-day items shown per day before "+N more".
+const ALLDAY_SHOWN = 3;
 function fittingMode(mode: Mode, width: number): Mode {
   const fits = (m: Mode) => width === 0 || GUTTER + DAYS[m] * MIN_COLUMN <= width;
   if (mode === "week" && fits("week")) return "week";
@@ -255,7 +259,15 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
     onCleanup(() => observer.disconnect());
   };
   const items = createMemo(() => (data()?.days || []).map((day) => ({ day, timed: timed(day) })));
-  const hours = createMemo(() => visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone()));
+  const [now, setNow] = createSignal(new Date());
+  const clock = setInterval(() => setNow(new Date()), 30000);
+  onCleanup(() => clearInterval(clock));
+  // A new list only when the hours change, so the rows aren't redrawn as the clock moves.
+  const hours = createMemo(() => {
+    const today = dayIn(now(), zone());
+    const shown = items().some(({ day }) => day.date === today);
+    return visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone(), shown ? now() : undefined);
+  }, [], { equals: (a, b) => a.length === b.length && a.every((h, i) => h === b[i]) });
   const hourHeight = createMemo(() => {
     const n = hours().length;
     if (!fit() || !n || hoursSpace() <= 0) return HOUR_HEIGHT;
@@ -284,9 +296,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
   const firstHour = () => hours()[0] ?? 8;
   const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
-  const [now, setNow] = createSignal(new Date());
-  const clock = setInterval(() => setNow(new Date()), 30000);
-  onCleanup(() => clearInterval(clock));
   const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), hours(), hourHeight(), zone()) : null);
   const timeOf = (at: Date) => fmtTime(at.toISOString(), store().timeFormat, zone());
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
@@ -363,6 +372,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
   // Events from a connected calendar stay where that calendar put them, and
   // an extension's event follows its record.
   const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id;
+  // A task the server refused to make; its editor offers Try again and Discard.
+  const notSaved = (item: Item) => (item.kind === "task" ? store().draftError(item.task.id) : null);
   const eventDrag = (event: CalendarEvent) => {
     const length = (parseTime(event.ends_at)?.getTime() ?? 0) - (parseTime(event.starts_at)?.getTime() ?? 0);
     return draggable({ type: "event", event_id: event.id, starts_at: event.starts_at, minutes: Math.max(15, Math.round(length / 60000)) }, event.title);
@@ -573,22 +584,46 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
             )}</For>
             <Show when={hasAllDay()}>
             <div class="gutter" />
-            <For each={dates()}>{(date) => (
-              <div class="allday">
-                <For each={dayOf(date)?.events.filter((e) => e.all_day)}>{(event) => (
-                  <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
+            <For each={dates()}>{(date) => {
+              const events = () => dayOf(date)?.events.filter((e) => e.all_day) ?? [];
+              const proposals = () => proposedOn(date).filter((p) => p.event.all_day);
+              const due = () => dayOf(date)?.due ?? [];
+              const total = () => events().length + proposals().length + due().length;
+              // Events, then proposals, then due tasks take the shown slots.
+              const room = () => (total() > ALLDAY_SHOWN ? ALLDAY_SHOWN : total());
+              const shownEvents = () => events().slice(0, room());
+              const shownProposals = () => proposals().slice(0, Math.max(0, room() - events().length));
+              const shownDue = () => due().slice(0, Math.max(0, room() - events().length - proposals().length));
+              const [moreOpen, setMoreOpen] = createSignal(false);
+              const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
+                <For each={list.events}>{(event) => (
+                  <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>{event.title}</button>
                 )}</For>
-                <For each={proposedOn(date).filter((p) => p.event.all_day)}>{(p) => (
+                <For each={list.proposals}>{(p) => (
                   <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}`} {...marks(p.action)}>
                     <span class="n">{p.event.title}</span>
                     <Decide store={props.store} action={p.action} icons />
                   </div>
                 )}</For>
-                <For each={dayOf(date)?.due}>{(task) => (
-                  <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
+                <For each={list.due}>{(task) => (
+                  <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => { setMoreOpen(false); props.nav.task(task.id); }} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
                 )}</For>
-              </div>
-            )}</For>
+              </>);
+              return (
+                <div class="allday">
+                  {items({ get events() { return shownEvents(); }, get proposals() { return shownProposals(); }, get due() { return shownDue(); } })}
+                  <Show when={total() > room()}>
+                    <Popover open={moreOpen()} onOpenChange={setMoreOpen} placement="bottom-start">
+                      <PopoverTrigger as="button" type="button" class="allday-more" aria-label={`${total() - room()} more all-day items on ${fmtDate(localDate(date))}`}>+{total() - room()} more</PopoverTrigger>
+                      <PopoverContent class="allday-list" aria-label={`All-day items on ${fmtDate(localDate(date))}`}>
+                        <h3>{fmtDate(localDate(date))}</h3>
+                        {items({ get events() { return events(); }, get proposals() { return proposals(); }, get due() { return due(); } })}
+                      </PopoverContent>
+                    </Popover>
+                  </Show>
+                </div>
+              );
+            }}</For>
             </Show>
             <div class="gutter" ref={measureHours}>
               <For each={rows()}>{(row) => <div class="hour" style={{ height: `${row.height}px`, border: "0" }}>{hourLabel(row.hour)}</div>}</For>
@@ -645,17 +680,18 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
                       + tagClass(blockTags(block.item), store().tagColors)
                       + (isShort(block, hourHeight()) ? " short" : "")
-                      + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")}
+                      + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")
+                      + (notSaved(block.item) ? " not-saved" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={style(block)}
-                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${timeOf(block.start)}`}
+                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
                       : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
                   >
                     <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
-                    <span class="t">{timeOf(block.start)}</span>
+                    <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>
                     <Show when={block.item.kind === "event" && movable(block.item.event) && block.item.event}>{(event) => (
                       <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event(), date)} onclick={(e) => e.stopPropagation()} />
                     )}</Show>
@@ -749,7 +785,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const existing = props.options.event;
   // An event from a connected calendar keeps that calendar's details; only
   // its tags and linked records, which live here, can change.
-  const external = existing?.source != null && existing.source !== "aquamarine";
+  const external = existing != null && props.store.plainEvent(existing);
+  const generation = props.store.generation;
+  const moved = () => props.store.generation !== generation;
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
   // The start and end fields are the wall clock in the event's zone;
   // picking another zone keeps the clock times and moves the event.
@@ -765,6 +803,26 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
   const [blocked, setBlocked] = createSignal("");
+  const waitingForKeys = () => waitingFor(blocked());
+  const showBlocked = (problem: string | null) => setBlocked(!problem || waitingFor(problem) ? problem ?? "" : `Not saved. ${problem}`);
+  // Said before anything is typed, as Save would refuse it, and checked
+  // again once the network or a sync is back.
+  let open = true;
+  const check = () => {
+    // Nothing was saved yet, so the problem shows without "Not saved.".
+    if (!external) props.store.writeBlocked("calendar_events").then((problem) => { if (open && (problem || waitingForKeys())) setBlocked(problem ?? ""); }, () => {});
+  };
+  check();
+  const online = () => { if (waitingForKeys()) check(); };
+  window.addEventListener("online", online);
+  let synced = props.store.syncedAt?.getTime();
+  const stopSync = props.store.subscribe(() => {
+    const now = props.store.syncedAt?.getTime();
+    if (now === synced) return;
+    synced = now;
+    online();
+  });
+  onCleanup(() => { open = false; window.removeEventListener("online", online); stopSync(); });
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   // An event that repeated when it was opened is one occurrence of it: a
   // save or delete asks which occurrences it applies to.
@@ -867,9 +925,10 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     setStatus("Saving");
     // Text of events from connected calendars is never sealed.
     const problem = external ? null : await props.store.writeBlocked("calendar_events");
-    setBlocked(problem ? `Not saved. ${problem}` : "");
+    showBlocked(problem);
     if (problem) { setStatus(""); return false; }
     await parseNow();
+    if (moved()) { setStatus(""); return false; }
     const a = attrs();
     if (existing && wasRepeating) {
       // A changed rule cannot apply to one occurrence.
@@ -881,6 +940,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const later = scope === "following"
         ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing))
         : [];
+      if (moved()) { setStatus(""); return false; }
       const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope));
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
     } else if (existing) props.store.updateEvent(existing.id, external ? a : withRule(a, repeat()));
@@ -914,7 +974,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         ? [["all", `All events, including ${n} changed ${n === 1 ? "one" : "ones"}`], ["keep", `All events, but keep ${n} changed ${n === 1 ? "one" : "ones"}`]]
         : [ALL];
       const picked = await choose(`Delete “${event.title || "event"}”`, [ONE, FOLLOWING, ...all], { action: "Delete", danger: true });
-      if (!picked) return;
+      if (!picked || moved()) return;
       const scope = picked === "keep" ? "all" : picked;
       if (picked === "keep") {
         for (const one of changed) props.store.updateEvent(one.id, { series_id: null, original_date: null });
@@ -936,6 +996,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         return;
       }
     } else if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return;
+    if (moved()) return;
     if (!(await attempt(() => props.store.deleteEvent(event.id)))) return;
     props.onClose(true);
     if (!remakeable) return;
@@ -1063,8 +1124,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </Show>
       <Show when={blocked()}>
         <p class="form-error" role="alert">
-          {blocked()}{" "}
-          <a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a>
+          {blocked()}
+          <Show when={!waitingForKeys()}>{" "}<a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a></Show>
         </p>
       </Show>
       <div class="form-actions">

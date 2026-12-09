@@ -161,7 +161,7 @@ async fn private(url: Option<&str>) -> Result<bool, ApiError> {
     let Some(url) = url.map(str::to_owned) else {
         return Ok(false);
     };
-    if outbound::private_hosts_allowed() {
+    if outbound::webhook_private_hosts_allowed() {
         return Ok(false);
     }
     tokio::task::spawn_blocking(move || private_address(&url))

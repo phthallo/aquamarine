@@ -38,7 +38,7 @@ use uuid::Uuid;
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
-use super::{actions, toolbox};
+use super::{actions, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
@@ -97,7 +97,7 @@ impl Caller {
     fn allowed(&self, scope: &str) -> bool {
         match scope {
             ANY_READ => READ_SCOPES.iter().any(|s| self.session.allows(s)),
-            ANY_WRITE => any_write(&self.session),
+            ANY_WRITE => any_write_or_workflows(&self.session),
             _ => self.session.allows(scope),
         }
     }
@@ -215,6 +215,12 @@ fn any_write(session: &Session) -> bool {
     ALL_SCOPES
         .iter()
         .any(|scope| scope.starts_with("write:") && session.allows(scope))
+}
+
+/// [`ANY_WRITE`]: a write scope, or `run:workflows`. `propose:workflows`
+/// alone does not list the member's workflows.
+fn any_write_or_workflows(session: &Session) -> bool {
+    any_write(session) || session.allows("run:workflows")
 }
 
 /// `GET` and `DELETE /mcp`, after the token check.
@@ -421,8 +427,9 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
                     ));
                 }
                 Some(tool) if tool.scope == ANY_WRITE => {
-                    return Ok((!any_write(session))
-                        .then(|| json!({ "error": "a write scope is required" })));
+                    return Ok((!any_write_or_workflows(session)).then(
+                        || json!({ "error": "a write scope or run:workflows is required" }),
+                    ));
                 }
                 Some(tool) => tool.scope,
                 None => {
@@ -686,12 +693,16 @@ impl ServerHandler for Handler {
         if let Some(text) = toolbox::argument_problem(&tool.input_schema(), &args) {
             return tool_result(workspace::failure(&text, Map::new()), Vec::new());
         }
-        let reply = match tool {
-            Served::Core(tool) => call(&caller, &tool, args).await,
-            Served::Extension(declared) => call_extension(&caller, &declared, args)
-                .await
-                .map(|reply| (reply, Vec::new())),
-        };
+        // `rmcp` may serve the call in a task of its own, which the request's
+        // writer does not reach.
+        let writer = caller.session.writer();
+        let reply = crate::changes::as_writer(writer, async {
+            match tool {
+                Served::Core(tool) => call(&caller, &tool, args).await,
+                Served::Extension(declared) => call_extension(&caller, &declared, args).await,
+            }
+        })
+        .await;
         let (reply, also) = reply.map_err(internal)?;
         tool_result(caller.readable_reply(reply), also)
     }
@@ -857,12 +868,13 @@ async fn served_tools(caller: &Caller) -> Result<Vec<Served>, ApiError> {
 
 /// `McpWorkspace#call` of an extension tool: a read runs now; a write to an
 /// end-to-end encrypted collection runs as `call_encrypted`, and any other
-/// write goes through `Ai::Executor`.
+/// write goes through `Ai::Executor`. A write answers, as [`call`] does, the
+/// workflows it starts.
 async fn call_extension(
     caller: &Caller,
     declared: &Declared,
     args: Map<String, Value>,
-) -> Result<Reply, ApiError> {
+) -> Result<(Reply, Vec<String>), ApiError> {
     let pool = &caller.state.pool;
     let ws = caller.ws();
     let session = Some(&caller.session);
@@ -870,7 +882,7 @@ async fn call_extension(
         let mut conn = pool.acquire().await?;
         // Reads only: whatever a read logs is dropped.
         let mut writes = Writes::new(ws.account_id);
-        return extension_tools::run(
+        let reply = extension_tools::run(
             &mut conn,
             ws.account_id,
             ws.zone,
@@ -879,7 +891,8 @@ async fn call_extension(
             declared,
             &args,
         )
-        .await;
+        .await?;
+        return Ok((reply, Vec::new()));
     }
     let mut tx = pool.begin().await?;
     let key_ring = caller.session.token_secret().is_some();
@@ -906,7 +919,7 @@ async fn call_extension(
                 Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
                 // Dropping the transaction drops the proposed action too.
                 Err(Failure::Refused(message)) => {
-                    return Ok(workspace::failure(&message, Map::new()));
+                    return Ok((workspace::failure(&message, Map::new()), Vec::new()));
                 }
                 Err(Failure::Api(error)) => return Err(error),
             }
@@ -944,9 +957,17 @@ async fn call_extension(
             (events, reply)
         }
     };
+    let starts = workflows::started_by_write(
+        &mut tx,
+        ws.account_id,
+        caller.user.id,
+        caller.session.client_name(),
+        events.changed(),
+    )
+    .await?;
     tx.commit().await?;
     events.send(pool);
-    Ok(reply)
+    Ok((reply, starts))
 }
 
 const SEALED_LOSS: &str = "This workspace is end-to-end encrypted, so this change keeps no \
@@ -990,6 +1011,32 @@ async fn call(
             let mut conn = pool.acquire().await?;
             let listed = workflows::watching(&mut conn, ws.account_id, caller.user.id).await?;
             return workspace::reply(Ok(Value::Array(listed))).map(alone);
+        }
+        "workflows_run" => {
+            let asked = async {
+                let input = workflows::call_input(args.get("input"))?;
+                let workflow = args.get("workflow").map(params::to_s).unwrap_or_default();
+                runs::rate_limited(&caller.state, caller.user.id)?;
+                let run = workflows::ask(
+                    pool,
+                    &caller.session,
+                    ws.account_id,
+                    &caller.user,
+                    &workflow,
+                    input,
+                )
+                .await?;
+                Ok(json!({ "run_id": run.to_string() }))
+            };
+            return workspace::reply(asked.await).map(alone);
+        }
+        "workflows_propose" => {
+            let params = params::Params(args.clone());
+            let session = &caller.session;
+            let user = &caller.user;
+            let proposed =
+                workflows::propose(pool, session, ws.account_id, user, ws.zone, &params).await;
+            return workspace::reply(proposed).map(alone);
         }
         _ if !tool.write => {
             let mut conn = pool.acquire().await?;

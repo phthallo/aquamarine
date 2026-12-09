@@ -43,7 +43,7 @@ Closing the panel without choosing anything changes nothing. Changes typed into 
 
 Before the first publish, every choice (what to show, domain, address, password, expiry) is kept in the panel and goes out with the publish. After the note is published, each change is sent at once, by itself: the toggles and the dropdowns save as chosen, the address saves on Enter or when the field loses focus, and the password saves with the "Set" button or Enter.
 
-Pressing "Publish" or "Republish" disables the buttons while the request runs. First this device sends any waiting edits of the note and waits for them to be accepted, so the snapshot has the latest text ([records and sync](../foundations/records-and-sync.md)). If the note still has edits that could not be sent, nothing is published and an error note says "Not published: this page has edits that haven't synced yet."
+Pressing "Publish" or "Republish" disables the buttons while the request runs. First this device sends any waiting edits of the note and waits for them to be accepted, so the snapshot has the latest text ([records and sync](../foundations/records-and-sync.md)). If the note still has edits that could not be sent, nothing is published and an error note says "Not published: this note has edits that haven't synced yet."
 
 ### While extended
 

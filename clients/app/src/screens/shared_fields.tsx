@@ -135,7 +135,7 @@ export function PageLinkField(props: { store: Store; id: string; value: string; 
   return (
     <div class="page-link">
       <select id={props.id} value={props.value} onInput={(e) => props.onChange(e.currentTarget.value)}>
-        <option value="">No page</option>
+        <option value="">No note</option>
         <Show when={props.value === NEW_PAGE}>
           <option value={NEW_PAGE} selected>New: {props.newTitle().trim() || "Untitled"}</option>
         </Show>
@@ -152,7 +152,7 @@ export function knownTags(store: Store): string[] {
   const names = new Set<string>();
   for (const t of store.tasks.values()) for (const name of t.tags || []) names.add(name);
   for (const p of store.pages.values()) for (const name of p.tags || []) names.add(name);
-  return [...names].sort();
+  return [...names].filter((name) => !store.heldTags.has(name)).sort();
 }
 
 export function knownLocations(store: Store, seen: string[] = []): string[] {

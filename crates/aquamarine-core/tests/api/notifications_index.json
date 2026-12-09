@@ -10,6 +10,7 @@
       "title": "Your day",
       "body": "3 tasks done",
       "path": null,
+      "data": null,
       "read_at": "2026-11-12T00:00:00.000Z",
       "created_at": "2026-11-12T00:00:00.000Z"
     },
@@ -19,6 +20,7 @@
       "title": "Plant tomatoes is due",
       "body": null,
       "path": "/tasks",
+      "data": null,
       "read_at": "2026-11-12T00:00:00.000Z",
       "created_at": "2026-11-12T00:00:00.000Z"
     }

@@ -6,7 +6,7 @@ A project is a named, coloured group of tasks. A task is in at most one project.
 
 There is no Projects screen and no page for one project: the project row is where projects are listed, created, edited and restored, and a project's tasks are its filtered Lists screen. Every link to a project (the palette's project rows, "New project" in the palette and in the Projects widget, search results, a project chip on a task card) opens the Lists screen in the list view filtered to that project. The old routes `projects` (opens Lists) and `project/<id>` (opens that filtered list) still work. No progress bar or "N of M done" text is shown for a project.
 
-A project has a name, a colour, an optional keyword and an optional linked page. The keyword lets a typed "#keyword" in a title or capture choose the project ([title parsing](title-parsing.md)). Projects can be created, edited, reordered by dragging, archived, restored and deleted. Archiving hides a project but keeps its tasks in it; deleting removes the project and keeps its tasks without a project.
+A project has a name, a colour, an optional keyword and an optional linked note. The keyword lets a typed "#keyword" in a title or capture choose the project ([title parsing](title-parsing.md)). Projects can be created, edited, reordered by dragging, archived, restored and deleted. Archiving hides a project but keeps its tasks in it; deleting removes the project and keeps its tasks without a project.
 
 ## The simple case
 
@@ -34,7 +34,7 @@ stateDiagram-v2
 - **Edit.** Double-click a chip, or press the pencil ("Edit project") that appears at the end of the row when a project is selected. The dialog is titled "Project". If the project is gone, it reads "This project was deleted."
 - **Archived list.** The "Archived" chip, with its count, appears only when some project is archived. It opens a dialog, "Archived projects", which lists each with a "Restore" button, or "Nothing archived.". This is the only place to restore a project; there is no "This project is archived" banner.
 - **Reorder.** Drag a chip left or right ([actions and input](../foundations/actions-and-input.md)).
-- **Open the linked note.** The page icon ("Open project page") at the end of the row, when the selected project has a linked page. It opens the note, not a project screen.
+- **Open the linked note.** The note icon ("Open project note") at the end of the row, when the selected project has a linked note. It opens the note, not a project screen.
 
 ### Ending at once
 
@@ -49,14 +49,14 @@ The dialog has these fields:
 | Name | Text | Up to 80 characters. Required. |
 | Colour | Swatches | gray, blue, teal, green, amber, rose, violet. New projects start blue. |
 | Keyword | Tag picker with "#" | One keyword. The hint reads "Captured text with #keyword goes to this project." Saved in lower case. |
-| Page | Page picker | Links a note page; "New" makes a page named after the project when saved. |
+| Note | Note picker | Links a note; "New" makes a note named after the project when saved. |
 
 For an existing project there are also "Archive" and "Delete" buttons.
 
 ### While extended
 
 - Changes apply only on "Save". Nothing is saved while typing.
-- Opening the linked page from the dialog saves the project first, then opens the page ([references and mentions](../notes/references-and-mentions.md)).
+- Opening the linked note from the dialog saves the project first, then opens the note ([references and mentions](../notes/references-and-mentions.md)).
 - The dialog does not follow changes made elsewhere.
 
 ### Finishing

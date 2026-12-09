@@ -73,13 +73,14 @@ export function Secret(props: { value: string }) {
 // One settings line: a label with an optional hint on the left, the control
 // on the right. `block` stacks them for wide controls. `for` names the
 // control's id; its label then gets the id `<for>-label` for grouped
-// controls to point at with aria-labelledby.
-export function Row(props: { label: JSX.Element; hint?: string | null; block?: boolean; for?: string; ref?: (el: HTMLDivElement) => void; children?: JSX.Element }) {
+// controls to point at with aria-labelledby. `clamp` cuts the hint to two
+// lines; the whole text stays in the DOM and in its title.
+export function Row(props: { label: JSX.Element; hint?: string | null; clamp?: boolean; block?: boolean; for?: string; ref?: (el: HTMLDivElement) => void; children?: JSX.Element }) {
   return (
     <div class={props.block ? "row block" : "row"} ref={props.ref}>
       <div>
         <label for={props.for} id={props.for ? `${props.for}-label` : undefined}>{props.label}</label>
-        <Show when={props.hint}><div class="hint">{props.hint}</div></Show>
+        <Show when={props.hint}><div class={props.clamp ? "hint clamp" : "hint"} title={props.clamp ? props.hint! : undefined}>{props.hint}</div></Show>
       </div>
       {props.children}
     </div>
@@ -188,10 +189,14 @@ export async function removeItem<T extends { id: string }>(
   item: T,
   setList: (update: (list: T[] | null) => T[]) => unknown,
   ask: { title: string; body?: string; action: string },
-  remove: () => Promise<unknown>
+  remove: () => Promise<unknown>,
+  // Run once removed, also when a "Try again" removes it later.
+  after?: () => void
 ): Promise<boolean> {
   if (!(await confirm(ask.title, { body: ask.body, action: ask.action, danger: true }))) return false;
-  if (!(await attempt(remove))) return false;
-  setList((list) => (list || []).filter((x) => x.id !== item.id));
-  return true;
+  return attempt(async () => {
+    await remove();
+    setList((list) => (list || []).filter((x) => x.id !== item.id));
+    after?.();
+  });
 }

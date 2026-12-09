@@ -95,10 +95,13 @@ describe("AI", () => {
     await store.refresh();
     await wait();
 
+    // With AI off the AI key opens search instead (palette.test.tsx); closed again here.
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
     expect(document.querySelector(".ai-bar")).toBeNull();
     expect(ai).toEqual([]);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await wait();
 
     server.me.user.ai_enabled = true;
     store.setAiEnabled(true);

@@ -8,6 +8,9 @@ use crate::webhooks::{self, Events};
 
 /// The record types Rails' `Synced` concern pushes to connected providers.
 const SYNCED: &[&str] = &["Task", "Project", "CalendarEvent"];
+/// `changes.record_type` of an extension's record, whose row also keeps its
+/// `extension_id` and `collection`.
+pub const EXTENSION_RECORD: &str = "ExtensionRecord";
 
 /// The changes one transaction makes, saved with it. Like Rails' commit
 /// callbacks, a record written more than once in the transaction gets one
@@ -22,8 +25,48 @@ pub struct Changes {
     /// for the app's own AI, `mcp` for an MCP client, `sync` for a provider.
     /// A change-triggered workflow never starts from an `agent` change.
     origin: Option<&'static str>,
-    /// The MCP client's name.
+    /// The MCP client's name, or the provider of a `sync` change.
     client: Option<String>,
+}
+
+/// The session a request signed in with, as `changes.writer_id`,
+/// `writer_identity_id` and `writer_scopes` keep it. `scopes` is `None` only
+/// for a full session that is neither an extension's nor a key token: the
+/// member's own app, browser or full token. A limited run of a change-started
+/// workflow reaches only what `scopes` do (`workflows::begin`).
+#[derive(Clone, Debug)]
+pub struct Writer {
+    pub id: Uuid,
+    pub identity: Uuid,
+    pub scopes: Option<Vec<String>>,
+}
+
+tokio::task_local! {
+    /// The session of the request being served, set once it signs in. Unset
+    /// in the background jobs, whose changes are the server's own.
+    static WRITER: std::cell::RefCell<Option<Writer>>;
+}
+
+/// Runs a request with room for its writer, which `authenticate` fills in.
+pub async fn with_writer_slot<F: std::future::Future>(request: F) -> F::Output {
+    WRITER.scope(std::cell::RefCell::new(None), request).await
+}
+
+/// Runs `work` with `writer` as the writer of the changes it saves, for
+/// work the request's own task does not run, such as an MCP tool call.
+pub async fn as_writer<F: std::future::Future>(writer: Writer, work: F) -> F::Output {
+    WRITER
+        .scope(std::cell::RefCell::new(Some(writer)), work)
+        .await
+}
+
+/// Sets the writer of the request being served, if there is one.
+pub fn set_writer(writer: Writer) {
+    let _ = WRITER.try_with(|slot| *slot.borrow_mut() = Some(writer));
+}
+
+fn current_writer() -> Option<Writer> {
+    WRITER.try_with(|slot| slot.borrow().clone()).ok().flatten()
 }
 
 /// Who makes a change, as `changes.origin` and `changes.client` keep it. The
@@ -62,6 +105,9 @@ struct Entry {
     /// Whether the record's last save changed its status
     /// (`saved_change_to_status?`).
     status_changed: bool,
+    /// An extension record's extension and collection, when the row is
+    /// gone by the time the changes are saved. A live one is read then.
+    collection: Option<(String, String)>,
 }
 
 impl Changes {
@@ -75,10 +121,18 @@ impl Changes {
         }
     }
 
-    /// Marks these changes as pulled from a provider.
-    pub fn skip_sync(&mut self) {
+    /// Marks these changes as pulled from `provider`, a connection's
+    /// `provider`, which `client` keeps.
+    pub fn skip_sync(&mut self, provider: &str) {
         self.skip_sync = true;
+        self.by_provider(provider);
+    }
+
+    /// Marks these changes as made from what `provider` sent, still pushed
+    /// to the providers connected.
+    pub fn by_provider(&mut self, provider: &str) {
         self.origin = Some("sync");
+        self.client = Some(provider.to_string());
     }
 
     /// Marks these changes as made by the app's own AI: an assistant,
@@ -129,6 +183,18 @@ impl Changes {
         self.note(record_type, id, "deleted", false);
     }
 
+    /// An extension record deleted from `collection` of `extension_id`.
+    pub fn deleted_extension_record(&mut self, id: Uuid, extension_id: &str, collection: &str) {
+        self.deleted(EXTENSION_RECORD, id);
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.record_type == EXTENSION_RECORD && e.id == id)
+        {
+            entry.collection = Some((extension_id.to_string(), collection.to_string()));
+        }
+    }
+
     /// The record's last save, already noted, changed its status.
     pub fn status_changed(&mut self, record_type: &'static str, id: Uuid) {
         if let Some(entry) = self
@@ -159,6 +225,7 @@ impl Changes {
                 action,
                 finished,
                 status_changed: false,
+                collection: None,
             }),
         }
     }
@@ -177,10 +244,19 @@ impl Changes {
                 .execute(&mut *conn)
                 .await?;
         }
+        // A workflow run's changes start no runs, so its writer is not kept.
+        let writer = (self.origin != Some("agent"))
+            .then(current_writer)
+            .flatten();
         for entry in self.entries {
+            let (extension_id, collection) = entry.collection.unzip();
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
-                 origin, client) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 origin, client, finished, extension_id, collection, writer_id, \
+                 writer_identity_id, writer_scopes) \
+                 SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
+                 COALESCE($10, r.collection), $12, $13, $14 FROM (SELECT 1) one \
+                 LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
             .bind(self.account_id)
             .bind(entry.record_type)
@@ -189,9 +265,19 @@ impl Changes {
             .bind(now)
             .bind(self.origin)
             .bind(&self.client)
+            .bind(entry.finished && entry.action == "updated")
+            .bind(extension_id)
+            .bind(collection)
+            .bind(EXTENSION_RECORD)
+            .bind(writer.as_ref().map(|w| w.id))
+            .bind(writer.as_ref().map(|w| w.identity))
+            .bind(writer.as_ref().and_then(|w| w.scopes.as_ref()))
             .execute(&mut *conn)
             .await?;
-            events.push_changed(entry.record_type, entry.action);
+            events.push_changed(entry.record_type, entry.action, entry.id);
+            if entry.finished && entry.action == "updated" {
+                events.push_changed(entry.record_type, "completed", entry.id);
+            }
             if let Some(event) =
                 webhooks::event_name(entry.record_type, entry.action, entry.finished)
             {

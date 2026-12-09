@@ -119,10 +119,11 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
             format!(r#","flash":{}"#, serde_json::Value::Array(flashes))
         };
         let boot = format!(
-            r#"{{"server":{},"token":{},"account":{}{flash}}}"#,
+            r#"{{"server":{},"token":{},"account":{},"person":{}{flash}}}"#,
             serde_json::Value::String(b.base_url()),
             serde_json::Value::String(token),
             serde_json::Value::String(account.to_string()),
+            serde_json::Value::String(user.id.to_string()),
         );
         let nonce = nonce();
         // Signing out ends this cookie session with `DELETE /session`,
@@ -145,25 +146,14 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
 }
 
 /// `bootstrap`: keeps the cached snapshot when the same person reopens the
-/// same workspace; anything else starts the client fresh.
+/// same workspace. A new token or server clears the client's storage except
+/// who last used each workspace (`last_person:*`), the unsent writes
+/// (`outbox:*`) of known people, those kept before the person was known when
+/// the person signing in last used that workspace, and the held-writes
+/// notice when it counts the person signing in. The old session's `session_mark` goes, so a new sign-in never
+/// takes writes kept before their person was known.
 fn bootstrap(boot: &str) -> String {
-    format!(
-        r#"(function () {{
-  var boot = {boot};
-  var ls = window.localStorage;
-  if (ls.getItem("server") !== boot.server || ls.getItem("token") !== boot.token) ls.clear();
-  ls.setItem("server", boot.server);
-  ls.setItem("token", boot.token);
-  ls.setItem("needs_profile", "false");
-  if (boot.flash) window.aquamarineFlash = boot.flash;
-  if (ls.getItem("account") !== boot.account) {{
-    ls.removeItem("snapshot");
-    ls.setItem("cursor", "0");
-    ls.setItem("account", boot.account);
-  }}
-}})();
-"#
-    )
+    include_str!("web_boot.js").replacen("__BOOT__", boot, 1)
 }
 
 /// The "Web app" device token of the session that loaded the page. It is

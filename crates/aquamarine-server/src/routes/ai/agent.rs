@@ -60,6 +60,30 @@ fn saves(context: &Map<String, Value>) -> bool {
     context.get("saves").and_then(params::boolean) == Some(true)
 }
 
+/// The kinds of encrypted record a run has read, once it has: set by `begin`
+/// for what a device decrypted, and by the agent after a keyed read.
+fn read_encrypted(context: &Map<String, Value>) -> Option<Vec<String>> {
+    let kinds = context.get("read_encrypted")?.as_array()?;
+    Some(
+        kinds
+            .iter()
+            .filter_map(|k| k.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+/// The scopes a run sent outside input is limited to: those of the token
+/// that sent it (`workflows::begin`).
+pub(crate) fn limited_to(context: &Map<String, Value>) -> Option<Vec<String>> {
+    let scopes = context.get("limited_to")?.as_array()?;
+    Some(
+        scopes
+            .iter()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
 /// The remote MCP servers whose tools an unattended run may use.
 fn remote_servers(context: &Map<String, Value>) -> Vec<Uuid> {
     context
@@ -711,7 +735,10 @@ async fn system(
     } = mode(&run.context);
     // A keyed run follows its workflow's instructions only: the member's
     // own instructions, About me and memory note can be changed without a key.
-    let personal = if keyed {
+    // An extension's workflow is not given them either, as they are the
+    // member's own text and not within its scopes, nor a run limited to
+    // the scopes of a client that sent input.
+    let personal = if keyed || tools.for_extension() || tools.for_caller_only() {
         String::new()
     } else {
         let instructions = super::settings::instructions(conn, run.user_id).await?;
@@ -772,16 +799,29 @@ async fn prepare(
     if let Some(workflow) = run.workflow_id {
         tools.for_extension_workflow(conn, workflow).await?;
     }
+    if let Some(scopes) = limited_to(&run.context) {
+        tools.for_caller(scopes);
+    }
     let from_device = |key: &str| run.context.get(key) == Some(&Value::Bool(true));
     if from_device("device_notes") || from_device("device_loop") {
         tools.no_outbound();
     }
     // Read live, never from the context: a client cannot lift the hold, and
-    // turning the permission off holds the saves still to come.
-    if (from_device("device_read") || from_device("device_loop"))
-        && toolbox::device::reads_sealed(conn, &pool, run.account_id, run.user_id, run.workflow_id)
-            .await?
-    {
+    // turning the permission off holds the saves still to come. A run sent
+    // encrypted records (`read_encrypted`) counts, and so does any device
+    // run where notes, or the People it reaches, are end-to-end encrypted.
+    let read_on_device = (from_device("device_notes")
+        && run.context.get("read_encrypted").is_some())
+        || ((from_device("device_read") || from_device("device_loop"))
+            && toolbox::device::reads_sealed(
+                conn,
+                &pool,
+                run.account_id,
+                run.user_id,
+                run.workflow_id,
+            )
+            .await?);
+    if read_on_device {
         let save: Option<bool> =
             sqlx::query_scalar("SELECT save_after_read FROM workflows WHERE id = $1")
                 .bind(run.workflow_id)
@@ -800,6 +840,9 @@ async fn prepare(
             Some(workflow)
         }
     };
+    if let Some(kinds) = read_encrypted(&run.context) {
+        tools.already_read(kinds);
+    }
     Ok((tools, reads))
 }
 
@@ -877,6 +920,21 @@ impl Calls<'_> {
                 let answer =
                     handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 results.push(answer);
+                // Kept on the row once a keyed read opened a copy, so that a
+                // run built again from its row still holds its plain changes.
+                // Written again when a read reaches another kind.
+                let kinds = self.tools.read_kinds();
+                if self.tools.has_read() && self.seen.read_stored.as_ref() != Some(&kinds) {
+                    sqlx::query(
+                        "UPDATE ai_runs SET context = context || jsonb_build_object('read_encrypted', $2::jsonb) \
+                         WHERE id = $1",
+                    )
+                    .bind(run.id)
+                    .bind(json!(kinds))
+                    .execute(&mut *conn)
+                    .await?;
+                    self.seen.read_stored = Some(kinds);
+                }
             }
         }
         let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
@@ -1886,14 +1944,17 @@ async fn handle(
             replaced.join("; ")
         )
     };
-    // What a keyed run, or a device run that read encrypted notes, writes to
+    // What a keyed run, or a device run that read encrypted data, writes to
     // a published note waits for the member in every mode, the app's own
     // saving of encrypted notes included.
     let waits = (mode(&run.context).keyed || tools.has_read())
         && published_note(conn, ws, tool, &args).await?;
-    // Once a keyed or device run has read encrypted data, a change the
+    // Once a run has read encrypted data, with a key copy, from what its
+    // device sent, or on its device where notes are encrypted, a change the
     // server would save in plain form waits for the member, unless the
-    // run's permission allows it. A device seals its own writes.
+    // run's permission allows it (the key copy's grant for a keyed run, the
+    // workflow's `save_after_read` for a device run). A device seals its
+    // own writes.
     let held = save.is_some()
         && !sealed_note
         && !on_device
@@ -1926,6 +1987,29 @@ async fn handle(
     }
     if held {
         seen.held_after_read = true;
+        // An encrypted calendar's event or an encrypted collection's record
+        // waits too, for a device to encrypt it, so it gets no reason.
+        let sealed_target = match &tool.extension {
+            Some(declared) => declared.encrypted(),
+            None => {
+                tool.server.is_none()
+                    && tool.name.starts_with("events_")
+                    && crate::routes::sealed::current_version(
+                        conn,
+                        run.account_id,
+                        "calendar_events",
+                    )
+                    .await?
+                    .is_some()
+            }
+        };
+        if !sealed_target {
+            sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
+                .bind(action)
+                .bind(tools.wait_reason(tool))
+                .execute(&mut *conn)
+                .await?;
+        }
         return Ok(result(
             &call.id,
             format!(
@@ -2086,7 +2170,9 @@ pub(super) fn keep_day(
 }
 
 /// Saves a change as proposed for the run `by` (its id, user and workspace)
-/// and answers the change's id. `device_read`: for a device run's change,
+/// and answers the change's id, with the run's `context.wait_reason`, which
+/// `begin` sets on a limited run that asks first only because it is
+/// limited. `device_read`: for a device run's change,
 /// the note or record it was made from and when the device read it. The
 /// device sends milliseconds, so the record's own `updated_at` is kept when
 /// it is the same instant, as the comparisons of `actions` and
@@ -2107,7 +2193,8 @@ pub(super) async fn propose(
         .and_then(|id| Uuid::parse_str(&id).ok());
     sqlx::query_scalar(
         "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
-         arguments, summary, status, created_at, updated_at, page_updated_at, read_on_device) \
+         arguments, summary, status, created_at, updated_at, page_updated_at, read_on_device, \
+         wait_reason) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8, \
          CASE WHEN $11::timestamp IS NULL THEN \
           (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
@@ -2117,7 +2204,8 @@ pub(super) async fn propose(
           UNION ALL SELECT updated_at FROM extension_records WHERE account_id = $3 AND id = $10) x \
           WHERE date_trunc('milliseconds', x.updated_at) = date_trunc('milliseconds', $11::timestamp) \
           LIMIT 1), $11::timestamp) END, \
-         $11::timestamp IS NOT NULL) RETURNING id",
+         $11::timestamp IS NOT NULL, \
+         (SELECT r.context->>'wait_reason' FROM ai_runs r WHERE r.id = $1)) RETURNING id",
     )
     .bind(run)
     .bind(user)
@@ -2211,6 +2299,8 @@ struct Seen {
     /// A change waits that the run would have saved at once, because
     /// the run had read encrypted data.
     held_after_read: bool,
+    /// The row's `read_encrypted` as this process last wrote it.
+    read_stored: Option<Vec<String>>,
 }
 
 /// `web_fetch` calls one run may make, failed ones included.

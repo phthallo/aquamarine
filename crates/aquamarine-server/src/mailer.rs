@@ -192,11 +192,12 @@ fn id(args: &Value, key: &str) -> Result<Uuid, Failure> {
 
 /// `MagicLinkMailer#sign_in`.
 async fn sign_in(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
+    let magic_link = id(args, "magic_link_id")?;
     let row = sqlx::query(
         "SELECT magic_links.code, identities.email_address FROM magic_links \
          JOIN identities ON identities.id = magic_links.identity_id WHERE magic_links.id = $1",
     )
-    .bind(id(args, "magic_link_id")?)
+    .bind(magic_link)
     .fetch_optional(pool)
     .await?;
     let Some(row) = row else {
@@ -209,11 +210,14 @@ async fn sign_in(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
         })
     })?;
     let to: String = row.try_get("email_address")?;
+    let proof = crate::routes::sessions::link_proof(magic_link)
+        .map_err(|_| Failure::Fail("the encryption key is not set".into()))?;
     let url = format!(
         "{}/session/magic_link/{code}?{}",
         site::origin(),
         form_urlencoded::Serializer::new(String::new())
             .append_pair("email", &to)
+            .append_pair("proof", &proof)
             .finish()
     );
     Ok(Some(Mail {

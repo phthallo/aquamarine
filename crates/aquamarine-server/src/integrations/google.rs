@@ -386,7 +386,7 @@ async fn apply_remote(
     let external_id = text(event.get("id")).unwrap_or_default();
     let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    changes.skip_sync();
+    changes.skip_sync(&connection.provider);
     let link = Link::by_external(&mut tx, connection.id, &external_id).await?;
     let record = match &link {
         Some(link) => link
@@ -412,8 +412,10 @@ async fn apply_remote(
             }
             (Some((kind, id)), Some(link)) if kind == "Task" => {
                 // Rails unschedules the task without skip_sync, so this
-                // change is pushed.
+                // change is pushed. Whoever cancelled the event caused it, so
+                // a workflow it starts has the provider's limited reach.
                 let mut pushed = Changes::new(ws.account_id);
+                pushed.by_provider(&connection.provider);
                 let before = tasks::find(&mut tx, ws, &id.to_string()).await?;
                 let mut task = before.clone();
                 task.f.scheduled_at = None;

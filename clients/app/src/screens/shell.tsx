@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
 import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
@@ -42,6 +42,7 @@ import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { BottomNav, trackHeight } from "./bottom_nav";
+import { trackTyping } from "../ui/body-class";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
@@ -125,9 +126,14 @@ const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
+  // `typing` on <body> hides the capture button behind the keyboard toolbar.
+  trackTyping();
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
-    if (now) note("Can't reach the server. Changes are saved on this device and sync once you're back online.", "warning");
+    // One note: while writes are held only in memory, the usual promise is false.
+    if (now) note(s.withheld || s.outboxAtRisk
+      ? "Can't reach the server. Some changes aren't saved on this device yet. Keep the app open until you're back online."
+      : "Can't reach the server. Changes are saved on this device and sync once you're back online.", "warning");
     else if (before) note("Back online.");
   }));
   const [route, setRoute] = createSignal("");
@@ -316,6 +322,12 @@ export function Shell(props: { store: Store }) {
       else void undoLast();
       return;
     }
+    if (mod && e.key.toLowerCase() === "j" && !e.altKey && !e.shiftKey && !s.aiEnabled) {
+      // With AI off the AI key opens search, as the palette key does.
+      e.preventDefault();
+      setPaletteOpen(true);
+      return;
+    }
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
@@ -359,8 +371,13 @@ export function Shell(props: { store: Store }) {
     if (!tag && !project) return;
     e.preventDefault();
     e.stopPropagation();
-    if (tag) nav.go(tagRoute(tag));
+    if (tag) openTag(tag);
     else nav.open("tasks/list", { filter: { project_id: project } });
+  }
+  // A tag whose delete is held has no page to open (Store.holdTagDelete).
+  function openTag(tag: string) {
+    if (s.heldTags.has(tag)) note(`#${tag} was deleted.`);
+    else nav.go(tagRoute(tag));
   }
 
   // Right-clicking a chip opens the tag's colour menu instead of the row's own menu.
@@ -524,8 +541,8 @@ export function Shell(props: { store: Store }) {
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
-  const shortcuts = () => [
-    { label: "Search and commands", keys: paletteKeys() },
+  const shortcuts = (): { label: string; keys: string; also?: string }[] => [
+    { label: "Search and commands", keys: paletteKeys(), also: s.aiEnabled ? undefined : "Mod+J" },
     { label: "Undo", keys: "Mod+Z" },
     { label: "Redo", keys: "Mod+Shift+Z" },
     { label: "Insert link (editor)", keys: "Mod+Shift+K" },
@@ -534,11 +551,18 @@ export function Shell(props: { store: Store }) {
   const current = (key: string) => (head() === key ? "page" : undefined);
   const syncLabel = () => {
     const st = store();
-    const waiting = st.pending ? ` · ${st.pending} waiting` : "";
+    const refused = st.notSaved.length;
+    const queued = st.pending - refused;
+    const waiting = (queued > 0 ? ` · ${queued} waiting` : "") + (refused ? ` · ${refused} not saved` : "");
     if (st.offline) return `Offline${waiting}`;
     if (st.error) return "Sync failed";
     if (st.syncing) return "Syncing";
     return st.syncedAt ? `Synced ${fmtRelative(st.syncedAt.toISOString())}${waiting}` : "";
+  };
+  // Opens the first record the server refused to make, where it can be retried.
+  const showNotSaved = () => {
+    const first = store().notSaved[0];
+    if (first) (first.kind === "page" ? nav.page(first.id) : nav.task(first.id));
   };
   // Why the last sync failed, as a sentence. Offline says so on its own.
   const syncReason = () => {
@@ -574,19 +598,30 @@ export function Shell(props: { store: Store }) {
         {ws.switcher}
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
       </header>
-      <Show when={narrow() && (store().offline || syncReason())}>
+      {/* The narrow banner below says it there; each row's notice is not a live region. */}
+      <Show when={!narrow()}>
+        <div class="sr-only" role="status">{store().notSaved.length ? `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved` : ""}</div>
+      </Show>
+      <Show when={narrow() && (store().offline || syncReason() || store().notSaved.length)}>
         <div class="sync-banner" classList={{ offline: store().offline }} role="status">
-          <Show when={!store().offline} fallback={<><CloudOff size={14} aria-hidden="true" /><span>{syncLabel()}</span></>}>
-            <span>Sync failed: {syncReason()}</span>
-            <Button size="sm" variant="ghost" onClick={() => s.refresh()}>Retry</Button>
-          </Show>
+          <Switch>
+            <Match when={store().offline}><CloudOff size={14} aria-hidden="true" /><span>{syncLabel()}</span></Match>
+            <Match when={syncReason()}>
+              <span>Sync failed: {syncReason()}</span>
+              <Button size="sm" variant="ghost" onClick={() => s.refresh()}>Retry</Button>
+            </Match>
+            <Match when={store().notSaved.length}>{(n) => <>
+              <span>{n() === 1 ? "1 change" : `${n()} changes`} not saved</span>
+              <Button size="sm" variant="ghost" onClick={showNotSaved}>Show</Button>
+            </>}</Match>
+          </Switch>
         </div>
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" ref={(el) => { side = el; bridgeTaskDrag(el); }}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head">
-          <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
+          <button class="workspace" onClick={() => setMenuOpen(true)} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
@@ -769,7 +804,7 @@ export function Shell(props: { store: Store }) {
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <Show when={keysOpen()}>
             <div class="stack tight">
-              <For each={shortcuts()}>{(k) => <div class="row" style={{ "justify-content": "space-between" }}><span>{k.label}</span><kbd>{keyLabel(k.keys)}</kbd></div>}</For>
+              <For each={shortcuts()}>{(k) => <div class="row" style={{ "justify-content": "space-between" }}><span>{k.label}</span><span><kbd>{keyLabel(k.keys)}</kbd><Show when={k.also}>{(also) => <>{" "}<kbd>{keyLabel(also())}</kbd></>}</Show></span></div>}</For>
             </div>
           </Show>
         </DialogContent>
@@ -778,7 +813,7 @@ export function Shell(props: { store: Store }) {
         <Palette store={s} nav={nav} commands={commands} onClose={() => setPaletteOpen(false)} />
       </Show>
       <Show when={tagMenu()} keyed>{(m) => (
-        <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); nav.go(tagRoute(m.name)); }} />
+        <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); openTag(m.name); }} />
       )}</Show>
     </div>
   );

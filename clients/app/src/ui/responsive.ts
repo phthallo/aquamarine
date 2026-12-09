@@ -13,6 +13,9 @@ export const SHORT_HEIGHT = 420;
 export const WIDE_WIDTH = 1100;
 // Below this a drawing, such as the links graph, gives way to a list.
 export const NARROW_WIDTH = 260;
+// At or below this pane width, Today and Lists show their compact layout.
+// app.css repeats it as `@container pane (width < 341px)`.
+export const COMPACT_SCREEN_WIDTH = 340;
 
 // The window, not a tile: below this width, and on a phone held sideways,
 // the app takes its phone layout. The phone sections of app.css repeat it.

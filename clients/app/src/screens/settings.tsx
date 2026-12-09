@@ -9,7 +9,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 import { newWorkspace } from "./gate";
-import { confirm, confirmLeave } from "./confirm";
+import { confirm, confirmLeave, withUnopenedKeys } from "./confirm";
 import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
@@ -34,6 +34,11 @@ import { ExtensionSources, Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
+import { holdBodyClass } from "~/ui/body-class";
+import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
+import { storageSize } from "../attachments";
+import { DeleteAccount } from "./settings/delete_account";
+import { Progress } from "~/ui/progress";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
@@ -220,6 +225,11 @@ function Workspace(props: { store: Store }) {
   }
   const [members] = createResource(() => !store().offline, () => props.store.api.members().catch(() => null));
   const owner = () => members()?.members.some((m) => m.you && m.role === "owner") ?? false;
+  async function leave() {
+    const name = store().workspaceName || "this workspace";
+    if (!(await confirm(`Leave ${name}?`, { body: "You lose access to its notes, tasks and calendar. What you added stays.", action: "Leave", danger: true }))) return;
+    await attempt(() => withUnopenedKeys(`Leave ${name}?`, "Leave anyway", (go) => props.store.leaveMembership(go)));
+  }
   async function deleteWorkspace() {
     const offline = (urls: string[]) =>
       `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline permanently: ${shortList(urls)}.`;
@@ -268,7 +278,28 @@ function Workspace(props: { store: Store }) {
               </Show>
             </div>
           </Row>
+          <Show when={vault().notices.length}>
+            <ul class="folder-notices" aria-label="Workspace folder">
+              <For each={vault().notices as FolderNotice[]}>{(n) => (
+                <li>
+                  <span>{n.text}</span>
+                  <Show when={NOTICE_ACTIONS[n.kind]}>
+                    {(label) => <Button size="sm" variant="outline" onClick={() => attempt(() => vault().act(n.kind))} disabled={vault().busy}>{label()}</Button>}
+                  </Show>
+                  <Button size="sm" variant="ghost" onClick={() => attempt(() => vault().dismiss(n.kind))}>Dismiss</Button>
+                </li>
+              )}</For>
+            </ul>
+          </Show>
         </Show>
+        <Show when={members()?.files}>{(files) => (
+          <Row label="Files">
+            <div class="storage-use">
+              <span>{storageSize(files().used)} of {storageSize(files().limit)} used</span>
+              <Show when={files().used > files().limit * 0.8}><Progress value={files().used} max={files().limit} label="Files used" tone="warn" /></Show>
+            </div>
+          </Row>
+        )}</Show>
       </div>
       <Members store={props.store} />
       <Domains store={props.store} />
@@ -277,6 +308,12 @@ function Workspace(props: { store: Store }) {
           <Row label="Delete this workspace" hint="Its tasks and notes are deleted and every member loses access.">
             <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
           </Row>
+        </div>
+      </Show>
+      {/* Only once the list says the person is a member other than the owner. */}
+      <Show when={members()?.members.some((m) => m.you && m.role !== "owner")}>
+        <div class="group">
+          <Button size="sm" variant="danger-quiet" class="-ml-(--btn-pad-sm)" onClick={leave}>Leave {store().workspaceName || "this workspace"}</Button>
         </div>
       </Show>
     </>
@@ -332,6 +369,8 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
 export function Settings(props: { store: Store; extension?: string; workflow?: string; section?: boolean }) {
+  // The capture button would cover the last field or button of a form.
+  holdBodyClass("capture-hidden");
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
   const tile = useTileSize(() => head);
@@ -538,6 +577,7 @@ function SectionBody(props: { store: Store; extension?: string }) {
         <Devices store={props.store} />
         <Runners store={props.store} />
         <SubpageLinks />
+        <DeleteAccount store={props.store} />
       </Match>
       <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
       <Match when={tab() === "Developer"}><SubpageLinks /></Match>

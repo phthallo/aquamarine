@@ -228,12 +228,16 @@ async function ready(store: Store) {
   return !(await notesSealed(store)) || store.holdsNotesKey;
 }
 
-// Starts a device workflow's run that this device drives. Answers once the
-// run has started; `done` settles when it has ended and what it wrote to
-// encrypted notes is sealed. With the workflow claimed, the run is its due
-// start.
+// Starts a device workflow's run that this device drives, with this
+// device's notes, and for an extension's workflow the context its tools
+// reach. An extension without `read:notes` is given no changed notes; the
+// next run then starts from this one's start. Answers once the run has
+// started; `done` settles when it has ended and what it wrote to encrypted
+// notes is sealed. With the workflow claimed, the run is its due start.
 async function startDeviceRun(store: Store, id: string, since: string | null, reach?: DeviceContextReach | null) {
-  const batch = await notesSince(store, since);
+  const batch: NotesBatch = reach && !reach.changed_notes
+    ? { notes: [], since, through: null, more: false }
+    : await notesSince(store, since);
   const context = await deviceContext(store, reach);
   const offer = await store.api.startDeviceLoop(id, { memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) });
   const memory = await store.sealedMemory().catch(() => undefined);

@@ -37,6 +37,12 @@ export interface TaskEditorOptions {
   onCreated?: (kind: "task" | "event", id: string) => void;
 }
 
+// Drops a task the server refused to make, held like a delete so the note
+// can bring it back.
+export function discardDraft(store: Store, id: string) {
+  deleteNote(`Discarded ${store.tasks.get(id)?.title || "task"}`, store.holdDelete("task", id));
+}
+
 // Edits one task, or makes one from `patch` (the fields a view gave it from
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
@@ -292,8 +298,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   async function unschedule() {
     if (await attempt(() => props.store.unscheduleTask(id!))) props.onClose(true);
   }
-  async function discard() {
-    if (await attempt(() => props.store.deleteTask(id!))) props.onClose(true);
+  function discard() {
+    props.onClose(true);
+    discardDraft(props.store, id!);
   }
   function remove() {
     props.onClose(true);

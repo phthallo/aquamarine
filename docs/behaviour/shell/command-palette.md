@@ -2,7 +2,7 @@
 
 ## Summary
 
-The command palette is a box that opens over the app for finding screens, records and commands by typing. It opens with Alt+K on Linux and Windows and Cmd+K on macOS, or from the "Search and commands" button. Its field says "Search or run a command". Typing filters a list; Enter runs the highlighted row. Each row shows its name, its shortcut if it has one, and its kind ("This page", "Go", "Do", "Workspace", "Extension", "Note", "Project", "Routine", "Task", "Done", "Search"). Once there is a query, the last row is "Search everything for “<query>”", which opens the Search screen. Alt+K and Cmd+K are the only keys that open it; Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F no longer do.
+The command palette is a box that opens over the app for finding screens, records and commands by typing. It opens with Alt+K on Linux and Windows and Cmd+K on macOS, or from the "Search and commands" button. Its field says "Search or run a command". Typing filters a list; Enter runs the highlighted row. Each row shows its name, its shortcut if it has one, and its kind ("This page", "Go", "Do", "Workspace", "Extension", "Note", "Project", "Routine", "Task", "Done", "Search"). Once there is a query, the last row is "Search everything for “<query>”", which opens the Search screen. When AI is turned off, Ctrl+J (Cmd+J on macOS) opens it too, with the cursor in its field. Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F no longer open it.
 
 ## The simple case
 
@@ -13,7 +13,7 @@ The user presses Alt+K and types "lst". The first row is "Lists" (its letters ap
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Alt+K, Cmd+K or the "Search and commands" button
+    Closed --> Open: Alt+K, Cmd+K, Ctrl/Cmd+J with AI off, or the "Search and commands" button
     Open --> Closed: Escape or click outside (focus returns)
     Open --> Typing: first character
     Typing --> Closed: Enter or click runs the row (commit)
@@ -38,13 +38,13 @@ The first character filters the list. A row matches on its name or on its other 
 
 Up and Down move the highlight; moving the pointer over a row highlights it. Typing narrows the list and moves the highlight to the first row. Server results (pages, tasks including done ones shown as "Done", routines and projects) are added after the local rows when they arrive, without repeating a row of the same kind and name; the 20-row limit still applies. A new keystroke drops the server results and cancels a request that has not been sent.
 
-Actions of the open screen, kind "This page", are listed first. On a page: "Read mode", "Edit mode" and "Markdown source" (the current mode left out), "Writing mode" or "Leave writing mode" (Mod+Shift+Enter), "Open suggestion at cursor" (Alt+Enter, not in read mode), and, once the page is saved, "Publish page" or "Publish settings", "Copy public link" and "Unpublish page" (when published), "Add to favorites" or "Remove from favorites", "Duplicate page", "Show graph for this note" (opens the note's link graph, see [links and backlinks](../notes/links-and-backlinks.md)), and "Archive page" or, on an archived page, "Restore page".
+Actions of the open screen, kind "This page", are listed first. On a page: "Read mode", "Edit mode" and "Markdown source" (the current mode left out), "Writing mode" or "Leave writing mode" (Mod+Shift+Enter), "Open suggestion at cursor" (Alt+Enter, not in read mode), and, once the page is saved, "Publish page" or "Publish settings", "Copy public link" and "Unpublish page" (when published), "Add to favorites" or "Remove from favorites", "Duplicate note", "Show graph for this note" (opens the note's link graph, see [links and backlinks](../notes/links-and-backlinks.md)), and "Archive note" or, on an archived page, "Restore note".
 
 The app's own rows follow: a "Go" row for each of "Today", "Calendar", "Lists", "Notes" (with Ctrl/Cmd+1 to 4 on desktop) and "Focus", "Settings", "Settings: <tab>" for each Settings tab, "Search", "Unscheduled" (also found by typing "inbox") and "Notifications"; "Do" rows "Capture" (Ctrl/Cmd+N on desktop, Alt+N on the web), "New task", "New note", "New project", "New folder", "New section", "Daily note", "New tab" (Ctrl+T on desktop), "Ask AI" (when the AI is on), "Start focus session" or "Stop focus session", the theme rows, "Sync now" (Ctrl/Cmd+R on desktop), "Reload app", "Keyboard shortcuts" (shortcut ?), "Copy diagnostics" and "Sign out"; and "Workspace" rows. There is no "Go" row for "Routines".
 
 ### Finishing
 
-Enter or a click closes the palette, then runs the row. Rows that open a screen or record open at once in the current tab; a server project row opens a new tab. "Archive page" on a published page asks "Delete “<title>” and unpublish it?" with "Delete and unpublish", and archives and goes to the Notes screen once confirmed; on a page that is not published it archives without asking. "Capture" docks Today's tray under the current page ([quick capture](quick-capture.md)). "Keyboard shortcuts" opens a list of the app-wide shortcuts, plus the editor's "Insert link (editor)". "Reload app" reloads the app. The last row opens the Search screen with the query in its field.
+Enter or a click closes the palette, then runs the row. Rows that open a screen or record open at once in the current tab; a server project row opens a new tab. "Archive note" on a published page asks "Delete “<title>” and unpublish it?" with "Delete and unpublish", and archives and goes to the Notes screen once confirmed; on a page that is not published it archives without asking. "Capture" docks Today's tray under the current page ([quick capture](quick-capture.md)). "Keyboard shortcuts" opens a list of the app-wide shortcuts, plus the editor's "Insert link (editor)". With AI off, the list shows "Search and commands" a second time with Ctrl/Cmd+J. "Reload app" reloads the app. The last row opens the Search screen with the query in its field.
 
 ## Modifiers
 
@@ -56,7 +56,7 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 | Web app | Same keys. | No effect. |
 | On a page | Page actions are listed first. | No effect. |
 | Not on a page | No page actions. | No effect. |
-| AI turned on | An "Ask AI" row (Mod+J) is listed. | No effect. |
+| AI turned on | An "Ask AI" row (Mod+J) is listed, and Mod+J opens the AI instead of the palette. | No effect. |
 | Encrypted workspace | Server search cannot see sealed text; local matches work on the titles this device can open. | No effect. |
 | Narrow window | Same. | No effect. |
 
@@ -90,7 +90,7 @@ Enter or a click closes the palette, then runs the row. Rows that open a screen 
 
 **Containers.** "Switch to <name>" for each other workspace and "New workspace", kind "Workspace".
 
-**Archived and locked state.** "Archive page" asks only when the page is published. An archived page offers "Restore page". Archived pages are not among the local rows.
+**Archived and locked state.** "Archive note" asks only when the page is published. An archived page offers "Restore note", also found by "restore page" and "unarchive". Archived pages are not among the local rows.
 
 **Workspace folder.** "Open workspace folder" is listed when the workspace folder is on and the platform can open it (the desktop app).
 

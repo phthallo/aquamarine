@@ -10,6 +10,7 @@ import { cn } from "~/lib/utils"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
 import { NARROW, useMedia } from "~/ui/responsive"
+import { BodyClass } from "~/ui/body-class"
 
 const Dialog = DialogPrimitive.Root
 
@@ -122,6 +123,7 @@ const DialogContent = <T extends ValidComponent = "div">(
         onCloseAutoFocus={closed}
         {...rest}
       >
+        <BodyClass name="capture-hidden" />
         {props.children}
         {/* After the children so the first field still takes focus on open;
             CSS draws it first. */}

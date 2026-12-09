@@ -5,6 +5,8 @@ import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { attempt } from "../../notify";
 import { removeItem, Row, SettingsList, useLoad } from "./row";
+import { withUnopenedKeys } from "../confirm";
+import { Superseded } from "../../api";
 
 const ROLES = { owner: "Owner", admin: "Admin", member: "Member" } as const;
 
@@ -32,7 +34,8 @@ export function Members(props: { store: Store }) {
   }
 
   const remove = (m: Member) => removeItem(m, (update) => setList({ ...list(), members: update(list().members) }),
-    { title: `Remove ${m.name} from ${props.store.workspaceName}?`, body: "They lose access to its notes, tasks and calendar. What they added stays.", action: "Remove" }, () => api().removeMember(m.id));
+    { title: `Remove ${m.name} from ${props.store.workspaceName}?`, body: "They lose access to its notes, tasks and calendar. What they added stays.", action: "Remove" },
+    () => withUnopenedKeys(`Remove ${m.name} from ${props.store.workspaceName}?`, "Remove anyway", (go) => api().removeMember(m.id, go)).then((done) => { if (!done) throw new Superseded(); }));
 
   const withdraw = (i: Invitation) => removeItem(i, (update) => setList({ ...list(), invitations: update(list().invitations) }),
     { title: `Withdraw the invite to ${i.email_address}?`, body: "The link in their email stops working.", action: "Withdraw" }, () => api().deleteInvitation(i.id));

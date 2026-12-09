@@ -5,7 +5,7 @@
 //!
 //! Rails' test environment turns CSRF checks off and renders no token, so a
 //! token is sent only when the page carried one.
-use aquamarine_contract::{Env, Outcome, Resp};
+use aquamarine_contract::{Env, Outcome, Resp, mail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("signin/pages-and-redirects", pages),
     case("signin/magic-link-profile-and-workspaces", magic_link),
+    case("signin/magic-link-other-browser", magic_link_other_browser),
     case("signin/github-without-credentials", github),
     case("signin/passkey", passkey),
     case("signin/return-to-the-web-app", return_to_web_app),
@@ -235,9 +236,89 @@ fn pages(env: &Env) -> Outcome {
     status(&unknown, 404)
 }
 
+/// A live sign-in code for `identity` and the pending token it goes with,
+/// as `POST /session/code` would leave them.
+pub(super) fn known_code(env: &Env, identity: Uuid) -> Result<(String, String), String> {
+    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+    let pending = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at, pending_digest) \
+             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now(), \
+             encode(sha256(convert_to($3, 'UTF8')), 'hex'))",
+        )
+        .bind(identity)
+        .bind(code.clone())
+        .bind(pending.clone()),
+    )?;
+    Ok((code, pending))
+}
+
+/// The code in the last sign-in mail to `email`.
+fn subject_code(email: &str) -> Result<String, String> {
+    Ok(mail::to(email)?
+        .subject
+        .rsplit(' ')
+        .next()
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// A code works only in the browser that asked for it, or through the link
+/// in its email, which carries a proof for that code alone.
+fn magic_link_other_browser(env: &Env) -> Outcome {
+    let (_, _, email, _) = env.identity("signin", None)?;
+    let mut asking = Browser::new(env);
+    page(&asking.get("/session/new")?)?;
+    asking.form("POST", "/session", &format!("email_address={email}"))?;
+    let sent = mail::to(&email)?;
+    let code = subject_code(&email)?;
+    let start = sent
+        .text
+        .find("/session/magic_link/")
+        .ok_or("the mail has no link")?;
+    let link = sent.text[start..]
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    if !link.contains("&proof=") {
+        return Err("the emailed link carries no proof".into());
+    }
+
+    let mut typing = Browser::new(env);
+    page(&typing.get(&format!("/session/magic_link/new?email={}", encode(&email)))?)?;
+    let refused = typing.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={}", encode(&email)),
+    )?;
+    redirect_to(
+        &refused,
+        &format!("/session/magic_link/new?email={}", encode(&email)),
+    )?;
+
+    let mut opening = Browser::new(env);
+    let opened = opening.get(&link)?;
+    page(&opened)?;
+    if !opened
+        .body
+        .as_str()
+        .is_some_and(|b| b.contains(r#"type="hidden" name="proof""#))
+    {
+        return Err("the emailed link does not put its proof in the form".into());
+    }
+    let proof = link.rsplit("&proof=").next().unwrap_or_default();
+    let signed_in = opening.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={}&proof={proof}", encode(&email)),
+    )?;
+    redirect_to(&signed_in, "/accounts")
+}
+
 fn magic_link(env: &Env) -> Outcome {
     let (identity, _, email, _) = env.identity("signin", None)?;
-    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
     let mut browser = Browser::new(env);
     page(&browser.get("/session/new")?)?;
     let sent = browser.form("POST", "/session", &format!("email_address={email}"))?;
@@ -248,15 +329,9 @@ fn magic_link(env: &Env) -> Outcome {
             email.replace('@', "%40")
         ),
     )?;
-    // After the request above, which ends the address's earlier codes.
-    env.exec(
-        sqlx::query(
-            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
-             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
-        )
-        .bind(identity)
-        .bind(code.clone()),
-    )?;
+    // The code mailed for the request above, which this browser kept the
+    // pending token for.
+    let code = subject_code(&email)?;
     let invalid = browser.form("POST", "/session", "email_address=not-an-address")?;
     redirect_to(&invalid, "/session/new")?;
     let wrong = browser.form("POST", "/session/magic_link", "code=NOTACODE&email=x")?;
@@ -474,22 +549,14 @@ fn passkey(env: &Env) -> Outcome {
 fn return_to_web_app(env: &Env) -> Outcome {
     let (identity, user, email, _) = env.identity("signin", Some("Ana"))?;
     let account = env.account("Ana's workspace", user.ok_or("a user")?)?;
-    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
-    env.exec(
-        sqlx::query(
-            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
-             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
-        )
-        .bind(identity)
-        .bind(code.clone()),
-    )?;
+    let (code, proof) = known_code(env, identity)?;
     let settings = format!("/{account}/app/settings/ai");
     let mut browser = Browser::new(env);
     page(&browser.get(&format!("/session/new?return_to={}", encode(&settings)))?)?;
     let signed_in = browser.form(
         "POST",
         "/session/magic_link",
-        &format!("code={code}&email={}", encode(&email)),
+        &format!("code={code}&email={}&proof={proof}", encode(&email)),
     )?;
     redirect_to(&signed_in, &settings)?;
 

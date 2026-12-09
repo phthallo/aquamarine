@@ -19,6 +19,8 @@ use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
+use unicode_general_category::{GeneralCategory, get_general_category};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::key_ring::TokenSecret;
@@ -65,7 +67,13 @@ pub const ALL_SCOPES: &[&str] = &[
     "read:extensions",
     "write:extensions",
     "publish:notes",
+    "run:workflows",
+    "propose:workflows",
 ];
+
+/// Scopes for an outside client of the member's: an extension never
+/// declares them, so neither its token nor its workflows hold them.
+pub const OUTSIDE_SCOPES: &[&str] = &["run:workflows", "propose:workflows"];
 
 /// The broad extension scopes, each of which may be narrowed to one
 /// extension as `<scope>:<extension id>`.
@@ -110,6 +118,103 @@ pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
 /// `Session::WEB_APP_NAME`: the device session `/:account_id/app` hands the
 /// web app.
 pub(crate) const WEB_APP_NAME: &str = "Web app";
+
+/// A token's name as a device or an MCP client sent it: without control
+/// characters, bidi controls and the zero-width space, word joiner and
+/// byte order mark, trimmed and cut to 60 characters. Joiners and emoji tag
+/// characters stay: emoji sequences, flags and Persian and Indic names need
+/// them. Refused when nothing is left, or, as a courtesy, when it reads
+/// "Workflow:"; what marks a workflow's task is `tasks.created_by_kind`.
+pub(crate) fn token_name(raw: &str) -> Result<String, &'static str> {
+    let cleaned: String = raw.chars().filter(|c| !stripped(*c)).collect();
+    let cut = cleaned.trim().chars().count() > 60;
+    let name: String = cleaned.trim().chars().take(60).collect();
+    // A cut inside an emoji sequence can leave a joiner, variation selector
+    // or tag character with nothing after it. Uncut, these end whole
+    // sequences, such as a heart's selector or a flag's cancel tag.
+    let name = if cut {
+        name.trim_end_matches(|c: char| {
+            matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0020}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
+        })
+    } else {
+        &name
+    };
+    let name = name.trim_end().to_string();
+    if name.is_empty() {
+        return Err("Name can't be blank");
+    }
+    if passes_for_workflow(&name) {
+        return Err("A token's name can't start with \"Workflow:\"");
+    }
+    Ok(name)
+}
+
+/// The characters [`token_name`] takes out of a name.
+fn stripped(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
+/// Whether `name` reads "workflow", optional spaces and a colon once
+/// compatibility-folded (full-width forms), lower-cased and stripped of
+/// invisible format characters and marks and of the Cyrillic, Greek and
+/// other look-alikes in [`look_alike`]. Only a courtesy: it cannot know
+/// every look-alike.
+fn passes_for_workflow(name: &str) -> bool {
+    let folded: String = name
+        .nfkc()
+        .filter(|c| {
+            !matches!(
+                get_general_category(*c),
+                GeneralCategory::Format | GeneralCategory::NonspacingMark
+            ) && !matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{2800}')
+        })
+        .flat_map(char::to_lowercase)
+        .map(look_alike)
+        .collect();
+    folded
+        .strip_prefix("workflow")
+        .is_some_and(|rest| rest.trim_start().starts_with(':'))
+}
+
+/// The ASCII letter or colon a character is drawn like, for the letters
+/// of "workflow:" after NFKC and lower-casing; NFKC already folds the
+/// full-width and mathematical forms.
+fn look_alike(c: char) -> char {
+    match c {
+        // Cyrillic and Greek omega, Cyrillic we, small capital w.
+        'ѡ' | 'ω' | 'ԝ' | 'ᴡ' => 'w',
+        // Cyrillic, Greek and Armenian o, small capital o, and the zero of
+        // the Latin, Arabic, N'Ko, Indic, Thai, Lao, Tibetan, Myanmar, Khmer
+        // and Mongolian digits.
+        'о' | 'ο' | 'օ' | 'ᴏ' | '0' | '٠' | '۰' | '߀' | '०' | '০' | '੦' | '૦' | '୦' | '௦' | '౦'
+        | '೦' | '൦' | '๐' | '໐' | '༠' | '၀' | '០' | '᠐' => 'o',
+        // Cyrillic ghe, small capital r.
+        'г' | 'ʀ' => 'r',
+        // Cyrillic ka, Greek kappa, small capital k.
+        'к' | 'κ' | 'ᴋ' => 'k',
+        // Greek digamma, small capital f.
+        'ϝ' | 'ꜰ' => 'f',
+        // Cyrillic palochka and i, Greek iota (a capital lowered), dental
+        // click, dotless i, a capital I lowered, small capital l, the digit
+        // one and the vertical bar.
+        'ӏ' | 'і' | 'ι' | 'ǀ' | 'ı' | 'i' | 'ʟ' | '1' | '|' => 'l',
+        // Ratio, modifier colons, Armenian full stop, Hebrew sof pasuq,
+        // Syriac, runic and Ethiopic colons, presentation colon.
+        '∶' | '꞉' | '˸' | 'ː' | '։' | '׃' | '܃' | '܄' | '᛬' | '፥' | '︓' => ':',
+        other => other,
+    }
+}
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
 /// What a scoped token needs for one verb of a controller (`ApiScope::RULES`).
@@ -357,6 +462,35 @@ impl Session {
     /// The plain token this request signed in with, for a plain token.
     pub(crate) fn presented(&self) -> Option<&str> {
         self.presented.as_deref()
+    }
+
+    /// Whether this is the member's own full session: no scope list, and not
+    /// an extension's or a key token. Its writes start full runs of the
+    /// member's workflows, and only it may choose the clients that do too.
+    pub fn members_own(&self) -> bool {
+        self.full() && self.extension_id.is_none() && !self.key_token()
+    }
+
+    /// The session as the changes it makes keep it. An extension's token
+    /// reaches its own extension's records whatever its scopes say.
+    pub fn writer(&self) -> crate::changes::Writer {
+        let scopes = (!self.members_own()).then(|| {
+            let mut scopes = match &self.scopes {
+                Some(scopes) => scopes.clone(),
+                None => ALL_SCOPES.iter().map(|s| s.to_string()).collect(),
+            };
+            if let Some(extension) = self.token_extension_id() {
+                for broad in ["read:extensions", "write:extensions"] {
+                    scopes.push(extension_scope(broad, extension));
+                }
+            }
+            scopes
+        });
+        crate::changes::Writer {
+            id: self.id,
+            identity: self.identity_id,
+            scopes,
+        }
     }
 
     /// A token without a scope list has every scope.
@@ -648,9 +782,11 @@ pub(crate) async fn authenticate(
     };
     let ip_text = ip.map(|ip| ip.to_string());
     if !token.starts_with("aqm_") {
-        return resume(&state.pool, token, ip_text.as_deref())
+        let session = resume(&state.pool, token, ip_text.as_deref())
             .await?
-            .ok_or_else(ApiError::unauthenticated);
+            .ok_or_else(ApiError::unauthenticated)?;
+        crate::changes::set_writer(session.writer());
+        return Ok(session);
     }
     if state.throttle.blocked(ip) {
         return Err(ApiError::new(
@@ -659,7 +795,10 @@ pub(crate) async fn authenticate(
         ));
     }
     match resume_key_token(&state.pool, token, ip_text.as_deref()).await? {
-        Some(session) => Ok(session),
+        Some(session) => {
+            crate::changes::set_writer(session.writer());
+            Ok(session)
+        }
         None => {
             state.throttle.failed(ip);
             Err(ApiError::unauthenticated())
@@ -678,14 +817,32 @@ fn session_query(condition: &str) -> String {
 }
 
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+    let scopes: Option<Vec<String>> = row.try_get("scopes")?;
+    // A token made for an extension before its scopes were required, of
+    // either kind, has none stored; it reaches only its own extension's
+    // records, as one made with an empty list does, and never every scope.
+    let extension_id: Option<String> = row.try_get("extension_id")?;
+    let scopes = if kind == "extension" || extension_id.is_some() {
+        Some(scopes.unwrap_or_default())
+    } else {
+        scopes
+    };
+    // A token named before names were checked is read as `token_name` would
+    // have saved it, and as unnamed when that refuses it, so that the label
+    // on its tasks, proposals and asks does not read like a workflow's.
+    // What marks a workflow's task is `tasks.created_by_kind`.
+    let name = row
+        .try_get::<Option<String>, _>("name")?
+        .and_then(|name| token_name(&name).ok());
     Ok(Session {
         id: row.try_get("id")?,
         identity_id: row.try_get("identity_id")?,
-        kind: row.try_get("kind")?,
-        name: row.try_get("name")?,
-        scopes: row.try_get("scopes")?,
+        kind,
+        name,
+        scopes,
         account_id: row.try_get("account_id")?,
-        extension_id: row.try_get("extension_id")?,
+        extension_id,
         secret_digest: row.try_get("secret_digest")?,
         expires_at: row.try_get("expires_at")?,
         created_at: row.try_get("created_at")?,
@@ -997,6 +1154,111 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_names_are_cleaned_and_cannot_pass_for_a_workflow() {
+        let long = "x".repeat(70);
+        let cut_family = format!("{}\u{1f468}\u{200d}\u{1f469}", "x".repeat(58));
+        for (raw, name) in [
+            ("  Phone\u{7} ", Ok("Phone".to_string())),
+            (long.as_str(), Ok("x".repeat(60))),
+            ("\u{1}\u{2}", Err("Name can't be blank")),
+            (
+                "  workflow: Tidy",
+                Err("A token's name can't start with \"Workflow:\""),
+            ),
+            (
+                "WORKFLOW:x",
+                Err("A token's name can't start with \"Workflow:\""),
+            ),
+            ("Workflows", Ok("Workflows".to_string())),
+            ("My workflow: x", Ok("My workflow: x".to_string())),
+            // Bidi controls, the zero-width space, word joiner and byte
+            // order mark go.
+            (
+                "\u{200b}Pho\u{202e}n\u{2066}e\u{2060}\u{feff}\u{200f}",
+                Ok("Phone".to_string()),
+            ),
+            // Joiners and tag characters stay: a family emoji, the flag of
+            // Scotland and a Persian name with a zero-width non-joiner.
+            (
+                "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} laptop",
+                Ok("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} laptop".to_string()),
+            ),
+            (
+                "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} phone",
+                Ok(
+                    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} phone"
+                        .to_string(),
+                ),
+            ),
+            ("گوشی\u{200c}ام", Ok("گوشی\u{200c}ام".to_string())),
+            // Cut at 60 inside a sequence, the joiner left at the end goes;
+            // a name that ends in a selector uncut keeps it.
+            (
+                cut_family.as_str(),
+                Ok(format!("{}\u{1f468}", "x".repeat(58))),
+            ),
+            (
+                "Phone \u{2764}\u{fe0f}",
+                Ok("Phone \u{2764}\u{fe0f}".to_string()),
+            ),
+        ] {
+            assert_eq!(token_name(raw), name, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn look_alikes_of_workflow_are_refused() {
+        for raw in [
+            "\u{200b}Workflow: Tidy",
+            "Work\u{200d}flow: Tidy",
+            "Workflow : Tidy",
+            // Full-width letters and colon (NFKC).
+            "Ｗｏｒｋｆｌｏｗ： Tidy",
+            // Cyrillic о, к, г and Greek ο, κ.
+            "Wоrkflow: Tidy",
+            "Worкflow: Tidy",
+            "Wогkflοw: Tidy",
+            "Worκflow: Tidy",
+            // Capital I and digit one for l, zero for o.
+            "WorkfIow: Tidy",
+            "Workf1ow: Tidy",
+            "W0rkflow: Tidy",
+            // Colon look-alikes.
+            "Workflow∶ Tidy",
+            "Workflow꞉ Tidy",
+            "Workflow\u{fe55} Tidy",
+            "Workflow\u{703} Tidy",
+            "Workflow\u{16ec} Tidy",
+            // Grapheme joiner and variation selector, which stay in the name.
+            "Work\u{34f}flow: Tidy",
+            "Wo\u{fe0f}rkflow: Tidy",
+            // Hangul fillers and the blank braille pattern.
+            "\u{3164}Workflow: Tidy",
+            "Work\u{115f}flow: Tidy",
+            "Workflow\u{2800}: Tidy",
+            // Greek and Cyrillic capital I, small capitals, Arabic zero.
+            "WorkfΙow: Tidy",
+            "WorkfІow: Tidy",
+            "ᴡᴏʀᴋꜰʟᴏᴡ: Tidy",
+            "W٠rkflow: Tidy",
+        ] {
+            assert_eq!(
+                token_name(raw),
+                Err("A token's name can't start with \"Workflow:\""),
+                "{raw:?}"
+            );
+        }
+        for raw in [
+            "Workflows",
+            "Workflow tidy",
+            "Workflow; Tidy",
+            "My Workflow: x",
+        ] {
+            assert!(token_name(raw).is_ok(), "{raw:?}");
+        }
+    }
 
     fn from(peer: &str, forwarded: &str) -> Option<IpAddr> {
         let request = axum::http::Request::builder()

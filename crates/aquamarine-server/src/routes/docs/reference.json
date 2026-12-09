@@ -49,6 +49,14 @@
     {
       "scope": "publish:notes",
       "covers": "Publish and unpublish pages"
+    },
+    {
+      "scope": "run:workflows",
+      "covers": "Ask the member's workflows that have the start \"An outside client asks\" to run. An extension cannot hold it; an MCP client holds it only when the member ticks it at sign-in."
+    },
+    {
+      "scope": "propose:workflows",
+      "covers": "Propose workflows, which stay paused and never run until the member reviews and saves them, and replace or withdraw the token's own proposals. An extension cannot hold it; an MCP client holds it only when the member ticks it at sign-in."
     }
   ],
   "api": [
@@ -74,7 +82,7 @@
           ],
           "path": "/session/code",
           "scope": "none",
-          "description": "Emails a sign-in code to `email_address`. Answers 202. No sign-in needed."
+          "description": "Emails a sign-in code to `email_address`. Answers 202 with `pending`, a token that `POST /session` must send with this code; the server keeps only its digest. An address gets at most one code a minute and five an hour; past either, 429 with a message saying which. Earlier codes keep working until they expire. The answers are the same whether or not the address has an account. No sign-in needed."
         },
         {
           "verbs": [
@@ -130,7 +138,7 @@
           ],
           "path": "/session",
           "scope": "none",
-          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`. With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. Answers the token, the user and their workspaces. No sign-in needed."
+          "description": "Exchanges an emailed `code`, with the `email_address` it was sent to, for a device token. Takes an optional `device_name`, cleaned as `POST /settings/devices` cleans `name` (one starting with `Workflow:` answers 422). With `scopes`, the token has only those scopes and works only in the workspace `account_id` names, or the oldest one. With `account_id` alone, it has every scope in that workspace only. Bad `scopes` or `account_id` are refused before the code is used up. Needs `pending`, the token `POST /session/code` answered with the code, or the proof in the emailed link; without one that matches a live code of the address the answer is 401 \"That code has expired. Request a new one.\" and nothing is counted. A wrong code counts only against the code `pending` names; a code with 10 wrong guesses stops working (401 \"Too many wrong codes. Request a new code.\"). Answers the token, the user and their workspaces. No sign-in needed."
         }
       ]
     },
@@ -170,6 +178,14 @@
           "path": "/profile",
           "scope": "full",
           "description": "Sets up a new identity's profile from `name` and `timezone`, which also makes their personal workspace, named `workspace` or after them when that is blank. Answers 409 when the profile exists."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/profile",
+          "scope": "full",
+          "description": "Deletes the signed-in person's account, confirmed with `code`, a sign-in code from `POST /session/code` for their own address, and the `pending` token that request answered; a missing, wrong or expired code, or a missing `pending`, answers 422 with the sign-in message, and a wrong code counts as a wrong guess against the code `pending` names. Answers 422 while they own a workspace with other members. A workspace they own alone is deleted as `DELETE /accounts/:id` deletes it (409 with its live publications unless `confirm_takedown` is true); every other workspace they leave as `DELETE /settings/membership`, with one 409 counting the collections of all of them whose current key they signed for a member whose devices have not countersigned it, unless `confirm_unopened_keys` is true; the code stays usable after a 409. Then their user, AI providers, search provider, remote servers, runs, sessions, keys, passkeys and codes are deleted. A token bound to a workspace or made for an extension cannot."
         }
       ]
     },
@@ -190,7 +206,7 @@
           ],
           "path": "/accounts/:id",
           "scope": "full",
-          "description": "Deletes a workspace. Owner only, and a token bound to a workspace or made for an extension cannot. Answers 409 with its live publications unless `confirm_takedown` is true."
+          "description": "Deletes a workspace. Owner only, and a token bound to a workspace or made for an extension cannot. Answers 409 with its live publications unless `confirm_takedown` is true. Once the delete has committed, the workspace's files are removed and each connection's grant is revoked at its provider, all at once and off the request, so the answer does not wait for them; a revocation that fails or takes more than 10 seconds is left as it is, and a server that stops meanwhile leaves the rest (the daily file sweep still removes the files)."
         },
         {
           "verbs": [
@@ -1014,7 +1030,7 @@
           "scope": [
             "read:notifications"
           ],
-          "description": "The 50 latest notifications, unread first."
+          "description": "The 50 latest notifications, unread first. `data` is null except on `workflow_limited`, where it is `{workflow_id, workflow_name, ran, client {id, name} or integration {provider, name}, unreached}`: the workflow a client's or provider's change or ask started with limited reach, or did not run when `ran` is false, the client or provider, and the kinds of record and outward services the run could not reach."
         },
         {
           "verbs": [
@@ -1297,7 +1313,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Stores the request body as a file, at most 25 MB unless the server sets another limit. Query: `id` (a UUID the device picks; sending it again answers the file already made) and `name`; the `Content-Type` header is the file's type. A name already used gets a number, as in `photo 1.png`. While notes are end-to-end encrypted, the body is encrypted on the device and `ciphertext` and `key_version` replace the name. Answers 201."
+          "description": "Stores the request body as a file, at most 25 MB unless the server sets another limit. Query: `id` (a UUID the device picks; sending it again answers the file already made) and `name`; the `Content-Type` header is the file's type. A name already used gets a number, as in `photo 1.png`. While notes are end-to-end encrypted, the body is encrypted on the device and `ciphertext` and `key_version` replace the name. Answers 201. A file that would take the workspace's attachments and extension files past their limit (5 GB unless the server sets another) answers 413 with `error`, `used` and `limit` in bytes, before the body is read when `Content-Length` already passes it; a file the workspace holds already takes no room. `replaces` names a plain attachment of the workspace the upload is a copy of (an encrypted copy, say): its bytes are left out of the count, and it stays until deleted; one that is not a plain attachment of this workspace answers 422."
         },
         {
           "verbs": [
@@ -1330,7 +1346,7 @@
           ],
           "path": "/extensions/:extension_id/files",
           "scope": "full",
-          "description": "Stores a file the device encrypted, from `id` (a UUID the ciphertext is bound to) and `ciphertext`, at most 1 MB before encryption. Answers 201. Needs `write:extensions`, unless the token is the extension's own."
+          "description": "Stores a file the device encrypted, from `id` (a UUID the ciphertext is bound to) and `ciphertext`, at most 1 MB before encryption. Answers 201. The ciphertext counts toward the workspace's file limit as attachments do (413 with `error`, `used` and `limit`). Needs `write:extensions`, unless the token is the extension's own."
         },
         {
           "verbs": [
@@ -1359,7 +1375,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers, their instructions (`ai_instructions`), what they wrote about themselves (`ai_about_me`, \"\" when nothing) and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of trigger this server accepts for a workflow."
+          "description": "The signed-in user's AI settings: whether AI is on and ready, their providers, their MCP servers, their instructions (`ai_instructions`), what they wrote about themselves (`ai_about_me`, \"\" when nothing) and their decision model. The decision model is `decision_format` (`system_one` or `cloudflare`), `decision_base_url` and `decision_model` (null for the format's default), and `decision_key_set` when they saved a key. The key itself is never returned. `workflow_triggers` lists the kinds of start this server accepts for a workflow, with `manual` for a workflow with no start. `workflow_blocks` describes what a workflow's starts may name: `records`, each `{record, label, actions, sealed}` with `sealed` true when that kind's collection is end-to-end encrypted in this workspace, then one `ExtensionRecord` entry per installed extension's collection with its `extension_id`, `collection` and, unless it is end-to-end encrypted, the `fields` `record_field` can test, each `{field, label, type}` with `type` `text`, `date`, `number` or `bool`, and `conditions`, each kind of condition the server checks as `{kind, group, records, reads_text, fields}`: `group` is `clock`, `maker` or `record`, `records` the record kinds it is checked for, `reads_text` whether it reads a title, and each field `{field, type, optional}` with `values` for a `choice` or `days` and `min` and `max` for a `number`."
         },
         {
           "verbs": [
@@ -1665,15 +1681,17 @@
           ],
           "path": "/workflows",
           "scope": "full",
-          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `next_run_at` is when a schedule or an interval next starts it, and null while it is paused."
+          "description": "The signed-in member's own workflows in this workspace, each with its `last_run` (`id`, `status`, `at`, `error` and `waiting`, the number of changes that run left to review), or null before the first run. `waiting_for_device` counts the notes its runs wrote that wait for one of the member's devices to encrypt and save them, which deleting the workflow removes. `starts` lists what starts it, in order, each with its `id` (see `POST /workflows`). `next_run_at` is when the earliest of its schedules and intervals next starts it, skipping the times its clock conditions hold back and leaving out a start they never let through, and null while it is paused. `conditions` is null or what `POST /workflows` saved. `warning` is null, or `{message, starts}` with the ids of the time starts its clock conditions never let through. `conditions_gone` lists the conditions that name a tag, project or note no longer in the workspace, each as its place in `conditions.items`: `[i]` for an item, `[i, j]` for the `j`th condition of the group at `i`; an edit of the starts or conditions is refused until they are removed. For an extension's workflow that runs on a device, `device_context` says what a device run may be sent: `notes` (the notes tagged with the extension's id), `people` and `changed_notes`, the notes changed since its last run, which needs `read:notes` in the extension's scopes; without it the server drops any changed notes a run is sent. It is null for every other workflow. `full_access_clients` lists the ids of the member's clients whose changes start the workflow with its full reach, and `writers` lists the member's clients that could start it, each `{id, name, scopes, full_access}`, `scopes` a short summary: unexpired tokens limited to scopes, not an extension's or one that carries keys, whose permissions may change a record one of its change starts watches. `full_access_integrations` lists the providers (`todoist`, `slack`, `google_calendar`) whose sync the member allowed to start it with its full reach. Any other writer's change starts a run limited to that writer's scopes, with no web fetch, web search, remote servers, key copy or the member's own instructions."
         },
         {
           "verbs": [
             "POST"
           ],
           "path": "/workflows",
-          "scope": "full",
-          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `trigger` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. A `manual` workflow starts only from `POST /workflows/:id/run`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\" or \"Page\") is `on_action` (\"created\", \"updated\" or \"deleted\"). The fields of the other kinds are saved as null. Where notes are end-to-end encrypted, a run one of the member's devices runs counts as having read encrypted data, so in \"Save at once\" its changes outside encrypted collections wait for the member; `save_after_read` (false when absent) saves them at once instead, and the owner is notified once per run that does (`workflow_key_saved`). A key copy has its own `save_after_read`. A change to a published note waits either way. A member has at most 20 in a workspace. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI."
+          "scope": [
+            "propose:workflows"
+          ],
+          "description": "Adds a workflow from `name` (at most 80 characters), `saves`, `enabled`, `fetches`, `remote_server_ids` (the member's own MCP servers), `starts` and what it does: either `instructions` (at most 4,000 characters) for the AI, or a `tool` from `GET /workflows/tools` with `tool_arguments`, an object that fits the tool's `input_schema` and takes at most 20,000 characters of JSON. A workflow with a `tool` runs that one tool with no AI. `starts` is a list of at most 5 different starts, any one of which starts the workflow; with none it starts only from `POST /workflows/:id/run`. Each start has a `kind`. A `schedule` starts on `days` (\"daily\", \"weekdays\", or day codes such as \"MO,WE\") at `run_at` (`HH:MM` in the workspace's time zone). An `interval` starts every `every_hours`, from 1 to 168. A `change` starts when a record of the kind `on_record` (\"Task\", \"CalendarEvent\", \"Page\" or \"ExtensionRecord\") is `on_action` (\"created\", \"updated\" or \"deleted\", or \"completed\" for a task); on \"ExtensionRecord\" it also names the `extension_id` and `collection` of an installed extension, and answers `missing: true` once the extension no longer declares it, when it starts nothing. A `call` lets an outside client with `run:workflows` ask the workflow to run. The fields a kind does not use are saved as null, and `id` is not read. The fields `trigger`, `days`, `run_at`, `every_hours`, `on_record` and `on_action` of the workflow itself are refused. `conditions`, null for none, is `{clock, match, items}`: `clock` holds at most one `time_between {from, to}` (`HH:MM` on the workspace's clock, both included, past midnight when `to` is earlier) and one `day_in {days}` (\"mon\" to \"sun\"), which hold every start back while false: a change waits, and a time start's time is skipped. `match` is \"all\" or \"any\", and each item is a condition or a group `{items}` joined by the other word, with at most 8 conditions in at most 4 groups. They are checked for each change a change start reads, never for a time start or a run started by hand: `made_by {by, client?}` (\"person\", \"client\" or \"sync\"), `tag {tag}`, `task_project {project_id}`, `task_priority {priority}`, `task_completed {is}`, `task_has_due {is}`, `task_due_within {days}`, `task_title_contains {text}`, `event_starts_within {days}`, `event_all_day {is}`, `event_source {source}`, `event_title_contains {text}`, `note_folder {page_id}`, `note_daily {is}`, `note_favorite {is}`, `note_category {category}`, `note_title_contains {text}` and, for extension records, `record_field {field, op, value}` with `op` \"is\", \"contains\", \"lt\", \"gt\" or \"within_days\", which tests the record's field of that name. `tag` and `made_by` apply to extension records too. A condition for another kind of record is left out. The tags, projects and notes named must be in the workspace, and a title condition is refused where that kind of record is end-to-end encrypted. `record_field` needs a change start on an extension collection that declares the field with a type `op` can test, and is refused when one of the collections started on is end-to-end encrypted. A template or an archived note never starts a workflow. Where notes are end-to-end encrypted, a run one of the member's devices runs counts as having read encrypted data, so in \"Save at once\" its changes outside encrypted collections wait for the member; `save_after_read` (false when absent) saves them at once instead, and the owner is notified once per run that does (`workflow_key_saved`). A key copy has its own `save_after_read`. A change to a published note waits either way. A member has at most 20 in a workspace, not counting proposals that wait for review. Answers 201 and 422 for an invalid workflow. A workflow with `instructions` answers 403 with AI off; one with a `tool` does not need AI. A scoped token with `propose:workflows` proposes a workflow instead. Its shape is checked the same way, but nothing it names is looked up: an unknown tag, project, note, extension collection, field or tool, and a title condition on an end-to-end encrypted kind, are refused only when the member saves it, so the answer tells the client nothing about the workspace. It is saved with `enabled` false and `proposed_by` set to the token's name, and never runs (not from a start, an outside ask, `POST /workflows/:id/run` or a device) until the member saves it as `PATCH /workflows/:id` describes. Its `saves` and `fetches` are kept as `proposed_saves` and `proposed_fetches`, and are false on the workflow. A proposal that sends `remote_server_ids`, `key`, `full_access_clients`, `save_after_read: true` or a `runs_on` other than \"server\" answers 422; so does one past 10 proposals waiting for the member's review. A token's 11th attempt in 24 hours, refused and withdrawn ones counted, answers 429; the count is per token. An extension's token is refused (403). The member gets a `workflow_proposed` notification \"<client> proposed a workflow: <name>\", deleted with the workflow. A proposal not reviewed within 30 days is deleted. Every workflow answers `proposed_by`, null when the member saved it, with `proposed_saves` and `proposed_fetches`."
         },
         {
           "verbs": [
@@ -1696,24 +1714,30 @@
             "PATCH"
           ],
           "path": "/workflows/:id",
-          "scope": "full",
-          "description": "Changes a workflow. `enabled: false` pauses it and clears `next_run_at`; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `next_run_at` is worked out again when the trigger's fields change or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing. Only the member sets `save_after_read`, also on an extension's workflow; a manifest cannot."
+          "scope": [
+            "propose:workflows"
+          ],
+          "description": "Changes a workflow. `enabled: false` pauses it, and `next_run_at` is null while it is paused; `enabled: true` resumes it and sets `failures` to 0, and answers 403 with AI off unless the workflow has a `tool`. `starts`, when sent, replaces every start. A start sent with the same settings as one the workflow has keeps its `id` and next start; a new one, and every one when the workflow is resumed, is counted from now. Changes made before the request start nothing when the set of change starts changes or the workflow is resumed. The `tool` and `tool_arguments` are checked when they or `remote_server_ids` change. For a workflow with a key copy (`key`), an edit of `instructions` or `saves`, or one that gives it a `tool`, deletes the copy and fails a run reading with it, unless the request also sends `key` as `PUT /workflows/:id/key` takes it, which gives a new copy for the edited workflow. An edit that keeps the copy and turns on `fetches` or adds `remote_server_ids` answers 422 \"A workflow that reads encrypted data can't fetch web pages or use remote servers.\" and changes nothing. On a proposal (`proposed_by` set), the member's save clears `proposed_by` only when it sends every one of `name`, `starts`, `conditions`, `saves`, `fetches`, `remote_server_ids`, and `instructions` or `tool` with `tool_arguments`; any other save that sends `enabled: true` answers 422, and a `key` answers 422 until the mark is cleared. The save that clears it looks up everything the proposal names, as `POST /workflows` does, and answers 422 when the member already has 20 workflows. A scoped token with `propose:workflows` may change only a proposal it made itself, which stays a paused proposal, with the same refusals as `POST /workflows`; any other workflow answers 404. `full_access_clients`, a list of the member's own client ids from `writers`, replaces that list; a client taken off it stays limited. It is refused with 403 from a token that is limited, an extension's or carries keys, with 422 in a proposal, on an extension's workflow, and for an id that is not one of the member's limited clients. The member's own extension token or key token is refused with 422 too: its writes stay within its own scopes. Only the member sets `save_after_read`, also on an extension's workflow; a manifest cannot, and a proposal cannot set it to true."
         },
         {
           "verbs": [
             "DELETE"
           ],
           "path": "/workflows/:id",
-          "scope": "full",
-          "description": "Removes a workflow with its runs and their proposed changes. What its runs saved stays. Answers 204."
+          "scope": [
+            "propose:workflows"
+          ],
+          "description": "Removes a workflow with its runs and their proposed changes. What its runs saved stays. Answers 204. A scoped token with `propose:workflows` withdraws only a proposal it made itself; any other workflow answers 404."
         },
         {
           "verbs": [
             "POST"
           ],
           "path": "/workflows/:id/run",
-          "scope": "full",
-          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 429 past 30 runs a minute, and 422 when a run of the workflow is still running. A workflow with `instructions` answers 403 with AI off, and without an AI model 422 with the `run_id` of a run saved as failed; one with a `tool` needs neither. A device starts a run of a workflow that runs on it, whose loop it runs itself, with `loop: \"device\"` and optionally `memory_notes` (the ids of notes titled \"memory\"), `through`, `more` and, for an extension's workflow, `context`: `{ notes: [{ id, updated_at, cut }], people: [{ id, updated_at }] }`, the records the device put in its own prompt, with no text (a `title`, `body`, `name` or `close` answers 422). The run is then offered the tools that change those records, and a change to one saved after `updated_at` is refused when the model makes it. It answers 201 with `run_id`, `instructions`, `system_prompt`, `provider_id` and `tools`, each as `{ name, description, input_schema }`."
+          "scope": [
+            "run:workflows"
+          ],
+          "description": "Starts a run now and answers 201 with its `run_id`, which `GET /ai/runs/:id` reads. Answers 429 past 30 runs a minute, and 422 when a run of the workflow is still running. A workflow with `instructions` answers 403 with AI off, and without an AI model 422 with the `run_id` of a run saved as failed; one with a `tool` needs neither. A scoped token with `run:workflows` asks as an outside client instead, by id or exact name: only a workflow of its own member's with the start `call`. Any other workflow, a proposal, an extension's or a device workflow included, answers the same 404 as one that does not exist. A paused one, a running one and one its clock conditions hold back now answer 409, and an ask within the 5-minute gap or past the 24 runs in 24 hours that change starts keep answers 429. Asks count toward the limited runs' own gap and 24 runs, with the runs a limited client's changes start; only an ask without `input` from the member's own full token or a client in the workflow's `full_access_clients` counts toward the workflow's. It may send `input`, text of at most 2,000 characters that the run is given as marked outside data, except to a workflow that holds a key copy or runs one tool (422). A run sent `input`, and any run asked by a client not in `full_access_clients`, reaches only what the token's scopes reach, within the workflow's reach, with no web fetch, web search, remote servers or key copy; the member gets a `workflow_limited` notification the first time. Such a client's ask of a workflow whose one tool is another service's or publishes a note answers 403 and does not run. It answers `{run_id}` only, and a run that could not start 422 with `run_id` and no reason. An extension's token is refused (403). A device starts a run of a workflow that runs on it, whose loop it runs itself, with `loop: \"device\"` and optionally `memory_notes` (the ids of notes titled \"memory\"), `through`, `more` and, for an extension's workflow, `context`: `{ notes: [{ id, updated_at, cut }], people: [{ id, updated_at }] }`, the records the device put in its own prompt, with no text (a `title`, `body`, `name` or `close` answers 422). The run is then offered the tools that change those records, and a change to one saved after `updated_at` is refused when the model makes it. It answers 201 with `run_id`, `instructions`, `system_prompt`, `provider_id` and `tools`, each as `{ name, description, input_schema }`. A self-hosted runner may only start, with `loop: \"device\"`, a device workflow it claimed (403 otherwise); it is never an outside client. A run limited by an outside client's input or a limited writer's changes never runs on a device."
         },
         {
           "verbs": [
@@ -1721,7 +1745,23 @@
           ],
           "path": "/workflows/:id/runs",
           "scope": "full",
-          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions, `keyed`, true for a run that read encrypted data with the workflow's key copy, and `ran_on`: `{ kind: \"device\", session_id, device_name }` for a run a device started with its notes or ran itself, `{ kind: \"server\" }` otherwise, null for runs made before it was recorded."
+          "description": "The workflow's last 10 runs, newest first, each as `GET /ai/runs/:id` answers a run, with its actions, `keyed`, true for a run that read encrypted data with the workflow's key copy, `asked_by`, the outside client that asked for it, `started_by`, the client `{id, name}` whose changes started it or, for an ask with limited access, that asked and can be given full access, or `{name}` alone for a provider's sync (\"Todoist\", \"Slack\" or \"Google Calendar\"), and `limited_to`, the scopes a run sent outside input, or started by a limited client's changes, was limited to (null for other runs), and `ran_on`: `{ kind: \"device\", session_id, device_name }` for a run a device started with its notes or ran itself, with `platform: \"runner\"` when a self-hosted runner ran it, `{ kind: \"server\" }` otherwise, null for runs made before it was recorded."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/workflows/:id/clients/:client_id",
+          "scope": "full",
+          "description": "With `access` \"full\", adds one of the member's clients to the workflow's `full_access_clients`; with \"limited\", takes it off and keeps it limited. Either way the member is not told about that client and workflow again. Answers the workflow. Refused as `full_access_clients` is on `PATCH /workflows/:id`."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/workflows/:id/integrations/:provider",
+          "scope": "full",
+          "description": "With `access` \"full\", lets the sync of `provider` (`todoist`, `slack` or `google_calendar`) start full runs of the workflow, listed in its `full_access_integrations`; with \"limited\", keeps that sync's runs limited to the kind of record it syncs. Either way the member is not told about that integration and workflow again. Answers the workflow; 404 for another provider. Refused as `full_access_clients` is on `PATCH /workflows/:id`."
         },
         {
           "verbs": [
@@ -1834,7 +1874,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. `read:extensions:<id>` and `write:extensions:<id>` limit it to one extension's records. A scoped token cannot grant scopes it lacks; `read:extensions` covers `read:extensions:<id>`, and the same for writes. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
+          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. The name loses control characters, bidi controls, the zero-width space, word joiner and byte order mark (joiners, selectors and tag characters stay, as emoji and many scripts need them), and is cut to 60 characters, dropping any joiner, selector or tag character the cut leaves at the end; one left empty, or starting with `Workflow:` (also in full-width, Cyrillic or Greek look-alike letters), answers 422. An extension token needs `scopes` (an empty list reaches only the extension's own records) and `extension_id`, and answers 422 without them, and 422 with `run:workflows` or `propose:workflows`, which are for outside clients; it works in the current workspace only. `read:extensions:<id>` and `write:extensions:<id>` limit it to one extension's records. A scoped token cannot grant scopes it lacks; `read:extensions` covers `read:extensions:<id>`, and the same for writes. A token made by an extension's token is an extension token for that extension. A device token without `extension_id` made by a token with every scope in every workspace, as Settings → Account → Apps and tokens does, has no expiry; any other new token expires when the token that made it does. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys, which expires at `expires_at` or when the token that made it does, whichever is first. The device builds that token as `aqm_<id>.<secret>` and the response has no token."
         },
         {
           "verbs": [
@@ -1905,7 +1945,7 @@
           "scope": [
             "read:settings"
           ],
-          "description": "Members and pending invitations."
+          "description": "Members and pending invitations, and `files`: the bytes the workspace's attachments and extension files take (`used`) and their `limit`. The other member and invitation routes answer the same."
         },
         {
           "verbs": [
@@ -1915,7 +1955,15 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Removes a member. Admins only. The owner cannot be removed."
+          "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed. Answers 409 \"<n> encrypted collections have a key the other members' devices haven't opened yet. They open it the next time they use the app.\", with `code` \"unopened_keys\" and the number as `count`, while the member signed the current key of a collection for another member whose devices have not countersigned it; `confirm_unopened_keys: true` removes them anyway."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/membership",
+          "scope": "full",
+          "description": "The signed-in member leaves the workspace, as if removed: their workflows and the proposals they made here (with any key copies) are deleted, their collection keys here are deleted and those collections listed for re-keying, and their tokens bound to this workspace (scoped, MCP, key and extension tokens) are signed out, which ends the key grants to them. Answers 422 for the owner, and 409 with `confirm_unopened_keys` as `DELETE /settings/members/:id` does."
         },
         {
           "verbs": [
@@ -1940,7 +1988,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Invites `email_address`. Someone with a profile joins at once, and anyone else gets an email. Admins only."
+          "description": "Invites `email_address`: the address gets a pending invitation and an email, and joins only by accepting it. Inviting a pending address again within 10 minutes of its last email answers as usual and sends no second email. Answers 429 \"You can send 20 invitations an hour. Try again later.\" when 20 invitation emails went out for the member in the last hour, in any workspace, and \"This workspace can send 20 invitations an hour. Try again later.\" when 20 went out from the workspace; every email counts, and deleting or declining an invitation does not give it back. Both rules are kept in the database. Admins only."
         },
         {
           "verbs": [
@@ -2042,7 +2090,7 @@
           "scope": [
             "write:tags"
           ],
-          "description": "Renames or recolours a tag."
+          "description": "Renames or recolours a tag, from `name` and `color`, and rewrites `#old` to `#new` in plain note bodies and task titles. Answers 422 when the name is taken, also by a save that took it while the rename ran, and 409 \"The tag or a record that uses it changed meanwhile. Try again.\" when the tag, or a note or task holding it, changed while the request ran; a 409 changes nothing."
         },
         {
           "verbs": [
@@ -2052,7 +2100,7 @@
           "scope": [
             "write:tags"
           ],
-          "description": "Deletes a tag."
+          "description": "Deletes a tag and its taggings, and drops the `#` from `#name` in plain note bodies and task titles. Answers 409 \"The tag or a record that uses it changed meanwhile. Try again.\" when the tag was renamed, or a note or task holding it changed, while the request ran; a 409 changes nothing."
         }
       ]
     },
@@ -2896,8 +2944,82 @@
     {
       "name": "workflows_list",
       "scope": "any_write",
-      "description": "List the owner's workflows that start when a record is added, changed or deleted: each one's name, the record kind (`on_record`: Task, CalendarEvent or Page) and action (`on_action`: created, updated or deleted) that start it, and `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes. A write of yours that matches one starts it. Call this before writing in response to a change you observed.",
+      "description": "List the owner's workflows that start when a record is added, changed or deleted, or a task is completed, and those you may ask to run: each one's `id`, `name`, its `starts`, each a record kind (`on_record`: Task, CalendarEvent, Page, or ExtensionRecord with its `extension_id` and `collection`) and action (`on_action`: created, updated, deleted or completed) that start it, `may_loop`, true when it was paused because its runs kept starting from an MCP client's changes, and `can_run`, true when you may ask it to run with `workflows_run`. A write of yours that matches a start starts it. Call this before writing in response to a change you observed.",
       "arguments": []
+    },
+    {
+      "name": "workflows_run",
+      "scope": "run:workflows",
+      "description": "Ask one of the owner's workflows to run, one whose `can_run` is true in `workflows_list`. Answers the run's id only; read what the run did through the records it changed. `input` is text the run is given as data from you, not as instructions; a workflow that runs one tool or holds a key copy takes none. A run sent `input`, and any run you ask for until the owner allows you for that workflow, reaches only what your scopes reach and cannot fetch web pages, search the web or use remote servers. A workflow runs at most once in 5 minutes and 24 times in 24 hours, counting runs that changes started.",
+      "arguments": [
+        {
+          "name": "workflow",
+          "type": "string",
+          "required": true,
+          "description": "The workflow's id or exact name"
+        },
+        {
+          "name": "input",
+          "type": "string",
+          "required": false,
+          "description": "Text for the run, at most 2,000 characters"
+        }
+      ]
+    },
+    {
+      "name": "workflows_propose",
+      "scope": "propose:workflows",
+      "description": "Propose a workflow to the owner. It is saved paused and never runs until the owner reviews every setting and saves it in the app; the owner is notified. Give `instructions` for the owner's AI, or a `tool` and its `tool_arguments` to run one tool with no AI. A proposal cannot use remote servers, hold a key copy or run on a device. `saves` and `fetches` are shown to the owner as asked for and take effect only if the owner turns them on. At most 10 proposals wait for review at once, and one not reviewed in 30 days is deleted. Answers the proposed workflow.",
+      "arguments": [
+        {
+          "name": "conditions",
+          "type": "object",
+          "required": false,
+          "description": "`{clock, match, items}`, as the workflows API takes them. Leave out for none"
+        },
+        {
+          "name": "fetches",
+          "type": "boolean",
+          "required": false,
+          "description": "Asks for \"Fetch web pages\""
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "required": false,
+          "description": "What the owner's AI is told to do"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": null
+        },
+        {
+          "name": "saves",
+          "type": "boolean",
+          "required": false,
+          "description": "Asks for \"Save at once\": the run's changes are saved without asking the owner"
+        },
+        {
+          "name": "starts",
+          "type": "array of object",
+          "required": false,
+          "description": "What starts it, each `{kind, ...}`: `schedule {days, run_at}`, `interval {every_hours}`, `change {on_record, on_action}` (with `extension_id` and `collection` for ExtensionRecord) or `call`. None: it runs only when the owner runs it"
+        },
+        {
+          "name": "tool",
+          "type": "string",
+          "required": false,
+          "description": "A tool the owner's workflows may run with no AI"
+        },
+        {
+          "name": "tool_arguments",
+          "type": "object",
+          "required": false,
+          "description": null
+        }
+      ]
     }
   ],
   "mcp_resources": [

@@ -1,10 +1,13 @@
-import { For, Show } from "solid-js";
+import { createResource, For, type JSX, Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { Notification } from "../types";
+import type { Device, Notification } from "../types";
+import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access";
+import { ApiError } from "../api";
 import { Button } from "~/ui/button";
-import { attempt } from "../notify";
+import { EmptyState } from "~/ui/empty-state";
+import { attempt, errorText, note } from "../notify";
 import { fmtRelative } from "../format";
 
 // Opens what a notification's Rails path points at, when the client has a
@@ -29,6 +32,42 @@ export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | unde
   return !!open;
 }
 
+// The starter is a client of the member's (`client` holds its id) or a
+// connected account (`provider`).
+// `ran` is false when the workflow's step was not run for the starter.
+type Limited = { workflow_id: string; workflow?: string; ran: boolean; name: string; client?: string; provider?: string; unreached: string[] };
+
+// A `workflow_limited` notification's data, when it has all of it.
+function limited(n: Notification): Limited | null {
+  const d = n.data;
+  if (n.kind !== "workflow_limited" || !d?.workflow_id) return null;
+  const base = { workflow_id: d.workflow_id, workflow: d.workflow_name, ran: d.ran !== false, unreached: d.unreached ?? [] };
+  if (d.client) return { ...base, name: d.client.name, client: d.client.id };
+  if (d.integration) return { ...base, name: d.integration.name, provider: d.integration.provider };
+  return null;
+}
+
+// Older notifications have no `workflow_name`; their title reads
+// "<client> started <workflow> with limited reach".
+function workflowName(n: Notification, l: Limited) {
+  if (l.workflow) return l.workflow;
+  const prefix = `${l.name} started `;
+  const suffix = " with limited reach";
+  return n.title.startsWith(prefix) && n.title.endsWith(suffix) ? n.title.slice(prefix.length, -suffix.length) : null;
+}
+function limitedTitle(n: Notification, l: Limited) {
+  const name = workflowName(n, l);
+  if (!name) return n.title;
+  return l.ran ? `${name} ran with limited access` : `${name} did not run`;
+}
+
+function limitedBody(n: Notification, l: Limited, devices: Device[]) {
+  if (!l.ran) return n.body ?? "";
+  const scopes = l.provider ? syncedScopes(l.provider) : devices.find((d) => d.id === l.client)?.scopes;
+  const started = scopes ? `Started by ${l.name}, which can only reach ${scopeKinds(scopes) || "nothing"}.` : `Started by ${l.name}, with its own access.`;
+  return l.unreached.length ? started : `${started} It ran without web pages, remote servers or your Behaviour instructions.`;
+}
+
 // The sidebar's notification popover.
 export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
   const store = useStore(props.store);
@@ -37,13 +76,30 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     read(n);
     follow(props.nav, n.path);
   }
-  const text = (n: Notification) => (
+  // A limited run's notification names the client's reach, which the
+  // device list has; read once, only when one is shown.
+  const [devices] = createResource(() => store().notificationList.some((n) => limited(n)?.client), () => props.store.api.devices().catch(() => [] as Device[]));
+  // Either answer marks it read, which takes the buttons away, as does a
+  // workflow or client that is gone.
+  async function answer(n: Notification, l: Limited, access: "full" | "limited") {
+    if (access === "full" && !(await confirmFullAccess(l.name, !!l.provider, l.unreached))) return;
+    const api = props.store.api;
+    try {
+      await (l.provider ? api.setWorkflowIntegration(l.workflow_id, l.provider, access) : api.setWorkflowClient(l.workflow_id, l.client!, access));
+    } catch (e) {
+      if (!(e instanceof ApiError && (e.status === 404 || e.status === 422))) return void note(errorText(e), "error");
+      read(n);
+      return void note("That workflow or client no longer exists.");
+    }
+    read(n);
+    if (access === "full") note(`${l.name} has full access to ${workflowName(n, l) ?? "this workflow"}`);
+  }
+  // Title, body and time on lines of their own, the full width of the popover.
+  const text = (n: Notification, action?: JSX.Element) => (
     <>
-      <span class="body">
-        <span class="title">{n.title}</span>
-        <Show when={n.body}><span class="muted"> {n.body}</span></Show>
-      </span>
-      <span class="when">{fmtRelative(n.created_at)}</span>
+      <span class="title">{n.title}</span>
+      <Show when={n.body}><span class="text"> {n.body}</span></Show>
+      <span class="meta"><span class="when">{fmtRelative(n.created_at)}</span>{action}</span>
     </>
   );
   return (
@@ -54,20 +110,36 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>
       </div>
-      <For each={store().notificationList} fallback={<div class="empty">No notifications</div>}>{(n) => (
+      <For each={store().notificationList} fallback={<EmptyState size="line" title="No notifications" />}>{(n) => (
+        <Show when={limited(n)} fallback={
         // A notification with nowhere to go is text with its own "Mark read",
         // not a button that opens nothing.
         <Show
           when={target(n.path)}
           fallback={
             <div class={n.read_at ? "notif plain" : "notif plain unread"}>
-              {text(n)}
-              <Show when={!n.read_at}><Button size="sm" variant="ghost" onClick={() => read(n)}>Mark read</Button></Show>
+              {text(n, <Show when={!n.read_at}><Button size="sm" variant="ghost" class="h-6 px-1 py-0" onClick={() => read(n)}>Mark read</Button></Show>)}
             </div>
           }
         >
           <button class={n.read_at ? "notif" : "notif unread"} onClick={() => open(n)}>{text(n)}</button>
         </Show>
+        }>{(l) => (
+          // Its answers sit beside the text, so the row is not one button.
+          <div class={n.read_at ? "notif plain limited" : "notif plain limited unread"}>
+            <span class="head">
+              <button type="button" class="title" onClick={() => open(n)}>{limitedTitle(n, l())}</button>
+              <span class="when">{fmtRelative(n.created_at)}</span>
+            </span>
+            <span class="text">{limitedBody(n, l(), devices() ?? [])}</span>
+            <Show when={!n.read_at}>
+              <span class="notif-actions">
+                <Button size="sm" variant="outline" onClick={() => answer(n, l(), "full")}>Give full access</Button>
+                <Button size="sm" variant="ghost" onClick={() => answer(n, l(), "limited")}>Keep limited</Button>
+              </span>
+            </Show>
+          </div>
+        )}</Show>
       )}</For>
     </>
   );

@@ -1,5 +1,6 @@
 // A short status line at the bottom of the window, for saves and failures.
 import type { Store } from "./store";
+import { ApiError, Superseded } from "./api";
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 // The change whose Undo the note shows, if any.
@@ -9,7 +10,68 @@ const ACTION_MS = 8000;
 // How long a change that can't be undone for ever stays undoable: past the
 // Undo note's own time, so its button never acts on a change already gone.
 const UNDO_WINDOW_MS = ACTION_MS + 2000;
-export const undoWindow = () => new Promise<void>((done) => setTimeout(done, UNDO_WINDOW_MS));
+
+// While the pointer is over the note or focus is in it, its time and the
+// Undo window of the change it shows stop running, so a held delete is not
+// sent while the person reaches for Undo. Other windows run on. The pause
+// ends when the window loses focus or the note shows something else, and
+// after 30 seconds in all.
+const PAUSE_MAX_MS = 30000;
+interface UndoWindow { left: number; started: number; timer?: ReturnType<typeof setTimeout>; done: () => void }
+let paused = false;
+let pausedAt = 0;
+let pausedFor = 0;
+let pauseCap: ReturnType<typeof setTimeout> | undefined;
+// The newest window, taken by the next note with a button, and the window
+// of the note shown.
+let fresh: UndoWindow | null = null;
+let noteWindow: UndoWindow | null = null;
+function runWindow(w: UndoWindow) {
+  w.started = Date.now();
+  w.timer = setTimeout(() => { if (noteWindow === w) noteWindow = null; w.done(); }, w.left);
+}
+const windows = new WeakMap<Promise<void>, UndoWindow>();
+export const undoWindow = () => {
+  let w!: UndoWindow;
+  const ended = new Promise<void>((done) => {
+    w = { left: UNDO_WINDOW_MS, started: 0, done };
+    // Its note is shown in the same turn; a window no note took is not paused.
+    fresh = w;
+    queueMicrotask(() => { if (fresh === w) fresh = null; });
+    runWindow(w);
+  });
+  windows.set(ended, w);
+  return ended;
+};
+
+// Whether an Undo window has run its time by the clock. A page in the
+// background may have its timers stopped, so its end can be late.
+export function undoWindowOver(ended: Promise<unknown>) {
+  const w = windows.get(ended as Promise<void>);
+  if (!w) return false;
+  const running = !(paused && noteWindow === w);
+  return w.left - (running ? Date.now() - w.started : 0) <= 0;
+}
+function pauseNote(on: boolean) {
+  if (on === paused || (on && pausedFor >= PAUSE_MAX_MS)) return;
+  paused = on;
+  const w = noteWindow;
+  if (on) {
+    pausedAt = Date.now();
+    pauseCap = setTimeout(() => pauseNote(false), PAUSE_MAX_MS - pausedFor);
+    if (w) {
+      clearTimeout(w.timer);
+      w.left = Math.max(0, w.left - (Date.now() - w.started));
+    }
+    clearTimeout(noteTimer);
+    noteLeft = Math.max(0, noteLeft - (Date.now() - noteStarted));
+  } else {
+    clearTimeout(pauseCap);
+    pausedFor += Date.now() - pausedAt;
+    if (w) runWindow(w);
+    startNoteTimer(false);
+  }
+}
 
 // `action` adds a button, such as Undo; the line then stays up longer.
 export function note(text: string, kind = "", action?: { label: string; run: () => void }) {
@@ -18,17 +80,29 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     el = document.createElement("div");
     el.id = "note";
     el.setAttribute("role", "status");
+    const box = el;
+    box.addEventListener("pointerenter", () => pauseNote(true));
+    box.addEventListener("pointerleave", () => { if (!box.contains(document.activeElement)) pauseNote(false); });
+    box.addEventListener("focusin", () => pauseNote(true));
+    box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget as Node | null) && !box.matches(":hover")) pauseNote(false); });
     document.body.append(el);
-    document.addEventListener("visibilitychange", startNoteTimer);
+    document.addEventListener("visibilitychange", () => startNoteTimer());
+    // A pointer resting on the note gets no pointerleave when the window goes.
+    window.addEventListener("blur", () => pauseNote(false));
   }
   const shown = el;
+  // New content gets no focusout or pointerleave for the old.
+  pauseNote(false);
+  pausedFor = 0;
+  noteWindow = action ? fresh : null;
+  fresh = null;
   noteChange = null;
   shown.textContent = text;
   if (action) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = action.label;
-    button.addEventListener("click", () => { shown.hidden = true; action.run(); }, { once: true });
+    button.addEventListener("click", () => { hideNote(shown); action.run(); }, { once: true });
     shown.append(button);
   }
   shown.className = `note ${kind}`;
@@ -39,12 +113,23 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
 
 // The note's time on screen does not run while the tab is hidden, so a note
 // shown then is still there to read; it starts over when the tab shows again.
+// After a pause it runs on for what was left.
 let noteMs = 0;
-function startNoteTimer() {
+let noteLeft = 0;
+let noteStarted = 0;
+function startNoteTimer(over = true) {
   clearTimeout(noteTimer);
   const el = document.getElementById("note");
-  if (document.hidden || !el || el.hidden) return;
-  noteTimer = setTimeout(() => { el.hidden = true; }, noteMs);
+  if (over) noteLeft = noteMs;
+  if (document.hidden || !el || el.hidden || paused) return;
+  noteStarted = Date.now();
+  noteTimer = setTimeout(() => hideNote(el), noteLeft);
+}
+
+// A hidden note gets no pointerleave, so hiding it ends a pause.
+function hideNote(el: HTMLElement) {
+  el.hidden = true;
+  pauseNote(false);
 }
 
 // The changes made outside the editor, newest last, for Undo and Redo. The
@@ -55,6 +140,12 @@ interface Change { text: string; undo: () => unknown; redo?: () => unknown; gone
 const UNDO_KEPT = 100;
 const undos: Change[] = [];
 const redos: Change[] = [];
+
+// After a workspace switch or sign-out nothing from before can be undone.
+export function clearUndo() {
+  undos.length = 0;
+  redos.length = 0;
+}
 
 // The note's Undo button undoes the change it was shown for, which may no
 // longer be the newest by the time it is pressed.
@@ -82,7 +173,7 @@ export function undoNote(text: string, undo: () => unknown, redo?: () => unknown
     noteChange = null;
     clearTimeout(noteTimer);
     const el = document.getElementById("note");
-    if (el) el.hidden = true;
+    if (el) hideNote(el);
   });
 }
 
@@ -134,13 +225,16 @@ export function errorText(e: unknown) {
   return (e as Error)?.message || "That didn't work. Try again.";
 }
 
-// Runs an action and shows an API failure as a note. Resolves true on success.
+// Runs an action and shows an API failure as a note. Resolves true on
+// success. A write that met a concurrent change gets "Try again", which
+// sends it once more.
 export async function attempt(action: () => unknown) {
   try {
     await action();
     return true;
   } catch (e) {
-    note(errorText(e), "error");
+    if (e instanceof ApiError && e.retryable) note(errorText(e), "error", { label: "Try again", run: () => void attempt(action) });
+    else if (!(e instanceof Superseded)) note(errorText(e), "error");
     return false;
   }
 }

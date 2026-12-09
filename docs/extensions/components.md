@@ -218,6 +218,12 @@ Use `size` to pick a different layout, for example fewer table columns in
 [ui.adaptiveButton](#uiadaptivebutton). They adapt without rendering
 again, because the app's stylesheet picks what shows.
 
+A tab shown in a compact tile beside other panes hides the `h1` of its
+`<header>`, because the pane's own header already names it; the header's
+actions stay, at the end. The same tab on a phone, also `compact`, keeps
+its `h1`. In a compact pane the [ui.list](#uilist) search box takes its
+own row and the filter and sort menus share the row under it.
+
 ## ui.overflowMenu
 
 A row of buttons that moves actions into a "More" menu as the pane

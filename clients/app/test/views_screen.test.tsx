@@ -3,7 +3,8 @@ import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { viewsScreen } from "../src/screens/views";
-import type { Nav } from "../src/screens/shell";
+import { Shell, type Nav } from "../src/screens/shell";
+import { render } from "solid-js/web";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const nav = { task() {}, newTask() {}, capture() {}, replace() {} } as unknown as Nav;
@@ -116,5 +117,110 @@ describe("views screen filters", () => {
     [...pane.el.querySelectorAll<HTMLButtonElement>(".project-bar .chip")].find((c) => c.textContent?.includes("Work"))!.click();
     expect([pane.filter.status, pane.filter.project_id]).toEqual([kept, "pr1"]);
     pane.el.remove();
+  });
+});
+
+describe("the made-by chip on a task card", () => {
+  it("marks a workflow only by the kind the server sends, never by the token's name", async () => {
+    const server = fakeServer({ tasks: [
+      { id: "w1", title: "Made by a workflow", status: "inbox", position: 1, tags: [], created_by: "Workflow: Tidy", created_by_kind: "workflow" },
+      { id: "w2", title: "Made by a token named like one", status: "inbox", position: 2, tags: [], created_by: "Workflow: Tidy", created_by_kind: "client" },
+      // An older server sends no kind.
+      { id: "w3", title: "Made before kinds", status: "inbox", position: 3, tags: [], created_by: "Workflow: Tidy" }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = viewsScreen(store, nav, "list");
+    const chip = (id: string) => screen.el.querySelector<HTMLElement>(`.vcard[data-id="${id}"] .chip.agent`)!;
+    expect(["w1", "w2", "w3"].map((id) => chip(id).classList.contains("workflow"))).toEqual([true, false, false]);
+  });
+});
+
+describe("a task the server refused after reconnecting", () => {
+  async function refusedOnce(text = "Pick up the dry cleaning") {
+    const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })) });
+    let refuse = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (refuse && init.method === "POST" && new URL(String(url)).pathname.endsWith("/captures")) {
+        refuse = false;
+        return new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 });
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const told: string[] = [];
+    store.addEventListener("refused", (e) => told.push((e as CustomEvent<string>).detail));
+    const errors = new Set<string>();
+    store.addEventListener("change", () => { if (store.error) errors.add(store.error); });
+    server.state.down = true;
+    await store.capture(text).catch(() => {});
+    server.state.down = false;
+    errors.clear();
+    await store.sync();
+    await store.flush();
+    const screen = viewsScreen(store, nav, "list");
+    document.body.append(screen.el);
+    const card = () => [...screen.el.querySelectorAll<HTMLElement>(".vcard")].find((c) => c.textContent?.includes("Pick up the dry cleaning"));
+    return { server, store, screen, card, told, errors };
+  }
+  const button = (el: HTMLElement, label: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === label)!;
+
+  it("says Not saved on its card, once, and Try again sends it", async () => {
+    const { server, store, screen, card, told, errors } = await refusedOnce();
+    expect(card()!.querySelector(".draft-error")!.textContent).toContain("Not saved: Title is too long");
+    expect(told).toEqual([]);
+    // The card says it; the sync is not failed with a Retry that only refreshes.
+    expect([...errors]).toEqual([]);
+    expect(store.notSaved).toHaveLength(1);
+    button(card()!, "Try again").click();
+    await wait(50);
+    await store.flush();
+    expect(card()!.querySelector(".draft-error")).toBeNull();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Pick up the dry cleaning");
+    screen.el.remove();
+  });
+
+  it("announces the change not saved once from the shell, not from each row", async () => {
+    const { store, screen } = await refusedOnce();
+    expect(screen.el.querySelector(".draft-error")!.getAttribute("role")).toBeNull();
+    screen.el.remove();
+    location.hash = "#/tasks/list";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    try {
+      const said = [...root.querySelectorAll("[role=status]")].map((s) => s.textContent).filter((t) => t?.includes("not saved"));
+      expect(said).toEqual(["1 change not saved"]);
+    } finally {
+      dispose();
+      root.remove();
+    }
+  });
+
+  it("drops it from the list on Discard, and Undo brings the draft back", async () => {
+    const { server, store, screen, card } = await refusedOnce();
+    button(card()!, "Discard").click();
+    await wait(50);
+    expect(card()).toBeUndefined();
+    expect(store.notSaved).toEqual([]);
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Pick up the dry cleaning");
+    const note = document.getElementById("note")!;
+    expect(note.textContent).toContain("Discarded Pick up the dry cleaning");
+    button(note, "Undo").click();
+    await wait(50);
+    expect(card()!.querySelector(".draft-error")!.textContent).toContain("Not saved: Title is too long");
+    expect(store.notSaved).toHaveLength(1);
+    screen.el.remove();
+  });
+
+  it("points Show at a line of a refused capture that is still here once its first line is deleted", async () => {
+    const { store, screen } = await refusedOnce("- Pick up the dry cleaning\n- Call the plumber");
+    const id = (title: string) => [...store.tasks.values()].find((t) => t.title === title)!.id;
+    const second = id("Call the plumber");
+    await store.deleteTask(id("Pick up the dry cleaning"));
+    expect(store.notSaved).toEqual([{ id: second, kind: "task" }]);
+    screen.el.remove();
   });
 });

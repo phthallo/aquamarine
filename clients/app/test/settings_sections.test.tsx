@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage, WORKFLOW_BLOCKS } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
 import { Shell } from "../src/screens/shell";
 import { render } from "solid-js/web";
@@ -145,10 +145,17 @@ describe("settings sections", () => {
     expect(posted()).toHaveLength(1);
     check("Notes", "Read");
     check("Calendar", "Change");
+    // Workflows is laid out as the families are: its name, then its boxes.
+    const groups = [...form().querySelectorAll<HTMLElement>("[role=group]")];
+    expect(groups.map((g) => [g.getAttribute("aria-label"), g.firstElementChild!.textContent, g.className])).toEqual(
+      ["Notes", "Calendar", "Extensions", "Workflows"].map((name) => [name, name, "row"])
+    );
+    check("Workflows", "Start");
+    check("Workflows", "Propose");
     submit(form());
     await tick();
-    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar"]);
-    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change)");
+    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar", "run:workflows", "propose:workflows"]);
+    expect(rowOf(el, "Widget").textContent).toContain("limited to notes (read), calendar (read and change), workflows (run and propose)");
   });
 
   // The Workflows group of Models and tools, under fake timers.
@@ -180,60 +187,76 @@ describe("settings sections", () => {
       await wait(450);
     };
     const hint = (name: string) => rowOf(el, name)?.querySelector(".hint")?.textContent;
-    const starts = () => [...field<HTMLSelectElement>("Starts").options].map((o) => o.textContent);
-    return { server, screen, el, wait, form, field, pick, hint, starts };
+    // A start or condition card by its name ("Start 2", "Condition 1", "Group 1, any of").
+    const card = (name: string) => form().querySelector<HTMLElement>(`[role=group][aria-label="${name}"]`)!;
+    const inCard = <T extends HTMLElement = HTMLSelectElement>(name: string, label: string) =>
+      [...card(name).querySelectorAll(".field")].find((f) => f.querySelector(".label")?.textContent === label)?.querySelector<T>("input, select") as T;
+    const choose = (select: HTMLSelectElement, value: string) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const formButton = (text: string) => [...form().querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === text);
+    const starts = () => [...inCard("Start 1", "Start").options].map((o) => o.textContent);
+    const hints = () => [...form().querySelectorAll(".hint")].map((h) => h.textContent);
+    return { server, screen, el, wait, form, field, pick, hint, card, inCard, choose, formButton, starts, hints };
   }
+  const plainStart = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+  const start = (kind: string, more: Record<string, unknown> = {}) => ({ ...plainStart, kind, ...more });
 
   it("adds a workflow for each kind of start, runs it now, pauses it and deletes it with undo", async () => {
     // The Undo window of a delete is 10 seconds.
     vi.useFakeTimers();
     try {
-      const { server, screen, el, wait, form, field, pick, hint, starts } = await workflows({
+      const { server, screen, el, wait, form, field, pick, hint, inCard, choose, formButton, starts } = await workflows({
         ai: { servers: [{ id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] }] }
       });
-      const choose = (label: string, value: string) => {
-        const select = field<HTMLSelectElement>(label);
-        select.value = value;
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      };
       const tick = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!.click();
-      const add = async (name: string, fill: () => void) => {
+      const add = async (name: string, fill: () => Promise<void> | void) => {
         button(el, "Add workflow").click();
         type(field("Name"), name);
-        fill();
+        await fill();
         type(field("Instructions"), `Do ${name}`);
         submit(form());
         await wait();
       };
+      const addStart = async (value: string) => {
+        formButton("Add start")[0].click();
+        await wait();
+        choose(inCard("Start 1", "Start"), value);
+      };
       const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
 
-      await add("By hand", () => expect(starts()).toEqual(["Only when I run it", "On days at a time", "Every few hours", "When something changes"]));
-      await add("Mornings", () => {
-        choose("Starts", "schedule");
-        choose("Days", "chosen");
+      await add("By hand", () => {
+        expect(form().textContent).toContain("Only when you run it");
+        // "Only if" stays closed until a condition is added.
+        expect(form().textContent).not.toContain("Only if");
+      });
+      await add("Mornings", async () => {
+        await addStart("schedule");
+        expect(starts()).toEqual(["A task", "A calendar event", "A note", "On days at a time", "Every few hours", "An outside client asks"]);
+        choose(inCard("Start 1", "Days"), "chosen");
         tick("Mon");
         tick("Wed");
-        type(field("Time"), "06:30");
+        type(inCard("Start 1", "Time"), "06:30");
         tick("Fetch web pages");
         tick("Notion");
         tick("Save at once");
       });
-      await add("Often", () => {
-        choose("Starts", "interval");
-        type(field("Hours"), "12");
+      await add("Often", async () => {
+        await addStart("interval");
+        type(inCard("Start 1", "Hours"), "12");
         tick("Run on this device when the app is open");
       });
-      await add("On change", () => {
-        choose("Starts", "change");
-        choose("Record", "CalendarEvent");
-        choose("Change", "deleted");
+      await add("On change", async () => {
+        await addStart("change:CalendarEvent");
+        choose(inCard("Start 1", "Change"), "deleted");
       });
-      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, days: null, run_at: null, every_hours: null, on_record: null, on_action: null, runs_on: "server", save_after_read: false };
+      const plain = { saves: false, fetches: false, remote_server_ids: [], tool: null, tool_arguments: null, starts: [], conditions: null, runs_on: "server", save_after_read: false };
       expect(sent("POST", "/workflows")).toEqual([
-        { ...plain, name: "By hand", instructions: "Do By hand", trigger: "manual" },
-        { ...plain, name: "Mornings", instructions: "Do Mornings", trigger: "schedule", days: "MO,WE", run_at: "06:30", saves: true, fetches: true, remote_server_ids: ["s1"] },
-        { ...plain, name: "Often", instructions: "Do Often", trigger: "interval", every_hours: 12, runs_on: "device" },
-        { ...plain, name: "On change", instructions: "Do On change", trigger: "change", on_record: "CalendarEvent", on_action: "deleted" }
+        { ...plain, name: "By hand", instructions: "Do By hand" },
+        { ...plain, name: "Mornings", instructions: "Do Mornings", starts: [start("schedule", { days: "MO,WE", run_at: "06:30" })], saves: true, fetches: true, remote_server_ids: ["s1"] },
+        { ...plain, name: "Often", instructions: "Do Often", starts: [start("interval", { every_hours: 12 })], runs_on: "device" },
+        { ...plain, name: "On change", instructions: "Do On change", starts: [start("change", { on_record: "CalendarEvent", on_action: "deleted" })] }
       ]);
       expect(form()).toBeNull();
       expect(["By hand", "Mornings", "Often", "On change"].map(hint)).toEqual(["Only when you run it", "Mon, Wed at 06:30", "Every 12 hours. Runs when the app is open.", "When a calendar event is deleted"]);
@@ -244,7 +267,7 @@ describe("settings sections", () => {
 
       await pick("By hand", "Pause");
       expect(sent("PATCH", "/workflows/w1")).toEqual([{ enabled: false }]);
-      expect(hint("By hand")).toBe("Only when you run it · paused");
+      expect(hint("By hand")).toBe("Paused · only when you run it");
 
       await pick("By hand", "Delete");
       expect(rowOf(el, "By hand")).toBeUndefined();
@@ -272,22 +295,31 @@ describe("settings sections", () => {
     }
   });
 
-  const saved = { instructions: "Do it", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
+  const saved = { instructions: "Do it", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [], conditions: null };
+  const taskAdded = { id: "st1", ...start("change", { on_record: "Task", on_action: "created" }) };
+  const daily = (at = "07:00") => ({ id: `st-${at}`, ...start("schedule", { days: "daily", run_at: at }) });
 
-  it("offers only running by hand on a server that names no kinds of start, and keeps the kind of the workflow being edited", async () => {
+  it("offers only running by hand on a server that names no kinds of start, and keeps the start of the workflow being edited", async () => {
     vi.useFakeTimers();
     try {
-      const { el, field, pick, starts } = await workflows({
-        ai: { workflow_triggers: undefined },
-        workflows: [{ ...saved, id: "c1", name: "On change", trigger: "change", on_record: "Task", on_action: "created" }]
+      const { server, el, wait, form, pick, starts, formButton, inCard } = await workflows({
+        ai: { workflow_triggers: undefined, workflow_blocks: undefined },
+        workflows: [{ ...saved, id: "c1", name: "On change", starts: [taskAdded] }]
       });
       button(el, "Add workflow").click();
-      expect(starts()).toEqual(["Only when I run it"]);
+      expect(form().textContent).toContain("Only when you run it");
+      expect(formButton("Add start")).toEqual([]);
+      // A server that lists no conditions offers none.
+      expect(formButton("Add condition")).toEqual([]);
       button(el, "Cancel").click();
 
       await pick("On change", "Edit");
-      expect(starts()).toEqual(["Only when I run it", "When something changes"]);
-      expect(field<HTMLSelectElement>("Starts").value).toBe("change");
+      expect(starts()).toEqual(["A task"]);
+      expect(inCard("Start 1", "Change").value).toBe("created");
+      expect(formButton("Add start")).toEqual([]);
+      submit(form());
+      await wait();
+      expect(server.state.requests.filter((r) => r.method === "PATCH").map((r) => r.body.starts)).toEqual([[start("change", { on_record: "Task", on_action: "created" })]]);
     } finally {
       vi.useRealTimers();
     }
@@ -296,30 +328,44 @@ describe("settings sections", () => {
   it("warns under the trigger fields when MCP clients can write the kind of record a workflow watches, and says nothing when none can or the request fails", async () => {
     vi.useFakeTimers();
     try {
-      const { server, el, wait, form, field } = await workflows({ workflowWriters: { Task: ["Claude"], CalendarEvent: ["Claude", "Cursor", "Zed"], Page: "fails" } });
-      const choose = async (label: string, value: string) => {
-        const select = field<HTMLSelectElement>(label);
-        select.value = value;
-        select.dispatchEvent(new Event("change", { bubbles: true }));
+      const { server, el, wait, form, field, inCard, formButton, choose: pickValue } = await workflows({ workflowWriters: { Task: ["Claude"], CalendarEvent: ["Claude", "Cursor", "Zed"], Page: "fails" } });
+      const choose = async (card: string, label: string, value: string) => {
+        pickValue(inCard(card, label), value);
+        await wait();
+      };
+      const addStart = async () => {
+        formButton("Add start")[0].click();
         await wait();
       };
       const warning = () => [...form().querySelectorAll(".hint")].map((h) => h.textContent!).filter((text) => text.includes("may loop"));
+      const asked = () => server.state.requests.filter((r) => r.path === "/workflows/writers").map((r) => r.query);
 
       button(el, "Add workflow").click();
       expect(warning()).toEqual([]);
-      await choose("Starts", "change");
-      expect(warning()).toEqual(["Claude can also add tasks here. If it reacts to this workflow by itself, the two may loop."]);
-      // The fields stay in order: the warning follows them, before Instructions.
+      // A new start is the first one offered: a task is added.
+      await addStart();
+      expect(warning()).toEqual(["Claude can also add tasks, so it may loop with this workflow."]);
+      // The warning follows the starts, before Instructions.
       const hintEl = [...form().querySelectorAll(".hint")].find((h) => h.textContent!.includes("may loop"))!;
-      expect(hintEl.compareDocumentPosition(field("Record")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+      expect(hintEl.compareDocumentPosition(inCard("Start 1", "Start")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
       expect(hintEl.compareDocumentPosition(field("Instructions")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-      await choose("Change", "deleted");
-      await choose("Record", "CalendarEvent");
-      expect(warning()).toEqual(["Claude, Cursor and Zed can also delete calendar events here. If one of them reacts to this workflow by itself, they may loop."]);
+      // A second start on tasks names both actions in one warning, and asks again for nothing.
+      await addStart();
+      await choose("Start 2", "Change", "completed");
+      expect(warning()).toEqual(["Claude can also add or complete tasks, so it may loop with this workflow."]);
+      expect(asked()).toEqual(["?record=Task"]);
 
-      await choose("Record", "Page");
-      expect(warning()).toEqual([]);
+      // Once per kind of record.
+      await choose("Start 1", "Start", "change:CalendarEvent");
+      await choose("Start 1", "Change", "deleted");
+      expect(warning()).toEqual([
+        "Claude, Cursor and Zed can also delete calendar events, so one of them may loop with this workflow.",
+        "Claude can also complete tasks, so it may loop with this workflow."
+      ]);
+
+      await choose("Start 1", "Start", "change:Page");
+      expect(warning()).toEqual(["Claude can also complete tasks, so it may loop with this workflow."]);
       expect(document.getElementById("note")?.textContent || "").toBe("");
       type(field("Name"), "Notes");
       type(field("Instructions"), "Do it");
@@ -329,11 +375,659 @@ describe("settings sections", () => {
 
       server.state.workflowWriters.Task = [];
       button(el, "Add workflow").click();
-      await choose("Starts", "change");
-      expect(server.state.requests.filter((r) => r.path === "/workflows/writers").map((r) => r.query)).toEqual(["?record=Task", "?record=CalendarEvent", "?record=Page", "?record=Task"]);
+      await addStart();
       expect(warning()).toEqual([]);
-      await choose("Starts", "manual");
+      await choose("Start 1", "Start", "schedule");
       expect(warning()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([["Mon to Fri", ["Mon", "Tue", "Wed", "Thu", "Fri"]], ["Sat and Sun", ["Sat", "Sun"]]])("keeps Chosen days and its boxes when %s are ticked one by one", async (_case, ticks) => {
+    vi.useFakeTimers();
+    try {
+      const { el, wait, card, inCard, choose, formButton } = await workflows();
+      button(el, "Add workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      formButton("Add condition")[0].click();
+      await wait();
+      choose(inCard("Condition 1", "Field"), "day_in");
+      await wait();
+      choose(inCard("Clock condition 1", "Days"), "chosen");
+      await wait();
+      const box = (day: string) => [...card("Clock condition 1").querySelectorAll("label")].find((l) => l.textContent === day)!.querySelector("input")!;
+      for (const day of ticks) {
+        box(day).focus();
+        box(day).click();
+        await wait();
+      }
+      expect(inCard("Clock condition 1", "Days").value).toBe("chosen");
+      expect(ticks.map((day) => box(day)?.checked)).toEqual(ticks.map(() => true));
+      expect(document.activeElement).toBe(box(ticks.at(-1)!));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("builds starts and conditions as cards, sends them, names them in the row, and keeps focus in the list", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, card, inCard, choose, formButton, hint, hints } = await workflows({ tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work", "uni"] }] });
+      const click = async (text: string) => {
+        formButton(text)[0].click();
+        await wait();
+      };
+      const sent = (method: string) => server.state.requests.filter((r) => r.method === method && r.path === (method === "POST" ? "/workflows" : "/workflows/w1")).map((r) => r.body);
+
+      button(el, "Add workflow").click();
+      await wait();
+      type(field("Name"), "Log finished work");
+      await click("Add start");
+      choose(inCard("Start 1", "Start"), "change:Page");
+      choose(inCard("Start 1", "Change"), "updated");
+      expect(hints()).toContain("Starts at most once every 5 minutes while the note is being edited.");
+      await click("Add start");
+      expect(document.activeElement).toBe(inCard("Start 2", "Start"));
+      choose(inCard("Start 2", "Start"), "change:Task");
+      choose(inCard("Start 2", "Change"), "completed");
+
+      // A clock kind moves the card to the clock conditions, with focus.
+      await click("Add condition");
+      choose(inCard("Condition 1", "Field"), "time_between");
+      await wait();
+      expect(document.activeElement).toBe(inCard("Clock condition 1", "From"));
+      // Typing in a card leaves it in place.
+      const to = inCard<HTMLInputElement>("Clock condition 1", "To");
+      to.focus();
+      type(to, "17:30");
+      type(to, "17:00");
+      expect(document.activeElement).toBe(to);
+      await click("Add condition");
+      expect(inCard("Condition 1", "Field").value).toBe("tag");
+      // It starts on a prompt that can't be chosen back.
+      const prompt = inCard("Condition 1", "Is").options[0];
+      expect([prompt.textContent, prompt.disabled, prompt.selected]).toEqual(["Choose a tag", true, true]);
+      choose(inCard("Condition 1", "Is"), "work");
+      // The value is named by its field.
+      expect(inCard("Condition 1", "Is").getAttribute("aria-label")).toBe("Tag is");
+      type(field("Instructions"), "Log it");
+      submit(form());
+      await wait();
+
+      expect(sent("POST").map((b) => [b.starts, b.conditions])).toEqual([[
+        [start("change", { on_record: "Page", on_action: "updated" }), start("change", { on_record: "Task", on_action: "completed" })],
+        { clock: [{ kind: "time_between", from: "09:00", to: "17:00" }], match: "all", items: [{ kind: "tag", tag: "work" }] }
+      ]]);
+      expect(hint("Log finished work")).toBe("When a note is changed or a task is completed · only between 09:00 and 17:00 · only if tagged work");
+
+      // Removing a card puts focus on the next one; Cancel discards the edit.
+      const edit = async () => {
+        const trigger = el.querySelector<HTMLElement>('[aria-label="Log finished work actions"]')!;
+        trigger.focus();
+        trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await wait();
+        const entry = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].filter((i) => i.textContent === "Edit").at(-1)!;
+        entry.focus();
+        entry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await wait(450);
+      };
+      await edit();
+      card("Start 1").querySelector<HTMLButtonElement>('[aria-label="Remove start: A note is changed"]')!.click();
+      await wait();
+      expect(document.activeElement).toBe(inCard("Start 1", "Start"));
+      expect(inCard("Start 1", "Change").value).toBe("completed");
+      button(el, "Cancel").click();
+      await wait();
+      expect(sent("PATCH")).toEqual([]);
+
+      await edit();
+      expect(inCard("Start 2", "Change").value).toBe("completed");
+      card("Clock condition 1").querySelector<HTMLButtonElement>('[aria-label="Remove condition: Only between 09:00 and 17:00"]')!.click();
+      await wait();
+      expect(document.activeElement).toBe(inCard("Condition 1", "Field"));
+      card("Condition 1").querySelector<HTMLButtonElement>('[aria-label="Remove condition: Tagged work"]')!.click();
+      await wait();
+      // With no condition left, "Only if" closes and focus goes to "Add condition" beside "Add start".
+      expect(form().textContent).not.toContain("Only if");
+      expect(document.activeElement).toBe(formButton("Add condition")[0]);
+      submit(form());
+      await wait();
+      expect(sent("PATCH").map((b) => [b.starts.length, b.conditions])).toEqual([[2, null]]);
+      expect(hint("Log finished work")).toBe("When a note is changed or a task is completed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds the form at the limits, marks a title it can't read, and saves an untouched workflow as it was", async () => {
+    vi.useFakeTimers();
+    try {
+      const tag = "thesis-chapter-two-drafts-and-revisions";
+      const folder = "Meetings with the supervisor about chapter three";
+      const conditions = {
+        clock: [{ kind: "time_between", from: "09:00", to: "18:00" }, { kind: "day_in", days: ["mon", "tue", "wed", "thu", "fri"] }],
+        match: "all",
+        items: [
+          { kind: "made_by", by: "person" },
+          { kind: "tag", tag },
+          { kind: "note_folder", page_id: "f1" },
+          { kind: "note_title_contains", text: "draft" },
+          { kind: "note_daily", is: false },
+          { items: [{ kind: "task_project", project_id: "pr1" }, { kind: "task_priority", priority: 3 }, { kind: "task_due_within", days: 7 }] }
+        ]
+      };
+      const change = (on_record: string, on_action: string) => ({ id: `st-${on_record}-${on_action}`, ...start("change", { on_record, on_action }), extension_id: null, collection: null });
+      const starts = [change("Page", "created"), change("Page", "updated"), change("Task", "completed"), daily("12:30"), { id: "st-call", ...start("call") }];
+      const { server, el, wait, form, pick, hint, card, formButton } = await workflows({
+        ai: { workflow_blocks: { ...WORKFLOW_BLOCKS, records: WORKFLOW_BLOCKS.records.map((r) => (r.record === "Page" ? { ...r, sealed: true } : r)) } },
+        tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: [tag] }],
+        projects: [{ id: "pr1", name: "Thesis" }],
+        pages: [{ id: "p1", title: "Home" }, { id: "f1", title: folder }, { id: "p2", title: "Week 1", parent_id: "f1" }],
+        workflows: [{ ...saved, id: "t1", name: "Thesis tracker", starts, conditions }]
+      });
+      expect(hint("Thesis tracker")).toBe(
+        "Every day at 12:30 or when a note is added or a note is changed or a task is completed or an outside client asks · only between 09:00 and 18:00 · only on weekdays · "
+        + `only if made by a person or API client and tagged ${tag} and in ${folder} and title contains “draft” and not a daily note and (in Thesis or high priority or due within 7 days)`
+      );
+      // The list cuts it to two lines; the whole text stays as the title.
+      const rowHint = [...el.querySelectorAll<HTMLElement>(".workflows .row .hint.clamp")].find((h) => h.textContent === hint("Thesis tracker"))!;
+      expect(rowHint.title).toBe(rowHint.textContent);
+
+      await pick("Thesis tracker", "Edit");
+      await wait();
+      const disabled = (text: string) => formButton(text).map((b) => b.disabled);
+      expect(disabled("Add start")).toEqual([true]);
+      expect(disabled("Add condition")).toEqual([true, true]);
+      expect(disabled("Add group")).toEqual([true]);
+      expect(form().textContent).toContain("At most 5 starts");
+      expect(form().textContent).toContain("At most 8 conditions");
+      expect(form().textContent).toContain("Not checked for the 12:30 start or when an outside client asks.");
+      const note = (name: string) => [...card(name).querySelectorAll(":scope > .hint")].map((h) => h.textContent);
+      expect(note("Condition 3")).toEqual(["Applies to the note starts only."]);
+      expect(note("Condition 4")).toEqual(["Notes are encrypted, so titles can't be read."]);
+      expect(card("Condition 4").querySelector<HTMLInputElement>("input")!.disabled).toBe(true);
+      expect(note("Group 1, any of")).toEqual(["Applies to the task start only."]);
+      const asks = "A token or MCP client allowed to run workflows can ask.";
+      expect(note("Start 5")).toEqual([asks]);
+      const step = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent!.trim() === label)!.querySelector("input")!;
+      step("Run one tool").click();
+      await wait();
+      expect(note("Start 5")).toEqual([`${asks} It can't send text, because this workflow runs one tool.`]);
+      step("Instructions").click();
+      await wait();
+      // Notes are sealed, so no title condition can be chosen for one.
+      expect([...card("Condition 1").querySelectorAll("option")].find((o) => o.value === "note_title_contains")!.disabled).toBe(true);
+
+      submit(form());
+      await wait();
+      const patched = server.state.requests.filter((r) => r.method === "PATCH").map((r) => r.body);
+      expect(patched.map((b) => [b.starts, b.conditions])).toEqual([[starts.map((s) => ({ kind: s.kind, days: s.days, run_at: s.run_at, every_hours: s.every_hours, on_record: s.on_record, on_action: s.on_action })), conditions]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("builds its menus from what the server lists, and refuses the same start twice", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, card, inCard, choose, formButton } = await workflows({
+        ai: {
+          workflow_triggers: ["manual", "schedule", "interval", "change"],
+          workflow_blocks: { records: [{ record: "Task", label: "task", actions: ["created", "completed"], sealed: false }], conditions: ["task_priority", "tag"] }
+        }
+      });
+      button(el, "Add workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      expect([...inCard("Start 1", "Start").options].map((o) => o.textContent)).toEqual(["A task", "On days at a time", "Every few hours"]);
+      expect([...inCard("Start 1", "Change").options].map((o) => o.textContent)).toEqual(["is added", "is completed"]);
+      formButton("Add condition")[0].click();
+      await wait();
+      expect([...inCard("Condition 1", "Field").querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Tag", "Priority"]);
+
+      formButton("Add start")[0].click();
+      await wait();
+      choose(inCard("Start 2", "Change"), "created");
+      type(field("Name"), "Twice");
+      type(field("Instructions"), "Do it");
+      submit(form());
+      await wait();
+      // Said under the start at fault, on its control, with focus there.
+      expect(card("Start 2").querySelector(".form-error")?.textContent).toBe("The same start can't be added twice.");
+      expect(document.activeElement).toBe(inCard("Start 2", "Change"));
+      expect(inCard("Start 2", "Change").getAttribute("aria-invalid")).toBe("true");
+      expect(document.getElementById(inCard("Start 2", "Change").getAttribute("aria-describedby")!)?.textContent).toBe("The same start can't be added twice.");
+      expect(server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows")).toEqual([]);
+      // The next edit clears it.
+      choose(inCard("Start 2", "Change"), "completed");
+      await wait();
+      expect(form().querySelector(".form-error, [aria-invalid]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const recipes = {
+    record: "ExtensionRecord", label: "Recipe (Recipes)", actions: ["created", "updated", "deleted"], sealed: false, extension_id: "recipes", collection: "recipes",
+    fields: [{ field: "title", label: "Title", type: "text" }, { field: "servings", label: "Servings", type: "number" }, { field: "cooked", label: "Cooked", type: "date" }]
+  };
+  const extensionBlocks = (...collections: object[]) => ({
+    workflow_triggers: ["manual", "schedule", "interval", "change"],
+    workflow_blocks: { records: [{ record: "Task", label: "task", actions: ["created"], sealed: false }, ...collections], conditions: ["tag", "task_priority", "record_field"] }
+  });
+
+  it("starts a workflow on an extension collection and checks one of its fields", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, hint, inCard, choose, formButton } = await workflows({ ai: extensionBlocks(recipes) });
+      button(el, "Add workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      const startMenu = inCard("Start 1", "Start");
+      expect([...startMenu.querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.textContent)])).toEqual([["Recipes", ["Recipe"]]]);
+      choose(startMenu, "change:ExtensionRecord:recipes/recipes");
+      await wait();
+      formButton("Add condition")[0].click();
+      await wait();
+      expect([...inCard("Condition 1", "Field").querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.textContent)]))
+        .toEqual([["Task", ["Priority"]], ["Recipe", ["Title", "Servings", "Cooked"]]]);
+      choose(inCard("Condition 1", "Field"), "record_field:servings");
+      await wait();
+      expect([...inCard("Condition 1", "Comparison").options].map((o) => o.textContent)).toEqual(["Is", "Less than", "More than"]);
+      choose(inCard("Condition 1", "Comparison"), "gt");
+      type(inCard<HTMLInputElement>("Condition 1", "Value"), "4");
+      type(field("Name"), "Big batch");
+      type(field("Instructions"), "Plan leftovers");
+      submit(form());
+      await wait();
+      const sent = server.state.requests.find((r) => r.method === "POST" && r.path === "/workflows")!.body as any;
+      expect(sent.starts).toEqual([{ kind: "change", on_record: "ExtensionRecord", on_action: "created", extension_id: "recipes", collection: "recipes", days: null, run_at: null, every_hours: null }]);
+      expect(sent.conditions).toEqual({ clock: [], match: "all", items: [{ kind: "record_field", field: "servings", op: "gt", value: 4 }] });
+      expect(server.state.workflows[0].starts[0]).toMatchObject({ extension_id: "recipes", missing: false });
+      expect(hint("Big batch")).toBe("When a Recipe record is added · only if Servings is more than 4");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers only Tag for an encrypted extension collection and says why", async () => {
+    vi.useFakeTimers();
+    try {
+      const { el, wait, inCard, choose, formButton, hints } = await workflows({ ai: extensionBlocks({ ...recipes, sealed: true }) });
+      button(el, "Add workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      choose(inCard("Start 1", "Start"), "change:ExtensionRecord:recipes/recipes");
+      await wait();
+      expect(hints()).toContain("Encrypted, so conditions can check only its tags and who made the change.");
+      formButton("Add condition")[0].click();
+      await wait();
+      // Priority is a task's field, offered as for any workflow.
+      expect([...inCard("Condition 1", "Field").querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Tag", "Priority"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks a start on an uninstalled extension and lets it be removed", async () => {
+    vi.useFakeTimers();
+    try {
+      const gone = { id: "st9", ...start("change", { on_record: "ExtensionRecord", on_action: "created", extension_id: "recipes", collection: "recipes", missing: true }) };
+      const { server, wait, form, pick, hint, card, hints } = await workflows({ ai: extensionBlocks(), workflows: [{ ...saved, id: "x1", name: "Leftovers", starts: [taskAdded, gone] }] });
+      expect(hint("Leftovers")).toBe("A start's extension is no longer installed · when a task is added or a recipes record is added");
+      await pick("Leftovers", "Edit");
+      expect(hints()).toContain("This extension is no longer installed, so this start does nothing. Remove it to change the starts or conditions.");
+      expect(card("Start 2").querySelector("select")!.disabled).toBe(true);
+      // Another change is refused here while the start stays, as the server would.
+      const changeMenu = [...card("Start 1").querySelectorAll(".field")].find((f) => f.querySelector(".label")?.textContent === "Change")!.querySelector("select")!;
+      changeMenu.value = "completed";
+      changeMenu.dispatchEvent(new Event("change", { bubbles: true }));
+      submit(form());
+      await wait();
+      // The reason replaces the card's note, which says the same.
+      expect([...card("Start 2").querySelectorAll(".hint, .form-error")].map((h) => h.textContent)).toEqual(["This start's collection no longer exists. Remove it to save other changes."]);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove start: A recipes record is added");
+      expect(server.state.requests.filter((r) => r.method === "PATCH")).toEqual([]);
+      changeMenu.value = "created";
+      changeMenu.dispatchEvent(new Event("change", { bubbles: true }));
+      card("Start 2").querySelector<HTMLButtonElement>("[aria-label='Remove start: A recipes record is added']")!.click();
+      await wait();
+      submit(form());
+      await wait();
+      const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/x1")!.body as any;
+      expect(patch.starts).toEqual([{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A function: the fake server changes the workflows it is given.
+  const proposal = (more: object = {}) => ({ ...saved, id: "p1", name: "Tidy inbox", starts: [taskAdded], enabled: false, saves: false, fetches: false, proposed_by: "Claude", proposed_saves: true, proposed_fetches: true, ...more });
+
+  it("lists a proposal apart, reviews it with what the client asked for left off, and turns it on with every setting", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, hint, formButton } = await workflows({ workflows: [{ ...saved, id: "w1", name: "Mine" }, proposal({ starts: [daily()] })] });
+      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours", "Proposed"]);
+      expect(hint("Tidy inbox")).toBe("Proposed by Claude · not running");
+      const row = rowOf(el, "Tidy inbox")!;
+      expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Review"]);
+
+      button(row, "Review").click();
+      await wait();
+      expect(form().querySelector(".form-title")?.textContent).toBe("Review Tidy inbox");
+      // Its row is hidden while the form shows it, and Discard is the quiet danger button.
+      expect(rowOf(el, "Tidy inbox")).toBeFalsy();
+      expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours"]);
+      expect(formButton("Discard")[0].dataset.variant).toBe("danger-quiet");
+      const check = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!;
+      expect(check("Save at once").checked).toBe(false);
+      expect(check("Fetch web pages").checked).toBe(false);
+      expect([...form().querySelectorAll(".hint.sub")].map((h) => h.textContent)).toEqual(["Claude asked for this", "Claude asked for this"]);
+      expect(field<HTMLTextAreaElement>("Instructions").value).toBe("Do it");
+      // A proposal runs on the server, so a timed one offers no device.
+      expect(form().textContent).not.toContain("Run on this device");
+
+      formButton("Save and turn on")[0].click();
+      await wait();
+      expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/p1").map((r) => r.body)).toEqual([{
+        name: "Tidy inbox", saves: false, instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
+        starts: [{ kind: "schedule", days: "daily", run_at: "07:00", on_record: null, on_action: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false, enabled: true
+      }]);
+      expect(el.querySelector(".workflows h3")).toBeNull();
+      expect(hint("Tidy inbox")).toBe("Every day at 07:00");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("saves a proposal that follows instructions paused while AI is off, and discards one with undo", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, formButton } = await workflows({ ai: { ai_enabled: false }, workflows: [proposal(), proposal({ id: "p2", name: "Sort mail" }), proposal({ id: "p3", name: "Tidy mail" })] });
+      button(rowOf(el, "Tidy inbox")!, "Review").click();
+      await wait();
+      expect(formButton("Save and turn on")).toEqual([]);
+      formButton("Save")[0].click();
+      await wait();
+      const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/p1")!.body as Record<string, unknown>;
+      expect("enabled" in patch).toBe(false);
+      expect(server.state.workflows.find((w: { id: string }) => w.id === "p1")).toMatchObject({ proposed_by: null, enabled: false });
+
+      const discard = async (name: string) => {
+        button(rowOf(el, name)!, "Review").click();
+        await wait();
+        formButton("Discard")[0].click();
+        await wait();
+      };
+      // Focus goes to the next proposal's Review, else to Add workflow.
+      await discard("Sort mail");
+      expect(rowOf(el, "Sort mail")).toBeUndefined();
+      expect(document.activeElement).toBe(button(rowOf(el, "Tidy mail")!, "Review"));
+      expect(document.getElementById("note")?.textContent).toContain("Discarded Sort mail");
+      document.querySelector<HTMLButtonElement>("#note button")!.click();
+      await wait();
+      expect(rowOf(el, "Sort mail")).toBeDefined();
+
+      await discard("Tidy mail");
+      await discard("Sort mail");
+      expect(document.activeElement).toBe(button(el, "Add workflow"));
+      await wait(10_000);
+      expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path).sort()).toEqual(["/workflows/p2", "/workflows/p3"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("turns on a proposal that runs one tool with the tool's arguments in the same save", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, formButton } = await workflows({
+        workflowTools,
+        workflows: [proposal({ instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" } })]
+      });
+      button(rowOf(el, "Tidy inbox")!, "Review").click();
+      await wait();
+      formButton("Save and turn on")[0].click();
+      await wait();
+      expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/p1").map((r) => r.body)).toEqual([{
+        name: "Tidy inbox", saves: false, instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, fetches: false, remote_server_ids: [],
+        starts: [{ kind: "change", on_record: "Task", on_action: "created", days: null, run_at: null, every_hours: null }], conditions: null, runs_on: "server", save_after_read: false, enabled: true
+      }]);
+      expect(server.state.workflows[0]).toMatchObject({ proposed_by: null, enabled: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a proposal's review save that names a missing tag, and one past 20 workflows", async () => {
+    vi.useFakeTimers();
+    try {
+      const mine = Array.from({ length: 19 }, (_, i) => ({ ...saved, id: `m${i}`, name: `Mine ${i}` }));
+      const { server, el, wait, form, formButton } = await workflows({
+        workflows: [...mine, proposal({ conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "nowhere" }] } }), proposal({ id: "p2", name: "Sort mail" })]
+      });
+      const review = async (name: string) => {
+        button(rowOf(el, name)!, "Review").click();
+        await wait();
+        formButton("Save and turn on")[0].click();
+        await wait();
+      };
+      await review("Tidy inbox");
+      expect(document.getElementById("note")?.textContent).toContain("There is no tag named nowhere in this workspace");
+      expect(form()).not.toBeNull();
+
+      server.state.workflows.push({ ...saved, id: "m19", name: "Mine 19" });
+      formButton("Cancel")[0].click();
+      await wait();
+      await review("Sort mail");
+      expect(document.getElementById("note")?.textContent).toContain("You can have at most 20 workflows. Delete one first.");
+      expect(server.state.workflows.find((w: { id: string }) => w.id === "p2")).toMatchObject({ proposed_by: "Claude" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("saves a new time for an extension's workflow whose condition names a deleted tag", async () => {
+    vi.useFakeTimers();
+    try {
+      const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
+      const { server, wait, pick } = await workflows({
+        workflows: [{ ...saved, id: "e1", name: "Morning brief", starts: [daily("06:30")], runs_on: "device", extension, conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "old" }] } }]
+      });
+      await pick("Morning brief", "Edit");
+      const edit = document.querySelector<HTMLFormElement>("form.ai-form")!;
+      type(edit.querySelector<HTMLInputElement>("input[type=time]")!, "07:15");
+      submit(edit);
+      await wait();
+      expect(server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/e1")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks a condition whose tag or project was deleted, and stops a save that changes the conditions until it is removed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, wait, form, pick, hint, card, choose, formButton } = await workflows({
+        tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }],
+        workflows: [{ ...saved, id: "g1", name: "Sort", starts: [taskAdded], conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "work" }, { items: [{ kind: "task_project", project_id: "gone" }, { kind: "tag", tag: "old" }] }] } }]
+      });
+      expect(hint("Sort")).toMatch(/^A condition names something that was deleted · when a task is added/);
+      await pick("Sort", "Edit");
+      const notes = (name: string) => [...card(name).querySelectorAll(".hint")].map((h) => h.textContent);
+      expect(notes("Group 1, any of")).toEqual(expect.arrayContaining(["This project no longer exists.", "This tag no longer exists."]));
+      expect(notes("Condition 1")).not.toContain("This tag no longer exists.");
+
+      // Left alone, the save goes through.
+      submit(form());
+      await wait();
+      const patches = () => server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/g1");
+      expect(patches()).toHaveLength(1);
+
+      await pick("Sort", "Edit");
+      const match = [...form().querySelectorAll<HTMLElement>(".field")].find((f) => f.querySelector(".label")?.textContent === "Conditions that must hold")!.querySelector("select")!;
+      choose(match, "any");
+      await wait();
+      submit(form());
+      await wait();
+      const errors = () => [...form().querySelectorAll(".wf-card .form-error")].map((e) => e.textContent);
+      expect(errors()).toEqual(["This project no longer exists. Remove it to save other changes."]);
+      expect(notes("Group 1, all of")).not.toContain("This project no longer exists.");
+      expect(patches()).toHaveLength(1);
+
+      // With "any of", the group joins its members with "and".
+      card("Group 1, all of").querySelector<HTMLButtonElement>('[aria-label="Remove condition: In a deleted project"]')!.click();
+      await wait();
+      submit(form());
+      await wait();
+      expect(errors()).toEqual(["This tag no longer exists. Remove it to save other changes."]);
+      card("Group 1, all of").querySelector<HTMLButtonElement>('[aria-label="Remove condition: Tagged old"]')!.click();
+      await wait();
+      submit(form());
+      await wait();
+      expect(patches()).toHaveLength(2);
+      expect(hint("Sort")).not.toContain("deleted");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends a start and a condition this app version doesn't know back as the server sent them", async () => {
+    vi.useFakeTimers();
+    try {
+      const later = { id: "st-x", kind: "webhook", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, path: "/hooks/a" };
+      const unknown = { kind: "weather_is", sky: "clear" };
+      const { server, wait, form, pick } = await workflows({ workflows: [{ ...saved, id: "u1", name: "Later", starts: [taskAdded, later], conditions: { clock: [], match: "all", items: [unknown] } }] });
+      await pick("Later", "Edit");
+      submit(form());
+      await wait();
+      const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/u1")!.body as { starts: unknown[]; conditions: { items: unknown[] } };
+      expect(patch.starts[1]).toEqual({ kind: "webhook", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, path: "/hooks/a" });
+      expect(patch.conditions.items).toEqual([unknown]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers only Made by when every start is on a deletion, and says why a saved record condition never passes", async () => {
+    vi.useFakeTimers();
+    try {
+      const deleted = { id: "st-d", ...start("change", { on_record: "Task", on_action: "deleted" }) };
+      const { wait, pick, card, inCard, formButton } = await workflows({
+        workflows: [{ ...saved, id: "d1", name: "Gone", starts: [deleted], conditions: { clock: [], match: "all", items: [{ kind: "task_priority", priority: 3 }] } }]
+      });
+      await pick("Gone", "Edit");
+      expect([...card("Condition 1").querySelectorAll(":scope > .hint")].map((h) => h.textContent)).toEqual(["Deleted records are checked only for Made by."]);
+      formButton("Add condition")[0].click();
+      await wait();
+      // The clock kinds still apply; of the record kinds only Made by does.
+      expect([...inCard("Condition 2", "Field").querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Time of day", "Days of the week", "Made by"]);
+      expect(inCard("Condition 2", "Field").value).toBe("made_by");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("joins a group with the other word, and sends any of with the group inside", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, wait, form, pick, card, choose, formButton } = await workflows({
+        tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work", "uni"] }],
+        workflows: [{ ...saved, id: "g1", name: "Sort", starts: [taskAdded], conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "work" }] } }]
+      });
+      await pick("Sort", "Edit");
+      formButton("Add group")[0].click();
+      await wait();
+      choose(card("Group 1, any of").querySelector<HTMLSelectElement>("select[aria-label='Tag is']")!, "uni");
+      choose([...form().querySelectorAll<HTMLElement>(".field")].find((f) => f.querySelector(".label")?.textContent === "Conditions that must hold")!.querySelector("select")!, "any");
+      await wait();
+      expect(card("Group 1, all of")).not.toBeNull();
+      submit(form());
+      await wait();
+      const patch = server.state.requests.find((r) => r.method === "PATCH" && r.path === "/workflows/g1")!.body as { conditions: unknown };
+      expect(patch.conditions).toEqual({ clock: [], match: "any", items: [{ kind: "tag", tag: "work" }, { items: [{ kind: "tag", tag: "uni" }] }] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a start's clock warning on its card and in the row until the card is edited", async () => {
+    vi.useFakeTimers();
+    try {
+      const night = daily("23:00");
+      const warning = { message: "The 23:00 start never falls within the clock conditions.", starts: [night.id] };
+      const { wait, pick, hint, card, inCard, choose } = await workflows({
+        workflows: [{ ...saved, id: "c1", name: "Late", starts: [night], conditions: { clock: [{ kind: "time_between", from: "09:00", to: "17:00" }], match: "all", items: [] }, warning }]
+      });
+      expect(hint("Late")).toBe("The 23:00 start never falls within the clock conditions · every day at 23:00 · only between 09:00 and 17:00");
+      await pick("Late", "Edit");
+      const notes = () => [...card("Start 1").querySelectorAll(":scope > .hint")].map((h) => h.textContent);
+      expect(notes()).toEqual(["Never falls within the clock conditions."]);
+      choose(inCard("Start 1", "Days"), "weekdays");
+      await wait();
+      expect(notes()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the group limit in words at 4 groups, and names each group's conditions and add button by the group", async () => {
+    vi.useFakeTimers();
+    try {
+      const groups = Array.from({ length: 4 }, (_, n) => ({ items: [{ kind: "tag", tag: `t${n}` }] }));
+      const { wait, form, pick, card, formButton } = await workflows({
+        workflows: [{ ...saved, id: "g4", name: "Four", starts: [taskAdded], conditions: { clock: [], match: "all", items: groups } }]
+      });
+      await pick("Four", "Edit");
+      await wait();
+      expect(formButton("Add group").map((b) => b.disabled)).toEqual([true]);
+      expect(form().textContent).toContain("At most 4 groups");
+      expect(form().textContent).not.toContain("At most 8 conditions");
+      expect(formButton("Add condition").map((b) => b.getAttribute("aria-label"))).toEqual(["Add condition to group 1", "Add condition to group 2", "Add condition to group 3", "Add condition to group 4", null]);
+      expect(card("Group 3, condition 1").querySelector("select")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says conditions wait for a start once every start is removed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { wait, form, pick, card } = await workflows({
+        workflows: [{ ...saved, id: "n1", name: "Sort", starts: [taskAdded], conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "work" }] } }]
+      });
+      await pick("Sort", "Edit");
+      const only = "Conditions apply only when the workflow has a start.";
+      expect(form().textContent).not.toContain(only);
+      card("Start 1").querySelector<HTMLButtonElement>(".wf-remove")!.click();
+      await wait();
+      expect(form().textContent).toContain(only);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears a start's clock warning once the clock conditions change", async () => {
+    vi.useFakeTimers();
+    try {
+      const night = daily("23:00");
+      const warning = { message: "The 23:00 start never falls within the clock conditions.", starts: [night.id] };
+      const { wait, pick, card, inCard } = await workflows({
+        workflows: [{ ...saved, id: "c1", name: "Late", starts: [night], conditions: { clock: [{ kind: "time_between", from: "09:00", to: "17:00" }], match: "all", items: [] }, warning }]
+      });
+      await pick("Late", "Edit");
+      const notes = () => [...card("Start 1").querySelectorAll(":scope > .hint")].map((h) => h.textContent);
+      expect(notes()).toEqual(["Never falls within the clock conditions."]);
+      type(inCard<HTMLInputElement>("Clock condition 1", "To"), "23:30");
+      await wait();
+      expect(notes()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -343,7 +1037,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const { pick, hint } = await workflows({
-        workflows: [{ ...saved, id: "l1", name: "Sort", trigger: "change", on_record: "Task", on_action: "created", enabled: false, may_loop: { client: "Claude" } }]
+        workflows: [{ ...saved, id: "l1", name: "Sort", starts: [taskAdded], enabled: false, may_loop: { client: "Claude" } }]
       });
       expect(hint("Sort")).toBe("Paused: may be in a loop with Claude. Its last 5 runs each started from a change Claude made minutes after the previous run.");
 
@@ -360,8 +1054,8 @@ describe("settings sections", () => {
       const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
       const { server, el, wait, pick, hint } = await workflows({
         workflows: [
-          { ...saved, id: "u1", name: "Tidy", trigger: "manual" },
-          { ...saved, id: "e1", name: "Morning brief", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device", extension }
+          { ...saved, id: "u1", name: "Tidy" },
+          { ...saved, id: "e1", name: "Morning brief", starts: [daily("06:30")], runs_on: "device", extension }
         ]
       });
       expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours", "Set up by extensions"]);
@@ -376,7 +1070,7 @@ describe("settings sections", () => {
       [...edit.querySelectorAll("label")].find((l) => l.textContent === "Save at once")!.querySelector("input")!.click();
       submit(edit);
       await wait();
-      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ name: "Morning brief", saves: true, run_at: "07:15" }]);
+      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ name: "Morning brief", saves: true, starts: [start("schedule", { days: "daily", run_at: "07:15" })] }]);
       server.state.requests.length = 0;
 
       const answer = async (label: string) => {
@@ -399,38 +1093,72 @@ describe("settings sections", () => {
     }
   });
 
+  it.each([["a person's workflow to an extension's", "Tidy", "Morning brief"], ["an extension's workflow to a person's", "Morning brief", "Tidy"]])("rebuilds the form when Edit moves from %s", async (_case, first, second) => {
+    vi.useFakeTimers();
+    try {
+      const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
+      const { server, el, wait, pick } = await workflows({
+        workflows: [
+          { ...saved, id: "u1", name: "Tidy", starts: [taskAdded] },
+          { ...saved, id: "e1", name: "Morning brief", starts: [daily("06:30")], runs_on: "device", extension }
+        ]
+      });
+      const edit = () => el.querySelector<HTMLFormElement>("form.ai-form")!;
+      const menus = () => edit().querySelectorAll("[role=group][aria-label^='Start'] select").length;
+
+      await pick(first, "Edit");
+      await pick(second, "Edit");
+      expect(edit().querySelector(".form-title")?.textContent).toBe(`Edit ${second}`);
+      if (second === "Tidy") {
+        expect(menus()).toBeGreaterThan(0);
+        return;
+      }
+      // Only the time of its schedule: no start or condition menus, and
+      // only the time is sent.
+      expect(menus()).toBe(0);
+      type(edit().querySelector<HTMLInputElement>("input[type=time]")!, "07:15");
+      submit(edit());
+      await wait();
+      const body = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/e1").map((r: { body: unknown }) => r.body);
+      expect(body).toEqual([{ name: "Morning brief", saves: false, starts: [start("schedule", { days: "daily", run_at: "07:15" })] }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a timed workflow's next start after how its last run went, and not once it is due, running or paused", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 7, 12, 0));
     try {
       const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).toISOString();
-      const daily = { ...saved, trigger: "schedule", days: "daily", run_at: "07:00" };
+      const timed = { ...saved, starts: [daily()] };
       const run = (status: string, more = {}) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0, ...more });
       const overloaded = "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts";
       const { pick, hint } = await workflows({
         workflows: [
-          { ...daily, id: "n1", name: "New", next_run_at: at(8, 7) },
-          { ...daily, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
+          { ...timed, id: "n1", name: "New", next_run_at: at(8, 7) },
+          { ...timed, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
           // The error is shown in the runs list, not in the row.
-          { ...saved, id: "n3", name: "Often", trigger: "interval", every_hours: 6, next_run_at: at(7, 18), last_run: run("failed", { error: overloaded }) },
-          { ...daily, id: "n4", name: "Due", next_run_at: at(7, 7) },
-          { ...daily, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") },
-          { ...daily, id: "n6", name: "Waiting", next_run_at: at(8, 7), last_run: run("done", { waiting: 1284 }) },
-          { ...daily, id: "n7", name: "Failing", enabled: false, failures: 3, last_run: run("failed", { error: overloaded }) }
+          { ...saved, id: "n3", name: "Often", starts: [{ id: "st-6h", ...start("interval", { every_hours: 6 }) }], next_run_at: at(7, 18), last_run: run("failed", { error: overloaded }) },
+          { ...timed, id: "n4", name: "Due", next_run_at: at(7, 7) },
+          { ...timed, id: "n5", name: "Running", next_run_at: at(8, 7), last_run: run("running") },
+          { ...timed, id: "n6", name: "Waiting", next_run_at: at(8, 7), last_run: run("done", { waiting: 1284 }) },
+          { ...timed, id: "n7", name: "Failing", enabled: false, failures: 3, last_run: run("failed", { error: overloaded }) }
         ]
       });
       expect(["New", "Ran", "Often", "Due", "Running", "Waiting", "Failing"].map(hint)).toEqual([
         "Every day at 07:00 · next tomorrow at 07:00",
         "Every day at 07:00 · ran today at 07:00 · next tomorrow at 07:00",
-        "Every 6 hours · failed today at 07:00 · next today at 18:00",
+        // What needs the member comes first, so the two-line clamp never hides it.
+        "Failed today at 07:00 · every 6 hours · next today at 18:00",
         "Every day at 07:00",
-        "Every day at 07:00 · running",
-        "Every day at 07:00 · 1,284 changes to review · next tomorrow at 07:00",
+        "Running · every day at 07:00",
+        "1,284 changes to review · every day at 07:00 · next tomorrow at 07:00",
         "Paused after 3 failures"
       ]);
 
       await pick("New", "Pause");
-      expect(hint("New")).toBe("Every day at 07:00 · paused");
+      expect(hint("New")).toBe("Paused · every day at 07:00");
     } finally {
       vi.useRealTimers();
     }
@@ -440,7 +1168,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const running = { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 };
-      const { server, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", trigger: "manual", last_run: running }] });
+      const { server, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", last_run: running }] });
       const sent = (path: string) => server.state.requests.filter((r) => r.method === "POST" && r.path === path);
 
       await pick("Long", "Run now");
@@ -448,10 +1176,25 @@ describe("settings sections", () => {
 
       await pick("Long", "Stop");
       expect(sent("/ai/runs/r1/cancel")).toHaveLength(1);
-      expect(hint("Long")).toMatch(/^Only when you run it · stopped today at \d\d:\d\d$/);
+      expect(hint("Long")).toMatch(/^Stopped today at \d\d:\d\d · only when you run it$/);
 
       await pick("Long", "Run now");
       expect(sent("/workflows/s1/run")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says on its row that a workflow's conditions could not be read, and why Run now is refused", async () => {
+    vi.useFakeTimers();
+    try {
+      const unreadable = "This workflow's conditions could not be read, so it does not start. Set its conditions again.";
+      const { hint, pick } = await workflows({
+        workflows: [{ ...saved, id: "u1", name: "Broken", starts: [daily()], unreadable: true, warning: { message: unreadable, starts: [] } }]
+      });
+      expect(hint("Broken")).toContain("This workflow's conditions could not be read, so it does not start");
+      await pick("Broken", "Run now");
+      expect(document.querySelector("#note")!.textContent).toBe(unreadable);
     } finally {
       vi.useRealTimers();
     }
@@ -464,7 +1207,7 @@ describe("settings sections", () => {
       const { hint } = await workflows({
         preferences: { timezone: "Pacific/Kiritimati" },
         workflows: [{
-          ...saved, id: "z1", name: "Far", trigger: "schedule", days: "daily", run_at: "07:00", next_run_at: "2026-12-08T07:00:00.000+14:00",
+          ...saved, id: "z1", name: "Far", starts: [daily()], next_run_at: "2026-12-08T07:00:00.000+14:00",
           last_run: { id: "r1", status: "done", at: "2026-12-07T07:00:00.000+14:00", error: null, waiting: 0 }
         }]
       });
@@ -474,21 +1217,184 @@ describe("settings sections", () => {
     }
   });
 
-  it("says in a run whether a write to an encrypted note still waits for a device or was added", async () => {
+  it("says in a run whether a write to an encrypted note still waits for a device or was added, and why a held change waits", async () => {
     vi.useFakeTimers();
     try {
       const write = (id: string, status: string) => ({ id, tool: "notes_append", summary: "Add to a note", arguments: { id: "n1" }, status, auto_apply: true, error: null, remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" });
-      const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied")], created_at: "2026-12-07T07:00:00Z" };
+      const reason = "Waits for you because this run read encrypted notes and tasks are not encrypted.";
+      const held = { ...write("x3", "proposed"), tool: "tasks_create", summary: "Add task", auto_apply: false, wait_reason: reason };
+      const run = { id: "r1", conversation_id: "r1", prompt: "Add the news", reply: "", status: "done", error: null, question: null, actions: [write("x1", "proposed"), write("x2", "applied"), held], created_at: "2026-12-07T07:00:00Z" };
       const bare = { ...run, reply: null, actions: [] };
-      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News", trigger: "manual" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3" }] } });
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3", asked_by: "Claude" }] } });
       button(rowOf(el, "News"), "Runs").click();
       await wait();
-      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app"]);
-      // A run with no reply and no changes says how it stands after its start time.
-      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual(["", " · running", " · no changes"]);
+      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app", reason]);
+      // A run with no reply and no changes says how it stands after its start
+      // time, and a run an outside client asked for names it.
+      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual(["", " · running", " · asked by Claude · no changes"]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("the clients that start a workflow with full access", () => {
+    const device = (id: string, name: string, scopes: string[] | null) => ({ id, kind: "device", name, user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: false, scopes });
+    const devices = [device("d2", "Claude", ["read:tasks", "write:tasks"]), device("d3", "Cursor", ["read:notes", "write:notes", "read:tasks", "write:tasks", "run:workflows"])];
+    // As `clients` in routes/workflows.rs sums up scopes: three, then "and <n> more".
+    const writers = [
+      { id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false },
+      { id: "d3", name: "Cursor", scopes: "read:notes, write:notes, read:tasks and 2 more", full_access: true },
+      { id: "d4", name: "Zed", scopes: "read:tasks, write:tasks", full_access: false },
+      { id: "d5", name: "Helix", scopes: "read:notes, write:notes, write:tasks and 1 more", full_access: false }
+    ];
+    const onTask = { id: "st-1", ...start("change", { on_record: "Task", on_action: "created" }), extension_id: null, collection: null };
+    const tidy = { ...saved, id: "w1", name: "Tidy tasks", fetches: true, starts: [onTask], writers, full_access_clients: ["d3"] };
+
+    it("lists each writer by name with its reach under it, asks before ticking one, and sends the list only when a tick changed", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, el, wait, form, pick } = await workflows({ devices, workflows: [tidy] });
+        const patches = () => server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/workflows/w1").map((r) => r.body.full_access_clients);
+        const group = () => form().querySelector<HTMLElement>("#workflow-full-access-group")!;
+        const box = (name: string) => [...group().querySelectorAll("label")].find((l) => l.textContent!.startsWith(name))!.querySelector("input")!;
+        const submit = async () => { form().dispatchEvent(new Event("submit", { cancelable: true })); await wait(); };
+        const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
+
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        expect(group().querySelector(".label")!.textContent).toBe("Full access when started by");
+        expect([...group().querySelectorAll("label")].map((l) => [l.querySelector(".sub")?.textContent ?? null, l.querySelector("input")!.checked, l.querySelector("input")!.disabled])).toEqual([
+          [null, true, true],
+          ["can write tasks", false, false],
+          ["can write notes and tasks and start workflows", true, false],
+          ["can write tasks", false, false],
+          [null, false, false]
+        ]);
+        expect(group().querySelector(".hint")!.textContent).toBe("Others run with their own access.");
+
+        box("Claude").click();
+        await wait();
+        expect(document.querySelector(".confirm")!.textContent).toContain("Give Claude full access to this workflow?Text Claude writes could steer the run.");
+        expect(document.activeElement).toBe(confirmButton("Cancel"));
+        expect(box("Claude").checked).toBe(false);
+        confirmButton("Cancel").click();
+        await wait();
+        expect(box("Claude").checked).toBe(false);
+        await submit();
+        expect(patches()).toEqual([undefined]);
+
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        box("Claude").click();
+        await wait();
+        confirmButton("Allow").click();
+        await wait();
+        expect(box("Claude").checked).toBe(true);
+        box("Cursor").click();
+        await wait();
+        expect(document.querySelector(".confirm")).toBeNull();
+        await submit();
+        expect(patches()).toEqual([undefined, ["d2"]]);
+        expect(server.state.workflows[0].writers.map((w: { full_access: boolean }) => w.full_access)).toEqual([true, false, false, false]);
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("lists the connected accounts that sync what a change start watches, asks with their own warning, and saves each through its route", async () => {
+      vi.useFakeTimers();
+      try {
+        const provider = (key: string, name: string, connected: boolean) => ({ provider: key, name, summary: "", configured: true, settings: [], connection: connected ? { status: "ok" } : null });
+        const connections = [provider("todoist", "Todoist", true), provider("slack", "Slack", false), provider("google_calendar", "Google Calendar", true)];
+        const { server, el, wait, form, pick } = await workflows({ devices, connections, workflows: [{ ...tidy, writers: [], full_access_clients: [] }] });
+        const group = () => form().querySelector<HTMLElement>("#workflow-full-access-group")!;
+        const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body.access]);
+        const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
+
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        expect([...group().querySelectorAll("label")].map((l) => l.querySelector(".sub")?.textContent ?? l.textContent)).toEqual(["You, in the app", "can write tasks"]);
+        expect(group().querySelector(".hint")!.textContent).toBe("Connected accounts bring in text other people wrote. Others run with their own access.");
+        group().querySelectorAll("input")[1].click();
+        await wait();
+        expect(document.querySelector(".confirm")!.textContent).toContain("Text in Todoist could steer the run.");
+        confirmButton("Allow").click();
+        await wait();
+        form().dispatchEvent(new Event("submit", { cancelable: true }));
+        await wait();
+        expect(puts()).toEqual([["/workflows/w1/integrations/todoist", "full"]]);
+        expect(server.state.workflows[0].full_access_integrations).toEqual(["todoist"]);
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is not offered for a workflow no change starts", async () => {
+      vi.useFakeTimers();
+      try {
+        const { el, wait, form, pick } = await workflows({ devices, workflows: [{ ...tidy, starts: [] }] });
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        expect(form().querySelector("#workflow-full-access-group")).toBeNull();
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("says after a limited run's reply whose access it ran with, and gives its client or connected account full access from there", async () => {
+      vi.useFakeTimers();
+      try {
+        const limited = ["read:tasks", "write:tasks"];
+        const run = (id: string, more: Record<string, unknown>) => ({ id, conversation_id: id, prompt: "Tidy", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", limited_to: null, started_by: null, asked_by: null, ...more });
+        const connections = [{ provider: "todoist", name: "Todoist", summary: "", configured: true, settings: [], connection: { status: "ok" } }];
+        const { server, el, wait } = await workflows({
+          // A copy: an earlier test's save changed the shared one.
+          devices, connections, workflows: [{ ...tidy, writers: writers.map((w) => ({ ...w })), full_access_clients: ["d3"] }],
+          workflowRuns: { w1: [run("r1", { started_by: { id: "d2", name: "Claude" }, limited_to: limited }), run("r2", { asked_by: "Claude", limited_to: limited }), run("r3", { started_by: { id: "d3", name: "Cursor" } }), run("r4", { started_by: { name: "Todoist" }, limited_to: limited }), run("r5", { asked_by: "Zed", started_by: { id: "d4", name: "Zed" }, limited_to: limited })] }
+        });
+        const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body.access]);
+        const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
+        button(rowOf(el, "Tidy tasks"), "Runs").click();
+        await wait();
+        const runs = () => [...el.querySelectorAll<HTMLElement>(".ai-history-thread .ai-run")];
+        expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist", " · asked by Zed"]);
+        expect(runs().map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
+          "Ran with Claude's access (tasks only) Give full access",
+          "Ran with limited access (tasks only)",
+          undefined,
+          "Ran with Todoist's access (tasks only) Give full access",
+          "Ran with Zed's access (tasks only) Give full access"
+        ]);
+        expect(runs()[0].querySelector(".ai-reply")!.nextElementSibling!.className).toBe("ai-run-limits");
+
+        button(runs()[0], "Give full access").click();
+        await wait();
+        expect(document.querySelector(".confirm")!.textContent).toContain("Its runs can then also reach notes, projects, calendar events, routines, extension records and web pages.");
+        confirmButton("Allow").click();
+        await wait();
+        expect(puts()).toEqual([["/workflows/w1/clients/d2", "full"]]);
+        expect(document.getElementById("note")?.textContent).toBe("Claude has full access to Tidy tasks");
+
+        button(runs()[3], "Give full access").click();
+        await wait();
+        confirmButton("Allow").click();
+        await wait();
+        expect(puts()).toEqual([["/workflows/w1/clients/d2", "full"], ["/workflows/w1/integrations/todoist", "full"]]);
+
+        button(runs()[4], "Give full access").click();
+        await wait();
+        confirmButton("Allow").click();
+        await wait();
+        expect(puts().at(-1)).toEqual(["/workflows/w1/clients/d4", "full"]);
+        expect(document.getElementById("note")?.textContent).toBe("Zed has full access to Tidy tasks");
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("says in each run's hint where it ran, and that a due device workflow with no key copy waits for a device", async () => {
@@ -503,7 +1409,7 @@ describe("settings sections", () => {
         run("r4", { kind: "server" }),
         run("r5", null)
       ];
-      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Brief", trigger: "manual", runs_on: "device", due: true }], workflowRuns: { e1: runs } });
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Brief", starts: [], runs_on: "device", due: true }], workflowRuns: { e1: runs } });
       button(rowOf(el, "Brief"), "Runs").click();
       await wait();
       expect(el.querySelector(".ai-history-thread > .hint")!.textContent).toBe("Waiting for one of your devices");
@@ -521,7 +1427,7 @@ describe("settings sections", () => {
       const failed = { id: "x1", tool: "events_create", summary: "Create event", arguments: {}, status: "failed", auto_apply: false, error: "Starts at is not a time", remote: false, server: null, undoable: false, client: null, created_at: "2026-12-07T07:00:00Z" };
       const run = { id: "r1", conversation_id: "r1", prompt: "Create an event", reply: null, status: "failed", error: "Starts at is not a time", question: null, actions: [failed], created_at: "2026-12-07T07:00:00Z" };
       const other = { ...run, id: "r2", error: "Local returned an error (500).", actions: [] };
-      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Event", trigger: "manual" }], workflowRuns: { e1: [run, other] } });
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Event" }], workflowRuns: { e1: [run, other] } });
       button(rowOf(el, "Event"), "Runs").click();
       await wait();
       expect(el.querySelector(".ai-history-thread")!.textContent!.split("Starts at is not a time")).toHaveLength(2);
@@ -545,7 +1451,7 @@ describe("settings sections", () => {
         // Applied by a device, an append named by its day is renamed "Add to a note".
         step("r6", "Waiting for one of your devices: Add to the daily note for 8 Dec.", { ...change("x6", "applied", true), tool: "notes_append", summary: "Add to a note" })
       ];
-      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Water", trigger: "manual" }], workflowRuns: { e1: runs } });
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "Water" }], workflowRuns: { e1: runs } });
       button(rowOf(el, "Water"), "Runs").click();
       await wait();
       expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.querySelector(".ai-reply")?.textContent!.trim() ?? null)).toEqual([
@@ -599,7 +1505,7 @@ describe("settings sections", () => {
       const { server, el, wait, form, field, pick } = await workflows({ ai: { servers: [notion] }, workflowTools });
       const { choose, box, hints } = stepForm(form, field);
       const posted = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows").map((r) => r.body);
-      const plain = { saves: false, fetches: false, remote_server_ids: [], trigger: "manual", days: null, run_at: null, every_hours: null, on_record: null, on_action: null, runs_on: "server", save_after_read: false };
+      const plain = { saves: false, fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "server", save_after_read: false };
 
       button(el, "Add workflow").click();
       type(field("Name"), "Morning");
@@ -684,7 +1590,7 @@ describe("settings sections", () => {
   it("fills the form from a saved tool and its arguments, and asks for another tool when the saved one is gone", async () => {
     vi.useFakeTimers();
     try {
-      const step = { ...saved, instructions: null, trigger: "manual" };
+      const step = { ...saved, instructions: null };
       const { server, el, wait, form, field, pick } = await workflows({
         workflowTools,
         workflows: [
@@ -729,22 +1635,22 @@ describe("settings sections", () => {
   it("with AI off, still adds, runs and resumes a workflow that runs one tool, and offers no instructions", async () => {
     vi.useFakeTimers();
     try {
-      const daily = { trigger: "schedule", days: "daily", run_at: "07:00", next_run_at: "2999-01-01T07:00:00Z" };
+      const timed = { starts: [daily()], next_run_at: "2999-01-01T07:00:00Z" };
       const { server, el, wait, form, field, pick, hint } = await workflows({
         ai: { ai_enabled: false },
         workflowTools,
         workflows: [
-          { ...saved, id: "f1", name: "Fixed", trigger: "manual", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, enabled: false },
-          { ...saved, id: "a1", name: "Asks", trigger: "manual", tool: null, tool_arguments: null, enabled: false },
-          { ...saved, ...daily, id: "a2", name: "Asks daily", tool: null, tool_arguments: null },
-          { ...saved, ...daily, id: "f2", name: "Fixed daily", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" } }
+          { ...saved, id: "f1", name: "Fixed", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" }, enabled: false },
+          { ...saved, id: "a1", name: "Asks", tool: null, tool_arguments: null, enabled: false },
+          { ...saved, ...timed, id: "a2", name: "Asks daily", tool: null, tool_arguments: null },
+          { ...saved, ...timed, id: "f2", name: "Fixed daily", instructions: null, tool: "routines_start", tool_arguments: { routine_id: "r1" } }
         ]
       });
       const { box } = stepForm(form, field);
       const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
 
       // A workflow that needs AI would fail at its next start, so its row says why in place of that start.
-      expect(hint("Asks daily")).toBe("Every day at 07:00 · Use AI is off");
+      expect(hint("Asks daily")).toBe("Use AI is off · every day at 07:00");
       expect(hint("Fixed daily")).toMatch(/^Every day at 07:00 · next /);
 
       button(el, "Add workflow").click();
@@ -770,7 +1676,7 @@ describe("settings sections", () => {
   it("puts focus on the workflow's name when the form opens, and back where the form was opened from when it closes", async () => {
     vi.useFakeTimers();
     try {
-      const { el, wait, form, field, pick } = await workflows({ workflows: [{ ...saved, id: "w1", name: "News", trigger: "manual" }] });
+      const { el, wait, form, field, pick } = await workflows({ workflows: [{ ...saved, id: "w1", name: "News" }] });
       button(el, "Add workflow").click();
       await wait();
       expect(document.activeElement).toBe(field("Name"));

@@ -68,6 +68,37 @@ describe("command palette", () => {
     expect(palette()).not.toBeNull();
   });
 
+  it.each([
+    ["Linux", "Linux x86_64", { ctrlKey: true }],
+    ["a Mac", "MacIntel", { metaKey: true }]
+  ])("opens search with focus in its field on the AI key when AI is off, on %s", async (_name, platform, chord) => {
+    setPlatform(platform);
+    await boot();
+    fireEvent.keyDown(document, { key: "j", ...chord });
+    const input = await waitFor(() => palette()!.querySelector("input")!);
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(document.querySelector(".ai-bar")).toBeNull();
+  });
+
+  it("leaves the AI key to the AI when AI is on", async () => {
+    const { store } = await boot();
+    store.setAiEnabled(true);
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await waitFor(() => expect(document.querySelector("[data-ai-ui]")).not.toBeNull());
+    expect(palette()).toBeNull();
+  });
+
+  it.each([
+    ["off", false, ["Search and commandsAlt+K Ctrl+J"]],
+    ["on", true, ["Search and commandsAlt+K"]]
+  ])("lists the keys for Search and commands in the shortcut list with AI %s", async (_name, ai, keys) => {
+    const { store } = await boot();
+    store.setAiEnabled(ai);
+    fireEvent.keyDown(document.body, { key: "?" });
+    const dialog = await waitFor(() => document.querySelector<HTMLElement>(".shortcuts")!);
+    expect([...dialog.querySelectorAll(".row")].map((r) => r.textContent).filter((r) => r!.startsWith("Search and commands"))).toEqual(keys);
+  });
+
   it("finds the Unscheduled list by its old name", async () => {
     await boot({ tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }] });
     await run("inbox");

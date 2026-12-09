@@ -225,7 +225,8 @@ export function Extensions(props: { store: Store; focus?: string }) {
   }
   const hint = (state: ExtensionState) => {
     const scopes = host()!.scopesOf(state.id);
-    return [state.manifest.description, scopes.length ? scopes.map(labelIn(host()!)).join(", ") : "No data access", sourceOf(state), state.error].filter(Boolean).join(" · ");
+    // A stopped extension's error has its own line, and its description goes.
+    return [!state.error && state.manifest.description, scopes.length ? scopes.map(labelIn(host()!)).join(", ") : "No data access", sourceOf(state)].filter(Boolean).join(" · ");
   };
   const replacementFor = (id: string) => host()?.replacements(index() || []).find((entry) => entry.id === id);
 
@@ -237,12 +238,13 @@ export function Extensions(props: { store: Store; focus?: string }) {
         <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
           <Row
             ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
-            label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.official}> <Verified /></Show></>}
+            label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.official}> <Verified /></Show><Show when={state.error}><span class="row-warning">{state.error}</span></Show></>}
             hint={hint(state)}
           >
             <div class="row">
               <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
+              <Show when={state.enabled && host()!.canReconnect(state.id)}><Button size="sm" variant={updateFor(state.id) ? "outline" : "default"} onClick={() => attempt(() => host()!.reconnect(state.id))}>Reconnect</Button></Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
               <Show when={state.enabled && state.manifest.scopeChoices}>{(choices) => (
                 <Button size="sm" variant="outline" disabled={!store().manager} title={store().manager ? choices().question : MANAGERS_ONLY}

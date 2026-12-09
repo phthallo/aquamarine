@@ -461,13 +461,13 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
     )?;
     ws.patch(
         &format!("/workflows/{workflow}"),
-        json!({ "trigger": "interval", "every_hours": 1 }),
+        json!({ "starts": [{ "kind": "interval", "every_hours": 1 }] }),
     )?
     .ok()?;
     env.exec(
         sqlx::query(
-            "UPDATE workflows SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
-             WHERE id = $1",
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
         )
         .bind(uuid(&workflow)?),
     )?;

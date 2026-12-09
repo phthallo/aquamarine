@@ -594,7 +594,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
 
   onMount(() => {
     view = createSource(host, props.body, {
-      placeholder: "Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts.",
+      placeholder: "Write in Markdown. [[Link]] notes, #tag lines, > [!note] callouts.",
       onChange: (doc) => { if (doc !== props.body) props.onBody(doc); },
       onFiles: props.attachments ? addFiles : undefined,
       onKey: (e) => picker.key(e) || suggestions.key(e),

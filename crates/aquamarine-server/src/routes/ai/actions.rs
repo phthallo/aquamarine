@@ -60,7 +60,7 @@ fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.read_on_device, s.name AS server_name, (SELECT w.name FROM ai_runs r \
+         a.page_updated_at, a.read_on_device, a.wait_reason, s.name AS server_name, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          {} AS auto_apply",
         agent::auto_apply_sql()
@@ -95,6 +95,8 @@ pub(super) struct Action {
     /// A workflow run with "Save at once" made it, so the app applies it
     /// without asking when it is still waiting.
     auto_apply: bool,
+    /// Why a workflow's change waits although the workflow saves at once.
+    wait_reason: Option<String>,
 }
 
 impl Action {
@@ -118,6 +120,7 @@ impl Action {
             server_name: row.try_get("server_name")?,
             workflow_name: row.try_get("workflow_name")?,
             auto_apply: row.try_get("auto_apply")?,
+            wait_reason: row.try_get("wait_reason")?,
         })
     }
 
@@ -155,6 +158,7 @@ impl Action {
             "client": self.client,
             "created_at": time::json(self.created_at, zone),
             "auto_apply": self.auto_apply,
+            "wait_reason": self.wait_reason,
         });
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
@@ -290,11 +294,12 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
         return Err(params::bad_request());
     }
     // `assign_ciphertext` stores `version.to_i`; a value past an int column
-    // fails the save, which Rails answers with a server error.
+    // is refused as the other malformed fields are.
     let key_version = sealed
         .get("key_version")
         .map(crate::preferences::integer)
         .unwrap_or_default();
+    let key_version = i32::try_from(key_version).map_err(|_| params::bad_request())?;
     let filled = |key: &str| Some(field(key)).filter(|text| !params::blank(text));
     // The app sends a note's tags as a list; a page write takes them joined.
     let tag_names = match sealed.get("tag_names") {
@@ -323,8 +328,7 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
     Ok(Some(SealedEvent {
         id: Uuid::parse_str(&id).map_err(|_| params::bad_request())?,
         ciphertext: field("ciphertext"),
-        key_version: i32::try_from(key_version)
-            .map_err(|_| super::internal("key_version out of range"))?,
+        key_version,
         page: SealedPage {
             category: filled("category"),
             date: filled("date"),

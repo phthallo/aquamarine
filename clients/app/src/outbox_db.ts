@@ -14,8 +14,9 @@ interface Storage {
 
 export interface OutboxDb {
   read(key: string): Promise<string | null>;
-  // `text` null deletes.
-  write(key: string, text: string | null): Promise<void>;
+  // `text` null deletes. The keys in `gone` are deleted with the same write,
+  // so a crash between the two cannot keep the same writes twice.
+  write(key: string, text: string | null, gone?: string[]): Promise<void>;
   // Every key with a kept outbox.
   keys(): Promise<string[]>;
 }
@@ -93,17 +94,18 @@ function indexedDbOutbox(storage: Storage): OutboxDb {
       const kept = await transaction("readonly", (store) => request(store.get(key) as IDBRequest<string | undefined>));
       return joined(kept ?? null, await fallback.read(key));
     },
-    async write(key, text) {
+    async write(key, text, gone = []) {
       await transaction("readwrite", (store, tx) => {
         if (text == null) store.delete(key);
         else store.put(text, key);
+        for (const k of gone) store.delete(k);
         return new Promise<void>((resolve, reject) => {
           tx.oncomplete = () => resolve();
           tx.onerror = tx.onabort = () => reject(tx.error);
         });
       });
       // The text written holds what a fallback session kept, as read joined.
-      await fallback.write(key, null);
+      await fallback.write(key, null, gone);
     },
     async keys() {
       const kept = await transaction("readonly", (store) => request(store.getAllKeys()));
@@ -116,9 +118,10 @@ export function storageOutbox(storage: Storage): OutboxDb {
   const name = (key: string) => `${PREFIX}${key}`;
   return {
     async read(key) { return storage.getItem(name(key)); },
-    async write(key, text) {
+    async write(key, text, gone = []) {
       if (text == null) storage.removeItem(name(key));
       else storage.setItem(name(key), text);
+      for (const k of gone) storage.removeItem(name(k));
     },
     async keys() {
       const keys: string[] = [];

@@ -15,6 +15,12 @@ pub const CASES: &[Case] = &[
     case("settings/members-and-invitations", members),
     case("settings/members-managed-by-admins-only", members_managers),
     case("settings/members-owner-stays", members_owner),
+    case("settings/members-leave", members_leave),
+    case("settings/profile-delete", profile_delete),
+    case(
+        "settings/members-removed-tokens-signed-out",
+        members_removed_tokens,
+    ),
     case("settings/members-roles-set-by-the-owner", members_roles),
     case(
         "settings/workspace-settings-managed-by-admins-only",
@@ -27,17 +33,27 @@ pub const CASES: &[Case] = &[
     ),
     case("settings/invitations-check-the-address", invitations),
     case("settings/invitations-mail-the-address", invitation_mail),
+    case("settings/invitations-are-limited", invitations_limited),
+    case(
+        "settings/invitations-limited-after-delete",
+        invitations_limited_after_delete,
+    ),
     case("settings/passkeys", passkeys),
     case("settings/passkeys-registration", passkey_registration),
     case("settings/passkeys-refusals", passkey_refusals),
     case("settings/passkeys-other-identity", passkey_other_identity),
     case("settings/devices-refusals", device_refusals),
+    case(
+        "settings/devices-old-extension-token-reaches-its-own-only",
+        old_extension_token,
+    ),
     case("settings/webhooks-refusals", webhook_refusals),
     case("settings/webhooks-delivery", webhook_delivery),
     case("settings/ask", ask),
     case("settings/ask-key-kept-and-cleared", ask_key),
     case("settings/tags", tags),
     case("settings/tags-rename-and-refusals", tag_rename),
+    case("settings/tags-changed-meanwhile", tags_changed_meanwhile),
     case("settings/import", import),
     case("settings/import-vault-zip", import_vault),
     case(
@@ -144,7 +160,7 @@ fn webhook_refusals(env: &Env) -> Outcome {
         "/settings/webhooks",
         json!({ "url": "http://127.0.0.1/hook" }),
     )?;
-    let allowed = std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+    let allowed = std::env::var("AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS")
         .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "t" | "yes" | "on"));
     if allowed {
         loopback.status(201)?;
@@ -294,7 +310,7 @@ fn webhook_delivery(env: &Env) -> Outcome {
 
     let deliveries = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
-    let listener = listen(deliveries.clone(), stop.clone())?;
+    let mut listener = None;
     let result = (|| {
         let ws = env.workspace()?;
         let hook = ws.made(
@@ -307,16 +323,42 @@ fn webhook_delivery(env: &Env) -> Outcome {
         )?;
         let hook_id = aquamarine_contract::id_of(&hook)?;
         let secret = hook["secret"].as_str().ok_or("no secret")?.to_string();
+        // Nothing listens yet, so the first attempt of task.created fails
+        // to connect and is retried.
         let task = ws.create("/tasks", json!({ "title": "Water the beans" }))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let retried = loop {
+            let waiting = sqlx::query_scalar(
+                "SELECT args ->> 'delivery_id' FROM queue_jobs \
+                 WHERE kind = 'DeliverWebhookJob' AND args ->> 'webhook_id' = $1 \
+                 AND attempts >= 1 AND claimed_at IS NULL AND failed_at IS NULL",
+            )
+            .bind(&hook_id);
+            let id: Option<String> = env.scalar(waiting).ok().flatten();
+            if let Some(id) = id {
+                break id;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err("the first delivery was not retried".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        listener = Some(listen(deliveries.clone(), stop.clone())?);
         ws.post(&format!("/tasks/{task}/complete"), json!({}))?
             .ok()?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while deliveries.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let mut events = Vec::new();
         for delivery in deliveries.lock().unwrap().iter() {
-            events.push(check_delivery(delivery, &secret, &ws.account(), &task)?);
+            let event = check_delivery(delivery, &secret, &ws.account(), &task)?;
+            let id = delivery.header("x-aquamarine-delivery").unwrap_or_default();
+            // The retry sends the id its job was queued with; the other
+            // delivery has its own.
+            if (event == "task.created") != (id == retried) || Uuid::parse_str(id).is_err() {
+                return Err(format!("{event} delivery id {id:?}, retried {retried}"));
+            }
+            events.push(event);
         }
         events.sort();
         if events != ["task.completed", "task.created"] {
@@ -337,7 +379,9 @@ fn webhook_delivery(env: &Env) -> Outcome {
         Err("last_status never became 200".into())
     })();
     stop.store(true, Ordering::Relaxed);
-    let _ = listener.join();
+    if let Some(listener) = listener {
+        let _ = listener.join();
+    }
     result
 }
 
@@ -369,6 +413,7 @@ fn check_delivery(
         .unwrap_or_default();
     let mut expected_keys = [
         "account_id",
+        "delivery_id",
         "event",
         "record",
         "record_id",
@@ -378,6 +423,10 @@ fn check_delivery(
     expected_keys.sort();
     if keys != expected_keys {
         return Err(format!("payload keys: {keys:?}"));
+    }
+    // The signed body carries the header's delivery id.
+    if payload["delivery_id"].as_str() != delivery.header("x-aquamarine-delivery") {
+        return Err(format!("delivery_id {}", payload["delivery_id"]));
     }
     let event = payload["event"].as_str().unwrap_or_default().to_string();
     if delivery.header("x-aquamarine-event") != Some(event.as_str()) {
@@ -436,6 +485,48 @@ fn members(env: &Env) -> Outcome {
     ws.delete(&format!("/settings/invitations/{invitation}"))?
         .status(204)?;
     ws.get("/settings/members")?.same("/invitations", json!([]))
+}
+
+/// Removing a member signs out their tokens bound to the workspace, so
+/// inviting them back does not bring those tokens back.
+fn members_removed_tokens(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (ana_identity, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana = ana.ok_or("a user")?;
+    let ana_account = env.account("Ana's workspace", ana)?.to_string();
+    let membership = env.member(ws.account_id, ana, 0)?;
+    let bound = env.session(ana_identity, Some(&["read:tasks"]), Some(ws.account_id))?;
+    let account = ws.account();
+    let tasks = || env.call("GET", "/tasks", Some(&bound), Some(&account), Body::None);
+    tasks()?.status(200)?;
+    ws.delete(&format!("/settings/members/{membership}"))?
+        .status(204)?;
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": ana_email }),
+    )?
+    .status(201)?;
+    let me = env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ana_account),
+        Body::None,
+    )?;
+    let invitation = me
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no invitation in /me")?
+        .to_string();
+    env.call(
+        "POST",
+        &format!("/invitations/{invitation}/accept"),
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(200)?;
+    tasks()?.status(401)
 }
 
 const ADMINS_ONLY: &str = "Only workspace admins can do that.";
@@ -655,6 +746,121 @@ fn members_owner(env: &Env) -> Outcome {
         .status(404)
 }
 
+/// A member leaves with the clean-up of being removed: their tokens bound
+/// to the workspace stop working. The owner cannot leave.
+fn members_leave(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (ana_identity, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.ok_or("a user")?, 0)?;
+    let bound = env.session(ana_identity, Some(&["read:tasks"]), Some(ws.account_id))?;
+    let account = ws.account();
+    let tasks = || env.call("GET", "/tasks", Some(&bound), Some(&account), Body::None);
+    tasks()?.status(200)?;
+    let leave = |token: &str| {
+        env.call(
+            "DELETE",
+            "/settings/membership",
+            Some(token),
+            Some(&account),
+            Body::None,
+        )
+    };
+    let settings = env.session(ana_identity, Some(&["write:settings"]), Some(ws.account_id))?;
+    leave(&settings)?.refused(403, "Only a full sign-in can leave a workspace.")?;
+    leave(&ws.token)?.refused(
+        422,
+        "The owner cannot leave the workspace. Delete it instead, once it has no other members.",
+    )?;
+    leave(&ana_token)?.status(204)?;
+    tasks()?.status(401)?;
+    let names = ws.get("/settings/members")?.pluck("/members", "name");
+    if names != vec![json!("Kim")] {
+        return Err(format!("members after leaving: {names:?}"));
+    }
+    Ok(())
+}
+
+/// Deleting one's account takes a fresh sign-in code, and is refused while
+/// the person owns a workspace with other members. Then the workspace they
+/// own alone goes, they leave the others, and their token stops working.
+fn profile_delete(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana = ana.ok_or("a user")?;
+    let own = env.account("Ana's workspace", ana)?;
+    let shared = env.account("Ana's club", ana)?;
+    let (_, cy, _, _) = env.identity("cy", Some("Cy"))?;
+    env.member(shared, cy.ok_or("a user")?, 0)?;
+    env.member(ws.account_id, ana, 0)?;
+    let code = || -> Result<(String, String), String> {
+        let asked = env.call_out(
+            "POST",
+            "/api/v1/session/code",
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", "203.0.113.200"),
+            ],
+            Some(json!({ "email_address": ana_email }).to_string().as_bytes()),
+        )?;
+        asked.status(202)?;
+        let pending = asked.at("/pending").as_str().ok_or("no pending token")?;
+        let sent = mail::to(&ana_email)?;
+        Ok((
+            sent.subject
+                .rsplit(' ')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            pending.to_string(),
+        ))
+    };
+    let delete = |body: Value| {
+        env.call(
+            "DELETE",
+            "/profile",
+            Some(&ana_token),
+            None,
+            Body::Json(&body),
+        )
+    };
+    delete(json!({}))?.refused(422, "That code has expired. Request a new one.")?;
+    let (first, pending) = code()?;
+    delete(json!({ "code": first }))?.refused(422, "That code has expired. Request a new one.")?;
+    delete(json!({ "code": "WRONG123", "pending": pending }))?
+        .refused(422, "That code is not right. Check it and try again.")?;
+    delete(json!({ "code": first, "pending": pending }))?.refused(
+        422,
+        "You own Ana's club, which has other members. Remove them or delete that workspace first.",
+    )?;
+    // The refused delete used nothing up: the same code still confirms.
+    env.exec(
+        sqlx::query("DELETE FROM memberships WHERE account_id = $1 AND user_id <> $2")
+            .bind(shared)
+            .bind(ana),
+    )?;
+    delete(json!({ "code": first, "pending": pending }))?.status(204)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM accounts WHERE id = ANY($1)")
+            .bind(vec![own, shared]),
+    )?;
+    if left != 0 {
+        return Err(format!("{left} of Ana's own workspaces are left"));
+    }
+    let names = ws.get("/settings/members")?.pluck("/members", "name");
+    if names != vec![json!("Kim")] {
+        return Err(format!("members after deleting Ana: {names:?}"));
+    }
+    env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(401)
+}
+
 /// The invited address gets a message naming the workspace, escaped in the
 /// HTML part, with a sign-in link that fills in the address.
 fn invitation_mail(env: &Env) -> Outcome {
@@ -810,6 +1016,116 @@ fn invitations(env: &Env) -> Outcome {
         .same("/invitations/1", Value::Null)
 }
 
+/// Inviting a pending address again within 10 minutes mails it nothing new
+/// and counts nothing; after that it is mailed again. A member creates or
+/// mails at most 20 invitations an hour, each counted once.
+fn invitations_limited(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let address = format!("zoe-{}@contract.test", Uuid::new_v4().simple());
+    let invite =
+        |address: &str| ws.post("/settings/invitations", json!({ "email_address": address }));
+    let invitation = id_of(invite(&address)?.at("/invitations/0"))?;
+    mail::to(&address)?;
+    mail::forget(&address);
+    invite(&address)?.same("/invitations/0/id", json!(invitation))?;
+    // A job queued with the answer is either still queued or has already
+    // written its message.
+    let queued: i64 = env.scalar(
+        sqlx::query_scalar("SELECT COUNT(*) FROM queue_jobs WHERE args ->> 'invitation_id' = $1")
+            .bind(invitation.clone()),
+    )?;
+    let dir = std::env::var("CONTRACT_MAIL_DIR").map_err(|e| e.to_string())?;
+    if queued != 0 || std::path::Path::new(&dir).join(&address).exists() {
+        return Err("inviting the address again mailed it again".into());
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE invitations SET mailed_at = mailed_at - interval '11 minutes' WHERE id = $1",
+        )
+        .bind(Uuid::parse_str(&invitation).map_err(|e| e.to_string())?),
+    )?;
+    invite(&address)?.same("/invitations/0/id", json!(invitation))?;
+    mail::to(&address)?;
+    // Each mail counts, the one sent again too: 2 so far.
+    for _ in 2..20 {
+        invite(&format!("cy-{}@contract.test", Uuid::new_v4().simple()))?.status(201)?;
+    }
+    invite(&format!("dee-{}@contract.test", Uuid::new_v4().simple()))?
+        .refused(429, "You can send 20 invitations an hour. Try again later.")
+}
+
+/// Deleting an invitation, or the account of the admin who sent it, does
+/// not give its mail back: an admin invites and deletes one address 20
+/// times, and their next invite is refused. Once they delete their account,
+/// the owner, who has sent none, is refused too.
+fn invitations_limited_after_delete(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    let membership = env.member(ws.account_id, ana.expect("a user"), 0)?;
+    ws.patch(
+        &format!("/settings/members/{membership}"),
+        json!({ "role": "admin" }),
+    )?
+    .status(200)?;
+    let address = format!("zed-{}@contract.test", Uuid::new_v4().simple());
+    let as_ana = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&ana_token),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    let invite = || {
+        as_ana(
+            "POST",
+            "/settings/invitations",
+            json!({ "email_address": address }),
+        )
+    };
+    for _ in 0..20 {
+        let id = id_of(invite()?.at("/invitations/0"))?;
+        as_ana("DELETE", &format!("/settings/invitations/{id}"), json!({}))?.status(204)?;
+    }
+    invite()?.refused(429, "You can send 20 invitations an hour. Try again later.")?;
+
+    let asked = env.call_out(
+        "POST",
+        "/api/v1/session/code",
+        &[
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "203.0.113.211"),
+        ],
+        Some(json!({ "email_address": ana_email }).to_string().as_bytes()),
+    )?;
+    asked.status(202)?;
+    let pending = asked.at("/pending").clone();
+    let code = mail::to(&ana_email)?
+        .subject
+        .rsplit(' ')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    env.call(
+        "DELETE",
+        "/profile",
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({ "code": code, "pending": pending })),
+    )?
+    .status(204)?;
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": format!("eve-{}@contract.test", Uuid::new_v4().simple()) }),
+    )?
+    .refused(
+        429,
+        "This workspace can send 20 invitations an hour. Try again later.",
+    )
+}
+
 /// Asks for creation options and answers them with `ceremony` changed by
 /// `change`, the way a browser posts `navigator.credentials.create`.
 fn register(
@@ -960,6 +1276,54 @@ fn passkey_other_identity(env: &Env) -> Outcome {
         .same("/0/name", json!("Theirs"))
 }
 
+/// An extension's token stored without scopes, as tokens were made before
+/// scopes were required, reaches nothing beyond its own records.
+fn old_extension_token(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    let person = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee" } }),
+    )?;
+    let token = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, account_id, extension_id, created_at, updated_at) VALUES ($1, $2, 'extension', 'People (extension)', $3, 'people', now(), now())")
+            .bind(ws.identity_id)
+            .bind(aquamarine_contract::token_digest(&token))
+            .bind(ws.account_id),
+    )?;
+    let (token, account) = (Some(token.as_str()), Some(ws.account()));
+    env.call("GET", "/tasks", token, account.as_deref(), Body::None)?
+        .status(403)?;
+    // Its own extension's records it still reaches.
+    let own = env.call(
+        "GET",
+        "/extensions/people/records/people",
+        token,
+        account.as_deref(),
+        Body::None,
+    )?;
+    own.status(200)?;
+    if own.pluck("", "id") != vec![json!(person)] {
+        return Err(format!("own records: {:?}", own.pluck("", "id")));
+    }
+    // Nor can it make a token with more than it has.
+    for child in [
+        json!({ "name": "Child" }),
+        json!({ "name": "Child", "scopes": ["read:tasks"] }),
+    ] {
+        env.call(
+            "POST",
+            "/settings/devices",
+            token,
+            account.as_deref(),
+            Body::Json(&child),
+        )?
+        .status(403)?;
+    }
+    Ok(())
+}
+
 fn device_refusals(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let other = env.workspace()?;
@@ -1008,6 +1372,38 @@ fn device_refusals(env: &Env) -> Outcome {
         403,
         "only the app's own sessions can make a token that carries keys",
     )?;
+    // A name is cut to 60 characters, and a name that would make its
+    // tasks look like a workflow's is refused.
+    ws.post("/settings/devices", json!({ "name": "x".repeat(70) }))?
+        .same("/name", json!("x".repeat(60)))?;
+    ws.post("/settings/devices", json!({ "name": "Workflow: Tidy" }))?
+        .refused(422, "A token's name can't start with \"Workflow:\"")?;
+    ws.post("/settings/devices", json!({ "name": "\u{1}" }))?
+        .refused(422, "Name can't be blank")?;
+    // Without scopes an extension's token would reach everything.
+    let unscoped = "An extension's token needs its scopes and extension_id";
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "extension_id": "people" }),
+    )?
+    .refused(422, unscoped)?;
+    ws.post("/settings/devices", json!({ "extension_id": "people" }))?
+        .refused(422, unscoped)?;
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "scopes": ["read:notes"] }),
+    )?
+    .refused(422, unscoped)?;
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "extension_id": "people", "scopes": [] }),
+    )?
+    .same("/kind", json!("extension"))?;
+    ws.post(
+        "/settings/devices",
+        json!({ "kind": "extension", "extension_id": "people", "scopes": ["read:tasks", "run:workflows"] }),
+    )?
+    .refused(422, "An extension's token cannot run or propose workflows")?;
     ws.post("/settings/devices", json!({ "key_token": "x" }))?
         .refused(
             403,
@@ -1150,6 +1546,114 @@ fn tag_rename(env: &Env) -> Outcome {
         json!({ "color": "blue" }),
     )?
     .refused(404, "not found")
+}
+
+/// A tag renamed while a delete runs stays, under its new name, and the
+/// delete answers 409. A name another save takes while a rename runs
+/// answers 422.
+fn tags_changed_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Sow", "tags": ["garden", "beans"] }),
+    )?;
+    let index = ws.get("/settings/tags")?;
+    let id = |name: &str| {
+        index
+            .at("")
+            .as_array()
+            .and_then(|tags| tags.iter().find(|t| t["name"] == name))
+            .and_then(|t| t["id"].as_str())
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .ok_or(format!("no {name} tag"))
+    };
+    let (garden, beans) = (id("garden")?, id("beans")?);
+
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE").bind(garden),
+    )?;
+    let deleted = std::thread::scope(|scope| {
+        let request = scope.spawn(|| ws.delete(&format!("/settings/tags/{garden}")));
+        env.wait_for_lock("DELETE FROM tags")?;
+        env.exec_in(
+            &mut tx,
+            sqlx::query("UPDATE tags SET name = 'orchard' WHERE id = $1").bind(garden),
+        )?;
+        env.commit(tx)?;
+        request
+            .join()
+            .map_err(|_| "the request panicked".to_string())?
+    })?;
+    deleted.refused(
+        409,
+        "The tag or a record that uses it changed meanwhile. Try again.",
+    )?;
+    let names = ws.get("/settings/tags")?.pluck("", "name");
+    if !names.contains(&json!("orchard")) {
+        return Err(format!("tags after the refused delete: {names:?}"));
+    }
+
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query(
+            "INSERT INTO tags (account_id, name, color, created_at, updated_at) \
+             VALUES ($1, 'peas', 'blue', now(), now())",
+        )
+        .bind(ws.account_id),
+    )?;
+    let renamed = std::thread::scope(|scope| {
+        let request = scope.spawn(|| {
+            ws.patch(
+                &format!("/settings/tags/{beans}"),
+                json!({ "name": "peas" }),
+            )
+        });
+        env.wait_for_lock("UPDATE tags")?;
+        env.commit(tx)?;
+        request
+            .join()
+            .map_err(|_| "the request panicked".to_string())?
+    })?;
+    renamed.refused(422, "Name has already been taken")?;
+
+    // A colour another request set while a rename runs is not overwritten
+    // with the colour the rename read: the rename answers 409.
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE").bind(beans),
+    )?;
+    let recoloured = std::thread::scope(|scope| {
+        let request = scope.spawn(|| {
+            ws.patch(
+                &format!("/settings/tags/{beans}"),
+                json!({ "name": "runner beans" }),
+            )
+        });
+        env.wait_for_lock("UPDATE tags")?;
+        env.exec_in(
+            &mut tx,
+            sqlx::query("UPDATE tags SET color = 'red' WHERE id = $1").bind(beans),
+        )?;
+        env.commit(tx)?;
+        request
+            .join()
+            .map_err(|_| "the request panicked".to_string())?
+    })?;
+    recoloured.refused(
+        409,
+        "The tag or a record that uses it changed meanwhile. Try again.",
+    )?;
+    let colour: String = env.scalar(
+        sqlx::query_scalar("SELECT name || ' ' || color FROM tags WHERE id = $1").bind(beans),
+    )?;
+    if colour != "beans red" {
+        return Err(format!("the tag after the refused rename: {colour}"));
+    }
+    Ok(())
 }
 
 fn import(env: &Env) -> Outcome {
