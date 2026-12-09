@@ -309,9 +309,9 @@ export interface Notification {
   path: string | null;
   read_at: string | null;
   created_at: string;
-  // `workflow_limited`: the workflow, the client whose changes started it
-  // and the kinds the run could not reach.
-  data?: { workflow_id?: string; client?: { id: string; name: string }; unreached?: string[] } | null;
+  // `workflow_limited`: the workflow, the client or connected account whose
+  // changes started it and the kinds the run could not reach.
+  data?: { workflow_id?: string; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[] } | null;
 }
 
 // What the search endpoint answers for one query; pages come without bodies.
@@ -748,8 +748,9 @@ export interface AiRun {
   keyed?: boolean;
   // The outside client whose ask started a workflow run.
   asked_by?: string | null;
-  // The client whose changes started a workflow run.
-  started_by?: { id: string; name: string } | null;
+  // The client whose changes started a workflow run; a connected account's
+  // sync has a name and no id.
+  started_by?: { id?: string; name: string } | null;
   // The scopes a run started by an outside client was held to; null for a
   // run with the workflow's full reach.
   limited_to?: string[] | null;
@@ -910,6 +911,8 @@ export interface Workflow extends WorkflowAttrs {
   // only what that client's token can. `scopes` is the server's summary.
   writers?: WorkflowWriter[];
   full_access_clients?: string[];
+  // The connected accounts' providers ("todoist") given full access.
+  full_access_integrations?: string[];
 }
 
 export interface WorkflowWriter { id: string; name: string; scopes: string; full_access: boolean }

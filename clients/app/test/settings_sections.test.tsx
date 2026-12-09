@@ -1289,6 +1289,34 @@ describe("settings sections", () => {
       }
     });
 
+    it("lists the connected accounts that sync what a change start watches, asks with their own warning, and saves each through its route", async () => {
+      vi.useFakeTimers();
+      try {
+        const provider = (key: string, name: string, connected: boolean) => ({ provider: key, name, summary: "", configured: true, settings: [], connection: connected ? { status: "ok" } : null });
+        const connections = [provider("todoist", "Todoist", true), provider("slack", "Slack", false), provider("google_calendar", "Google Calendar", true)];
+        const { server, el, wait, form, pick } = await workflows({ devices, connections, workflows: [{ ...tidy, writers: [], full_access_clients: [] }] });
+        const group = () => form().querySelector<HTMLElement>("#workflow-full-access-group")!;
+        const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body.access]);
+        const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
+
+        await pick("Tidy tasks", "Edit");
+        await wait();
+        expect([...group().querySelectorAll("label")].map((l) => l.textContent)).toEqual(["You, in the app", "Todoist brings in text other people wrote"]);
+        group().querySelectorAll("input")[1].click();
+        await wait();
+        expect(document.querySelector(".confirm")!.textContent).toContain("Todoist brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach.");
+        confirmButton("Allow").click();
+        await wait();
+        form().dispatchEvent(new Event("submit", { cancelable: true }));
+        await wait();
+        expect(puts()).toEqual([["/workflows/w1/integrations/todoist", "full"]]);
+        expect(server.state.workflows[0].full_access_integrations).toEqual(["todoist"]);
+        el.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("is not offered for a workflow no change starts", async () => {
       vi.useFakeTimers();
       try {
@@ -1309,16 +1337,17 @@ describe("settings sections", () => {
         const run = (id: string, more: Record<string, unknown>) => ({ id, conversation_id: id, prompt: "Tidy", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", limited_to: null, started_by: null, asked_by: null, ...more });
         const { el, wait, form } = await workflows({
           devices, workflows: [tidy],
-          workflowRuns: { w1: [run("r1", { started_by: { id: "d2", name: "Claude" }, limited_to: limited }), run("r2", { asked_by: "Claude", limited_to: limited }), run("r3", { started_by: { id: "d3", name: "Cursor" } })] }
+          workflowRuns: { w1: [run("r1", { started_by: { id: "d2", name: "Claude" }, limited_to: limited }), run("r2", { asked_by: "Claude", limited_to: limited }), run("r3", { started_by: { id: "d3", name: "Cursor" } }), run("r4", { started_by: { name: "Todoist" }, limited_to: limited })] }
         });
         button(rowOf(el, "Tidy tasks"), "Runs").click();
         await wait();
         const runs = [...el.querySelectorAll(".ai-history-thread .ai-run")];
-        expect(runs.map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor"]);
+        expect(runs.map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist"]);
         expect(runs.map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
           "Limited: tasks only. This run couldn't read notes, projects, calendar events, routines and extension records or fetch web pages, because Claude can only write tasks. Give Claude full access to this workflow",
           "Limited: tasks only.",
-          undefined
+          undefined,
+          "Limited: tasks only. This run couldn't read notes, projects, calendar events, routines and extension records or fetch web pages, because Todoist can only write tasks."
         ]);
         button(runs[0] as HTMLElement, "Give Claude full access to this workflow").click();
         await wait(50);

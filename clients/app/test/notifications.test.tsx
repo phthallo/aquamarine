@@ -178,13 +178,14 @@ describe("notifications popover", () => {
 
 describe("a workflow_limited notification", () => {
   const claude = { id: "d2", kind: "device", name: "Claude", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: false, scopes: ["read:tasks", "write:tasks"] };
-  const limitedNote = (unreached: string[]) => ({
-    id: "n1", kind: "workflow_limited", title: "Claude started Tidy tasks with limited reach", body: "It could not reach notes.", path: "/a1/settings/ai?workflow=w1",
-    read_at: null, created_at: "2026-12-09T09:00:00Z", data: { workflow_id: "w1", client: { id: "d2", name: "Claude" }, unreached }
+  type Starter = { client: { id: string; name: string } } | { integration: { provider: string; name: string } };
+  const limitedNote = (unreached: string[], starter: Starter) => ({
+    id: "n1", kind: "workflow_limited", title: `${"client" in starter ? starter.client.name : starter.integration.name} started Tidy tasks with limited reach`, body: "It could not reach notes.", path: "/a1/settings/ai?workflow=w1",
+    read_at: null, created_at: "2026-12-09T09:00:00Z", data: { workflow_id: "w1", ...starter, unreached }
   });
-  async function popover(unreached: string[]) {
+  async function popover(unreached: string[], starter: Starter = { client: { id: "d2", name: "Claude" } }) {
     const server = fakeServer({
-      notifications: [limitedNote(unreached)],
+      notifications: [limitedNote(unreached, starter)],
       devices: [claude],
       workflows: [{ id: "w1", name: "Tidy tasks", instructions: "Tidy", saves: false, fetches: true, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null, writers: [{ id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false }], full_access_clients: [] }]
     });
@@ -237,6 +238,19 @@ describe("a workflow_limited notification", () => {
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     expect(puts()).toEqual([["/workflows/w1/clients/d2", { access: "limited" }]]);
     expect(document.querySelector(".confirm")).toBeNull();
+    dispose();
+  });
+
+  it("names a connected account's reach, warns that it brings in others' text, and answers through its own route", async () => {
+    const { server, store, el, answer, confirmButton, puts, dispose } = await popover(["notes"], { integration: { provider: "todoist", name: "Todoist" } });
+    expect(el.querySelector(".notif .title")!.textContent).toBe("Tidy tasks ran with limited access");
+    expect(el.querySelector(".notif .text")!.textContent).toBe(" Todoist started it and can only write tasks, so the run couldn't read notes.");
+    answer("Allow for this workflow")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Todoist brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach."));
+    confirmButton("Allow").click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    expect(puts()).toEqual([["/workflows/w1/integrations/todoist", { access: "full" }]]);
+    expect(server.state.workflows[0].full_access_integrations).toEqual(["todoist"]);
     dispose();
   });
 });

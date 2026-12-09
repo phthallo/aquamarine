@@ -1,4 +1,4 @@
-import type { Device, WorkflowWriter } from "./types";
+import type { Device, Provider, WorkflowStart, WorkflowWriter } from "./types";
 import { confirm } from "./screens/confirm";
 
 // Scope families as the app names them.
@@ -58,10 +58,30 @@ export function lostReach(unreached: string[]) {
   return or(parts);
 }
 
-// Asked once before a client may start a workflow with its whole reach.
-export function confirmFullAccess(client: string) {
-  return confirm(`Give ${client} full access to this workflow?`, {
-    body: `${client} will be able to start this workflow with everything the workflow can reach. Text it writes could steer the run.`,
+// Asked once before a client or a connected account may start a workflow
+// with its whole reach.
+export function confirmFullAccess(name: string, integration = false) {
+  return confirm(`Give ${name} full access to this workflow?`, {
+    body: integration
+      ? `${name} brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach.`
+      : `${name} will be able to start this workflow with everything the workflow can reach. Text it writes could steer the run.`,
     action: "Allow"
   });
+}
+
+// The connected accounts whose syncs start limited runs, with the record
+// each one writes, as `PROVIDERS` and `synced_scopes` in routes/workflows.rs.
+const SYNCED: Record<string, string> = { todoist: "Task", slack: "Task", google_calendar: "CalendarEvent" };
+
+// The scopes a run that a connected account's sync started is held to.
+export function syncedScopes(provider: string) {
+  const family = SYNCED[provider] === "Task" ? "tasks" : SYNCED[provider] === "CalendarEvent" ? "calendar" : null;
+  return family ? [`read:${family}`, `write:${family}`] : [];
+}
+
+// The connected accounts that could start a workflow with these starts:
+// those whose record a change start watches.
+export function integrationStarters(providers: Provider[], starts: WorkflowStart[]) {
+  const watched = new Set(starts.filter((s) => s.kind === "change").map((s) => s.on_record));
+  return providers.filter((p) => p.connection && watched.has(SYNCED[p.provider]));
 }

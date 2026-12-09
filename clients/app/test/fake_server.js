@@ -972,6 +972,16 @@ export function fakeServer(options = {}) {
       trust(workflow, body.access === "full" ? [...others, clientMatch[2]] : others);
       return json(answer(workflow));
     }
+    // As `integration_access`: only the three syncs that start limited runs.
+    const integrationMatch = path.match(/^\/workflows\/([^/]+)\/integrations\/([^/]+)$/);
+    if (integrationMatch && method === "PUT") {
+      const workflow = state.workflows.find((w) => w.id === integrationMatch[1]);
+      if (!workflow || !["todoist", "slack", "google_calendar"].includes(integrationMatch[2])) return json({ error: "Not found" }, 404);
+      if (!["full", "limited"].includes(body?.access)) return json({ error: "Access must be full or limited" }, 422);
+      const others = (workflow.full_access_integrations || []).filter((/** @type {string} */ p) => p !== integrationMatch[2]);
+      workflow.full_access_integrations = body.access === "full" ? [...others, integrationMatch[2]] : others;
+      return json(answer(workflow));
+    }
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {
       const workflow = state.workflows.find((w) => w.id === workflowMatch[1]);

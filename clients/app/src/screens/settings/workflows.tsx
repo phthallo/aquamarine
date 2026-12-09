@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, Device, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
-import { confirmFullAccess, lostReach, scopeKinds, scopeWords, unreachedKinds, writerReach } from "../../workflow_access";
+import type { AiRun, AiServer, AiWebSearch, Device, Provider, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import { confirmFullAccess, integrationStarters, lostReach, scopeKinds, scopeWords, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
@@ -169,6 +169,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [device, setDevice] = createSignal(false);
   // The clients whose changes start the workflow with its whole reach.
   const [fullAccess, setFullAccess] = createSignal<ReadonlySet<string>>(new Set());
+  // The connected accounts' providers whose syncs start it with its whole reach.
+  const [fullIntegrations, setFullIntegrations] = createSignal<ReadonlySet<string>>(new Set());
   // An extension's workflow takes only "Ask first" and the time of day from the form.
   const owned = () => !!editing()?.extension;
   // An outside client's proposal, opened for review. Saving turns it on,
@@ -234,6 +236,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       setServers(w?.proposed_by ? [] : w?.remote_server_ids ?? []); setSaves(!w?.proposed_by && (w?.saves ?? false));
       setDevice(w?.runs_on === "device");
       setFullAccess(new Set(w?.full_access_clients ?? []));
+      setFullIntegrations(new Set(w?.full_access_integrations ?? []));
       setChosenKeys(new Set<string>()); setKeyDays(30); setKeySearch(false); setRenewing(false);
       setSearchAfter(false); setSaveAfter(false);
       chooseTool(w?.tool ?? "");
@@ -307,8 +310,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
     if (!scope.collections.length) {
       const ok = await attempt(async () => {
-        if (current) replace(await api().updateWorkflow(current.id, sent));
-        else setList([...(loaded() ?? []), await api().createWorkflow(full)]);
+        if (current) {
+          replace(await api().updateWorkflow(current.id, sent));
+          await sendIntegrations(current.id, current);
+        } else setList([...(loaded() ?? []), await api().createWorkflow(full)]);
       });
       if (ok) reset();
       return;
@@ -323,7 +328,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         const grant = await giveKey(current.id, sent.name, sent.saves, scope);
         if (grant === "cancelled") return note("Nothing was saved: you cancelled giving the server the key.");
         if ("error" in grant) return note(grant.error, "error");
-        if (await attempt(async () => replace(await api().updateWorkflow(current.id, { ...sent, key: grant })))) reset();
+        if (await attempt(async () => {
+          replace(await api().updateWorkflow(current.id, { ...sent, key: grant }));
+          await sendIntegrations(current.id, current);
+        })) reset();
         return;
       }
       // Asked first, so a server that can't hold a key refuses before anything is made.
@@ -447,14 +455,33 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   };
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
   // The trust list, for a saved workflow of the member's own that a change starts.
-  const trustOffered = () => !owned() && !reviewing() && !!editing()?.writers?.length && draft.starts.some((s) => s.start.kind === "change");
-  const [devices] = createResource(() => trustOffered() && editing()!.id, () => api().devices().catch(() => [] as Device[]), { initialValue: [] });
+  const trustable = () => !owned() && !reviewing() && !!editing() && draft.starts.some((s) => s.start.kind === "change");
+  const [devices] = createResource(() => trustable() && editing()!.id, () => api().devices().catch(() => [] as Device[]), { initialValue: [] });
+  const [connections] = createResource(() => trustable() && editing()!.id, () => api().connections().catch(() => [] as Provider[]), { initialValue: [] });
+  const starters = () => integrationStarters(connections(), draft.starts.map((s) => s.start));
+  const trustOffered = () => trustable() && (!!editing()!.writers?.length || starters().length > 0);
   async function tickFull(writer: WorkflowWriter, box: HTMLInputElement) {
     if (box.checked && !(await confirmFullAccess(writer.name))) {
       box.checked = false;
       return;
     }
     setFullAccess((set) => toggled(set, writer.id, box.checked));
+  }
+  async function tickIntegration(p: Provider, box: HTMLInputElement) {
+    if (box.checked && !(await confirmFullAccess(p.name, true))) {
+      box.checked = false;
+      return;
+    }
+    setFullIntegrations((set) => toggled(set, p.provider, box.checked));
+  }
+  // Each connected account has its own route; only those whose tick changed are sent.
+  async function sendIntegrations(id: string, before: Workflow) {
+    if (!trustOffered()) return;
+    const was = new Set(before.full_access_integrations ?? []);
+    for (const p of starters()) {
+      const now = fullIntegrations().has(p.provider);
+      if (now !== was.has(p.provider)) replace(await api().setWorkflowIntegration(id, p.provider, now ? "full" : "limited"));
+    }
   }
   const keyLive = () => (!!copy() && !copy()!.expired) || granting();
   const risky = () =>!fixed() && !runsOnDevice() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
@@ -742,6 +769,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                   <label class="check">
                     <input type="checkbox" checked={fullAccess().has(writer.id)} onChange={(e) => void tickFull(writer, e.currentTarget)} />
                     <span>{writer.name} <span class="muted">{writerReach(writer, devices())}</span></span>
+                  </label>
+                )}</For>
+                <For each={starters()}>{(p) => (
+                  <label class="check">
+                    <input type="checkbox" checked={fullIntegrations().has(p.provider)} onChange={(e) => void tickIntegration(p, e.currentTarget)} />
+                    <span>{p.name} <span class="muted">brings in text other people wrote</span></span>
                   </label>
                 )}</For>
                 <div class="hint">Other clients start it with their own access only.</div>

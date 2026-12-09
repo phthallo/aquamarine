@@ -606,6 +606,8 @@ export class Api {
   updateWorkflow(id: string, attrs: Partial<WorkflowAttrs> & { enabled?: boolean; key?: WorkflowKeyGrant; full_access_clients?: string[] }) { return this.patch<Workflow>(`/workflows/${id}`, attrs); }
   // One client's access: the answer to a `workflow_limited` notification.
   setWorkflowClient(id: string, clientId: string, access: "full" | "limited") { return this.put<Workflow>(`/workflows/${id}/clients/${clientId}`, { access }); }
+  // A connected account's access, by provider ("todoist").
+  setWorkflowIntegration(id: string, provider: string, access: "full" | "limited") { return this.put<Workflow>(`/workflows/${id}/integrations/${provider}`, { access }); }
   // The public key a desktop wraps a workflow's copies to, and the hosts the
   // confirmation names. 422 when the server has no encryption key of its own.
   workflowKeyHolder() { return this.get<WorkflowKeyHolder>("/workflows/key_holder"); }
