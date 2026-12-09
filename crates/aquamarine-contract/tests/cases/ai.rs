@@ -9489,7 +9489,8 @@ fn workflow_change_limited(env: &Env) -> Outcome {
             return Err(format!("the member was told {} times", notes.len()));
         }
         if notes[0]["data"]
-            != json!({ "workflow_id": id, "client": { "id": client_id, "name": "Contract" },
+            != json!({ "workflow_id": id, "workflow_name": "Triage", "ran": true,
+                       "client": { "id": client_id, "name": "Contract" },
                        "unreached": ["notes", "projects", "calendar events", "routines",
                                      "extension records", "web pages", "remote MCP servers"] })
         {
@@ -9728,7 +9729,7 @@ fn workflow_change_synced(env: &Env) -> Outcome {
             return Err(format!("the run Slack started keeps its reach: {context}"));
         }
         let told = notified(&ws, &ws.token, "workflow_limited")?;
-        let data = json!({ "workflow_id": id,
+        let data = json!({ "workflow_id": id, "workflow_name": "Triage", "ran": true,
                            "integration": { "provider": "slack", "name": "Slack" },
                            "unreached": ["notes", "projects", "calendar events", "routines",
                                          "extension records", "web pages"] });
