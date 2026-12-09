@@ -81,7 +81,7 @@ interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: b
 // `ids`: the notes or files it is about, which an action on it works on.
 export interface FolderNotice { kind: NoticeKind; text: string; ids?: string[] }
 const noticeKey = (text: string, ids?: string[]) => (ids ? [...ids].sort().join("\n") : text);
-type NoticeKind = "differing" | "missing" | "gone" | "archived" | "earlier" | "unreadable";
+type NoticeKind = "differing" | "missing" | "gone" | "archived" | "earlier";
 export const NOTICE_ACTIONS: Partial<Record<NoticeKind, string>> = { differing: "Import as new notes", missing: "Archive those notes", gone: "Remove those files" };
 interface SectionEntry { id?: string; name?: string; items?: string[] }
 // A task deleted from a list file, with the tasks of the lines around it
@@ -330,8 +330,6 @@ export class Vault extends EventTarget {
   private keptRoot: string | null = null;
   private runGeneration = 0;
   private runAccount: string | null = null;
-  // Files this run found and could not read.
-  private unreadable = new Set<string>();
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
   private cached: Index | null = null;
@@ -481,7 +479,6 @@ export class Vault extends EventTarget {
     this.error = this.watchError;
     this.root = this.path;
     this.listed.clear();
-    this.unreadable.clear();
     const generation = this.store.generation;
     this.runGeneration = generation;
     this.runAccount = this.account;
@@ -511,9 +508,6 @@ export class Vault extends EventTarget {
       if (switched()) return;
       // Note files not yet read are not written over.
       await this.mirror(generation, pulled, !blocked && read);
-      const unreadable = this.unreadable.size;
-      if (unreadable) this.tell("unreadable", `${unreadable === 1 ? "1 file" : `${unreadable} files`} could not be read and ${unreadable === 1 ? "was" : "were"} left as ${unreadable === 1 ? "it is" : "they are"}.`, [...this.unreadable]);
-      else if (pulled) this.untell("unreadable");
       if (this.cached) await this.writeIndex(this.cached);
       if (blocked) {
         this.dirty = true;
@@ -698,7 +692,6 @@ export class Vault extends EventTarget {
   // index entry for a note, this session's last write for any other file.
   async put(rel: string, text: string, entry?: IndexEntry | null) {
     this.stopIfSwitched();
-    if (this.unreadable.has(rel)) return false;
     const h = hash(text);
     if (entry ? entry.hash === h : entry === undefined && this.written.get(rel) === h) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
@@ -833,7 +826,7 @@ export class Vault extends EventTarget {
     for (const old of removals) {
       if (store.stale(generation)) return stop();
       if (await this.editedOnDisk([old])) this.dirty = true;
-      else if (!this.unreadable.has(old.path)) await this.fs!.remove(this.file(old.path));
+      else await this.fs!.remove(this.file(old.path));
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
     // A file at a new path that the index does not track was made in the
@@ -852,11 +845,6 @@ export class Vault extends EventTarget {
       }
       if (store.stale(generation)) return stop();
       await this.put(path, text, old);
-      if (this.unreadable.has(path)) {
-        if (old) next[id] = old;
-        else delete next[id];
-        continue;
-      }
       index.pages[id] = next[id];
     }
     if (store.stale(generation)) return stop();
@@ -895,17 +883,16 @@ export class Vault extends EventTarget {
   }
 
   // The file's text; null when there is no file. A file there that can't be
-  // read is undefined, and is not written over or removed this run.
-  private async readFile(rel: string): Promise<string | null | undefined> {
+  // read (a link to nothing, no permission) fails the run.
+  private async readFile(rel: string): Promise<string | null> {
     try {
       return await this.fs!.readText(this.file(rel));
-    } catch {
+    } catch (e) {
       const path = this.file(rel);
       const slash = path.lastIndexOf("/");
       const entries = await this.fs!.readDir(path.slice(0, slash)).catch(() => []);
-      if (!entries.some((e) => e.name === path.slice(slash + 1))) return null;
-      this.unreadable.add(rel);
-      return undefined;
+      if (!entries.some((entry) => entry.name === path.slice(slash + 1))) return null;
+      throw e;
     }
   }
 
@@ -962,7 +949,6 @@ export class Vault extends EventTarget {
   }
 
   // Whether any of these files differs from what the index says was written.
-  // A file that can't be read is not counted; it is left as it is.
   async editedOnDisk(entries: IndexEntry[]) {
     for (const entry of entries) {
       const text = await this.readFile(entry.path);
@@ -976,7 +962,7 @@ export class Vault extends EventTarget {
   async readTaskFile(rel: string) {
     const text = await this.readFile(rel);
     this.stopIfSwitched();
-    return text ?? null;
+    return text;
   }
 
   // The lines of a task list that aren't tasks, without trailing blanks.
@@ -1012,9 +998,8 @@ export class Vault extends EventTarget {
       if (text != null) found.push([rel, text]);
     }
     // An earlier version note cannot be made while notes cannot be written;
-    // a folder with no lists needs none. A list that can't be read is
-    // waited for.
-    if ((found.length && this.store.writeBlockedNow("pages")) || [...TASK_PATHS].some((rel) => this.unreadable.has(rel))) {
+    // a folder with no lists needs none.
+    if (found.length && this.store.writeBlockedNow("pages")) {
       this.dirty = true;
       return;
     }
@@ -1237,15 +1222,22 @@ export class Vault extends EventTarget {
       this.dirty = true;
       return false;
     }
+    // Every note file is read before anything is applied, so a file that
+    // can't be read fails the run with nothing changed.
+    const texts = new Map<string, string>();
+    for (const rel of notes ? await this.notes("") : []) {
+      const text = await this.readFile(rel);
+      if (text != null) texts.set(rel, text);
+    }
+    this.stopIfSwitched();
+    // A folder whose disk is not mounted reads as empty; archiving every
+    // note then would empty the workspace.
+    if (notes && !texts.size && Object.keys(index.pages).length) throw new Error("The workspace folder has no notes in it. Nothing was changed.");
     await this.adoptTasks(index);
     await this.pullTasks(index);
     if (!notes) return true;
-    const files = await this.notes("");
-    // A folder whose disk is not mounted reads as empty; archiving every
-    // note then would empty the workspace.
-    if (!files.length && Object.keys(index.pages).length) throw new Error("The workspace folder has no notes in it. Nothing was changed.");
     let touched = false;
-    const onDisk = new Set(files);
+    const onDisk = new Set(texts.keys());
     const known = new Set(Object.values(index.pages).map((e) => e.path));
     // A file matched by id alone (hash "") was never applied to its note, so
     // its removal says nothing about the note: only the entry goes.
@@ -1256,17 +1248,8 @@ export class Vault extends EventTarget {
     const relocated: string[] = [];
     const added: [string, string][] = [];
     const archived: string[] = [];
-    // A file that can't be read (a link to nothing, no permission) is left
-    // out of this run, and said once at the end of the run.
-    const read = async (rel: string) => {
-      const text = await this.readFile(rel);
-      this.stopIfSwitched();
-      return text ?? null;
-    };
-    for (const rel of files) {
+    for (const [rel, text] of texts) {
       if (known.has(rel)) continue;
-      const text = await read(rel);
-      if (text == null) continue;
       // A moved file names its note in its frontmatter. One whose id line
       // was deleted still holds what was last written to its old path, or
       // was moved to another folder and then edited before this read: it
@@ -1357,8 +1340,7 @@ export class Vault extends EventTarget {
     // note with the file's title and text and no file of its own is it.
     for (const [id, e] of Object.entries(index.pages)) {
       if (store.pages.has(id) || !onDisk.has(e.path) || !store.syncedAt) continue;
-      const text = await read(e.path);
-      if (text == null) continue;
+      const text = texts.get(e.path)!;
       const dropped = isLocal(id) && store.droppedNote(id);
       if ((!isLocal(id) || dropped) && unchanged(text, e)) continue;
       if (isLocal(id) && !dropped) {
@@ -1394,8 +1376,7 @@ export class Vault extends EventTarget {
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
       if (e.hash !== "" || !onDisk.has(e.path) || page?.body == null) continue;
-      const text = await read(e.path);
-      if (text == null) continue;
+      const text = texts.get(e.path)!;
       if (sameText(text, page)) {
         Object.assign(e, { hash: hash(text), body: page.body, plain: normal(stripId(text, id)) === normal(page.body) });
         delete e.held;
@@ -1436,8 +1417,8 @@ export class Vault extends EventTarget {
     for (const [id, e] of Object.entries(index.pages)) {
       const page = store.pages.get(id);
       if (!onDisk.has(e.path) || !page || e.hash === "") continue;
-      const text = await read(e.path);
-      if (text == null || unchanged(text, e)) continue;
+      const text = texts.get(e.path)!;
+      if (unchanged(text, e)) continue;
       const body = stripId(text, id);
       e.hash = hash(text);
       touched = true;
