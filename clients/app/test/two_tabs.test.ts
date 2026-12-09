@@ -106,6 +106,40 @@ describe("two tabs", () => {
     expect(read.mock.calls.filter(([k]) => k.startsWith("outbox:"))).toEqual([]);
   });
 
+  it("sends a closed tab's edit of a task this tab made offline and has since sent to the task's server id", async () => {
+    const locks = webLocks();
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const a = await open(storage, server.fetch);
+    stores.push(a);
+    await vi.waitFor(() => expect(a.syncedAt).not.toBeNull());
+    server.state.down = true;
+    await a.capture("Plan the trip");
+    await a.saveNow();
+    const local = [...a.tasks.values()].find((t) => t.title === "Plan the trip")!.id;
+    // Opened since, from this tab's copy, so it knows the task by its local id.
+    const [lockA] = locks.tabs();
+    // A closed tab sends nothing more, though a request was on its way.
+    let closed = false;
+    const b = await open(storage, ((u: string, i: RequestInit) => (closed ? Promise.reject(new TypeError("closed")) : server.fetch(u, i))) as never);
+    stores.push(b);
+    await vi.waitFor(() => expect(b.tasks.has(local)).toBe(true));
+    await vi.waitFor(() => expect(locks.tabs()).toHaveLength(2));
+    const lockB = locks.tabs().find((n) => n !== lockA)!;
+    await b.updateTask(local, { title: "Plan the trip to Lisbon" });
+    await b.saveNow();
+    b.stop();
+    closed = true;
+    server.state.down = false;
+    const online = server.state.requests.length;
+    await a.flush();
+    const id = server.state.tasks.find((t: { title: string }) => t.title === "Plan the trip")!.id;
+    locks.close(lockB);
+    await a.sync();
+    await vi.waitFor(() => expect(a.pending).toBe(0));
+    expect(server.state.requests.slice(online).filter((r) => r.method === "PATCH" && r.body?.title === "Plan the trip to Lisbon").map((r) => r.path)).toEqual([`/tasks/${id}`]);
+  });
+
   it("sends the offline writes of closed tabs in the order they were made", async () => {
     const locks = webLocks();
     const { server, storage, a, b } = await twoTabs();

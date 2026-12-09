@@ -110,6 +110,24 @@ function byAge(lists: unknown[][]): unknown[] {
   }
 }
 
+// Points queued writes at the server's id for a record made on this device.
+function relink(entries: Entry[], local: string, id: string) {
+  for (const entry of entries) {
+    if ("id" in entry && entry.id === local) entry.id = id;
+    if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
+    if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
+    if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
+    if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
+    if ("attrs" in entry) {
+      const attrs = entry.attrs as Record<string, unknown>;
+      for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;
+      if (entry.kind === "routine.create" || entry.kind === "routine.update") {
+        for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
+      }
+    }
+  }
+}
+
 function keptEntries(text: string | null): unknown[] | null {
   try {
     const list = JSON.parse(text || "null")?.outbox;
@@ -586,6 +604,8 @@ export class Store extends EventTarget {
     const { text, taken } = await this.readOutbox(key, true);
     if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
     this._outboxText = text;
+    // Queued in the closed tab against a record this tab has since sent.
+    for (const [local, id] of this.adopted) relink(taken as Entry[], local, id);
     this.outbox = byAge([taken, this.outbox]) as Entry[];
     this.changed();
     void this.snapshot();
@@ -2549,20 +2569,7 @@ export class Store extends EventTarget {
     for (const page of this.pages.values()) if (page.parent_id === local) page.parent_id = id;
     for (const record of [...this.tasks.values(), ...this.projects.values()]) if (record.page_id === local) record.page_id = id;
     for (const routine of this.routines.values()) for (const step of routine.steps || []) if (step.page_id === local) step.page_id = id;
-    for (const entry of this.outbox) {
-      if ("id" in entry && entry.id === local) entry.id = id;
-      if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
-      if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
-      if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
-      if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
-      if ("attrs" in entry) {
-        const attrs = entry.attrs as Record<string, unknown>;
-        for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;
-        if (entry.kind === "routine.create" || entry.kind === "routine.update") {
-          for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
-        }
-      }
-    }
+    relink(this.outbox, local, id);
   }
 
   // One task per line the server will make, so an unsent capture of a list
