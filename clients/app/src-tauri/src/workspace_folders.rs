@@ -152,7 +152,12 @@ fn kept_path(scope: &Scope, path: &Path) -> Result<PathBuf, String> {
     if !path.is_absolute() || !plain {
         return Err(again());
     }
-    let folder = fs::canonicalize(path).map_err(|_| again())?;
+    let folder = fs::canonicalize(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => {
+            "The workspace folder isn't there. Reconnect the drive or choose the folder again.".to_string()
+        }
+        _ => again(),
+    })?;
     if !folder.is_dir() || !scope.is_allowed(folder.join("a").join("b")) {
         return Err(again());
     }
@@ -356,6 +361,17 @@ mod tests {
         ] {
             assert!(kept_path(&scope, &refused).is_err(), "{}", refused.display());
         }
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_says_so() {
+        let root = TempDir::new("gone");
+        let folder = root.0.join("unmounted");
+        let scope = plugin_scope();
+        assert_eq!(
+            kept_path(&scope, &folder),
+            Err("The workspace folder isn't there. Reconnect the drive or choose the folder again.".to_string())
+        );
     }
 
     // Allowed by the path with links resolved (as a workspace folder kept
