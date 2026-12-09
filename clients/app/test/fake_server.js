@@ -191,6 +191,9 @@ export function fakeServer(options = {}) {
     // How many of the next note or tag writes meet a concurrent change twice,
     // and are answered 409 with nothing written.
     deadlocks: 0,
+    // The encrypted collections whose key the person leaving gave other
+    // members whose devices haven't opened it (`members::unopened_keys`).
+    unopenedKeys: options.unopenedKeys || 0,
     onboardingStep: /** @type {string | null} */ (null),
     onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
     comments: /** @type {any[]} */ ([])
@@ -386,8 +389,13 @@ export function fakeServer(options = {}) {
     const membersPayload = () => ({ members: state.members, invitations: state.invitations, files: state.storage });
     if (path === "/settings/members") return json(membersPayload());
     const you = () => state.members.find((m) => m.you);
+    // `members::unopened_keys`: keys the leaver gave that other members' devices haven't opened.
+    const stranded = () => state.unopenedKeys > 0 && !body?.confirm_unopened_keys
+      && json({ error: `${state.unopenedKeys} encrypted collection${state.unopenedKeys === 1 ? " has" : "s have"} a key the other members' devices haven't opened yet. They open it the next time they use the app.` }, 409);
     if (path === "/settings/membership" && method === "DELETE") {
       if (you()?.role === "owner") return json({ error: "The owner cannot leave the workspace. Delete it instead, once it has no other members." }, 422);
+      const refused = stranded();
+      if (refused) return refused;
       state.members = state.members.filter((m) => !m.you);
       me.accounts = me.accounts.filter((a) => a.id !== me.account.id);
       return json(null, 204);
@@ -401,6 +409,8 @@ export function fakeServer(options = {}) {
         return json({ error: "That code is not right. Check it and try again." }, 422);
       }
       if (you()?.role === "owner" && state.members.length > 1) return json({ error: `You own ${me.account.name}, which has other members. Remove them or delete that workspace first.` }, 422);
+      const refused = stranded();
+      if (refused) return refused;
       const live = state.pages.filter((p) => p.publication?.live);
       if (live.length && !body.confirm_takedown) {
         return json({ error: `This takes ${live.length === 1 ? "a published page" : `${live.length} published pages`} offline.`, publications: live.map((p) => ({ title: p.title, path: p.publication.path, url: `https://s${p.publication.path}` })), linked_from: [] }, 409);
@@ -410,6 +420,13 @@ export function fakeServer(options = {}) {
       return json(null, 204);
     }
     const membership = path.match(/^\/settings\/members\/([^/]+)$/);
+    if (membership && method === "DELETE") {
+      if (!state.members.some((m) => m.id === membership[1])) return json({ error: "not found" }, 404);
+      const refused = stranded();
+      if (refused) return refused;
+      state.members = state.members.filter((m) => m.id !== membership[1]);
+      return json(null, 204);
+    }
     if (membership && method === "PATCH") {
       const record = state.members.find((m) => m.id === membership[1]);
       if (!record) return json({ error: "not found" }, 404);

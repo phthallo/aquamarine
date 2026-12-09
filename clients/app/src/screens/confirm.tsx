@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { ApiError } from "../api";
 
 export interface ConfirmOptions {
   body?: string;
@@ -12,6 +13,30 @@ export interface ConfirmOptions {
   check?: { label: string; checked: boolean };
   // The action stays off until this text is typed.
   typed?: string;
+  // The action as plain text after Cancel, for going ahead against advice.
+  quiet?: boolean;
+}
+
+// The server's 409 when the person leaving gave another member a key that
+// member's devices have not opened yet (`members::unopened_keys`).
+export function unopenedKeys(e: unknown): string | null {
+  return e instanceof ApiError && e.status === 409 && e.message.includes("haven't opened yet") ? e.message : null;
+}
+
+// Runs `act`, and when the server answers that the person leaving would
+// strand keys, asks with its message whether to go ahead; then `act` runs
+// again with `confirmUnopened` set. Resolves false when the person backs out.
+export async function withUnopenedKeys(title: string, anyway: string, act: (confirmUnopened: boolean) => Promise<unknown>): Promise<boolean> {
+  try {
+    await act(false);
+    return true;
+  } catch (e) {
+    const message = unopenedKeys(e);
+    if (!message) throw e;
+    if (!(await confirm(title, { body: message, action: anyway, quiet: true }))) return false;
+    await act(true);
+    return true;
+  }
 }
 
 // Writes not yet sent stay on this device and go once this person opens the
@@ -82,7 +107,7 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
     // Enter must not confirm something that cannot be undone.
     const focus = (e: Event) => {
       e.preventDefault();
-      (field ?? (options.danger ? cancel : action))?.focus();
+      (field ?? (options.danger || options.quiet ? cancel : action))?.focus();
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
@@ -100,10 +125,17 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
               <input ref={field} type="text" autocomplete="off" spellcheck={false} value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
             </label>
           </Show>
-          <div class="form-actions">
-            <Button ref={action} variant={options.danger ? "destructive" : "default"} disabled={!matches()} onClick={() => close(true)}>{options.action || "OK"}</Button>
-            <Button ref={cancel} variant="outline" onClick={() => close(false)}>{options.cancel || "Cancel"}</Button>
-          </div>
+          <Show when={options.quiet} fallback={
+            <div class="form-actions">
+              <Button ref={action} variant={options.danger ? "destructive" : "default"} disabled={!matches()} onClick={() => close(true)}>{options.action || "OK"}</Button>
+              <Button ref={cancel} variant="outline" onClick={() => close(false)}>{options.cancel || "Cancel"}</Button>
+            </div>
+          }>
+            <div class="form-actions">
+              <Button ref={cancel} variant="outline" onClick={() => close(false)}>{options.cancel || "Cancel"}</Button>
+              <Button ref={action} variant="danger-quiet" disabled={!matches()} onClick={() => close(true)}>{options.action || "OK"}</Button>
+            </div>
+          </Show>
         </DialogContent>
       </Dialog>
     );

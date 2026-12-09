@@ -246,12 +246,16 @@ export class Api {
     return this.send("DELETE", `/accounts/${id}`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
   }
   // A member other than the owner leaves the open workspace.
-  leaveMembership() { return this.delete("/settings/membership"); }
+  // `confirmUnopened`: go ahead though another member's devices have not
+  // opened a key this person gave them (answered 409 otherwise).
+  leaveMembership(confirmUnopened = false) {
+    return this.send("DELETE", "/settings/membership", { body: confirmUnopened ? { confirm_unopened_keys: true } : undefined });
+  }
   // Deletes the signed-in person's account, confirmed with a fresh emailed
   // code and its request's `pending` token. Workspaces they own alone go
   // too; their published pages go offline only with `confirmTakedown`.
-  deleteProfile(code: string, pending: string, confirmTakedown = false) {
-    return this.send("DELETE", "/profile", { body: { code, pending, ...(confirmTakedown ? { confirm_takedown: true } : {}) } });
+  deleteProfile(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}) {
+    return this.send("DELETE", "/profile", { body: { code, pending, ...(confirm.takedown ? { confirm_takedown: true } : {}), ...(confirm.unopenedKeys ? { confirm_unopened_keys: true } : {}) } });
   }
 
   // Onboarding
@@ -509,7 +513,9 @@ export class Api {
   updateWebhook(id: string, attrs: Partial<Pick<Webhook, "url" | "events" | "enabled">>) { return this.patch<Webhook>(`/settings/webhooks/${id}`, attrs); }
   deleteWebhook(id: string) { return this.delete(`/settings/webhooks/${id}`); }
   members() { return this.get<Members>("/settings/members"); }
-  removeMember(id: string) { return this.delete(`/settings/members/${id}`); }
+  removeMember(id: string, confirmUnopened = false) {
+    return this.send("DELETE", `/settings/members/${id}`, { body: confirmUnopened ? { confirm_unopened_keys: true } : undefined });
+  }
   // The owner only. Answers the members list.
   setMemberRole(id: string, role: "admin" | "member") { return this.patch<Members>(`/settings/members/${id}`, { role }); }
   // Answers the members list: an address with a profile joins at once, any

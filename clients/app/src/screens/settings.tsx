@@ -9,7 +9,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 import { newWorkspace } from "./gate";
-import { confirm, confirmLeave } from "./confirm";
+import { confirm, confirmLeave, withUnopenedKeys } from "./confirm";
 import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
@@ -205,7 +205,7 @@ function Workspace(props: { store: Store }) {
   async function leave() {
     const name = store().workspaceName || "this workspace";
     if (!(await confirm(`Leave ${name}?`, { body: "You lose access to its notes, tasks and calendar. What you added stays.", action: "Leave", danger: true }))) return;
-    await attempt(() => props.store.leaveMembership());
+    await attempt(() => withUnopenedKeys(`Leave ${name}?`, "Leave anyway", (go) => props.store.leaveMembership(go)));
   }
   async function deleteWorkspace() {
     const offline = (urls: string[]) =>

@@ -5,6 +5,7 @@ import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } from "~/ui/dialog";
 import { errorText } from "../../notify";
 import { shortList } from "../takedown";
+import { unopenedKeys } from "../confirm";
 
 // The last row of Sign-in and devices.
 export function DeleteAccount(props: { store: Store }) {
@@ -29,6 +30,8 @@ function deleteAccount(store: Store) {
     const [error, setError] = createSignal("");
     // Set once the server said which published pages go offline.
     const [takedown, setTakedown] = createSignal<string | null>(null);
+    // Set once the server said other members' devices haven't opened a key yet.
+    const [unopened, setUnopened] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
 
     async function run(action: () => Promise<void>) {
@@ -56,9 +59,11 @@ function deleteAccount(store: Store) {
       const typed = code().trim();
       if (!typed) throw new Error("Enter the code from the email.");
       try {
-        await store.deleteAccount(typed, pending()!, takedown() != null);
+        await store.deleteAccount(typed, pending()!, { takedown: takedown() != null, unopenedKeys: unopened() != null });
         close();
       } catch (e) {
+        const keys = unopenedKeys(e);
+        if (keys) return void setUnopened(keys);
         if (!(e instanceof ApiError && e.status === 409 && Array.isArray(e.data?.publications))) throw e;
         const urls: string[] = e.data.publications.map((p: { url: string }) => p.url);
         setTakedown(`${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline permanently: ${shortList(urls)}.`);
@@ -87,12 +92,21 @@ function deleteAccount(store: Store) {
                 <input type="text" autocomplete="one-time-code" spellcheck={false} value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
               </label>
               <Show when={takedown()}><p>{takedown()}</p></Show>
+              <Show when={unopened()}><p>{unopened()}</p></Show>
               <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-              <div class="form-actions">
-                <Button type="submit" variant="destructive" disabled={busy() || !code().trim()}>{busy() ? "Deleting" : "Delete account"}</Button>
-                <Button variant="outline" onClick={() => close()}>Cancel</Button>
-                <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
-              </div>
+              {/* Once the server warned of keys left unopened, going ahead is the quiet choice. */}
+              <Show when={unopened()} fallback={
+                <div class="form-actions">
+                  <Button type="submit" variant="destructive" disabled={busy() || !code().trim()}>{busy() ? "Deleting" : "Delete account"}</Button>
+                  <Button variant="outline" onClick={() => close()}>Cancel</Button>
+                  <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
+                </div>
+              }>
+                <div class="form-actions">
+                  <Button variant="outline" onClick={() => close()}>Cancel</Button>
+                  <Button type="submit" variant="danger-quiet" disabled={busy() || !code().trim()}>{busy() ? "Deleting" : "Delete anyway"}</Button>
+                </div>
+              </Show>
             </form>
           </Show>
         </DialogContent>
