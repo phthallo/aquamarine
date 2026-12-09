@@ -711,8 +711,9 @@ export class Vault extends EventTarget {
     const index = await this.index();
     if (notes && !(await this.mirrorNotes(index, generation, pulled))) return;
     if (store.stale(generation)) return;
-    // Lists written from records not loaded yet would be empty.
-    if (index.tasks && store.syncedAt) await this.mirrorTasks(index);
+    // Lists written from records not loaded yet would be empty. Tasks
+    // restored from this device's copy are the workspace's as last synced.
+    if (index.tasks && store.tasksLoaded) await this.mirrorTasks(index);
     const prefs = store.preferences;
     await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));

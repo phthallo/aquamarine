@@ -1127,6 +1127,36 @@ describe("vault", () => {
     expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages[made.id].path).toBe("A-B test-.md");
   });
 
+  it("writes a task added offline into its list after a start restored from this device's copy", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    first.stop();
+    server.state.down = true;
+    const store = new Store(first.storage, { fetch: server.fetch });
+    store.restore();
+    const vault = new Vault(store, fs);
+    await store.createTask({ title: "Water plants" });
+    await vault.run();
+    expect(store.syncedAt).toBeNull();
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Water plants");
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Buy milk");
+    store.stop();
+  });
+
+  it("writes no task list at a start with no copy on this device and no sync", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    first.stop();
+    const lists = () => [...fs.files].filter(([p]) => p.startsWith("/v/Tasks/") || p === "/v/.aquamarine/tasks.json");
+    const before = lists();
+    server.state.down = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
+    store.restore();
+    await new Vault(store, fs).run();
+    expect(lists()).toEqual(before);
+    store.stop();
+  });
+
   it("reads back the file of a note made from the folder and lost before it was sent", async () => {
     const { server, store: first, fs, vault: firstVault } = await setup();
     await firstVault.run();
