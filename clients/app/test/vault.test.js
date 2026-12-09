@@ -659,14 +659,14 @@ describe("vault", () => {
     const archived = () => server.state.pages.filter((p) => /^Day \d$/.test(p.title) && p.archived_at).length;
     expect(archived()).toBe(0);
     expect(fs.files.has("/v/Day 1.md")).toBe(false);
-    expect(document.getElementById("note").textContent).toBe("The workspace folder needs a look.Show");
+    expect(document.getElementById("note").textContent).toBe("Some files in the workspace folder weren't synced.Show");
     // A later toast does not lose it: the notice stays, past a restart.
     document.getElementById("note").textContent = "";
-    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).notices.map((n) => n.text)).toEqual(["6 notes have no file in the folder. Nothing was changed."]);
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).notices.map((n) => n.text)).toEqual(["6 notes have no file in the folder."]);
     const again = new Vault(store, fs);
     await again.run();
-    expect(again.notices.map((n) => n.text)).toEqual(["6 notes have no file in the folder. Nothing was changed."]);
-    expect(document.getElementById("note").textContent).toBe("The workspace folder needs a look.Show");
+    expect(again.notices.map((n) => n.text)).toEqual(["6 notes have no file in the folder."]);
+    expect(document.getElementById("note").textContent).toBe("Some files in the workspace folder weren't synced.Show");
 
     await again.act("missing");
     await vi.waitFor(() => expect([...store.pages.values()].filter((p) => /^Day \d$/.test(p.title) && p.archived_at)).toHaveLength(6));
@@ -915,7 +915,7 @@ describe("vault", () => {
     await store.refresh();
     await vault.run();
     expect(fs.files.has("/v/Day 1.md")).toBe(true);
-    expect(vault.notices.map((n) => n.text)).toEqual(["6 files belong to notes that are gone. Nothing was changed."]);
+    expect(vault.notices.map((n) => n.text)).toEqual(["6 files belong to notes that are gone."]);
     await vault.act("gone");
     expect([1, 2, 3, 4, 5, 6].filter((i) => fs.files.has(`/v/Day ${i}.md`))).toEqual([]);
     expect(vault.notices).toEqual([]);
@@ -1283,7 +1283,7 @@ describe("vault", () => {
     expect(titles()).toEqual([]);
     for (const [path, text] of stale) expect(fs.files.get(path)).toBe(text);
     expect(server.state.pages.find((p) => p.id === "n1").body).toBe("Day 1 notes\n");
-    expect(vault.notices.map((n) => n.text)).toEqual(["6 files differ from your notes. Nothing was changed."]);
+    expect(vault.notices.map((n) => n.text)).toEqual(["6 files differ from your notes."]);
 
     await vault.act("differing");
     await vi.waitFor(() => expect([...store.pages.values()].filter((p) => p.title.endsWith("(from folder)"))).toHaveLength(6));
@@ -1366,7 +1366,7 @@ describe("vault", () => {
       for (let i = 1; i <= 7; i++) fs.files.set(`/v/Day ${i}.md`, fs.files.get(`/v/Day ${i}.md`).replace(`Day ${i} notes`, "From a backup"));
       const vault = new Vault(store, fs);
       await vault.run();
-      expect(vault.notices.map((n) => n.text), change).toEqual(["7 files differ from your notes. Nothing was changed."]);
+      expect(vault.notices.map((n) => n.text), change).toEqual(["7 files differ from your notes."]);
       const gone = change === "deleted" ? [1, 2, 3, 4, 5, 6, 7] : [1, 2];
       for (const i of gone) fs.files.delete(`/v/Day ${i}.md`);
       await vault.run();
@@ -1583,7 +1583,7 @@ describe("vault", () => {
     }
     expect(fs.files.get("/v/Day 1.md")).toBe(before);
     expect(fs.files.get("/v/Day 1 (2).md")).toContain("New day\n");
-    expect(vault.notices.map((n) => n.text)).toEqual(["6 files belong to notes that are gone. Nothing was changed."]);
+    expect(vault.notices.map((n) => n.text)).toEqual(["6 files belong to notes that are gone."]);
     await expectCleanRun({ server, store, fs, vault });
     expect(server.state.pages.find((p) => p.id === "y1").body).toBe("New day\n");
   });

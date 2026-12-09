@@ -655,7 +655,7 @@ export class Vault extends EventTarget {
   private alert(index: Index) {
     if (this.alerted || !index.notices?.length) return;
     this.alerted = true;
-    note("The workspace folder needs a look.", "warning", { label: "Show", run: () => { location.hash = "#/settings/members-and-folder"; } });
+    note("Some files in the workspace folder weren't synced.", "warning", { label: "Show", run: () => { location.hash = "#/settings/members-and-folder"; } });
   }
 
   async act(kind: NoticeKind) {
@@ -796,7 +796,7 @@ export class Vault extends EventTarget {
     if (unasked.length > MISSING_UNASKED) {
       for (const [id, old] of unasked) next[id] = old;
       removals.push(...gone.filter(([id]) => !next[id]).map(([, old]) => old));
-      this.tell(index, "gone", `${unasked.length} files belong to notes that are gone. Nothing was changed.`, unasked.map(([id]) => id));
+      this.tell(index, "gone", unasked.length === 1 ? "1 file belongs to a note that is gone." : `${unasked.length} files belong to notes that are gone.`, unasked.map(([id]) => id));
     } else {
       this.untell(index, "gone");
       removals.push(...gone.map(([, old]) => old));
@@ -1321,7 +1321,7 @@ export class Vault extends EventTarget {
     const told = [...hold].sort().join("\n");
     if (hold.size && told !== this.toldMissing) {
       this.toldMissing = told;
-      this.tell(index, "missing", `${hold.size} notes have no file in the folder. Nothing was changed.`, [...hold]);
+      this.tell(index, "missing", hold.size === 1 ? "1 note has no file in the folder." : `${hold.size} notes have no file in the folder.`, [...hold]);
     } else if (!hold.size) {
       this.untell(index, "missing");
     }
@@ -1407,7 +1407,7 @@ export class Vault extends EventTarget {
       for (const [e] of unaskedFiles) e.held = true;
       // Held files were told about when they were held: a dismissed notice
       // stays dismissed until another file differs.
-      if (fresh) this.tell(index, "differing", `${unaskedFiles.length} files differ from your notes. Nothing was changed.`, unaskedFiles.map(([e]) => e.path));
+      if (fresh) this.tell(index, "differing", unaskedFiles.length === 1 ? "1 file differs from your notes." : `${unaskedFiles.length} files differ from your notes.`, unaskedFiles.map(([e]) => e.path));
     } else {
       this.untell(index, "differing");
     }
