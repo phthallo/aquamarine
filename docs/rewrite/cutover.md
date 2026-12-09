@@ -301,6 +301,28 @@ Done in the repository:
 - The server and the app must ship in the same deploy: an emailed sign-in
   code is accepted only with the `pending` token that `POST /session/code`
   answers, and the server has no path for an app that does not send it.
+  The desktop app has no updater, so an installed desktop build cannot sign
+  in with an emailed code until it is rebuilt and installed again.
+- Back up the database before deploying the workflow and sign-in work.
+  There is no rollback to the previous image without restoring that backup:
+  migration `20261208210000` moves workflow triggers to `workflow_starts`
+  and drops the old columns (`trigger`, `days`, `run_at`, `every_hours`,
+  `on_record`, `on_action`, `next_run_at`), which the previous server reads.
+- Do not let the old and the new server run at the same time. The old one
+  fails on the dropped columns, and the changes it writes carry no writer
+  (`changes.writer_id`): the new server starts a full run for a scoped REST
+  client's change saved that way, as for the owner's own.
+- The new migrations' versions sort before some that main has already
+  applied (`20261209100000`, `20261209120000`, `20261209140000`). That is
+  expected: the runner checks each version against `schema_migrations` and
+  applies every one not recorded, in version order (`migrate.rs`, `run`).
+- `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS` is new: webhooks no longer
+  follow `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`, so a deploy that needs
+  webhooks to reach private addresses has to set it (section 1).
+- `AQUAMARINE_WORKSPACE_FILES_MB` is new, with a default of 5120 (5 GB) per
+  workspace for attachments and extension files together. A workspace
+  already over it is refused new files, except a copy of one it already
+  holds, until it frees space or the limit is raised.
 
 Still needs the owner's OK, and whether it was done in production is not
 known here:
