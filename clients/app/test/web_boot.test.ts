@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { adoptPathRoute, flashToasts, showFlash } from "../src/web_boot";
+import { adoptPathRoute, flashToasts, followAccountPath, pathAccount, showFlash } from "../src/web_boot";
+import { Store } from "../src/store";
+import { memoryStorage } from "./fake_server.js";
 
 afterEach(() => {
   history.replaceState(null, "", "/");
@@ -21,6 +23,15 @@ describe("web boot", () => {
     history.replaceState(null, "", "/a1/app");
     adoptPathRoute();
     expect(location.pathname + location.hash).toBe("/a1/app");
+  });
+
+  it("opens the workspace the address names over the one the tab had, and keeps the address on the tab's workspace", () => {
+    history.replaceState(null, "", "/a2/app");
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a2" }) as never, { session: memoryStorage({ account: "a1" }) as never, account: pathAccount() });
+    expect(store.accountId).toBe("a2");
+    history.replaceState(null, "", "/a2/app?x=1#/today");
+    followAccountPath("a3");
+    expect(location.pathname + location.search + location.hash).toBe("/a3/app?x=1#/today");
   });
 
   it("reads notice and alert flash as toasts and drops anything else", () => {

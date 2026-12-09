@@ -112,6 +112,8 @@ export interface StoreOptions {
   deviceName?: string;
   // This tab's own storage (sessionStorage), which a reload keeps.
   session?: Storage;
+  // The workspace the page was opened for, ahead of the one this tab had.
+  account?: string | null;
 }
 
 // Text kept in the snapshot sealed with the workspace's key for pages or
@@ -456,7 +458,7 @@ export class Store extends EventTarget {
   // The last write of the outbox failed, so unsent changes are only in memory.
   outboxAtRisk = false;
 
-  constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app", session = memoryStorage() }: StoreOptions = {}) {
+  constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app", session = memoryStorage(), account }: StoreOptions = {}) {
     super();
     this.storage = storage;
     this._session = session;
@@ -464,7 +466,8 @@ export class Store extends EventTarget {
     this.fetchFn = fetchFn;
     this.deviceName = deviceName;
     this._token = storage.getItem("token");
-    this._account = session.getItem("account") ?? storage.getItem("account");
+    this._account = account ?? session.getItem("account") ?? storage.getItem("account");
+    if (account) this.remember("account", account);
     this._tab = session.getItem("tab") ?? this.newTab();
   }
 

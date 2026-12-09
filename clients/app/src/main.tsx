@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { Store } from "./store";
 import { Vault } from "./vault";
 import { inTauri, localFs } from "./platform";
-import { adoptPathRoute, fitViewport, showFlash } from "./web_boot";
+import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { watchAutoEnable } from "./screens/settings/extensions";
@@ -19,7 +19,8 @@ import { watchKeyboardInset } from "./ui/keyboard-inset";
 watchErrors();
 fitViewport();
 watchKeyboardInset();
-const store = await Store.open(window.localStorage);
+const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount() });
+if (!inTauri()) store.subscribe(() => followAccountPath(store.accountId));
 void saveOnClose(store, () => confirm("Close and lose unsaved changes?", {
   body: "Some changes aren't saved on this device yet. Keep the app open until they're saved or synced.",
   action: "Close anyway", cancel: "Keep open", danger: true
