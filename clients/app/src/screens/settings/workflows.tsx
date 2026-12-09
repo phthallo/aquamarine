@@ -109,6 +109,7 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
   if (!on) return null;
   if (on.kind === "server") return "On the server";
   if (on.session_id === thisSession) return "On this device";
+  if (on.platform === "runner") return on.device_name ? `On your runner ${on.device_name}` : "On your runner";
   return on.device_name ? `On ${on.device_name}` : "On a device";
 }
 

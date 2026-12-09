@@ -309,6 +309,26 @@ fn a_device_grant_opens_only_for_its_key() {
     assert!(open_identity_grant(&decrypt_only, &device, &key).unwrap().1.is_none());
 }
 
+// The server answers 422 to a runner's grant with the signing half.
+#[test]
+fn a_runner_is_approved_with_the_decrypting_half_only() {
+    let me = Person::new();
+    let key = me.key("me", 1, None);
+    let machine = SecretKey::generate();
+    let runner = Device {
+        id: "r-1".into(), name: Some("Home server".into()), kind: "runner".into(), public_key: crypto::public_key_of(&machine),
+        current: false, approved: false, signing: false, certificate: None,
+    };
+    assert!(signing_half(&runner, true, &me.signing).is_err());
+    let half = signing_half(&runner, false, &me.signing).unwrap();
+    let grant = identity_grant(&key, &me.encryption, half, &me.signing, &runner.public_key, Some(&runner.id)).unwrap();
+    assert!(grant.wrapped_signing_key.is_none());
+    assert!(open_identity_grant(&grant, &machine, &key).unwrap().1.is_none());
+
+    let desktop = Device { kind: "device".into(), ..runner };
+    assert!(signing_half(&desktop, true, &me.signing).unwrap().is_some());
+}
+
 #[test]
 fn a_recovery_code_rebuilds_the_same_keys() {
     let code = crypto::recovery_code();

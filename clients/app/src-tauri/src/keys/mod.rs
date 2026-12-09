@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 pub use store::Error;
 use store::Result;
 use trust::Pin;
-use types::{CollectionGrant, CollectionIndex, IdentityGrant, IdentityIndex, IdentityKey};
+use types::{CollectionGrant, CollectionIndex, Device, IdentityGrant, IdentityIndex, IdentityKey};
 
 struct Unlocked {
     key: IdentityKey,
@@ -598,7 +598,8 @@ pub fn keys_commit(app: AppHandle, state: State<Keys>, key: IdentityKey) -> Resu
 }
 
 // A grant for POST /identity_key/grants that lets device `device_id` open
-// the account key; `full` adds the signing half (desktop only).
+// the account key; `full` adds the signing half (desktop only, never a
+// runner, which the server refuses it for).
 #[tauri::command(async)]
 pub fn keys_approve(app: AppHandle, state: State<Keys>, device_id: String, full: bool) -> Result<IdentityGrant> {
     let (device, key, signing, encryption) = {
@@ -607,16 +608,33 @@ pub fn keys_approve(app: AppHandle, state: State<Keys>, device_id: String, full:
         let device = index(&inner)?.devices.iter().find(|d| d.id == device_id).cloned().ok_or_else(|| Error::other("unknown device"))?;
         (device, unlocked.key.clone(), signing.clone(), unlocked.encryption.clone())
     };
+    let runner = device.kind == "runner";
+    let half = signing_half(&device, full, &signing)?;
     let code = trust::pairing_code(&key.signing_public_key, &device.public_key);
     let name = device.name.as_deref().unwrap_or("this device");
-    let reach = if full { "read, change and share your encrypted data, and approve other devices" } else { "read and change your encrypted data" };
+    let (title, reach) = if runner {
+        ("Approve a runner?", "It gets only the decrypting half of the account key: it can read your encrypted data to run your workflows, and can't approve devices or share keys")
+    } else if full {
+        ("Approve a device?", "It will be able to read, change and share your encrypted data, and approve other devices")
+    } else {
+        ("Approve a device?", "It will be able to read and change your encrypted data")
+    };
     ask(
         &app,
-        "Approve a device?",
-        format!("Approve “{name}”? It will be able to {reach}.\n\nCheck that it shows this code:\n\n{code}\n\nIf the codes differ, cancel."),
+        title,
+        format!("Approve “{name}”? {reach}.\n\nCheck that it shows this code:\n\n{code}\n\nIf the codes differ, cancel."),
         "Approve",
     )?;
-    identity_grant(&key, &encryption, full.then_some(&signing), &signing, &device.public_key, Some(&device.id))
+    identity_grant(&key, &encryption, half, &signing, &device.public_key, Some(&device.id))
+}
+
+// The signing half an approval of `device` wraps: only with `full`, which a
+// runner never gets.
+fn signing_half<'a, T>(device: &Device, full: bool, signing: &'a T) -> Result<Option<&'a T>> {
+    if device.kind == "runner" && full {
+        return Err(Error::other("A runner gets only the decrypting half of the account key"));
+    }
+    Ok(full.then_some(signing))
 }
 
 #[derive(Serialize)]

@@ -41,7 +41,11 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
   const status = () => (loaded() === true ? keys().status : null);
   const full = () => keys().desktop && status()?.state === "approved" && status()!.full;
   const others = () => (keys().identity?.devices || []).filter((d) => !d.current);
-  const label = (d: KeyDevice) => d.kind === "device" ? d.name || "Device" : (d.user_agent || "Browser").slice(0, 60);
+  const label = (d: KeyDevice) => d.kind === "browser" ? (d.user_agent || "Browser").slice(0, 60) : d.name || (d.kind === "runner" ? "Runner" : "Device");
+  const keyHint = (d: KeyDevice) => {
+    if (d.kind === "runner") return d.approved ? "Runner, holds only the decrypting half" : "Runner, not approved";
+    return d.approved ? (d.signing ? "Holds the whole key" : "Reads and writes") : "Not approved";
+  };
   const verified = (m: Member) => !!status()?.members.find((s) => s.identity_id === m.identity_id)?.verified;
   const memberKey = (m: Member) => m.keys.find((k) => !k.retired_at)?.id ?? null;
 
@@ -174,14 +178,21 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
             <p class="muted">{status()!.skipped} keys the server sent were not signed by a key this device trusts and were ignored.</p>
           </Show>
           <For each={others()}>{(d) => (
-            <Row label={label(d)} hint={d.approved ? (d.signing ? "Holds the whole key" : "Reads and writes") : "Not approved"}>
+            <Row label={label(d)} hint={keyHint(d)}>
               <Show when={full()}>
                 <div class="row">
                   <Show when={!d.approved}>
-                    <Show when={d.kind === "device"}>
-                      <Button size="sm" variant="outline" onClick={() => run(() => keys().approveDevice(d.id, true))}>Approve</Button>
+                    {/* A runner gets only the decrypting half; the server refuses the signing half for it. */}
+                    <Show when={d.kind === "runner"} fallback={
+                      <>
+                        <Show when={d.kind === "device"}>
+                          <Button size="sm" variant="outline" onClick={() => run(() => keys().approveDevice(d.id, true))}>Approve</Button>
+                        </Show>
+                        <Button size="sm" variant="outline" onClick={() => run(() => keys().approveDevice(d.id, false))}>Approve to read and write</Button>
+                      </>
+                    }>
+                      <Button size="sm" variant="outline" onClick={() => run(() => keys().approveDevice(d.id, false))}>Approve</Button>
                     </Show>
-                    <Button size="sm" variant="outline" onClick={() => run(() => keys().approveDevice(d.id, false))}>Approve to read and write</Button>
                   </Show>
                   <Show when={d.approved}>
                     <Button size="sm" variant="destructive" onClick={() => revoke(d)}>Revoke</Button>

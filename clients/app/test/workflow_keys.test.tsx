@@ -372,10 +372,15 @@ describe("a workflow's key to encrypted data", () => {
     const { el, store, server, answer } = await open({
       section: "encryption",
       workflows: [{ ...saved, id: "w1", name: "Morning news", key }],
-      otherWorkflowKeys: [{ workflow_id: "w9", workflow_name: "Team digest", owner_name: "Bob", ...key, removable: false }]
+      otherWorkflowKeys: [{ workflow_id: "w9", workflow_name: "Team digest", owner_name: "Bob", ...key, removable: false }],
+      runners: [
+        { id: "r1", name: "Home server", registered: true, approved: true, created_at: "2026-12-01T10:00:00Z", last_used_at: null, runs_workflows: true },
+        { id: "r2", name: "Old box", registered: true, approved: false, created_at: "2026-12-01T10:00:00Z", last_used_at: null, runs_workflows: false }
+      ]
     });
     const toggle = () => el.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Run workflows while my devices are off"]')!;
     expect(toggle().checked).toBe(true);
+    expect(toggle().closest(".row")!.parentElement!.textContent).toContain("Your runner Home server runs workflows when your other devices are off.");
 
     el.querySelector<HTMLButtonElement>('[aria-label="About running workflows while your devices are off"]')!.click();
     await wait();
