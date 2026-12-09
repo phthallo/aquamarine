@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
-import { confirmFullAccess, integrationStarters, scopeKinds, unreachedKinds, writerReach } from "../../workflow_access";
+import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
@@ -496,19 +496,22 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [connections] = createResource(() => trustable() && editing()!.id, () => api().connections().catch(() => [] as Provider[]), { initialValue: [] });
   const starters = () => integrationStarters(connections(), draft.starts.map((s) => s.start));
   const trustOffered = () => trustable() && (!!editing()!.writers?.length || starters().length > 0);
+  // A tick shows only once the confirm is allowed.
   async function tickFull(writer: WorkflowWriter, box: HTMLInputElement) {
-    if (box.checked && !(await confirmFullAccess(writer.name))) {
+    const on = box.checked;
+    if (on) {
       box.checked = false;
-      return;
+      if (!(await confirmFullAccess(writer.name))) return;
     }
-    setFullAccess((set) => toggled(set, writer.id, box.checked));
+    setFullAccess((set) => toggled(set, writer.id, on));
   }
   async function tickIntegration(p: Provider, box: HTMLInputElement) {
-    if (box.checked && !(await confirmFullAccess(p.name, true))) {
+    const on = box.checked;
+    if (on) {
       box.checked = false;
-      return;
+      if (!(await confirmFullAccess(p.name, true))) return;
     }
-    setFullIntegrations((set) => toggled(set, p.provider, box.checked));
+    setFullIntegrations((set) => toggled(set, p.provider, on));
   }
   // Each connected account has its own route; only those whose tick changed are sent.
   async function sendIntegrations(id: string, before: Workflow) {
@@ -844,16 +847,16 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                 <For each={editing()!.writers}>{(writer) => (
                   <label class="check">
                     <input type="checkbox" checked={fullAccess().has(writer.id)} onChange={(e) => void tickFull(writer, e.currentTarget)} />
-                    <span>{writer.name} <span class="muted">{writerReach(writer, devices())}</span></span>
+                    <span>{writer.name}<Show when={writerReach(writer, devices())}>{(reach) => <span class="sub">{reach()}</span>}</Show></span>
                   </label>
                 )}</For>
                 <For each={starters()}>{(p) => (
                   <label class="check">
                     <input type="checkbox" checked={fullIntegrations().has(p.provider)} onChange={(e) => void tickIntegration(p, e.currentTarget)} />
-                    <span>{p.name} <span class="muted">brings in text other people wrote</span></span>
+                    <span>{p.name}<span class="sub">can {scopeWords(syncedScopes(p.provider))}</span></span>
                   </label>
                 )}</For>
-                <div class="hint">Other clients start it with their own access only.</div>
+                <div class="hint">{starters().length ? "Connected accounts bring in text other people wrote. Others run with their own access." : "Others run with their own access."}</div>
               </div>
             </div>
           </Show>

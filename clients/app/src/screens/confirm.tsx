@@ -15,6 +15,8 @@ export interface ConfirmOptions {
   typed?: string;
   // The action as plain text after Cancel, for going ahead against advice.
   quiet?: boolean;
+  // Focus Cancel, as for danger, without a red action.
+  focusCancel?: boolean;
 }
 
 // The server's 409 when the person leaving gave another member a key that
@@ -113,7 +115,7 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
     // Enter must not confirm something that cannot be undone.
     const focus = (e: Event) => {
       e.preventDefault();
-      (field ?? (options.danger || options.quiet ? cancel : action))?.focus();
+      (field ?? (options.danger || options.quiet || options.focusCancel ? cancel : action))?.focus();
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>

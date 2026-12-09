@@ -14,6 +14,7 @@ import { keysFor } from "../src/collection_keys";
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const leaveButton = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Leave Personal");
 
 async function open(preferences: Record<string, unknown>, tab?: string, options: Record<string, unknown> = {}) {
   const server = fakeServer({ preferences, ...options });
@@ -146,7 +147,7 @@ describe("settings", () => {
     it("is offered to a member other than the owner, asks first, and leaves", async () => {
       const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
       await tick();
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.textContent).toContain("Leave Personal?"));
       dialogButton("Leave").click();
       await vi.waitFor(() => expect(store.accountId).toBeNull());
@@ -158,7 +159,7 @@ describe("settings", () => {
       const { el, rowOf } = await open({}, "members-and-folder");
       await tick();
       expect(rowOf("Delete this workspace")).toBeDefined();
-      expect(rowOf("Leave this workspace")).toBeUndefined();
+      expect(leaveButton(el)).toBeUndefined();
       el.remove();
     });
 
@@ -169,7 +170,7 @@ describe("settings", () => {
       await store.capture("Call mum");
       server.state.down = false;
       server.state.refuse = 503;
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(document.querySelector("[role=dialog]")).not.toBeNull());
       dialogButton("Leave").click();
       await vi.waitFor(() => expect(document.body.textContent).toContain("1 change hasn't synced yet. Try again once it has."));
@@ -294,13 +295,13 @@ describe("settings", () => {
     it("asks again with the server's message before leaving, and Cancel keeps the membership", async () => {
       const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo], unopenedKeys: 1 });
       await tick();
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(dialogButton("Leave")).toBeDefined());
       dialogButton("Leave")!.click();
       await answerWarning("Cancel");
       await tick();
       expect(store.accountId).toBe("a1");
-      rowOf("Leave this workspace").querySelector("button")!.click();
+      leaveButton(el)!.click();
       await vi.waitFor(() => expect(dialogButton("Leave")).toBeDefined());
       dialogButton("Leave")!.click();
       await answerWarning("Leave anyway");

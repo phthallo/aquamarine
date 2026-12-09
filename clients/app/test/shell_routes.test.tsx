@@ -121,7 +121,7 @@ describe("a tag chip in the shell", () => {
 describe("the offline note in the shell", () => {
   it.each([
     ["kept on this device", false, "Can't reach the server. Changes are saved on this device and sync once you're back online."],
-    ["held only in memory", true, "Can't reach the server. Some changes aren't kept on this device yet. Keep the app open until you're back online."]
+    ["held only in memory", true, "Can't reach the server. Some changes aren't saved on this device yet. Keep the app open until you're back online."]
   ])("says what happens to changes %s", async (_name, encrypted, text) => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });

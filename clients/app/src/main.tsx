@@ -22,7 +22,7 @@ watchKeyboardInset();
 const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount() });
 if (!inTauri()) store.subscribe(() => followAccountPath(store.accountId));
 void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
-  body: "Some changes aren't saved on this device yet. Keep the app open until they're saved or synced.",
+  body: "Some changes aren't saved on this device yet.",
   action: "Quit anyway", cancel: "Keep open", danger: true
 }));
 // The local Markdown mirror follows the store; the settings screen reaches

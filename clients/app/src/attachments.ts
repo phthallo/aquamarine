@@ -619,6 +619,6 @@ const workspaceFull = (e: unknown) => e instanceof ApiError && e.status === 413 
 // "Not uploaded: ".
 function uploadError(e: unknown): string {
   if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) return "Can't reach the server. Try again when you're online.";
-  if (workspaceFull(e)) return `the workspace has used its ${storageSize((e as ApiError).data.limit)}.`;
+  if (workspaceFull(e)) return `the workspace's files are at their ${storageSize((e as ApiError).data.limit)} limit. Delete attachments to make room.`;
   return e instanceof Error ? e.message : String(e);
 }

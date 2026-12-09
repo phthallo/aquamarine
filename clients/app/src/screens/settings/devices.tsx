@@ -16,7 +16,7 @@ const FAMILIES = [["notes", "Notes"], ["calendar", "Calendar"], ["extensions", "
 type Family = typeof FAMILIES[number][0];
 const familyScopes = (family: Family, write: boolean) => write ? [`read:${family}`, `write:${family}`] : [`read:${family}`];
 // Workflow scopes a limited token can be given, each on its own.
-const WORKFLOW_SCOPES = [["run:workflows", "Start workflows"], ["propose:workflows", "Propose workflows"]] as const;
+const WORKFLOW_SCOPES = [["run:workflows", "Start"], ["propose:workflows", "Propose"]] as const;
 
 // "notes (read and change), calendar (read)".
 function scopeSummary(scopes: string[]) {

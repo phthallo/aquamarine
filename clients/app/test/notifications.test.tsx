@@ -258,7 +258,7 @@ describe("a workflow_limited notification", () => {
     expect(el.querySelector(".notif .title")!.textContent).toBe("Tidy tasks ran with limited access");
     expect(el.querySelector(".notif .text")!.textContent).toBe("Started by Todoist, which can only reach tasks.");
     answer("Give full access")!.click();
-    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Todoist brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach."));
+    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Text in Todoist could steer the run. Its runs can then also reach notes."));
     confirmButton("Allow").click();
     await vi.waitFor(() => expect(store.unreadCount).toBe(0));
     expect(puts()).toEqual([["/workflows/w1/integrations/todoist", { access: "full" }]]);

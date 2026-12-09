@@ -199,13 +199,19 @@ describe("a task the server refused after reconnecting", () => {
     }
   });
 
-  it("drops it from the list on Discard", async () => {
+  it("drops it from the list on Discard, and Undo brings the draft back", async () => {
     const { server, store, screen, card } = await refusedOnce();
     button(card()!, "Discard").click();
     await wait(50);
     expect(card()).toBeUndefined();
     expect(store.notSaved).toEqual([]);
     expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Pick up the dry cleaning");
+    const note = document.getElementById("note")!;
+    expect(note.textContent).toContain("Discarded Pick up the dry cleaning");
+    button(note, "Undo").click();
+    await wait(50);
+    expect(card()!.querySelector(".draft-error")!.textContent).toContain("Not saved: Title is too long");
+    expect(store.notSaved).toHaveLength(1);
     screen.el.remove();
   });
 

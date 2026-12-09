@@ -186,7 +186,7 @@ describe("attachments", () => {
   });
 
   it.each([
-    ["the workspace's files would pass its limit", "This workspace's files would pass its 5 GB limit. Delete some files to make room.", { used: 5 * 1024 ** 3 - 10, limit: 5 * 1024 ** 3 }, "the workspace has used its 5 GB.", false],
+    ["the workspace's files would pass its limit", "This workspace's files would pass its 5 GB limit. Delete some files to make room.", { used: 5 * 1024 ** 3 - 10, limit: 5 * 1024 ** 3 }, "the workspace's files are at their 5 GB limit. Delete attachments to make room.", false],
     ["the file is larger than one file may be", "Files can be at most 25 MB", {}, "Files can be at most 25 MB", true]
   ])("says when %s, and offers to try again only when that can help", async (_, said, extra, error, refused) => {
     const { srv, attachments } = setUp();

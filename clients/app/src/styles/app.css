@@ -1735,6 +1735,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .meter { --meter-h: 4px; height: var(--meter-h); border-radius: calc(var(--meter-h) / 2); background: var(--surface-2); overflow: hidden; }
 .meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform 300ms var(--ease-out); }
 .meter-fill.ok { background: var(--ok); }
+.meter-fill.warn { background: var(--warn); }
 .meter-fill.over { background: var(--danger); }
 @media (prefers-reduced-motion: reduce) { .meter-fill { transition: none; } }
 .settings .swatches { display: flex; gap: 6px; }
@@ -1760,6 +1761,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row .row { gap: 8px; }
 .settings .check-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .settings .check-list .hint { max-width: 36ch; padding-left: 22px; }
+.settings .check-list .check:has(.sub) { align-items: flex-start; }
+.settings .check-list .check:has(.sub) input { margin-top: 3px; }
+.settings .check-list .check .sub { display: block; color: var(--ink-3); font-size: var(--text-sm); }
 .settings label.check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .settings label.check:has(input:disabled) { color: var(--ink-3); cursor: default; }
 /* Rank: section title, group heading, row label, hint. Groups are set apart

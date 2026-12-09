@@ -33,7 +33,9 @@ export function writerReach(writer: WorkflowWriter, devices: Device[]) {
   const device = devices.find((d) => d.id === writer.id);
   if (device?.kind !== "extension" && device?.scopes) return `can ${scopeWords(device.scopes)}`;
   if (device && device.kind !== "extension") return "can do everything";
-  return writer.scopes;
+  // The server's summary lists the first three scopes, then "and <n> more".
+  if (/ more$/.test(writer.scopes)) return "";
+  return `can ${scopeWords(writer.scopes.split(", "))}`;
 }
 
 // The read scopes a limited run lacks, as `unreached` in routes/workflows.rs.
@@ -64,10 +66,9 @@ export function lostReach(unreached: string[]) {
 export function confirmFullAccess(name: string, integration = false, unreached: string[] = []) {
   const gains = unreached.length ? ` Its runs can then also reach ${and(unreached)}.` : "";
   return confirm(`Give ${name} full access to this workflow?`, {
-    body: integration
-      ? `${name} brings in text other people wrote. It will be able to start this workflow with everything the workflow can reach.${gains}`
-      : `${name} will be able to start this workflow with everything the workflow can reach.${gains} Text it writes could steer the run.`,
-    action: "Allow"
+    body: (integration ? `Text in ${name} could steer the run.` : `Text ${name} writes could steer the run.`) + gains,
+    action: "Allow",
+    focusCancel: true
   });
 }
 
