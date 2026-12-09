@@ -16,6 +16,7 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
 import { fromInput, toInput } from "../zone";
+import { DateButton, TimeInput } from "./when_field";
 
 export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
 export const REPEATS =[["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
@@ -405,8 +406,15 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         </div>
         <div class="te-props">
           <EditorRow icon={<Clock />}>
-            <Field id="task-scheduled_at" label="Scheduled" class="shown">
-              <input id="task-scheduled_at" type="datetime-local" value={scheduled()} onInput={edit("scheduled_at", setScheduled)} />
+            <Field id="task-scheduled-date" label="Scheduled" class="shown">
+              <DateButton id="task-scheduled-date" label="Scheduled date" empty="No time" value={scheduled().slice(0, 10)}
+                onPick={(day) => typed("scheduled_at", setScheduled)(`${day}T${scheduled().slice(11) || "09:00"}`)}
+                onClear={() => typed("scheduled_at", setScheduled)("")}>
+                <Show when={scheduled()}>
+                  <TimeInput id="task-scheduled-time" label="Scheduled time" value={scheduled().slice(11)} timeFormat={props.store.timeFormat}
+                    onPick={(time) => typed("scheduled_at", setScheduled)(`${scheduled().slice(0, 10)}T${time}`)} />
+                </Show>
+              </DateButton>
             </Field>
             <Field id="task-duration_minutes" label="Duration">
               <select id="task-duration_minutes" value={duration()} onInput={edit("duration_minutes", setDuration)}>
@@ -427,7 +435,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           </EditorRow>
           <EditorRow icon={<CalendarDays />}>
             <Field id="task-date" label="Due" class="shown">
-              <input id="task-date" type="date" value={dueOn()} onInput={edit("due_on", setDueOn)} />
+              <DateButton id="task-date" label="Due date" empty="No date" value={dueOn()} onPick={typed("due_on", setDueOn)} onClear={() => typed("due_on", setDueOn)("")} />
             </Field>
             <div class="field flag" data-level={priority()} title={priorityName()}>
               <label for="task-priority">Priority</label>

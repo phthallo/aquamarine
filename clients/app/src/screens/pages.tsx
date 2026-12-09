@@ -1,6 +1,6 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -58,10 +58,12 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
 
-// Pages in their folders and sections, with the archived ones below.
+// Pages in their folders and sections, with the archived ones below, closed
+// until asked for.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
   const store = useStore(props.store);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
+  const [showArchived, setShowArchived] = createSignal(false);
   return (
     <>
       <header>
@@ -78,13 +80,22 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
       <PageTree store={props.store} nav={props.nav} detail register={(h) => (tree = h)} />
       <Show when={store().archivedPages.length}>
         <section class="section">
-          <h2>Archived <span class="count">{store().archivedPages.length}</span></h2>
-          <For each={store().archivedPages}>{(p) => (
-            <RecordRow class="archived" icon={FileText} glyph={p.icon || undefined} title={p.title}>
-              <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restorePage(p.id))}>Restore</Button>
-              <Button size="sm" variant="ghost" onClick={() => deleteForever(props.store, p)}>Delete</Button>
-            </RecordRow>
-          )}</For>
+          <h2>
+            <Button size="sm" variant="ghost" class="-ml-2 text-inherit" aria-expanded={showArchived() ? "true" : "false"} aria-controls="archived-notes" onClick={() => setShowArchived(!showArchived())}>
+              <ChevronRight size={12} class={showArchived() ? "rotate-90" : ""} aria-hidden="true" />
+              Archived <span class="count">{store().archivedPages.length}</span>
+            </Button>
+          </h2>
+          <Show when={showArchived()}>
+            <div id="archived-notes">
+              <For each={store().archivedPages}>{(p) => (
+                <RecordRow class="archived" icon={FileText} glyph={p.icon || undefined} title={p.title}>
+                  <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restorePage(p.id))}>Restore</Button>
+                  <Button size="sm" variant="ghost" onClick={() => deleteForever(props.store, p)}>Delete</Button>
+                </RecordRow>
+              )}</For>
+            </div>
+          </Show>
         </section>
       </Show>
     </>
@@ -97,7 +108,7 @@ async function deleteForever(store: Store, page: Page) {
 }
 
 export function pagesScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Pages store={store} nav={nav} />);
+  return mountScreen(() => <Pages store={store} nav={nav} />, "page wide");
 }
 
 type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai">;

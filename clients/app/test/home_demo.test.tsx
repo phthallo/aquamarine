@@ -46,7 +46,8 @@ afterAll(() => vi.unstubAllGlobals());
 
 describe("home page app demo", () => {
   it("lists the app's sidebar items in order", () => {
-    const items = [...demo.querySelectorAll(".home-side-nav [role=tab]")].map(text).filter((t) => !EXTENSION_ITEMS.includes(t));
+    // The narrow layout has no note tree, so it alone keeps a Notes tab.
+    const items = [...demo.querySelectorAll(".home-side-nav [role=tab]:not(.home-narrow)")].map(text).filter((t) => !EXTENSION_ITEMS.includes(t));
     expect(items).toEqual(NAV.map(([, label]) => label));
   });
 
