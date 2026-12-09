@@ -50,7 +50,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
         .unwrap_or_default();
     let scope = app.fs_scope();
     for folder in &folders {
-        let _ = allow_workspace_folder(&scope, folder);
+        let _ = allow_by_both_paths(&scope, folder);
     }
     app.manage(Folders(Mutex::new(folders)));
 }
@@ -136,12 +136,23 @@ fn kept_path(scope: &Scope, path: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
+// The app reads and writes a folder by the path it was picked by, which may
+// go through a link (a linked home, another mount); the scope may match
+// either that path or the one with links resolved.
+fn allow_by_both_paths(scope: &Scope, path: &Path) -> Result<(), String> {
+    allow_workspace_folder(scope, path)?;
+    match fs::canonicalize(path) {
+        Ok(canonical) if canonical != path => allow_workspace_folder(scope, &canonical),
+        _ => Ok(()),
+    }
+}
+
 // Keeps a folder allowed after a restart, and allows its `.aquamarine` now.
 #[tauri::command]
 pub fn keep_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> Result<(), String> {
-    let folder = kept_path(&app.fs_scope(), &path)?;
-    allow_workspace_folder(&app.fs_scope(), &folder)?;
-    remember(&app, &folder)
+    kept_path(&app.fs_scope(), &path)?;
+    allow_by_both_paths(&app.fs_scope(), &path)?;
+    remember(&app, &path)
 }
 
 // Stops allowing a folder the workspace moved away from, from the next
@@ -162,7 +173,7 @@ pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{allow_workspace_folder, kept_path, single_name, META};
+    use super::{allow_by_both_paths, allow_workspace_folder, kept_path, single_name, META};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -322,6 +333,28 @@ mod tests {
         ] {
             assert!(kept_path(&scope, &refused).is_err(), "{}", refused.display());
         }
+    }
+
+    // Picked in the dialog through a linked parent, kept as `keep_workspace_folder`
+    // keeps it, then allowed again from the kept path as `init` does.
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_folder_picked_through_a_link_takes_a_run_by_that_path_now_and_after_a_restart() {
+        let root = TempDir::new("kept-link");
+        fs::create_dir_all(root.0.join("real").join("Notes")).unwrap();
+        std::os::unix::fs::symlink(root.0.join("real"), root.0.join("home")).unwrap();
+        let folder = root.0.join("home").join("Notes");
+        let scope = plugin_scope();
+        scope.allow_directory(&folder, true).unwrap();
+        kept_path(&scope, &folder).unwrap();
+        allow_by_both_paths(&scope, &folder).unwrap();
+        assert_run_allowed(&scope, &folder);
+        fs::remove_dir_all(folder.join(META)).unwrap();
+        fs::remove_file(folder.join("Note.md")).unwrap();
+        fs::remove_file(folder.join("Note.md.aquamarine-tmp")).unwrap();
+        let restarted = plugin_scope();
+        allow_by_both_paths(&restarted, &folder).unwrap();
+        assert_run_allowed(&restarted, &folder);
     }
 
     #[test]
