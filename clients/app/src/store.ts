@@ -1307,10 +1307,21 @@ export class Store extends EventTarget {
     this._cursor = 0;
     this._api = null;
     this.nextGeneration();
+    const me = this.me;
+    const accounts = this.accounts;
     this.clearRecords();
     // The copy on this device shows until the refresh lands, and a save
-    // before then keeps it rather than an empty one.
-    this.restore();
+    // before then keeps it rather than an empty one. Only the same person's:
+    // another person's would key this tab's outbox with their id.
+    if (me) {
+      this.restore();
+      if (this.me?.user?.id !== me.user?.id) {
+        this.clearRecords();
+        this._cursor = 0;
+        this.me = me;
+        this.accounts = accounts;
+      }
+    }
     // With no copy here yet, the person stays known, but not the last
     // workspace's settings.
     if (this.me && this.me.account.id !== id) this.me = { ...this.me, account: this.me.accounts.find((a) => a.id === id) ?? { id, name: "" } };

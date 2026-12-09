@@ -191,6 +191,35 @@ describe("sign-in", () => {
     expect([...reloaded.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum"]);
   });
 
+  it("on a switch, shows no copy another person saved on this device, and keeps its writes under this person", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    // Saved by someone else who used Work in this browser.
+    const theirs = { id: "u9", name: "Bo" };
+    store.storage.setItem("snapshot:https://s|a2", JSON.stringify({ me: { user: theirs, account: { id: "a2", name: "Work" }, accounts: [{ id: "a2", name: "Work" }] }, tasks: [{ id: "x1", title: "Bo's task", status: "inbox", position: 1, tags: [] }] }));
+    const accounts = store.accounts;
+    server.state.down = true;
+    await store.switchWorkspace("a2");
+    expect(store.me?.user.id).toBe("u1");
+    expect(store.accounts).toEqual(accounts);
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Bo's task");
+    await store.capture("Call mum");
+    await store.saveNow();
+    const outboxes = Array.from({ length: store.storage.length }, (_, i) => store.storage.key(i)).filter((k) => k.startsWith("outbox:https://s|a2|"));
+    expect(outboxes).toEqual([expect.stringMatching(/^outbox:https:\/\/s\|a2\|u1\|/)]);
+    store.stop();
+  });
+
+  it("at a sign-in, shows no copy saved on this device before the server says who signed in", async () => {
+    const { store, server } = make({}, { server: "https://s" });
+    store.storage.setItem("snapshot:https://s|a1", JSON.stringify({ me: { user: { id: "u9", name: "Bo" }, account: { id: "a1", name: "Home" }, accounts: [{ id: "a1", name: "Home" }] }, tasks: [{ id: "x1", title: "Bo's task", status: "inbox", position: 1, tags: [] }] }));
+    server.state.down = true;
+    store.takeAccounts({ accounts: [{ id: "a1", name: "Home" }] });
+    expect(store.me).toBeNull();
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Bo's task");
+    store.stop();
+  });
+
   it("a refresh started before a workspace switch does not land in the new one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     let release;
