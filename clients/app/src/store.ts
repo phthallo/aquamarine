@@ -110,6 +110,24 @@ function byAge(lists: unknown[][]): unknown[] {
   }
 }
 
+// Points queued writes at the server's id for a record made on this device.
+function relink(entries: Entry[], local: string, id: string) {
+  for (const entry of entries) {
+    if ("id" in entry && entry.id === local) entry.id = id;
+    if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
+    if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
+    if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
+    if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
+    if ("attrs" in entry) {
+      const attrs = entry.attrs as Record<string, unknown>;
+      for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;
+      if (entry.kind === "routine.create" || entry.kind === "routine.update") {
+        for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
+      }
+    }
+  }
+}
+
 function keptEntries(text: string | null): unknown[] | null {
   try {
     const list = JSON.parse(text || "null")?.outbox;
@@ -535,11 +553,11 @@ export class Store extends EventTarget {
   // made. Without the Web Locks API no tab can tell another is closed, so
   // only an earlier version's outbox and those this tab left are taken.
   // `taken` is the writes taken over, in the order they were made.
-  private async readOutbox(key: string): Promise<{ text: string | null; taken: unknown[] }> {
+  // `takeOnly`: this tab's own is read only when there is something to take.
+  private async readOutbox(key: string, takeOnly = false): Promise<{ text: string | null; taken: unknown[] }> {
     const base = baseOf(key);
     const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
     const run = async () => {
-      const own = await this._outboxDb.read(key);
       const all = await this._outboxDb.keys();
       const unknownOurs = this.unknownIsMine(base);
       const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || (unknownOurs && k.startsWith(`${unknown}|tab-`)));
@@ -560,7 +578,8 @@ export class Store extends EventTarget {
         taken.push(k);
         lists.push(list);
       }
-      if (!taken.length) return { text: own, taken: [] };
+      if (!taken.length) return { text: takeOnly ? null : await this._outboxDb.read(key), taken: [] };
+      const own = await this._outboxDb.read(key);
       const text = JSON.stringify({ outbox: byAge([...lists, keptEntries(own) ?? []]) });
       await this._outboxDb.write(key, text, taken);
       if (this.held?.key === unknown && taken.some((k) => k.startsWith(`${unknown}|`))) this.write("held_writes", null);
@@ -572,14 +591,21 @@ export class Store extends EventTarget {
 
   // Takes over the outboxes of tabs closed since this one loaded its own, so
   // their writes are sent now, merged with this tab's in the order they were
-  // made, rather than at the next page load.
+  // made, rather than at the next page load. Not in the desktop app: it has
+  // one window, and a second copy's Web Locks are not seen by the first.
   private async takeClosedTabs() {
     const key = this._outboxKey;
-    if (key == null || !webLocks() || this._secondCopy || this._outboxUnread) return;
+    if (key == null || !webLocks() || inTauri() || this._secondCopy || this._outboxUnread) return;
     const generation = this._generation;
-    const { text, taken } = await this.readOutbox(key);
+    // A save in flight would write this tab's outbox back without the
+    // writes taken over, after their tab's copy is gone.
+    await within(this._saving.then(() => this._outboxWrites), HOLD_WAIT);
+    if (this.stale(generation) || key !== this._outboxKey) return;
+    const { text, taken } = await this.readOutbox(key, true);
     if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
     this._outboxText = text;
+    // Queued in the closed tab against a record this tab has since sent.
+    for (const [local, id] of this.adopted) relink(taken as Entry[], local, id);
     this.outbox = byAge([taken, this.outbox]) as Entry[];
     this.changed();
     void this.snapshot();
@@ -1281,10 +1307,21 @@ export class Store extends EventTarget {
     this._cursor = 0;
     this._api = null;
     this.nextGeneration();
+    const me = this.me;
+    const accounts = this.accounts;
     this.clearRecords();
     // The copy on this device shows until the refresh lands, and a save
-    // before then keeps it rather than an empty one.
-    this.restore();
+    // before then keeps it rather than an empty one. Only the same person's:
+    // another person's would key this tab's outbox with their id.
+    if (me) {
+      this.restore();
+      if (this.me?.user?.id !== me.user?.id) {
+        this.clearRecords();
+        this._cursor = 0;
+        this.me = me;
+        this.accounts = accounts;
+      }
+    }
     // With no copy here yet, the person stays known, but not the last
     // workspace's settings.
     if (this.me && this.me.account.id !== id) this.me = { ...this.me, account: this.me.accounts.find((a) => a.id === id) ?? { id, name: "" } };
@@ -2543,20 +2580,7 @@ export class Store extends EventTarget {
     for (const page of this.pages.values()) if (page.parent_id === local) page.parent_id = id;
     for (const record of [...this.tasks.values(), ...this.projects.values()]) if (record.page_id === local) record.page_id = id;
     for (const routine of this.routines.values()) for (const step of routine.steps || []) if (step.page_id === local) step.page_id = id;
-    for (const entry of this.outbox) {
-      if ("id" in entry && entry.id === local) entry.id = id;
-      if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
-      if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
-      if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
-      if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
-      if ("attrs" in entry) {
-        const attrs = entry.attrs as Record<string, unknown>;
-        for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;
-        if (entry.kind === "routine.create" || entry.kind === "routine.update") {
-          for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
-        }
-      }
-    }
+    relink(this.outbox, local, id);
   }
 
   // One task per line the server will make, so an unsent capture of a list

@@ -160,6 +160,11 @@ describe("an emailed sign-in code", () => {
     await wait(50);
     expect(container.querySelector("[role=alert]")?.textContent).toBe("Paste the link from the email, not the code.");
     expect(signIns(server)).toEqual([]);
+    typeIn(container, "Link from the email", `https://other.example/session/magic_link/${SIGN_IN_CODE}?email=Sam%40example.com&proof=proof-earlier`);
+    press(container, "Sign in");
+    await wait(50);
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("That link is for another server.");
+    expect(signIns(server)).toEqual([]);
     typeIn(container, "Link from the email", ` https://s/session/magic_link/${SIGN_IN_CODE}?email=Sam%40example.com&proof=proof-earlier `);
     press(container, "Sign in");
     await wait(50);

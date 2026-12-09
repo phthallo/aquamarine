@@ -58,8 +58,9 @@ export async function saveOnClose(store: Store, closeAnyway: () => Promise<boole
     // The tray's Quit: destroying the last window ends the app, so with
     // changes still unsaved it asks first and stays open unless told to quit.
     unlistenQuit = await listen("quit-requested", async () => {
-      // Another Quit while the question is open waits for that answer.
-      if (asking) return;
+      // Another Quit while the question is open waits for that answer; the
+      // hold says so to the tray, which otherwise takes the webview for dead.
+      if (asking) return void invoke("quit_hold", { hold: true }).catch(() => {});
       await saved();
       if (store.unsaved) {
         asking = true;
