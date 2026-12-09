@@ -702,6 +702,134 @@ describe("vault", () => {
     expect(new Map([...fs.files].filter(([p]) => p !== index))).toEqual(before);
     expect(JSON.parse(fs.files.get(index)).tasks).toBeUndefined();
     expect([...store.pages.values(), ...server.state.pages].filter((p) => p.title.endsWith("(earlier version)"))).toEqual([]);
+    vault.follow();
+    await store.switchWorkspace("a1");
+    vault.follow();
+    await store.refresh();
+    await vault.run();
+    await expectCleanRun({ server, store, fs, vault });
+    expect(server.state.pages.filter((p) => p.title === "Unscheduled (earlier version)").map((p) => p.body)).toEqual(["- [ ] Call vet\n"]);
+  });
+
+  it("adds no task from the lists of an adoption stopped between two list writes, while notes can't be written", async () => {
+    const { server, store, fs, vault } = await setup();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    await store.refresh();
+    fs.files.set("/v/Tasks/Unscheduled.md", "- [ ] Call vet\n");
+    fs.files.set("/v/Tasks/Planned.md", "- [ ] Old plan\n");
+    const rename = fs.rename;
+    let switching;
+    fs.rename = async (from, to) => {
+      await rename(from, to);
+      if (to === "/v/Tasks/Unscheduled.md") await (switching ??= store.switchWorkspace("a2"));
+    };
+    await vault.run();
+    await switching;
+    fs.rename = rename;
+    vault.follow();
+    await store.switchWorkspace("a1");
+    vault.follow();
+    await store.refresh();
+    const blocked = vi.spyOn(store, "writeBlockedNow").mockReturnValue("Unlock your notes to save this.");
+    await vault.run();
+    await store.flush();
+    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum"]);
+    blocked.mockRestore();
+    await vault.run();
+    await expectCleanRun({ server, store, fs, vault });
+    expect(server.state.pages.filter((p) => p.title.endsWith("(earlier version)")).map((p) => p.title).sort()).toEqual(["Planned (earlier version)", "Unscheduled (earlier version)"]);
+  });
+
+  // Runs with the workspace switched to Work at the point `trigger` hooks,
+  // then back on Personal runs clean.
+  async function switchDuring(prepare, trigger, between = async () => {}) {
+    const ctx = await setup();
+    const { server, store, vault } = ctx;
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    await store.refresh();
+    await vault.run();
+    await prepare(ctx);
+    await store.flush();
+    let switching = null;
+    trigger({ ...ctx, away: () => (switching ??= store.switchWorkspace("a2")) });
+    await vault.run();
+    expect(switching).not.toBeNull();
+    await switching;
+    // As the app's next store change does.
+    vault.follow();
+    await store.switchWorkspace("a1");
+    vault.follow();
+    await store.refresh();
+    await between(ctx);
+    await expectCleanRun(ctx);
+    return ctx;
+  }
+
+  it("makes no note twice when the workspace switches while it reads the folder", async () => {
+    const { server, store } = await switchDuring(({ fs }) => {
+      fs.files.set("/v/New idea.md", "Grow basil\n");
+      fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md") + "Day one\n");
+      fs.files.set("/v/Trip/Packing.md", fs.files.get("/v/Trip/Packing.md") + "- hat\n");
+    }, ({ store, away }) => {
+      const update = store.updatePage.bind(store);
+      store.updatePage = async (...args) => { const done = await update(...args); await away(); return done; };
+    });
+    expect(server.state.pages.filter((p) => p.title === "New idea")).toHaveLength(1);
+    expect(store.pages.get("p2").body).toBe(`${pages[1].body}- hat\n`);
+  });
+
+  it("renames each note whose file was renamed when the workspace switches between two renames", async () => {
+    const { store } = await switchDuring(({ fs }) => {
+      for (const [from, to] of [["/v/Trip.md", "/v/Journey.md"], ["/v/A-B test-.md", "/v/Results.md"]]) {
+        fs.files.set(to, fs.files.get(from));
+        fs.files.delete(from);
+      }
+    }, ({ store, away }) => {
+      const update = store.updatePage.bind(store);
+      store.updatePage = async (...args) => { const done = await update(...args); await away(); return done; };
+    });
+    expect([store.pages.get("p1").title, store.pages.get("p3").title]).toEqual(["Journey", "Results"]);
+  });
+
+  it("adds and deletes no task when the workspace switches between two task list writes", async () => {
+    const { store } = await switchDuring(async ({ store }) => {
+      await store.createTask({ title: "Water plants" });
+      await store.createTask({ title: "Plan week", status: "planned", scheduled_at: "2026-11-20" });
+    }, ({ fs, away }) => {
+      const rename = fs.rename;
+      fs.rename = async (from, to) => { await rename(from, to); if (to === "/v/Tasks/Unscheduled.md") await away(); };
+    });
+    expect([...store.tasks.values()].map((t) => t.title).sort()).toEqual(["Buy milk", "Call mum", "Plan week", "Water plants"]);
+  });
+
+  // A-B test-.md is written before Trip.md.
+  async function editTwoNotes({ store }) {
+    await store.updatePage("p3", { body: "Results are in\n" });
+    await store.updatePage("p1", { body: "# Plan\nDay one\n" });
+  }
+
+  // Changed on another device after the interrupted run.
+  async function editElsewhere({ server, store }) {
+    Object.assign(server.state.pages.find((p) => p.id === "p3"), { body: "Results are final\n", updated_at: "2026-11-09T10:00:00Z" });
+    await store.refresh();
+  }
+
+  it("takes no note file it wrote for an edit when the workspace switches between two note writes", async () => {
+    const { store } = await switchDuring(editTwoNotes, ({ fs, away }) => {
+      const rename = fs.rename;
+      fs.rename = async (from, to) => { await rename(from, to); if (to === "/v/A-B test-.md") await away(); };
+    }, editElsewhere);
+    expect(store.pages.get("p3").body).toBe("Results are final\n");
+  });
+
+  it("archives no note when the workspace switches between removing a renamed note's file and writing its new one", async () => {
+    const { store } = await switchDuring(async ({ store }) => {
+      await store.updatePage("p1", { title: "Journey" });
+    }, ({ fs, away }) => {
+      const remove = fs.remove;
+      fs.remove = async (p) => { await remove(p); if (p === "/v/Trip.md") await away(); };
+    });
+    expect(store.pages.get("p1").archived_at).toBeFalsy();
   });
 
   it("removes the files of ten notes archived at once, and asks nothing", async () => {
@@ -773,18 +901,17 @@ describe("vault", () => {
     store.chooseWorkspace = (id) => during.then(() => choose(id));
     await store.switchWorkspace("a2");
     await during;
-    return { fs, before };
+    return { server, store, fs, vault, before };
   }
 
-  it("reads and writes nothing in a run started while the store leaves the workspace", async () => {
-    let reads = 0;
-    const { fs, before } = await leaveWith(({ fs, vault }) => {
-      const readText = fs.readText;
-      fs.readText = async (p) => { reads++; return readText(p); };
-      return vault.run().finally(() => { fs.readText = readText; });
-    });
-    expect(reads).toBe(0);
+  it("writes nothing from the cleared records in a run started while the store leaves the workspace", async () => {
+    const { server, store, fs, vault, before } = await leaveWith(({ vault }) => vault.run());
     expect(new Map(fs.files)).toEqual(before);
+    vault.follow();
+    await store.switchWorkspace("a1");
+    vault.follow();
+    await store.refresh();
+    await expectCleanRun({ server, store, fs, vault });
   });
 
   it("removes no note file and writes no task list in a workspace switched to before its first sync", async () => {
@@ -809,7 +936,7 @@ describe("vault", () => {
   });
 
   it("leaves a note file and the index whole when a write fails part way", async () => {
-    const { store, fs, vault } = await setup();
+    const { server, store, fs, vault } = await setup();
     await vault.run();
     const before = { note: fs.files.get("/v/Trip.md"), index: fs.files.get("/v/.aquamarine/index.json") };
     const writeText = fs.writeText;
@@ -821,10 +948,24 @@ describe("vault", () => {
     expect(fs.files.get("/v/.aquamarine/index.json")).toBe(before.index);
 
     fs.writeText = writeText;
-    await vault.run();
-    expect(vault.error).toBeNull();
+    await expectCleanRun({ server, store, fs, vault });
     expect(fs.files.get("/v/Trip.md")).toContain("Day one: the coast");
     expect(store.pages.get("p1").body).toBe("# Plan\nDay one: the coast\n");
+  });
+
+  it("takes no note file it wrote for an edit when a later write fails", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    await editTwoNotes({ store });
+    const writeText = fs.writeText;
+    fs.writeText = async (p, t) => { if (p.startsWith("/v/Trip.md")) throw new Error("No space left on device"); return writeText(p, t); };
+    await vault.run();
+    expect(vault.error).toMatch(/No space left/);
+    fs.writeText = writeText;
+    await editElsewhere({ server, store });
+    // The app is closed, and the next start reads the index again.
+    await expectCleanRun({ server, store, fs, vault: new Vault(store, fs) });
+    expect(store.pages.get("p3").body).toBe("Results are final\n");
   });
 
   // Files with a mode, links that readDir does not follow, and a rename
@@ -1013,7 +1154,7 @@ describe("vault", () => {
     expect(fs.files.get("/v/Day 1.md")).toContain("Day 1 notes\n");
   });
 
-  it("does not import the differing files of a folder chosen after Import was pressed for another", async () => {
+  it("imports nothing and keeps each folder's index to its own files when another folder is chosen during a run, after Import was pressed", async () => {
     const { server, store, fs, vault: first } = await setup();
     for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
     await store.refresh();
@@ -1022,7 +1163,7 @@ describe("vault", () => {
     for (let i = 1; i <= 6; i++) fs.files.set(`/v/Day ${i}.md`, fs.files.get(`/v/Day ${i}.md`).replace(`Day ${i} notes`, `Day ${i} from a backup`));
     const vault = new Vault(store, fs);
     await vault.run();
-    for (const [p, text] of [...fs.files]) if (p.startsWith("/v/")) fs.files.set(`/w/${p.slice(3)}`, text);
+    fs.files.set("/w/Other.md", "Mine\n");
     const readText = fs.readText;
     let release;
     const held = new Promise((r) => { release = r; });
@@ -1033,8 +1174,16 @@ describe("vault", () => {
     fs.readText = readText;
     release();
     await Promise.all([running, acting, opening]);
+    // The run `open` asked for waits for the one going.
+    await vi.waitFor(() => expect(vault.busy || !fs.files.has("/w/.aquamarine/index.json")).toBe(false));
     await store.flush();
     expect(server.state.pages.filter((p) => p.title.endsWith("(from folder)"))).toEqual([]);
+    for (const root of ["/v", "/w"]) {
+      const paths = Object.values(JSON.parse(fs.files.get(`${root}/.aquamarine/index.json`)).pages).map((e) => e.path);
+      for (const path of paths) expect(fs.files.has(`${root}/${path}`), `${root}/${path}`).toBe(true);
+    }
+    await expectCleanRun({ server, store, fs, vault, root: "/w" });
+    expect(fs.files.get("/w/Other.md")).toContain("Mine\n");
   });
 
   it("leaves the notes of held files alone when those files are deleted or fall to five, and never imports them unasked", async () => {
