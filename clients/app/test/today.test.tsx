@@ -116,6 +116,41 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  // jsdom has no layout, so app.css's compact rules (which rows show) are
+  // checked in screenshots; this checks what they rest on.
+  it("in a pane 340px wide or narrower, keeps an unscheduled task with Do now and leaves the capture button to add", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // After work hours, so the task waits in the free time rather than as Now.
+    vi.setSystemTime(new Date(2026, 10, 3, 18, 0));
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe() { queueMicrotask(() => this.cb()); }
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 330, height: 700, top: 0, left: 0, right: 330, bottom: 700, x: 0, y: 0, toJSON() {} } as DOMRect);
+    try {
+      const server = fakeServer({ preferences: { work_start: "09:00", work_end: "17:00" }, tasks: [{ id: "t1", title: "Buy milk", status: "planned", duration_minutes: 30, tags: [] }] });
+      const store = new Store(signedIn(), { fetch: server.fetch });
+      await store.refresh();
+      const pane = document.createElement("div");
+      pane.className = "leaf-body";
+      document.body.append(pane);
+      const screen = todayScreen(store, { task: vi.fn(), go: vi.fn() } as unknown as Nav);
+      pane.append(screen.el);
+      await wait();
+
+      expect(screen.el.querySelector(".tl-gap-task")?.textContent).toContain("Buy milk");
+      expect(button(screen.el, "Do now")).toBeDefined();
+      expect(screen.el.querySelector(".today-tray")).not.toBeNull();
+      expect(document.body.classList.contains("capture-hidden")).toBe(false);
+      screen.dispose!();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("pages to yesterday with its note, and writes there", async () => {
     const { server, screen } = await mount({
       preferences: { timezone: "UTC" },

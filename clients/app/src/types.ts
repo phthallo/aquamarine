@@ -13,6 +13,9 @@ export interface Task {
   source_anchor?: string | null;
   // The name of the agent's token that made the task, when one did.
   created_by?: string | null;
+  // What made it, as the server knows it: a token's name can't make a
+  // workflow of a client. Missing from an older server: not a workflow.
+  created_by_kind?: "client" | "workflow" | null;
   subtasks_done?: number;
   subtasks_total?: number;
   tags: string[];
@@ -306,6 +309,9 @@ export interface Notification {
   path: string | null;
   read_at: string | null;
   created_at: string;
+  // `workflow_limited`: the workflow, the client or connected account whose
+  // changes started it and the kinds the run could not reach.
+  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[] } | null;
 }
 
 // What the search endpoint answers for one query; pages come without bodies.
@@ -463,6 +469,8 @@ export interface Invitation {
 export interface Members {
   members: Member[];
   invitations: Invitation[];
+  // The bytes the workspace's files take and its limit; an older server leaves it out.
+  files?: { used: number; limit: number };
 }
 
 export interface Passkey {
@@ -583,6 +591,30 @@ export interface AiSettings {
   decision_key_set: boolean;
   // The kinds of start a workflow may have. An older server leaves it out.
   workflow_triggers?: WorkflowTrigger[];
+  // The record kinds a change start may watch and the kinds of condition
+  // the server checks. An older server leaves it out.
+  workflow_blocks?: WorkflowBlocks;
+}
+
+export interface WorkflowBlocks {
+  // `sealed`: the kind's collection is end-to-end encrypted, so the server
+  // can't read its titles or fields. An `ExtensionRecord` entry is one
+  // installed extension's collection, with the fields `record_field` can test.
+  records: WorkflowRecordKind[];
+  // Each names a kind of condition, as a string or as `{ kind, ... }`; see
+  // `offeredConditions` in settings/workflow_blocks.
+  conditions: unknown[];
+}
+
+export interface WorkflowRecordKind {
+  record: string;
+  // An extension's collection: its title, then the extension's name in brackets.
+  label: string;
+  actions: string[];
+  sealed: boolean;
+  extension_id?: string;
+  collection?: string;
+  fields?: { field: string; label: string; type: "text" | "number" | "bool" | "date" }[];
 }
 
 export interface AiAction {
@@ -604,6 +636,9 @@ export interface AiAction {
   // A "Save at once" workflow run proposed it for an encrypted note: a
   // device that holds the notes key applies it without asking.
   auto_apply?: boolean;
+  // Set when a "Save at once" run's change was held for a decision because
+  // the run had read encrypted data and the change is not encrypted.
+  wait_reason?: string | null;
   // The workflow whose run made the change; left out for any other run.
   workflow_name?: string;
   // A device run's change made from a note or record its device sent: that
@@ -723,6 +758,15 @@ export interface AiRun {
   created_at: string;
   // A workflow run that read with the server's copy of a collection key.
   keyed?: boolean;
+  // The outside client whose ask started a workflow run.
+  asked_by?: string | null;
+  // The client whose changes started a workflow run; a connected account's
+  // sync has a name and no id.
+  started_by?: { id?: string; name: string } | null;
+  // The scopes a run started by an outside client was held to; null for a
+  // run with the workflow's full reach.
+  limited_to?: string[] | null;
+  // Where a workflow run ran; null for runs made before it was recorded.
   ran_on?: RanOn | null;
 }
 
@@ -750,10 +794,45 @@ export type AiBlock =
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
 
-export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change";
+// "manual" is a workflow with no start.
+export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call";
 
-// What a workflow form sends. The fields of the other kinds of start are
-// sent as null.
+// One of the things that start a workflow; any one of them starts it. The
+// fields its kind does not use are null.
+export interface WorkflowStart {
+  // Set by the server; a write does not send it.
+  id?: string;
+  kind: "schedule" | "interval" | "change" | "call";
+  // schedule: "daily", "weekdays", or day codes such as "MO,WE".
+  days: string | null;
+  // schedule: HH:MM in the workspace's time zone.
+  run_at: string | null;
+  // interval: 1 to 168.
+  every_hours: number | null;
+  // change: "Task", "CalendarEvent", "Page" or "ExtensionRecord".
+  on_record: string | null;
+  // change: "created", "updated", "deleted", or "completed" for a task.
+  on_action: string | null;
+  // change on "ExtensionRecord": the extension and its collection.
+  extension_id?: string | null;
+  collection?: string | null;
+  // Read only: no installed extension declares the collection any more, so
+  // the start starts nothing.
+  missing?: boolean;
+}
+
+// A condition: its kind and that kind's fields, such as `{ kind: "tag", tag: "work" }`.
+export type WorkflowCondition = { kind: string } & Record<string, unknown>;
+
+// What must hold for a start to start the workflow. Clock conditions are
+// always joined by "and"; `items` by `match`, and a group's by the other word.
+export interface WorkflowConditions {
+  clock: WorkflowCondition[];
+  match: "all" | "any";
+  items: (WorkflowCondition | { items: WorkflowCondition[] })[];
+}
+
+// What a workflow form sends.
 export interface WorkflowAttrs {
   name: string;
   // Exactly one of `instructions` and `tool` is set. A workflow with a
@@ -766,17 +845,9 @@ export interface WorkflowAttrs {
   // May fetch web pages.
   fetches: boolean;
   remote_server_ids: string[];
-  trigger: WorkflowTrigger;
-  // schedule: "daily", "weekdays", or day codes such as "MO,WE".
-  days: string | null;
-  // schedule: HH:MM in the workspace's time zone.
-  run_at: string | null;
-  // interval: 1 to 168.
-  every_hours: number | null;
-  // change: "Task", "CalendarEvent" or "Page".
-  on_record: string | null;
-  // change: "created", "updated" or "deleted".
-  on_action: string | null;
+  // None: it runs only from "Run now".
+  starts: WorkflowStart[];
+  conditions: WorkflowConditions | null;
   // "device": one of the member's devices runs it, reading the notes it
   // decrypts. An older server leaves it out.
   runs_on?: "server" | "device";
@@ -817,12 +888,23 @@ export interface Workflow extends WorkflowAttrs {
   // False while paused; the server pauses a workflow after 3 failed runs in a row.
   enabled: boolean;
   failures: number;
-  // The next start by time, with its offset. Null for a paused workflow and
-  // for one no time starts.
+  // The earliest next start of its time starts, with its offset. Null for a
+  // paused workflow and for one no time starts.
   next_run_at?: string | null;
+  // Set when the clock conditions never let one of its time starts through.
+  warning?: { message: string; starts: string[] } | null;
+  // The conditions whose tag, project or folder was deleted: `[i]` for item
+  // `i` of `conditions.items`, `[i, j]` for member `j` of the group at `i`.
+  conditions_gone?: number[][];
   // Set while the server has paused the workflow because its last runs each
   // followed a change this MCP client made. Resuming clears it.
   may_loop?: { client: string } | null;
+  // The outside client that proposed it, until the member saves it with
+  // every setting. A proposal is paused and can't run. `proposed_saves` and
+  // `proposed_fetches`: what the client asked for, which the review leaves off.
+  proposed_by?: string | null;
+  proposed_saves?: boolean;
+  proposed_fetches?: boolean;
   // `waiting`: the run's changes still to review.
   last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
   // The copies of collection keys the server holds for this workflow; an
@@ -841,12 +923,22 @@ export interface Workflow extends WorkflowAttrs {
   // What a device sends beside the changed notes when it runs this
   // extension workflow; null for any other workflow.
   device_context?: DeviceContextReach | null;
+  // The owner's own clients whose changes could start it, and the ids of
+  // those given full access; a run another client's changes start reaches
+  // only what that client's token can. `scopes` is the server's summary.
+  writers?: WorkflowWriter[];
+  full_access_clients?: string[];
+  // The connected accounts' providers ("todoist") given full access.
+  full_access_integrations?: string[];
 }
 
+export interface WorkflowWriter { id: string; name: string; scopes: string; full_access: boolean }
+
 // Whether a device run may be sent the notes tagged with the extension's id,
-// and People's people, as far as the extension's scopes reach, and the
+// and People's people, as far as the extension's scopes reach; the notes
+// changed since its last run, which only `read:notes` allows; and the
 // `[extension_id, collection]` pairs the workflow's tools reach.
-export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; collections?: [string, string][] }
+export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; changed_notes: boolean; collections?: [string, string][] }
 
 // A tool as the server offers it, in Anthropic's format.
 export interface DeviceTool { name: string; description: string; input_schema: Record<string, unknown> }

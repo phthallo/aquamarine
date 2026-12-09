@@ -1,8 +1,10 @@
 import { isLocal, type Store } from "./store";
+import { Superseded } from "./api";
 import { isoDate } from "./format";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
-import { note, undoNote } from "./notify";
+import { errorText, note, undoNote } from "./notify";
+import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
@@ -41,9 +43,35 @@ export interface CaptureMessage {
   // The server ids of the tasks made from checkbox lines before the AI run.
   quick: string[];
   error: string | null;
+  // The date of the daily note it goes to, from when it was sent.
+  day: string | null;
+  // Why it could not be written to the daily note. It is then kept on this
+  // device until Try again writes it or it is discarded.
+  failed: string | null;
+  // Try again is writing it to the note.
+  retrying?: boolean;
+  // Failed and left off the kept list, which holds the newest KEPT_MAX: it
+  // is lost when this tab closes.
+  unkept?: boolean;
 }
 
-let count = 0;
+// Where the messages not written to the daily note are kept (Store.keptKey),
+// and the id they are sealed under while notes are encrypted.
+const KEPT = "capture_unwritten";
+const KEPT_ID = "capture-unwritten";
+// The kept list holds at most this many messages, the oldest dropped
+// first, and remembers this many ids written or discarded since, so a tab
+// that still holds one does not keep it again.
+const KEPT_MAX = 200;
+const REMOVED_MAX = 500;
+interface Kept { id: string; text: string; sent: string; day: string | null; failed: string }
+interface KeptList { captures: Kept[]; removed: string[]; plain: boolean }
+
+// Runs `work` while no other tab of this browser writes `key`.
+function underLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? locks.request(`aquamarine:${key}`, work) : work();
+}
 
 // A message that was one task and nothing else, which leaves the journal:
 // a second line, or a second change, may say how the day went.
@@ -119,6 +147,275 @@ export class CaptureChat {
     this.sweptTo = null;
     this.consent = null;
     this.declined = false;
+    this.restoring = null;
+    this.notKept = false;
+    this.keepIds.clear();
+    this.removed.clear();
+    this.writing.clear();
+    this.writes.clear();
+    this.abandoned.clear();
+    this.onDisk.clear();
+    this.channel?.close();
+    this.channel = null;
+    this.channelKey = null;
+  }
+
+  // True while a message not written to the note is not yet kept on this
+  // device, or could not be (notes encrypted and no key here), so closing warns.
+  get unkept() { return this.notKept || this.keepsRunning > 0 || this.writing.size > 0; }
+  get keepsPending() { return this.keepsRunning > 0 || this.writing.size > 0; }
+  // Settles once the note writes under way have finished and the kept list
+  // has every change made so far.
+  get settled(): Promise<unknown> { return Promise.all(this.writes.values()).then(() => this.keeping); }
+  private notKept = false;
+  private keepsRunning = 0;
+  private restoring: { generation: number; done: Promise<void> } | null = null;
+  // Settles once the kept list has every change made so far (Store waits
+  // for it before a switch, sign-out or close).
+  keeping: Promise<unknown> = Promise.resolve();
+  // The id a message is kept under. A message written or discarded is
+  // recorded as removed under it; kept again (Undo, or a failed Try again),
+  // it gets a new one.
+  private keepIds = new Map<string, string>();
+  // Ids this session removed from the kept list.
+  private removed = new Set<string>();
+  // Messages being written to the note. One Try again is writing is off
+  // the kept list meanwhile.
+  private writing = new Set<string>();
+  private writes = new Map<string, Promise<void>>();
+  // Writes given up before a switch or sign-out: they write nothing.
+  private abandoned = new Set<string>();
+  // Ids on the kept list as last read or written.
+  private onDisk = new Set<string>();
+  private keepId(message: CaptureMessage) { return this.keepIds.get(message.id) ?? message.id; }
+  private unkeep(message: CaptureMessage) {
+    this.removed.add(this.keepId(message));
+    this.keepIds.set(message.id, `k-${crypto.randomUUID()}`);
+  }
+
+  // Reads back, once per workspace, the messages that were not written to
+  // the daily note before the app last closed. A list kept in plain text
+  // before notes were encrypted is kept again, sealed.
+  restore(): Promise<void> {
+    const store = this.store;
+    const key = store.keptKey(KEPT);
+    if (key == null) return Promise.resolve();
+    if (this.restoring?.generation === store.generation) return this.restoring.done;
+    const generation = store.generation;
+    this.listen(key);
+    const done = (async () => {
+      let kept: KeptList;
+      try {
+        kept = await this.readKept(key);
+      } catch {
+        // persist reads the list again and keeps nothing while it can't.
+        return;
+      }
+      if (store.stale(generation) || !kept.captures.length) return;
+      for (const k of kept.captures) this.onDisk.add(k.id);
+      const known = new Set(this.live.keys());
+      const back = kept.captures.filter((k) => !known.has(k.id)).map((k): CaptureMessage => ({
+        id: k.id, text: k.text, chip: false, pageId: null, written: null, leftOut: false, sent: new Date(k.sent), run: null,
+        plain: false, tasks: 0, quick: [], error: null, day: k.day, failed: k.failed
+      }));
+      for (const m of back) this.live.set(m.id, m);
+      this.messages = [...back.map((m) => ({ ...m })), ...this.messages];
+      store.changed();
+      if (kept.plain && (await notesSealed(store).catch(() => true)) && !store.stale(generation)) void this.persist();
+    })();
+    this.restoring = { generation, done };
+    return done;
+  }
+
+  // Messages written or discarded in another tab leave this one.
+  private dropRemoved(removed: Set<string>) {
+    const gone = [...this.live.values()].filter((m) => m.failed && !this.writing.has(m.id) && removed.has(this.keepId(m)));
+    for (const m of gone) this.live.delete(m.id);
+    if (!gone.length) return;
+    this.messages = this.messages.filter((m) => this.live.has(m.id) || !m.failed);
+    this.store.changed();
+  }
+
+  // Another tab changed the kept list: what it wrote or discarded leaves
+  // this tab too. Only read here, so the tabs don't answer each other.
+  private listen(key: string) {
+    if (this.channelKey === key || typeof BroadcastChannel === "undefined") return;
+    this.channel?.close();
+    this.channelKey = key;
+    this.channel = new BroadcastChannel(`aquamarine:${key}`);
+    const generation = this.store.generation;
+    this.channel.onmessage = () => {
+      void underLock(key, () => this.readKept(key)).then((stored) => {
+        if (this.store.stale(generation)) return;
+        const removed = new Set(stored.removed);
+        this.dropRemoved(removed);
+        // The other tab's list may have left one of this tab's out at the cap.
+        const before = this.onDisk;
+        this.onDisk = new Set(stored.captures.map((k) => k.id));
+        const cut = [...this.live.values()].filter((m) => before.has(this.keepId(m)) && !this.onDisk.has(this.keepId(m)) && !removed.has(this.keepId(m)));
+        if (this.markUnkept(cut, true)) this.notKept = true;
+      }, () => {});
+    };
+  }
+
+  // Marks the messages past the kept list's cap, or clears the mark. Answers
+  // whether any is marked.
+  private markUnkept(messages: CaptureMessage[], unkept: boolean) {
+    for (const m of messages) {
+      if (!!m.unkept === unkept) continue;
+      m.unkept = unkept || undefined;
+      this.update(m);
+    }
+    return unkept && messages.length > 0;
+  }
+  private channel: BroadcastChannel | null = null;
+  private channelKey: string | null = null;
+
+  private async readKept(key: string): Promise<KeptList> {
+    const text = await this.store.readKept(key);
+    type Saved = { captures?: Kept[]; removed?: string[]; sealed?: { ciphertext: string; key_version: number } };
+    const saved = text ? JSON.parse(text) as Saved : null;
+    if (!saved?.sealed) return { captures: saved?.captures ?? [], removed: saved?.removed ?? [], plain: !!saved?.captures?.length };
+    const keys = keysFor(this.store);
+    await keys.ready();
+    const at = new Date().toISOString();
+    const [row] = await keys.openAll([{ id: KEPT_ID, extension_id: CORE, collection: "pages", created_at: at, updated_at: at, ...saved.sealed }]);
+    if (!row.data) throw new Error("The kept messages couldn't be opened.");
+    return { captures: (row.data.captures as Kept[] | undefined) ?? [], removed: (row.data.removed as string[] | undefined) ?? [], plain: false };
+  }
+
+  // Keeps the messages not in the daily note on this device, sealed while
+  // notes are encrypted. With no key to seal them they stay in memory only.
+  // The list is read and merged under a lock, so another tab's messages
+  // stay and one it wrote or discarded is not kept again. The key and the
+  // workspace are fixed here: after a switch nothing is written.
+  // Answers whether the list was written. `claim`: the message Try again
+  // takes off the list, under the lock; when another tab already wrote or
+  // discarded it, `taken` runs and nothing is written.
+  private persist(claim?: { message: CaptureMessage; taken: () => void }): Promise<boolean> {
+    const store = this.store;
+    const generation = store.generation;
+    const key = store.keptKey(KEPT);
+    // Some of this tab's messages are past the cap.
+    let full = false;
+    this.keepsRunning++;
+    const run = this.keeping.then(async () => {
+      if (key == null) throw new Error("Couldn't keep this on the device.");
+      await this.restore();
+      if (store.stale(generation)) return false;
+      // Plain only when the keys say this workspace's notes are not encrypted.
+      const sealed = await notesSealed(store).catch(() => true);
+      if (store.stale(generation)) return false;
+      return underLock(key, async () => {
+        const stored = await this.readKept(key);
+        if (store.stale(generation)) return false;
+        if (claim) {
+          if (stored.removed.includes(this.keepId(claim.message))) {
+            claim.taken();
+            return false;
+          }
+          this.unkeep(claim.message);
+        }
+        const removed = new Set([...stored.removed, ...this.removed]);
+        this.dropRemoved(removed);
+        const ours: Kept[] = [...this.live.values()].filter((m) => m.failed && !this.writing.has(m.id))
+          .map((m) => ({ id: this.keepId(m), text: m.text, sent: m.sent.toISOString(), day: m.day, failed: m.failed! }));
+        const mine = new Set(ours.map((k) => k.id));
+        const captures = [...stored.captures.filter((k) => !removed.has(k.id) && !mine.has(k.id)), ...ours]
+          .sort((a, b) => a.sent.localeCompare(b.sent)).slice(-KEPT_MAX);
+        const list = { captures, removed: [...removed].slice(-REMOVED_MAX) };
+        let text: string | null = null;
+        if (captures.length || list.removed.length) {
+          const saved_at = Date.now();
+          if (sealed) {
+            const { ciphertext, key_version } = await keysFor(store).seal(CORE, "pages", KEPT_ID, list);
+            // The count is plain so a drop after losing access can say how
+            // many went without the key.
+            text = JSON.stringify({ saved_at, count: captures.length, sealed: { ciphertext, key_version } });
+          } else {
+            text = JSON.stringify({ saved_at, ...list });
+          }
+        }
+        if (store.stale(generation)) return false;
+        await store.writeKept(key, text);
+        this.onDisk = new Set(captures.map((k) => k.id));
+        this.channel?.postMessage("changed");
+        const ourMessages = [...this.live.values()].filter((m) => mine.has(this.keepId(m)));
+        this.markUnkept(ourMessages.filter((m) => this.onDisk.has(this.keepId(m))), false);
+        full = this.markUnkept(ourMessages.filter((m) => !this.onDisk.has(this.keepId(m))), true);
+        return true;
+      });
+    }).then((written) => {
+      if (written && !store.stale(generation)) this.notKept = full;
+      return written;
+    }, () => {
+      if (!store.stale(generation)) this.notKept = true;
+      return false;
+    }).finally(() => {
+      this.keepsRunning--;
+      store.changed();
+    });
+    this.keeping = run;
+    return run;
+  }
+
+  // Writes a message that could not be written to the daily note again. One
+  // on the kept list leaves it first, so a keep that fails after the note is
+  // written can't bring it back after a reload; failing again, it is kept
+  // again.
+  retry(id: string) {
+    const message = this.live.get(id);
+    if (!message?.failed || message.retrying) return this.queue;
+    const generation = this.store.generation;
+    message.retrying = true;
+    this.update(message);
+    const next = async () => {
+      try {
+        // Discarded while it waited.
+        if (this.store.stale(generation) || this.live.get(id) !== message || !message.failed) return;
+        this.writing.add(id);
+        let taken = false;
+        if (!this.onDisk.has(this.keepId(message))) this.unkeep(message);
+        else if (!(await this.persist({ message, taken: () => { taken = true; } }))) {
+          if (this.store.stale(generation)) return;
+          // Another tab wrote or discarded it: it leaves this tab too.
+          if (taken) {
+            this.live.delete(id);
+            this.messages = this.messages.filter((m) => m.id !== id);
+            return;
+          }
+          message.failed = "The copy kept on this device couldn't be updated.";
+          return;
+        }
+        if (!this.store.stale(generation)) await this.journal(message, generation);
+      } finally {
+        this.writing.delete(id);
+        message.retrying = false;
+        if (!this.store.stale(generation)) this.update(message);
+      }
+    };
+    this.queue = this.queue.then(next, next);
+    return this.queue;
+  }
+
+  // Drops a message that could not be written to the daily note, with Undo.
+  // A queued Try again then writes nothing; one already writing goes on.
+  discard(id: string) {
+    const message = this.live.get(id);
+    if (!message?.failed || this.writing.has(id)) return;
+    const generation = this.store.generation;
+    this.live.delete(id);
+    this.unkeep(message);
+    this.messages = this.messages.filter((m) => m.id !== id);
+    this.store.changed();
+    void this.persist();
+    undoNote("Entry discarded", () => {
+      if (this.store.stale(generation) || this.live.has(id)) return;
+      this.live.set(id, message);
+      this.messages = [...this.messages, { ...message }].sort((a, b) => a.sent.getTime() - b.sent.getTime());
+      this.store.changed();
+      return this.persist();
+    });
   }
 
   // Run when the chat opens, from the hour the workspace chose, or the next
@@ -204,10 +501,16 @@ export class CaptureChat {
     text = text.trim();
     if (!text) return this.queue;
     const generation = this.store.generation;
-    const message: CaptureMessage = { id: `c${++count}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null, plain: false, tasks: 0, quick: [], error: null };
+    // Kept messages come back after a reload, so ids must not repeat across sessions.
+    const message: CaptureMessage = {
+      id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
+      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null
+    };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
+    // Counted as being written from now, so a leave before its turn keeps it.
+    if (!chip) this.writing.add(message.id);
     const next = () => this.handle(message, generation);
     this.queue = this.queue.then(next, next);
     return this.queue;
@@ -226,9 +529,12 @@ export class CaptureChat {
 
   private async handle(message: CaptureMessage, generation: number) {
     const store = this.store;
-    if (store.stale(generation)) return;
-    if (!message.chip) await this.journal(message);
-    if (store.stale(generation)) return;
+    if (store.stale(generation)) {
+      this.writing.delete(message.id);
+      return;
+    }
+    if (!message.chip) await this.journal(message, generation);
+    if (store.stale(generation) || this.abandoned.has(message.id)) return;
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
     if (!store.aiEnabled || store.offline || !(await this.mayRun())) {
       if (store.stale(generation)) return;
@@ -277,7 +583,7 @@ export class CaptureChat {
       }
     } catch (e) {
       if (store.stale(generation)) return;
-      message.error = (e as Error).message || "The AI didn't answer.";
+      message.error = errorText(e);
       return this.update(message);
     }
     await this.settle(message, generation);
@@ -312,19 +618,19 @@ export class CaptureChat {
   async unjournal(id: string, openNote?: (pageId: string) => void) {
     const message = this.live.get(id);
     if (!message?.pageId || !message.written) return;
-    const pageId = message.pageId;
+    // A note made on this device has its server id once its create is sent.
+    const pageId = this.store.serverId(message.pageId);
     const body = await this.body(pageId);
     const next = body == null ? null : withoutJournalEntry(body, message.written);
     if (next == null) {
       note("Couldn't remove it because it was edited in today's note.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
       return;
     }
-    await this.store.updatePage(message.pageId, { body: next });
+    await this.store.updatePage(pageId, { body: next });
     // Tasks made from the entry would otherwise link to one that is gone.
-    const page = this.store.serverId(message.pageId);
     const anchor = entryAnchor(message.written);
     for (const task of [...this.store.tasks.values()]) {
-      if (anchor && task.source_anchor === anchor && task.page_id && this.store.serverId(task.page_id) === page) {
+      if (anchor && task.source_anchor === anchor && task.page_id && this.store.serverId(task.page_id) === pageId) {
         await this.store.updateTask(task.id, { page_id: null, source_anchor: null });
       }
     }
@@ -337,22 +643,68 @@ export class CaptureChat {
     const message = this.live.get(id);
     if (!message?.leftOut) return;
     message.leftOut = false;
-    await this.journal(message);
+    await this.journal(message, this.store.generation);
   }
 
-  private async journal(message: CaptureMessage) {
+  // Before a switch or sign-out, once the wait for `settled` is over: a
+  // write still under way writes nothing, and its message is kept on this
+  // device for this workspace, to try again there.
+  abandonWrites() {
+    const left = [...this.writing].map((id) => this.live.get(id)).filter((m): m is CaptureMessage => !!m && !m.written);
+    if (!left.length) return;
+    for (const m of left) {
+      this.abandoned.add(m.id);
+      this.writing.delete(m.id);
+      m.failed ??= "Not written: you left this workspace before it was saved.";
+      this.update(m);
+    }
+    void this.persist();
+  }
+
+  // A message kept from an earlier day goes to that day's note. Nothing is
+  // written after a switch, or once the write was abandoned.
+  private journal(message: CaptureMessage, generation: number) {
+    this.writing.add(message.id);
+    const run = this.write(message, generation).finally(() => {
+      this.writing.delete(message.id);
+      this.writes.delete(message.id);
+    });
+    this.writes.set(message.id, run);
+    return run;
+  }
+
+  private async write(message: CaptureMessage, generation: number) {
+    const store = this.store;
+    const kept = !!message.failed;
+    const current = () => { if (store.stale(generation) || this.abandoned.has(message.id)) throw new Superseded(); };
     try {
-      const page = await this.store.dailyPage();
+      current();
+      const page = message.day ? await store.dailyPageFor(message.day, { sure: true, generation }) : await store.dailyPage(generation);
+      current();
       const body = await this.body(page.id);
-      if (body == null) throw new Error("Today's note couldn't be opened.");
+      current();
+      if (body == null) throw new Error("The daily note couldn't be opened.");
       const entry = journalEntry(message.sent, message.text, body);
-      await this.store.updatePage(page.id, { body: withJournalEntry(body, entry) });
+      // The write is queued before updatePage first waits; marked written
+      // at once, so abandonWrites never keeps a message already in the note.
+      const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry) });
       message.pageId = page.id;
       message.written = entry;
+      message.failed = null;
+      await queued;
     } catch (e) {
-      message.error = `Not in today's note: ${(e as Error).message}`;
+      // This tab left the workspace or gave the write up, and kept the
+      // message itself. Any other refusal fails it, so it is kept here.
+      if (e instanceof Superseded && (store.stale(generation) || this.abandoned.has(message.id))) return;
+      // Only a message not in the note is written here.
+      message.pageId = null;
+      message.written = null;
+      message.failed = errorText(e);
     }
     this.update(message);
+    // Not awaited: loading the keys to seal it may wait on the network, and
+    // later messages must not wait behind that.
+    if (kept || message.failed) void this.persist();
   }
 
   // After the run, done or failed: saves the events the server left to
@@ -381,11 +733,12 @@ export class CaptureChat {
       // An entry edited in the note stays there, so there's nothing to keep.
       if (request && held && !message.written) message.leftOut = true;
     } else if (addition && message.pageId && message.written) {
-      const body = await this.body(message.pageId);
+      const pageId = store.serverId(message.pageId);
+      const body = await this.body(pageId);
       const added = aiNote(addition.text);
       const next = body == null ? null : withAddition(body, message.written, added);
       if (next != null) {
-        await store.updatePage(message.pageId, { body: next });
+        await store.updatePage(pageId, { body: next });
         message.written = `${message.written}\n\n${added}`;
       }
     }

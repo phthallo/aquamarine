@@ -19,6 +19,12 @@ export function acceptLabel(action: AiAction) {
   return object ? `${verb} ${object}` : verb
 }
 
+// Why a workflow's change that would have been saved at once waits for
+// a decision, while it waits.
+export function heldReason(action: AiAction) {
+  return action.status === "proposed" ? action.wait_reason ?? null : null
+}
+
 type DecideProps = {
   store: Store
   action: AiAction
@@ -76,6 +82,7 @@ export function ProposalRow(props: ProposalRowProps) {
       {local.name}
       {local.state}
       <Decide store={local.store} action={local.action} icons={local.icons} before={local.before} />
+      <Show when={heldReason(local.action)}><span class="wait-reason">{heldReason(local.action)}</span></Show>
       {local.children}
     </Dynamic>
   )

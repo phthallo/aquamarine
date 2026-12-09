@@ -185,6 +185,88 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261208200100_add_extension_scopes_to_workflows.sql"),
     ),
     (
+        "20261208210000",
+        include_str!("../migrations/20261208210000_create_workflow_starts.sql"),
+    ),
+    (
+        "20261208220000",
+        include_str!("../migrations/20261208220000_add_conditions_to_workflows.sql"),
+    ),
+    (
+        "20261208230000",
+        include_str!(
+            "../migrations/20261208230000_add_extension_collections_to_workflow_starts.sql"
+        ),
+    ),
+    (
+        "20261208235000",
+        include_str!("../migrations/20261208235000_add_proposals_to_workflows.sql"),
+    ),
+    (
+        "20261209000000",
+        include_str!("../migrations/20261209000000_add_workflow_proposals_made.sql"),
+    ),
+    (
+        "20261209010000",
+        include_str!("../migrations/20261209010000_widen_workflow_change_start_index.sql"),
+    ),
+    (
+        "20261209020000",
+        include_str!("../migrations/20261209020000_create_report_deliveries.sql"),
+    ),
+    (
+        "20261209030000",
+        include_str!("../migrations/20261209030000_add_created_by_kind_to_tasks.sql"),
+    ),
+    (
+        "20261209040000",
+        include_str!("../migrations/20261209040000_add_wrong_guesses_to_magic_links.sql"),
+    ),
+    (
+        "20261209050000",
+        include_str!("../migrations/20261209050000_backfill_created_by_kind_on_tasks.sql"),
+    ),
+    (
+        "20261209060000",
+        include_str!("../migrations/20261209060000_add_mail_columns_to_invitations.sql"),
+    ),
+    (
+        "20261209070000",
+        include_str!("../migrations/20261209070000_add_state_to_report_deliveries.sql"),
+    ),
+    (
+        "20261209083000",
+        include_str!("../migrations/20261209083000_add_wait_reason_to_ai_actions.sql"),
+    ),
+    (
+        "20261209090000",
+        include_str!("../migrations/20261209090000_create_invitation_mails.sql"),
+    ),
+    (
+        "20261209091000",
+        include_str!("../migrations/20261209091000_add_pending_digest_to_magic_links.sql"),
+    ),
+    (
+        "20261209092000",
+        include_str!("../migrations/20261209092000_add_writer_to_changes.sql"),
+    ),
+    (
+        "20261209093000",
+        include_str!("../migrations/20261209093000_create_workflow_clients.sql"),
+    ),
+    (
+        "20261209094000",
+        include_str!("../migrations/20261209094000_create_workflow_integrations.sql"),
+    ),
+    (
+        "20261209095000",
+        include_str!("../migrations/20261209095000_keep_invitation_mails_of_deleted_users.sql"),
+    ),
+    (
+        "20261209096000",
+        include_str!("../migrations/20261209096000_add_limited_budget_to_workflows.sql"),
+    ),
+    (
         "20261209100000",
         include_str!("../migrations/20261209100000_add_capabilities_to_sessions.sql"),
     ),
@@ -197,6 +279,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "20261209140000",
         include_str!("../migrations/20261209140000_add_save_after_read_to_workflows.sql"),
+    ),
+    (
+        "20261209150000",
+        include_str!("../migrations/20261209150000_add_link_wrong_guesses_to_magic_links.sql"),
     ),
     (
         "20261209160000",

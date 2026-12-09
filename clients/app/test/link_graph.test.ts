@@ -6,7 +6,8 @@ import type { Nav } from "../src/screens/shell";
 import type { Widget } from "../src/layout";
 import { Store } from "../src/store";
 import { graphAround, labelBox, layoutLocal, MAX_NODES, type GraphNode, type LocalGraph, type Orientation } from "../src/link_graph";
-import { memoryStorage } from "./fake_server.js";
+import { linkIndexFor, type IndexSource } from "../src/link_index";
+import { fakeServer, memoryStorage } from "./fake_server.js";
 import type { Page, Project, Task } from "../src/types";
 
 function workspace(pages: Partial<Page>[], extra: Record<string, string> = {}) {
@@ -53,7 +54,8 @@ describe("graphAround", () => {
       { id: "n", title: "N", body: "[@Anna](aquamarine:people/p1) and [Call](aquamarine:aquamarine/task-t1) and [x](aquamarine:aquamarine/note-m) and [Yard](aquamarine:aquamarine/project-pr1)" },
       { id: "m", title: "M" }
     ], {
-      link_index: JSON.stringify({ account: "a1", sources: { "aquamarine/calendar_events": { e9: { at: "1", refs: ["aquamarine/note-n"], target: "aquamarine/event-e9", label: "Sealed dinner" } } } })
+      server: "https://s",
+      "link_index:https://s|a1": JSON.stringify({ sources: { "aquamarine/calendar_events": { e9: { at: "1", refs: ["aquamarine/note-n"], target: "aquamarine/event-e9", label: "Sealed dinner" } } } })
     });
     store.tasks.set("t1", { id: "t1", title: "Call the bank", tags: [] } as unknown as Task);
     store.tasks.set("t2", { id: "t2", title: "Read N", tags: [], record_refs: ["aquamarine/note-n"] } as unknown as Task);
@@ -235,5 +237,28 @@ describe("Links widget", () => {
     const { view } = mount(200, 500);
     await view.findByText("Links out 2");
     expect(view.getByText("Linked from 0")).toBeTruthy();
+  });
+});
+
+describe("link index", () => {
+  it("keeps nothing a catch-up still running at sign-out opened", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    let answer!: () => void;
+    const stamped = new Promise<void>((r) => { answer = r; });
+    const source = {
+      key: "aquamarine/calendar_events", path: "/records", extensionId: "aquamarine", collection: "calendar_events",
+      api: { get: async (_: string, query: Record<string, string>) => query.stamps ? (await stamped, [{ id: "e1", updated_at: "1" }]) : [{ id: "e1", ciphertext: "x", key_version: 1 }] },
+      keys: { openAll: async (rows: object[]) => rows.map((r) => ({ ...r, data: { title: "Dinner" } })) },
+      entry: (_: string, data: Record<string, unknown>) => ({ refs: ["aquamarine/note-n"], target: "aquamarine/event-e1", label: String(data.title) })
+    } as unknown as IndexSource;
+    const looking = linkIndexFor(store).linking(source, "aquamarine/note-n");
+    await store.signOut();
+    answer();
+    await looking;
+    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)!);
+    expect(keys.filter((k) => k.startsWith("link_index:"))).toEqual([]);
   });
 });

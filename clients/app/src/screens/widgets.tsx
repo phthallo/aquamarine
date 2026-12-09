@@ -11,7 +11,7 @@ import { draggable } from "../dnd";
 import { fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
 import { wallClock } from "../zone";
 import { render, outline } from "../markdown";
-import { byDue } from "./tasks";
+import { byDue, DraftNotice } from "./tasks";
 import { filterTasks } from "../views/task_filters";
 import { ArrowUpRight, List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
@@ -242,7 +242,7 @@ function TagsWidget(props: WidgetProps) {
     const counts = new Map<string, number>();
     for (const t of store().tasks.values()) for (const name of t.tags || []) counts.set(name, (counts.get(name) || 0) + 1);
     for (const p of store().pages.values() as Iterable<Page>) for (const name of p.tags || []) counts.set(name, (counts.get(name) || 0) + 1);
-    return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
+    return [...counts.entries()].filter(([name]) => !store().heldTags.has(name)).sort(([a], [b]) => a.localeCompare(b));
   });
   // A compact tile lists tags by name; a wider one puts the most used first,
   // larger, in three steps of size.
@@ -421,17 +421,28 @@ function WeekWidget(props: WidgetProps) {
   const items = (ymd: string): Item[] =>
     [...(events().get(ymd) || []).map((event) => ({ event })), ...(tasks().get(ymd) || []).map((task) => ({ task }))]
       .sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
+  // A compact tile shows two all-day events a day; the rest count as one
+  // "+N more" line in their place, above the timed items.
+  const compact = () => props.size() === "compact";
+  const ALL_DAY_SHOWN = 2;
+  const shown = (ymd: string): (Item | { more: number })[] => {
+    const all = items(ymd);
+    const allDay = all.filter((item) => item.event?.all_day).length;
+    if (!compact() || allDay <= ALL_DAY_SHOWN) return all;
+    return [...all.slice(0, ALL_DAY_SHOWN), { more: allDay - ALL_DAY_SHOWN }, ...all.slice(allDay)];
+  };
+  const openDay = (ymd: string) => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } });
   return (
     <WidgetBody>
     <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
-    <div class="this-week">
+    <div class="this-week" classList={{ compact: compact() }}>
       <For each={dates()}>{(ymd) => (
         <section class="wday" classList={{ today: ymd === today(), free: empty(ymd) }}>
           <button
             type="button"
             class="wday-head"
             aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
-            onClick={() => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } })}
+            onClick={() => openDay(ymd)}
             {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
           >
             <span class="dow">{label(ymd).dow}</span>
@@ -439,11 +450,13 @@ function WeekWidget(props: WidgetProps) {
           </button>
           <Show when={!empty(ymd)}>
           <ul class="witems">
-            <For each={items(ymd)}>{(item) => (
+            <For each={shown(ymd)}>{(entry) => "more" in entry ? (
+              <li class="witem wmore"><button type="button" aria-label={`${entry.more} more events on ${fmtFullDate(new Date(`${ymd}T00:00`))}`} onClick={() => props.nav.open("calendar", { filter: { date: ymd } })}>+{entry.more} more</button></li>
+            ) : ((item) => (
               <Show when={item.event} fallback={(() => { const t = item.task!; return (
                 <li class="witem wtask">
-                  <button type="button" onClick={() => props.nav.task(t.id)} {...draggable({ type: "task", task_id: t.id }, t.title)}>
-                    <span class="time">{taskTime(t)}</span>
+                  <button type="button" onClick={() => props.nav.task(t.id)} title={store().draftError(t.id) ? `Not saved: ${store().draftError(t.id)}` : undefined} {...draggable({ type: "task", task_id: t.id }, t.title)}>
+                    <span class="time" classList={{ "not-saved": !!store().draftError(t.id) }}>{store().draftError(t.id) ? "Not saved" : taskTime(t)}</span>
                     <span class="title">{t.title}</span>
                   </button>
                 </li>
@@ -455,7 +468,7 @@ function WeekWidget(props: WidgetProps) {
                   </button>
                 </li>
               )}</Show>
-            )}</For>
+            ))(entry)}</For>
           </ul>
           </Show>
         </section>
@@ -543,7 +556,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   const Row = (p: { row: ReturnType<typeof rows>[number]; when: string }) => (
     <div class="task" tabIndex={-1} data-task-id={p.row.task.id} onClick={() => props.nav.task(p.row.task.id)} {...draggable({ type: "task", task_id: p.row.task.id }, p.row.task.title)}>
       <CheckButton done={false} onCheck={(e) => toggle(e, p.row.task)} />
-      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button></div>
+      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button><DraftNotice store={props.store} id={p.row.task.id} /></div>
       <span class="when" classList={{ overdue: !!p.row.day && p.row.day < today() }}>{p.when}</span>
     </div>
   );
@@ -814,7 +827,7 @@ function RecentWidget(props: WidgetProps) {
     <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />
       <For each={pages()} fallback={<WidgetEmpty text="No notes yet" />}>{(p) => (
-        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title)}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
+        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title || "Untitled")}><span>{p.title || "Untitled"}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
       )}</For>
     </WidgetBody>
   );

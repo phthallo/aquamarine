@@ -24,7 +24,7 @@ export function Tags(props: { store: Store }) {
     const name = input.value;
     if (name.trim() === tag.name || !name.trim()) return;
     const ok = await attempt(async () => {
-      const next = await props.store.api.updateTag(tag.id, { name: name.trim() });
+      const next = await props.store.renameTag(tag, name.trim());
       replace(next);
       props.store.setTagColor(tag.name, null);
       props.store.setTagColor(next.name, next.color);
@@ -43,9 +43,10 @@ export function Tags(props: { store: Store }) {
     });
   }
   async function remove(tag: TagUse) {
-    if (!(await removeItem(tag, setTags, deleteTagAsk(tag), () => props.store.api.deleteTag(tag.id)))) return;
-    props.store.setTagColor(tag.name, null);
-    void props.store.sync();
+    await removeItem(tag, setTags, deleteTagAsk(tag), () => props.store.api.deleteTag(tag.id), () => {
+      props.store.setTagColor(tag.name, null);
+      void props.store.sync();
+    });
   }
   return (
     <SettingsList items={tags()} error={error()} retry={load} empty="No tags yet. Type #name in a task or page to add one." label="Tags">{(tag) => (

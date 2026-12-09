@@ -3,6 +3,7 @@ import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
+import type { KeyBackend } from "../src/account_keys";
 import { saveOnClose } from "../src/save_on_close";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
@@ -22,7 +23,12 @@ async function sealedWorkspace() {
 
 // Where a store without IndexedDB keeps the outbox of "https://s", workspace a1, person u1.
 const keptOutbox = (text: string | null | undefined) => JSON.parse(text ?? "null")?.outbox;
-const OUTBOX = "outbox:https://s|a1|u1";
+const SNAPSHOT = "snapshot:https://s|a1";
+// This tab's: each tab keeps its own, under a key that ends with its id.
+const OUTBOX = (store: Store) => {
+  const key = Array.from({ length: store.storage.length! }, (_, i) => store.storage.key!(i)!).find((k) => k.startsWith("outbox:https://s|a1|u1|tab-"));
+  return key ? store.read(key) : null;
+};
 
 const leave = () => {
   const e = new Event("beforeunload", { cancelable: true });
@@ -43,15 +49,15 @@ afterEach(() => {
 describe("saving on close", () => {
   it("resolves saveNow once the queued edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
-    const before = store.read("snapshot");
+    const before = store.read(SNAPSHOT);
     await store.updatePage(id, { body: "Dinner with Bob" });
     expect(store.unsaved).toBe(true);
-    expect(store.read("snapshot")).toBe(before);
+    expect(store.read(SNAPSHOT)).toBe(before);
 
     await store.saveNow();
     expect(store.unsaved).toBe(false);
-    expect(store.read("snapshot")).not.toMatch(/Dinner|Lunch|Diary/);
-    const kept = store.read(OUTBOX)!;
+    expect(store.read(SNAPSHOT)).not.toMatch(/Dinner|Lunch|Diary/);
+    const kept = OUTBOX(store)!;
     expect(kept).not.toMatch(/Dinner|Lunch|Diary/);
     expect(keptOutbox(kept)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
@@ -67,23 +73,84 @@ describe("saving on close", () => {
     expect(leave()).toBe(false);
   });
 
+  it("keeps a delete undoable while the page is only hidden, and sends it once the page goes", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    stop = await saveOnClose(store);
+    const deletes = () => server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path);
+    const held = store.holdDelete("task", "t1", new Promise(() => {}));
+
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      delete (document as { hidden?: boolean }).hidden;
+    }
+    await store.saveNow();
+    await store.flush();
+    expect(deletes()).toEqual([]);
+    held.undo();
+    expect(store.tasks.has("t1")).toBe(true);
+
+    store.holdDelete("task", "t1", new Promise(() => {}));
+    window.dispatchEvent(new Event("pagehide"));
+    await store.flush();
+    expect(deletes()).toEqual(["/tasks/t1"]);
+  });
+
+  it("sends a held delete when the page is hidden after its Undo window ran out with its timer stopped, and not before", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    stop = await saveOnClose(store);
+    const deletes = () => server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path);
+    // A background tab's timers stop; only the clock moves on.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const start = Date.now();
+    store.holdDelete("task", "t1");
+    const hide = () => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      try {
+        document.dispatchEvent(new Event("visibilitychange"));
+      } finally {
+        delete (document as { hidden?: boolean }).hidden;
+      }
+    };
+
+    vi.setSystemTime(start + 5000);
+    hide();
+    vi.useRealTimers();
+    await store.flush();
+    expect(deletes()).toEqual([]);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start + 11000);
+    hide();
+    vi.useRealTimers();
+    await store.flush();
+    expect(deletes()).toEqual(["/tasks/t1"]);
+  });
+
   it("never holds the page for a workspace that saves without sealing", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
+    // The first save waits for the sync to learn that nothing is encrypted.
+    await store.saveNow();
     server.state.down = true;
     stop = await saveOnClose(store);
     await store.createPage("Plain", "Typed offline", null);
     expect(leave()).toBe(false);
     await store.saveNow();
-    expect(keptOutbox(store.read(OUTBOX))).toEqual([expect.objectContaining({ kind: "page.create" })]);
+    expect(keptOutbox(OUTBOX(store))).toEqual([expect.objectContaining({ kind: "page.create" })]);
   });
 
   it("saves on closing the desktop window and keeps the app running, then ends it on Quit after the edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
     let closedWith: string | null | undefined;
     mockWindows("main");
-    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closedWith = store.read(OUTBOX); }, { shouldMockEvents: true });
+    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closedWith = OUTBOX(store); }, { shouldMockEvents: true });
     stop = await saveOnClose(store);
 
     await store.updatePage(id, { body: "Dinner with Bob" });
@@ -97,20 +164,118 @@ describe("saving on close", () => {
     expect(keptOutbox(closedWith)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
 
-  it("ends the desktop app on Quit after three seconds when sealing hangs", async () => {
-    const { store, id } = await sealedWorkspace();
-    let closed = false;
-    mockWindows("main");
-    mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closed = true; }, { shouldMockEvents: true });
-    stop = await saveOnClose(store);
-    vi.spyOn(keysFor(store), "seal").mockReturnValue(new Promise(() => {}));
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+  it("warns and keeps the desktop app running on Quit, unless told to quit anyway, while a note it could not encrypt is held only in memory", async () => {
+    for (const closeAnyway of [false, true]) {
+      const server = fakeServer();
+      const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+      const first = new Store(storage, { fetch: server.fetch });
+      await first.refresh();
+      await encryptPages(server, first, "Lunch with Anna");
+      await first.saveNow();
+      first.stop();
+      // Restarted with no network, so the keys cannot load.
+      server.state.down = true;
+      const store = Store.load(storage, { fetch: server.fetch });
+      let warned = 0;
+      store.addEventListener("outbox-at-risk", () => warned++);
+      let closed = false;
+      let asked = 0;
+      mockWindows("main");
+      mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closed = true; }, { shouldMockEvents: true });
+      stop = await saveOnClose(store, async () => { asked++; return closeAnyway; });
 
-    await store.updatePage(id, { body: "Dinner with Bob" });
+      store.createPage("Plans", "Dinner with Bob");
+      await store.saveNow();
+      expect(JSON.stringify([store.read(SNAPSHOT), OUTBOX(store)])).not.toContain("Dinner");
+      expect(warned).toBe(1);
+      // Closing only hides the window: nothing is lost, so nothing is asked.
+      await emit("tauri://close-requested");
+      await new Promise((r) => setTimeout(r, 20));
+      expect([asked, closed]).toEqual([0, false]);
+      await emit("quit-requested");
+      await vi.waitFor(() => expect(asked).toBe(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(closed).toBe(closeAnyway);
+      stop();
+      stop = undefined;
+      clearMocks();
+      delete window.__TAURI_INTERNALS__;
+      store.stop();
+    }
+  });
+
+  it("asks once, in front, before quitting the desktop app while a capture message could not be kept on this device", async () => {
+    const server = fakeServer({});
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = (key: string, value: string) => {
+      if (key.endsWith("capture_unwritten")) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      return setItem(key, value);
+    };
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    store.dailyPage = async () => { throw new Error("The daily note couldn't be opened."); };
+    await store.captureChat.send("the oldest");
+    await store.captureChat.keeping;
+    expect(store.withheld).toBe(false);
+
+    let closed = false;
+    let focused = false;
+    // The tray's fallback exit stops only while the quit is held.
+    const holds: boolean[] = [];
+    mockWindows("main");
+    mockIPC((cmd, args) => {
+      if (cmd === "plugin:window|destroy") closed = true;
+      if (cmd === "plugin:window|set_focus") focused = true;
+      if (cmd === "quit_hold") holds.push((args as { hold: boolean }).hold);
+    }, { shouldMockEvents: true });
+    let answer!: (close: boolean) => void;
+    let asked = 0;
+    let heldWhenAsked: boolean[] = [];
+    stop = await saveOnClose(store, () => { asked++; heldWhenAsked = [...holds]; return new Promise((r) => { answer = r; }); });
+
     await emit("quit-requested");
-    await vi.advanceTimersByTimeAsync(2900);
+    await vi.waitFor(() => expect(asked).toBe(1));
+    expect(focused).toBe(true);
+    expect(heldWhenAsked).toEqual([true]);
+    await emit("quit-requested");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toBe(1);
+    // A live webview answers the second Quit's fallback with another hold.
+    expect(holds).toEqual([true, true]);
+    answer(false);
+    await new Promise((r) => setTimeout(r, 20));
     expect(closed).toBe(false);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(closed).toBe(true);
+    expect(holds).toEqual([true, true, false]);
+    store.stop();
+  });
+
+  it("on Quit asks after three seconds when sealing hangs, and ends the desktop app only if told to quit anyway", async () => {
+    for (const closeAnyway of [false, true]) {
+      const { store, id } = await sealedWorkspace();
+      let closed = false;
+      let asked = 0;
+      mockWindows("main");
+      mockIPC((cmd) => { if (cmd === "plugin:window|destroy") closed = true; }, { shouldMockEvents: true });
+      stop = await saveOnClose(store, async () => { asked++; return closeAnyway; });
+      const { backend } = keysFor(store) as unknown as { backend: KeyBackend };
+      const seal = vi.spyOn(backend, "seal").mockReturnValue(new Promise(() => {}));
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+
+      await store.updatePage(id, { body: "Dinner with Bob" });
+      await emit("quit-requested");
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(seal).toHaveBeenCalled();
+      expect([asked, closed]).toEqual([0, false]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(store.unsaved).toBe(true);
+      expect([asked, closed]).toEqual([1, closeAnyway]);
+      stop();
+      stop = undefined;
+      clearMocks();
+      delete window.__TAURI_INTERNALS__;
+      vi.useRealTimers();
+      store.stop();
+    }
   });
 });

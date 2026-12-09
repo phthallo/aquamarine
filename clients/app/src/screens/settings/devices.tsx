@@ -15,6 +15,8 @@ const EXPIRY_DAYS = [7, 30, 90, 365];
 const FAMILIES = [["notes", "Notes"], ["calendar", "Calendar"], ["extensions", "Extensions"]] as const;
 type Family = typeof FAMILIES[number][0];
 const familyScopes = (family: Family, write: boolean) => write ? [`read:${family}`, `write:${family}`] : [`read:${family}`];
+// Workflow scopes a limited token can be given, each on its own.
+const WORKFLOW_SCOPES = [["run:workflows", "Start"], ["propose:workflows", "Propose"]] as const;
 
 // "notes (read and change), calendar (read)".
 function scopeSummary(scopes: string[]) {
@@ -59,6 +61,7 @@ export function Devices(props: { store: Store }) {
   const [levels, setLevels] = createSignal<Partial<Record<Family, number>>>({});
   const level = (f: Family) => levels()[f] || 0;
   const setLevel = (f: Family, n: number) => setLevels({ ...levels(), [f]: n });
+  const [workflowScopes, setWorkflowScopes] = createSignal<string[]>([]);
   const api = () => props.store.api;
   const keys = () => keysFor(props.store);
   // Signing out warns about a device approved for the account key, which
@@ -70,14 +73,14 @@ export function Devices(props: { store: Store }) {
   const browsers = () => devices().filter((d) => d.kind === "browser");
   async function add(e: SubmitEvent) {
     e.preventDefault();
-    const scopes = limited() ? FAMILIES.flatMap(([f]) => level(f) ? familyScopes(f, level(f) === 2) : []) : undefined;
+    const scopes = limited() ? [...FAMILIES.flatMap(([f]) => level(f) ? familyScopes(f, level(f) === 2) : []), ...WORKFLOW_SCOPES.map(([s]) => s).filter((s) => workflowScopes().includes(s))] : undefined;
     if (scopes && !scopes.length) return attempt(() => { throw new Error("Choose at least one kind of access."); });
     const ok = await attempt(async () => {
       const device = await api().createDevice(name().trim(), scopes);
       setToken(device.token || null);
       setDevices([device, ...devices()]);
     });
-    if (ok) { setName(""); setLimited(false); setLevels({}); setAdding(false); }
+    if (ok) { setName(""); setLimited(false); setLevels({}); setWorkflowScopes([]); setAdding(false); }
   }
 
   async function signOut(d: Device) {
@@ -144,6 +147,12 @@ export function Devices(props: { store: Store }) {
                       <label class="row"><input type="checkbox" checked={level(f) === 2} onChange={(e) => setLevel(f, e.currentTarget.checked ? 2 : 1)} /> Change</label>
                     </div>
                   )}</For>
+                  <div class="row" role="group" aria-label="Workflows">
+                    <span style={{ "min-width": "6rem" }}>Workflows</span>
+                    <For each={WORKFLOW_SCOPES}>{([scope, title]) => (
+                      <label class="row"><input type="checkbox" checked={workflowScopes().includes(scope)} onChange={(e) => setWorkflowScopes(e.currentTarget.checked ? [...workflowScopes(), scope] : workflowScopes().filter((s) => s !== scope))} /> {title}</label>
+                    )}</For>
+                  </div>
                 </div>
               </Show>
               <div class="form-actions">

@@ -131,6 +131,16 @@ async fn create(
     let ciphertext = params::to_s(params.require("ciphertext")?);
 
     let mut tx = state.pool.begin().await?;
+    // A retry with an id already taken answers as one, even when the
+    // extension or the workspace is full by now.
+    let taken: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM extension_files WHERE id = $1)")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if taken {
+        return Err(taken_id());
+    }
     let mut errors = Vec::new();
     if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
         errors.push("Ciphertext is larger than 1 MB".to_string());
@@ -150,6 +160,13 @@ async fn create(
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
+    super::attachments::reserve(
+        &mut tx,
+        &state.files,
+        access.ctx.account.id,
+        ciphertext.len() as u64,
+    )
+    .await?;
     let byte_size = i32::try_from(ciphertext.len()).map_err(|_| params::bad_request())?;
     let now = time::now();
     // The id is the primary key across every workspace, as in Rails.
@@ -166,9 +183,13 @@ async fn create(
     .bind(now)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "a file with that id already exists"))?;
+    .ok_or_else(taken_id)?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(json(&row, &access, false)?)))
+}
+
+fn taken_id() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "a file with that id already exists")
 }
 
 async fn destroy(access: Access, State(state): State<AppState>) -> Result<StatusCode, ApiError> {

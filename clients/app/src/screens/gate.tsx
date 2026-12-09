@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import { serverAddress, unencrypted, UNENCRYPTED } from "../api";
+import { ApiError, serverAddress, unencrypted, UNENCRYPTED } from "../api";
 import type { GithubWebStart } from "../types";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
@@ -131,6 +131,30 @@ export function Setup(props: { store: Store }) {
 
 type SignInStep = "probe" | "start" | "github" | "email" | "code";
 
+// The link in a sign-in email, `<server>/session/magic_link/<code>?email=…&proof=…`:
+// the server takes its proof in place of the token of the request that asked
+// for the code, so the link works where that request was refused or made elsewhere.
+export function signInLink(text: string): { code: string; email: string; proof: string; origin: string } | null {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  const code = url.pathname.match(/\/session\/magic_link\/([A-Za-z0-9]+)$/)?.[1];
+  const email = url.searchParams.get("email");
+  const proof = url.searchParams.get("proof");
+  return code && code !== "new" && email && proof ? { code, email, proof, origin: url.origin } : null;
+}
+
+export const originOf = (server: string | null) => {
+  try {
+    return server ? new URL(server).origin : null;
+  } catch {
+    return null;
+  }
+};
+
 // A GitHub sign-in under way: in the system browser, polled with the code the
 // server gave, or GitHub's device flow with a code the person types in.
 type GithubPending = { kind: "web"; start: GithubWebStart } | { kind: "device"; device: DeviceCode };
@@ -149,6 +173,8 @@ export function SignIn(props: { store: Store }) {
   const [error, setError] = createSignal("");
   const [email, setEmail] = createSignal("");
   const [code, setCode] = createSignal("");
+  // The server refused to send a code (too soon or too many).
+  const [refused, setRefused] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let interval = 5000;
@@ -255,21 +281,49 @@ export function SignIn(props: { store: Store }) {
     }
   }
 
+  // The token the server answered the last code request with, for the
+  // address it was sent to. A refused request keeps the one before, so
+  // the code it asked for still works.
+  let codeToken: { email: string; pending: string } | null = null;
   async function sendCode() {
     const address = email().trim();
     if (!address) return setError("Enter your email address.");
     setEmail(address);
-    if (await request(() => props.store.requestCode(address))) {
+    if (busy()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { pending } = await props.store.requestCode(address);
+      codeToken = { email: address, pending };
+      setRefused(false);
       setCode("");
       set("code");
+    } catch (e) {
+      setError(errorText(e));
+      // A code sent earlier to the address still works, with its token or
+      // with the link in its email.
+      if (e instanceof ApiError && e.status === 429) {
+        setRefused(true);
+        setStep("code");
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
   function redeem() {
     const value = code().trim();
     if (!value) return setError("Enter the code from the email.");
-    return request(() => props.store.redeemCode(email(), value));
+    const link = signInLink(value);
+    // Its proof would go to the server the app is set to.
+    if (link && link.origin !== originOf(props.store.server)) return setError("That link is for another server.");
+    if (link) return request(() => props.store.redeemCode(link.email, link.code, link.proof));
+    // A code works only with the token of the request that sent it.
+    if (!token()) return setError("Paste the link from the email, not the code.");
+    return request(() => props.store.redeemCode(email(), value, token()));
   }
+  const token = () => (codeToken?.email === email() ? codeToken.pending : "");
+  const codeLabel = () => !refused() ? "Code" : token() ? "Code or link from the email" : "Link from the email";
 
   if (props.store.signInKnown) begin();
   else probe();
@@ -284,7 +338,7 @@ export function SignIn(props: { store: Store }) {
   const changeServer = () => <Button variant="link" class="h-auto p-0" onClick={() => props.store.clearServer()}>Change server</Button>;
   const backButton = () => <Button variant="ghost" size="sm" onClick={back}>Back</Button>;
   const spinner = (text: string) => <div class="muted"><span class="spinner" />{text}</div>;
-  const err = () => <Show when={error()}><div class="error">{error()}</div></Show>;
+  const err = () => <Show when={error()}><div class="error" role="alert">{error()}</div></Show>;
 
   return (
     <Gate>
@@ -371,7 +425,7 @@ export function SignIn(props: { store: Store }) {
           <Match when={step() === "code"}>
             <p class="muted">Code sent to {email()}</p>
             <TextField class="field" value={code()} onChange={setCode}>
-              <TextFieldLabel>Code</TextFieldLabel>
+              <TextFieldLabel>{codeLabel()}</TextFieldLabel>
               <TextFieldInput type="text" autocomplete="one-time-code" spellcheck={false} ref={focusOnMount} onKeyDown={onEnter(redeem)} />
             </TextField>
             <Button onClick={redeem} disabled={busy()}>{busy() ? "Signing in" : "Sign in"}</Button>

@@ -1,6 +1,7 @@
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, RanOn, Workflow, WorkflowAttrs, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger } from "../../types";
+import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
@@ -15,18 +16,8 @@ import { AddForm, Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, use
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
+import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
-
-const STARTS: { value: WorkflowTrigger; label: string }[] = [
-  { value: "manual", label: "Only when I run it" },
-  { value: "schedule", label: "On days at a time" },
-  { value: "interval", label: "Every few hours" },
-  { value: "change", label: "When something changes" }
-];
-
-const DAYS = [["MO", "Mon"], ["TU", "Tue"], ["WE", "Wed"], ["TH", "Thu"], ["FR", "Fri"], ["SA", "Sat"], ["SU", "Sun"]] as const;
-const RECORDS = [["Task", "Task", "a task", "tasks"], ["CalendarEvent", "Calendar event", "a calendar event", "calendar events"], ["Page", "Note", "a note", "notes"]] as const;
-const ACTIONS = [["created", "is added", "add"], ["updated", "is changed", "change"], ["deleted", "is deleted", "delete"]] as const;
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -34,19 +25,6 @@ const RUNNING_POLL_MS = 3000;
 // How a fixed step's reply starts (`fixed_step::run` on the server).
 const DEVICE_REPLY = "Waiting for one of your devices";
 const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
-
-function startText(w: Workflow, timeFormat?: string) {
-  if (w.trigger === "schedule") {
-    const days = w.days === "daily" ? "Every day" : w.days === "weekdays" ? "Weekdays" : (w.days || "").split(",").map((code) => DAYS.find(([c]) => c === code)?.[1] ?? code).join(", ");
-    return `${days} at ${fmtTime(`2000-01-01T${w.run_at}`, timeFormat)}`;
-  }
-  if (w.trigger === "interval") return w.every_hours === 1 ? "Every hour" : `Every ${w.every_hours} hours`;
-  if (w.trigger === "change") {
-    const record = RECORDS.find(([value]) => value === w.on_record)?.[2] ?? "a record";
-    return `When ${record} ${ACTIONS.find(([value]) => value === w.on_action)?.[1] ?? "changes"}`;
-  }
-  return "Only when you run it";
-}
 
 // "today at 07:00", on the workspace's clock.
 const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(dayOf(new Date(iso), tz), dayOf(new Date(), tz))} at ${fmtTime(iso, timeFormat, tz)}`;
@@ -56,15 +34,15 @@ const dayAndTime = (iso: string, timeFormat?: string, tz?: string) => `${fmtDay(
 // workflow follows instructions and AI is off, so its next start would fail.
 // `waits`: it waits for a desktop app to give the server a key copy.
 // A failed run's error is shown in the runs list, not here.
-function workflowHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
-  const hint = hintParts(w, needsAi, timeFormat, tz).join(" · ");
+function workflowHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
+  const hint = hintParts(w, names, needsAi, timeFormat, tz).join(" · ");
   const device = deviceSentence(w, waits);
   return device ? `${hint.replace(/\.$/, "")}. ${device}` : hint;
 }
 
 // An extension's workflow names the extension first, in sentences.
-function extensionHint(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
-  const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, needsAi, timeFormat, tz), deviceSentence(w, waits)].filter((p): p is string => !!p);
+function extensionHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
+  const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, names, needsAi, timeFormat, tz), deviceSentence(w, waits)].filter((p): p is string => !!p);
   return parts.map((p) => p.replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, "")).join(". ") + ".";
 }
 
@@ -75,7 +53,7 @@ export function confirmPause(w: Workflow) {
   return confirm(`Pause ${w.name}?`, { body: `${ext}${purpose} It stops until you resume it.`, action: "Pause", danger: true, cancel: "Keep running" });
 }
 
-function hintParts(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: string): string[] {
+function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string): string[] {
   const run = w.last_run;
   const loop = !w.enabled && w.may_loop?.client;
   const key = w.key && keyHint(w.key, tz).replace(/^./, (c) => c.toLowerCase());
@@ -83,17 +61,30 @@ function hintParts(w: Workflow, needsAi: boolean, timeFormat?: string, tz?: stri
   if (!w.enabled && w.failures >= FAILURES_TO_PAUSE) return [`Paused after ${w.failures.toLocaleString()} failures`, key].filter((p): p is string => !!p);
   const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
+  // How the last run went: one that needs the member, or just when it ran.
   const status = !w.enabled ? "paused"
     : !run ? null
     : run.status === "running" ? "running"
     : run.status === "failed" ? `failed ${at()}`
     : run.status === "cancelled" ? `stopped ${at()}`
     : run.waiting ? `${run.waiting.toLocaleString()} ${run.waiting === 1 ? "change" : "changes"} to review`
-    : `ran ${at()}`;
+    : null;
+  const ran = w.enabled && run && !status ? `ran ${at()}` : null;
+  const starts = w.starts ?? [];
   // A start that is due stays in `next_run_at` until the server's job takes it.
-  const upcoming = w.enabled && w.trigger !== "manual" && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
-  const next = needsAi && w.enabled ? "Use AI is off" : upcoming && `next ${when(w.next_run_at!)}`;
-  return [startText(w, timeFormat), status, next, key].filter((p): p is string => !!p);
+  const upcoming = w.enabled && starts.length > 0 && run?.status !== "running" && w.next_run_at && new Date(w.next_run_at).getTime() > Date.now();
+  const aiOff = needsAi && w.enabled ? "Use AI is off" : null;
+  const missing = starts.find((s) => s.missing);
+  const gone = missing && (names.records?.some((r) => r.extension_id === missing.extension_id) ? "a start's collection is gone" : "a start's extension is no longer installed");
+  // What needs the member goes first, so the two-line clamp never hides it.
+  const deleted = w.conditions_gone?.length ? "a condition names something that was deleted" : null;
+  const first = [status, aiOff, gone, deleted, w.warning?.message.replace(/\.$/, "")].filter((p): p is string => !!p);
+  const blocks = blocksHint({ ...w, starts }, names, timeFormat);
+  if (first.length) {
+    first[0] = first[0].charAt(0).toUpperCase() + first[0].slice(1);
+    blocks[0] = blocks[0].replace(/^(When|Every|Only when)\b/, (word) => word.toLowerCase());
+  }
+  return [...first, ...blocks, ran, !aiOff && upcoming && `next ${when(w.next_run_at!)}`, key].filter((p): p is string => !!p);
 }
 
 // Where a device workflow runs, as a sentence after the hint.
@@ -113,36 +104,24 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
   return on.device_name ? `On ${on.device_name}` : "On a device";
 }
 
-// "Claude", "Claude and Cursor", "Claude, Cursor and Zed".
-const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
-
-// MCP clients that write the kind of record a workflow watches may answer
-// its changes with their own, which start it again.
-function writersHint(names: string[], record: string, action: string) {
-  const noun = RECORDS.find(([value]) => value === record)?.[3] ?? "records";
-  const verb = ACTIONS.find(([value]) => value === action)?.[2] ?? "change";
-  const loops = names.length > 1 ? "If one of them reacts to this workflow by itself, they may loop." : "If it reacts to this workflow by itself, the two may loop.";
-  return `${listed(names)} can also ${verb} ${noun} here. ${loops}`;
-}
-
 // The member's own workflows: jobs that start at a time, on an interval, on
 // a change or by hand, and run with nobody watching. `focus`: the workflow
 // whose runs open once the list has loaded. `triggers`: the kinds of start
 // the server accepts; an older server names none and accepts only "manual".
-export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[]; focus?: string }) {
+export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[]; blocks?: WorkflowBlocks; focus?: string }) {
   const api = () => props.store.api;
   const store = useStore(props.store);
   const { value: loaded, setValue: setList, error, load } = useLoad(() => api().workflows());
   const [sealed, setSealed] = createSignal(false);
   void notesSealed(props.store).then(setSealed);
 
-  // Deleted workflows whose DELETE waits for the Undo window, by id.
-  const held = new Map<string, () => void>();
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
   const list = () => (loaded() ?? []).filter((w) => !hidden().has(w.id));
   // Rows are kept by id, so a list read again leaves an open menu open.
-  const ids = () => loaded() && list().filter((w) => !w.extension).map((w) => w.id);
+  const ids = () => loaded() && list().filter((w) => !w.extension && !w.proposed_by).map((w) => w.id);
   const extensionIds = () => list().filter((w) => w.extension).map((w) => w.id);
+  const proposalIds = () => list().filter((w) => w.proposed_by && !w.extension).map((w) => w.id);
+  const grouped = () => extensionIds().length > 0 || proposalIds().length > 0;
   const byId = (id: string) => list().find((w) => w.id === id);
   const replace = (w: Workflow) => setList((loaded() ?? []).map((x) => (x.id === w.id ? w : x)));
 
@@ -189,19 +168,15 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const id = props.focus;
     if (focused || !id || !byId(id)) return;
     focused = true;
+    // A proposal has no runs: its notification opens the review.
+    if (byId(id)!.proposed_by) return untrack(() => edit(byId(id)!));
     void showRuns(id).then(() => requestAnimationFrame(() => rows.get(id)?.scrollIntoView?.({ block: "center" })));
   });
 
   const [adding, setAdding] = createSignal(false);
   const [editing, setEditing] = createSignal<Workflow | null>(null);
   const [name, setName] = createSignal("");
-  const [trigger, setTrigger] = createSignal<WorkflowTrigger>("manual");
-  const [days, setDays] = createSignal<"daily" | "weekdays" | "chosen">("daily");
-  const [chosen, setChosen] = createSignal<ReadonlySet<string>>(new Set());
-  const [runAt, setRunAt] = createSignal("07:00");
-  const [hours, setHours] = createSignal(6);
-  const [record, setRecord] = createSignal<string>("Task");
-  const [action, setAction] = createSignal<string>("created");
+  const [draft, setDraft] = createBlocksDraft();
   const [instructions, setInstructions] = createSignal("");
   // A workflow follows instructions with AI, or runs one tool without it.
   const [fixed, setFixed] = createSignal(false);
@@ -214,8 +189,17 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [servers, setServers] = createSignal<string[]>([]);
   const [saves, setSaves] = createSignal(false);
   const [device, setDevice] = createSignal(false);
+  // The clients whose changes start the workflow with its whole reach.
+  const [fullAccess, setFullAccess] = createSignal<ReadonlySet<string>>(new Set());
+  // The connected accounts' providers whose syncs start it with its whole reach.
+  const [fullIntegrations, setFullIntegrations] = createSignal<ReadonlySet<string>>(new Set());
   // An extension's workflow takes only "Ask first" and the time of day from the form.
   const owned = () => !!editing()?.extension;
+  // An outside client's proposal, opened for review. Saving turns it on,
+  // except one that follows instructions while AI is off, which stays paused.
+  const reviewing = () => !!editing()?.proposed_by;
+  const reviewedId = () => (reviewing() ? editing()!.id : null);
+  const turnsOn = () => props.enabled || fixed();
 
   // Encrypted data: the workspace's end-to-end encrypted collections, those
   // this device holds, and whether it can give the server a copy of them.
@@ -240,17 +224,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [saveAfter, setSaveAfter] = createSignal(false);
   // A copy exists and the member asked to give it again.
   const [renewing, setRenewing] = createSignal(false);
-
-  // The MCP clients that can write the chosen kind of record, asked for
-  // when the kind is chosen. No answer shows nothing.
-  const [writers, setWriters] = createSignal<string[]>([]);
-  createEffect(() => {
-    setWriters([]);
-    if (trigger() !== "change") return;
-    let current = true;
-    onCleanup(() => (current = false));
-    void api().workflowWriters(record()).then((answer) => { if (current) setWriters(answer?.mcp_writers ?? []); }, () => {});
-  });
 
   // The saved arguments for the saved tool, the schema's defaults for another.
   function chooseTool(name: string) {
@@ -277,29 +250,31 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   });
 
   function fill(w: Workflow | null) {
-    const custom = !!w?.days && w.days !== "daily" && w.days !== "weekdays";
     batch(() => {
       setFixed(!!w?.tool);
-      setName(w?.name ?? ""); setTrigger(w?.trigger ?? "manual");
-      setDays(custom ? "chosen" : w?.days === "weekdays" ? "weekdays" : "daily");
-      setChosen(new Set(custom ? w!.days!.split(",") : []));
-      setRunAt(w?.run_at ?? "07:00"); setHours(w?.every_hours ?? 6);
-      setRecord(w?.on_record ?? "Task"); setAction(w?.on_action ?? "created");
-      setInstructions(w?.instructions ?? ""); setFetches(w?.fetches ?? false);
-      setServers(w?.remote_server_ids ?? []); setSaves(w?.saves ?? false);
+      setName(w?.name ?? ""); setDraft(draftOf(w));
+      // A proposal comes with "Save at once" and "Fetch web pages" off and no
+      // remote servers, whatever the client asked for.
+      setInstructions(w?.instructions ?? ""); setFetches(!w?.proposed_by && (w?.fetches ?? false));
+      setServers(w?.proposed_by ? [] : w?.remote_server_ids ?? []); setSaves(!w?.proposed_by && (w?.saves ?? false));
       setDevice(w?.runs_on === "device");
+      setFullAccess(new Set(w?.full_access_clients ?? []));
+      setFullIntegrations(new Set(w?.full_access_integrations ?? []));
       setChosenKeys(null); setKeyDays(FALLBACK_DAYS); setKeySearch(false); setRenewing(false);
-      setSearchAfter(false); setSaveAfter(!!w?.save_after_read);
+      setSearchAfter(false); setSaveAfter(!w?.proposed_by && !!w?.save_after_read);
       chooseTool(w?.tool ?? "");
     });
   }
   let group!: HTMLDivElement;
   const focusName = () => requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
+  // What the last save refused, shown under its card until the next edit.
+  const [invalid, setInvalid] = createSignal<BlocksProblem | null>(null);
   // Closing the form puts focus back where it was opened from.
   function reset() {
     const edited = editing()?.id;
-    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); });
-    requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
+    batch(() => { setAdding(false); setEditing(null); setTools(null); fill(null); setInvalid(null); });
+    // A proposal's row has its Review button in place of the menu.
+    requestAnimationFrame(() => (edited ? rows.get(edited)?.querySelector<HTMLElement>(".more") ?? rows.get(edited)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
   }
   function add() {
     // With AI off a workflow can only run one tool.
@@ -316,9 +291,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
 
   // `step`: the tool to run and its arguments, or null to follow the instructions.
   function attrs(step: { tool: WorkflowTool; arguments: Record<string, unknown> } | null): WorkflowAttrs {
-    const t = trigger();
-    const schedule = t === "schedule";
-    const change = t === "change";
     return {
       name: name().trim(), saves: saves(),
       ...(step
@@ -328,12 +300,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           // A server removed since the workflow was saved is left out, or the save is refused.
           remote_server_ids: outboundLocked() ? [] : servers().filter((id) => props.servers.some((s) => s.id === id))
         }),
-      trigger: t,
-      days: !schedule ? null : days() === "chosen" ? DAYS.map(([code]) => code).filter((code) => chosen().has(code)).join(",") : days(),
-      run_at: schedule ? runAt() : null,
-      every_hours: t === "interval" ? hours() : null,
-      on_record: change ? record() : null,
-      on_action: change ? action() : null,
+      starts: startsOf(draft), conditions: conditionsOf(draft),
       runs_on: deviceOffered() && device() ? "device" : "server",
       save_after_read: savesAfterRead()
     };
@@ -342,7 +309,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   let asking = false;
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    if (trigger() === "schedule" && days() === "chosen" && !chosen().size) return note("Choose at least one day.", "error");
+    const problem = blocksProblem(draft, owned() ? null : editing());
+    setInvalid(problem);
+    if (problem) return;
     let step = null;
     if (fixed()) {
       const chosenTool = tool();
@@ -353,9 +322,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     }
     const current = editing();
     const full = attrs(step);
-    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean } = current?.extension
-      ? { name: current.name, saves: saves(), ...(afterReadOffered() ? { save_after_read: saveAfter() } : {}), ...(current.trigger === "schedule" ? { run_at: runAt() } : {}) }
-      : full;
+    // A proposal's save sends every setting, which the server needs to turn it on.
+    const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean; enabled?: boolean; full_access_clients?: string[] } = current?.extension
+      ? { name: current.name, saves: saves(), starts: startsOf(draft), ...(afterReadOffered() ? { save_after_read: saveAfter() } : {}) }
+      : reviewing() && turnsOn() ? { ...full, enabled: true } : { ...full };
+    // The list replaces the server's, so it goes only when a tick changed.
+    const before = new Set(current?.full_access_clients ?? []);
+    if (trustOffered() && (before.size !== fullAccess().size || [...fullAccess()].some((id) => !before.has(id)))) sent.full_access_clients = [...fullAccess()];
     // Read now: closing the form clears them.
     const search = !!props.webSearch && keySearch();
     const scope = { collections: keyed(), days: keyDays(), search, searchAfter: search && searchAfter(), saveAfter: sent.saves && saveAfter() };
@@ -363,8 +336,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const byDefault = chosenKeys() === null;
     if (!scope.collections.length) {
       const ok = await attempt(async () => {
-        if (current) replace(await api().updateWorkflow(current.id, sent));
-        else setList([...(loaded() ?? []), await api().createWorkflow(full)]);
+        if (current) {
+          replace(await api().updateWorkflow(current.id, sent));
+          await sendIntegrations(current.id, current);
+        } else setList([...(loaded() ?? []), await api().createWorkflow(full)]);
       });
       if (ok) reset();
       return;
@@ -378,12 +353,18 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       if (current) {
         const grant = await giveKey(current.id, sent.name, sent.saves, scope);
         if (grant === "cancelled" && byDefault && !current.key) {
-          if (await attempt(async () => replace(await api().updateWorkflow(current.id, sent)))) reset();
+          if (await attempt(async () => {
+            replace(await api().updateWorkflow(current.id, sent));
+            await sendIntegrations(current.id, current);
+          })) reset();
           return;
         }
         if (grant === "cancelled") return note("Nothing was saved: you cancelled giving the server the key.");
         if ("error" in grant) return note(grant.error, "error");
-        if (await attempt(async () => replace(await api().updateWorkflow(current.id, { ...sent, key: grant })))) reset();
+        if (await attempt(async () => {
+          replace(await api().updateWorkflow(current.id, { ...sent, key: grant }));
+          await sendIntegrations(current.id, current);
+        })) reset();
         return;
       }
       // Asked first, so a server that can't hold a key refuses before anything is made.
@@ -474,41 +455,73 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     const waitingWrites = w.waiting_for_device ?? (open() === w.id ? runs().flatMap((r) => r.actions).filter((a) => a.auto_apply && store().ai.latest(a).status === "proposed").length : 0);
     if (editing()?.id === w.id) reset();
     if (open() === w.id) setOpen(null);
-    let settle!: () => void;
-    const settled = new Promise<void>((done) => (settle = done));
     const show = () => setHidden(toggled(hidden(), w.id, false));
-    // An earlier delete of the same workflow, since undone, still has its timer.
-    const current = () => held.get(w.id) === commit;
-    const commit = async () => {
-      if (!current()) return;
-      held.delete(w.id);
-      settle();
-      if (await attempt(() => api().deleteWorkflow(w.id))) setList((loaded() ?? []).filter((x) => x.id !== w.id));
+    const hold = props.store.holdWorkflowDelete(w.id);
+    held.add(hold.end);
+    void hold.sent.then((deleted) => {
+      held.delete(hold.end);
+      if (deleted) setList((loaded() ?? []).filter((x) => x.id !== w.id));
       show();
-    };
-    held.set(w.id, commit);
+    });
+    // A discarded proposal hands focus to the next proposal's Review, else
+    // the one before, else Add workflow.
+    const proposals = proposalIds();
+    const after = w.proposed_by ? proposals[proposals.indexOf(w.id) + 1] ?? proposals[proposals.indexOf(w.id) - 1] : undefined;
     setHidden(toggled(hidden(), w.id, true));
-    void undoWindow().then(commit);
+    if (w.proposed_by) requestAnimationFrame(() => (after ? rows.get(after)?.querySelector<HTMLElement>("button") : group.querySelector<HTMLElement>(".row.add button"))?.focus());
     const discarded = !waitingWrites ? ""
       : waitingWrites === 1 ? " Its change waiting for one of your devices is discarded."
       : ` Its ${waitingWrites.toLocaleString()} changes waiting for one of your devices are discarded.`;
-    deleteNote(`Deleted ${w.name}. Its run history goes with it.${discarded}`, {
-      undo: () => {
-        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
-        held.delete(w.id);
-        settle();
-        show();
-      },
-      settled
+    deleteNote(w.proposed_by ? `Discarded ${w.name}` : `Deleted ${w.name}. Its run history goes with it.${discarded}`, {
+      undo: hold.undo,
+      settled: hold.settled
     });
   }
-  onCleanup(() => { for (const commit of [...held.values()]) void commit(); });
+  // Leaving Settings ends the Undo window.
+  const held = new Set<() => unknown>();
+  onCleanup(() => { for (const end of [...held]) void end(); });
 
-  // The kind of the workflow being edited stays, so the form shows it.
-  const starts = () => STARTS.filter((s) => (props.triggers ?? ["manual"]).includes(s.value) || s.value === editing()?.trigger);
-  // The server runs only timed or hand-started instructions on a device.
-  const deviceOffered = () => !owned() && !fixed() && trigger() !== "change";
+  // The server runs only timed or hand-started instructions on a device, and
+  // a proposal on the server.
+  const deviceOffered = () => !owned() && !reviewing() && !fixed() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
+  const names: Names = {
+    project: (id) => props.store.projects.get(id)?.name,
+    note: (id) => { const p = props.store.pages.get(id); return p && (p.title || "Untitled"); },
+    get records() { return props.blocks?.records; }
+  };
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
+  // The trust list, for a saved workflow of the member's own that a change starts.
+  const trustable = () => !owned() && !reviewing() && !!editing() && draft.starts.some((s) => s.start.kind === "change");
+  const [devices] = createResource(() => trustable() && editing()!.id, () => api().devices().catch(() => [] as Device[]), { initialValue: [] });
+  const [connections] = createResource(() => trustable() && editing()!.id, () => api().connections().catch(() => [] as Provider[]), { initialValue: [] });
+  const starters = () => integrationStarters(connections(), draft.starts.map((s) => s.start));
+  const trustOffered = () => trustable() && (!!editing()!.writers?.length || starters().length > 0);
+  // A tick shows only once the confirm is allowed.
+  async function tickFull(writer: WorkflowWriter, box: HTMLInputElement) {
+    const on = box.checked;
+    if (on) {
+      box.checked = false;
+      if (!(await confirmFullAccess(writer.name))) return;
+    }
+    setFullAccess((set) => toggled(set, writer.id, on));
+  }
+  async function tickIntegration(p: Provider, box: HTMLInputElement) {
+    const on = box.checked;
+    if (on) {
+      box.checked = false;
+      if (!(await confirmFullAccess(p.name, true))) return;
+    }
+    setFullIntegrations((set) => toggled(set, p.provider, on));
+  }
+  // Each connected account has its own route; only those whose tick changed are sent.
+  async function sendIntegrations(id: string, before: Workflow) {
+    if (!trustOffered()) return;
+    const was = new Set(before.full_access_integrations ?? []);
+    for (const p of starters()) {
+      const now = fullIntegrations().has(p.provider);
+      if (now !== was.has(p.provider)) replace(await api().setWorkflowIntegration(id, p.provider, now ? "full" : "limited"));
+    }
+  }
   const keyLive = () => (!!copy() && !copy()!.expired) || granting();
   const risky = () =>!fixed() && !runsOnDevice() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
   // The server's copies for the workflow being edited.
@@ -576,8 +589,43 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const state = r.status === "running" ? "running" : r.status === "done" && !r.reply && !r.actions.length ? "no changes" : null;
-    return [text.charAt(0).toUpperCase() + text.slice(1), ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
+    const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
+    return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
   };
+  // Whose access a run held to its starter's scopes ran with, after the
+  // reply, and the way to give that starter full access: a client of the
+  // member's (by id), or a connected account (no id, found by its name). A
+  // client that asked is named by id only when it can be listed, and need
+  // not be one of the workflow's writers.
+  const limits = (r: AiRun, w: Workflow) => {
+    const scopes = r.limited_to;
+    if (!scopes) return undefined;
+    const client = !r.asked_by || r.started_by?.id ? r.started_by : null;
+    const kinds = scopeKinds(scopes) || "nothing";
+    const trusts = !!client && !w.extension && (client.id
+      ? (!!r.asked_by || !!w.writers?.some((x) => x.id === client.id)) && !w.full_access_clients?.includes(client.id)
+      : true);
+    return (
+      <p class="ai-run-limits">
+        {client ? `Ran with ${client.name}'s access (${kinds} only)` : `Ran with limited access (${kinds} only)`}
+        <Show when={trusts}>{" "}<Button variant="link" onClick={() => void giveFull(r, w)}>Give full access</Button></Show>
+      </p>
+    );
+  };
+  async function giveFull(r: AiRun, w: Workflow) {
+    const client = r.started_by!;
+    const unreached = unreachedKinds(r.limited_to!, w.fetches, w.remote_server_ids.length > 0);
+    await attempt(async () => {
+      let provider: Provider | undefined;
+      if (!client.id) {
+        provider = (await api().connections()).find((p) => p.name === client.name && p.connection);
+        if (!provider) throw new Error(`${client.name} is no longer connected.`);
+      }
+      if (!(await confirmFullAccess(client.name, !!provider, unreached))) return;
+      replace(await (provider ? api().setWorkflowIntegration(w.id, provider.provider, "full") : api().setWorkflowClient(w.id, client.id!, "full")));
+      note(`${client.name} has full access to ${w.name}`);
+    });
+  }
   // A device workflow whose start has come, which no device has taken and no key copy lets the server run.
   const waitingForDevice = (w: Workflow) => w.enabled && onDevice(w) && !!w.due && w.last_run?.status !== "running" && !(w.key && !w.key.expired);
   // A run that failed on one change's error shows it on that change only.
@@ -597,11 +645,20 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const toolHint = () => (tools() && toolName() && !tool() ? "This tool is no longer available." : tool()?.description);
   const toolOption = (t: WorkflowTool) => <option value={t.name} selected={t.name === toolName()}>{t.label}</option>;
 
+  // A proposal can't run until it is reviewed, so its row offers only that.
+  const proposalRow = (id: string) => (
+    <Show when={byId(id)}>{(w) => (
+      <Row label={w().name} clamp hint={`Proposed by ${w().proposed_by} · not running`} ref={(el) => rows.set(id, el)}>
+        <Button size="sm" variant="outline" onClick={() => edit(w())}>Review</Button>
+      </Row>
+    )}</Show>
+  );
+
   // An extension's workflow has no Delete: it goes when the extension is uninstalled.
   const workflowRow = (id: string) => (
     <Show when={byId(id)}>{(w) => (
       <>
-        <Row label={w().name} hint={(w().extension ? extensionHint : workflowHint)(w(), !props.enabled && !w().tool, store().timeFormat, store().timezone, waits(w()))} ref={(el) => rows.set(id, el)}>
+        <Row label={w().name} clamp hint={(w().extension ? extensionHint : workflowHint)(w(), names, !props.enabled && !w().tool, store().timeFormat, store().timezone, waits(w()))} ref={(el) => rows.set(id, el)}>
           <div class="row">
             <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
             <MoreMenu label={`${w().name} actions`} actions={[
@@ -620,7 +677,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         <Show when={open() === id}>
           <div class="ai-history-thread">
             <Show when={waitingForDevice(w())}><p class="hint">{DEVICE_REPLY}</p></Show>
-            <For each={runs()} fallback={<Show when={!waitingForDevice(w())}><p class="muted">No runs yet</p></Show>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} />}</For>
+            <For each={runs()} fallback={<Show when={!waitingForDevice(w())}><p class="muted">No runs yet</p></Show>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} detail={limits(r, w())} />}</For>
           </div>
         </Show>
       </>
@@ -630,70 +687,32 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   return (
     <div class="group workflows" ref={group}>
       <h2>Workflows</h2>
-      <Show when={extensionIds().length}><h3>Yours</h3></Show>
+      <Show when={grouped()}><h3>Yours</h3></Show>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
+      {/* The proposal under review is in the form, not also in the list. */}
+      <Show when={proposalIds().filter((id) => id !== reviewedId()).length}>
+        <h3>Proposed</h3>
+        <For each={proposalIds().filter((id) => id !== reviewedId())}>{proposalRow}</For>
+      </Show>
       <Show when={extensionIds().length}>
         <h3>Set up by extensions</h3>
         <For each={extensionIds()}>{workflowRow}</For>
       </Show>
       {/* A workflow added to a list that failed to load would show as the only one. */}
       <Show when={loaded()}><AddForm label="Add workflow" open={adding() || editing() != null} onOpen={add}>
-        <form class="row block ai-form" onSubmit={save}>
-          <Show when={editing()}>{(w) => <div class="form-title">Edit {w().name}</div>}</Show>
-          <div class="ai-fields">
-            <Show when={!owned()}>
+        <form class="row block ai-form" onSubmit={save} onInput={() => setInvalid(null)} onChange={() => setInvalid(null)}>
+          <Show when={editing()}>{(w) => <div class="form-title">{reviewing() ? "Review" : "Edit"} {w().name}</div>}</Show>
+          <Show when={!owned()}>
+            <div class="ai-fields">
               <Field label="Name">
                 <input type="text" id="workflow-name" required maxLength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
               </Field>
-              <Field label="Starts">
-                <select value={trigger()} onChange={(e) => setTrigger(e.currentTarget.value as WorkflowTrigger)}>
-                  <For each={starts()}>{(s) => <option value={s.value}>{s.label}</option>}</For>
-                </select>
-              </Field>
-            </Show>
-            <Show when={trigger() === "schedule"}>
-              <Show when={!owned()}>
-                <Field label="Days">
-                  <select value={days()} onChange={(e) => setDays(e.currentTarget.value as "daily" | "weekdays" | "chosen")}>
-                    <option value="daily">Every day</option>
-                    <option value="weekdays">Weekdays</option>
-                    <option value="chosen">Chosen days</option>
-                  </select>
-                </Field>
-              </Show>
-              <Field label="Time">
-                <input type="time" required value={runAt()} onInput={(e) => setRunAt(e.currentTarget.value)} />
-              </Field>
-            </Show>
-            <Show when={trigger() === "interval" && !owned()}>
-              <Field label="Hours">
-                <input type="number" required min={1} max={168} value={hours()} onInput={(e) => setHours(e.currentTarget.valueAsNumber)} />
-              </Field>
-            </Show>
-            <Show when={trigger() === "change" && !owned()}>
-              <Field label="Record">
-                <select value={record()} onChange={(e) => setRecord(e.currentTarget.value)}>
-                  <For each={RECORDS}>{([value, label]) => <option value={value}>{label}</option>}</For>
-                </select>
-              </Field>
-              <Field label="Change">
-                <select value={action()} onChange={(e) => setAction(e.currentTarget.value)}>
-                  <For each={ACTIONS}>{([value, label]) => <option value={value}>{label}</option>}</For>
-                </select>
-              </Field>
-            </Show>
-          </div>
-          <Show when={trigger() === "schedule" && days() === "chosen" && !owned()}>
-            <div class="checks" role="group" aria-label="Days">
-              <For each={DAYS}>{([code, label]) => (
-                <label><input type="checkbox" checked={chosen().has(code)} onChange={(e) => setChosen(toggled(chosen(), code, e.currentTarget.checked))} />{label}</label>
-              )}</For>
             </div>
           </Show>
-          <Show when={trigger() === "change" && record() === "Page" && action() === "updated"}>
-            <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
-          </Show>
-          <Show when={writers().length}><div class="hint">{writersHint(writers(), record(), action())}</div></Show>
+          {/* Made again for each workflow edited: the form reads `owned` and the tags once. */}
+          <Show when={editing()?.id ?? "new"} keyed>{(_edited) => (
+            <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} invalid={invalid()} />
+          )}</Show>
           <Show when={!owned()}>
           <div class="checks" role="radiogroup" aria-label="Step">
             <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>
@@ -739,6 +758,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="hint">{props.webSearch && !(runsOnDevice() && !keyLive()) ? "Workspace and web search" : "Workspace"}</div>
               <div class="check-list">
                 <label class="check"><input type="checkbox" checked={!outboundLocked() && fetches()} disabled={outboundLocked()} onChange={(e) => setFetches(e.currentTarget.checked)} />Fetch web pages</label>
+                <Show when={reviewing() && editing()!.proposed_fetches}><div class="hint sub">{editing()!.proposed_by} asked for this</div></Show>
                 <For each={props.servers}>{(s) => (
                   <label class="check">
                     <input type="checkbox" checked={!outboundLocked() && servers().includes(s.id)} disabled={outboundLocked()} onChange={(e) => setServers([...toggled(new Set(servers()), s.id, e.currentTarget.checked)])} />{s.name}
@@ -748,7 +768,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <Show when={outboundLocked()}><div class="hint">{runsOnDevice() && !copy() && !granting() ? "Off while this workflow runs on this device." : "Off while this workflow reads encrypted data."}</div></Show>
             </div>
             </Show>
-            <Show when={encrypted().length}>
+            {/* The server refuses a key copy for a proposal. */}
+            <Show when={encrypted().length && !reviewing()}>
               <div class="field" role="group" aria-labelledby="workflow-encrypted">
                 <span class="label" id="workflow-encrypted">Encrypted data</span>
                 <Show when={runsOnDevice()}>
@@ -806,6 +827,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <div class="check-list">
               <label class="check"><input type="radio" name="workflow-saves" checked={!saves()} onChange={() => batch(() => { setSaves(false); setSaveAfter(false); })} />Ask me first</label>
               <label class="check"><input type="radio" name="workflow-saves" checked={saves()} onChange={() => setSaves(true)} />Save at once</label>
+              <Show when={reviewing() && editing()!.proposed_saves}><div class="hint sub">{editing()!.proposed_by} asked for this</div></Show>
               <Show when={afterReadOffered()} fallback={
                 <Show when={granting() && saves()}>
                   <label class="check sub"><input type="checkbox" checked={saveAfter()} onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save after reading encrypted data</label>
@@ -820,12 +842,40 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="hint">A fetched page could tell this workflow to send your data to a remote server, and nothing asks you first.</div>
             </Show>
           </div>
+          <Show when={trustOffered()}>
+            <div class="field" role="group" aria-labelledby="workflow-full-access" id="workflow-full-access-group">
+              <span class="label" id="workflow-full-access">Full access when started by</span>
+              <div class="check-list">
+                <label class="check"><input type="checkbox" checked disabled />You, in the app</label>
+                <For each={editing()!.writers}>{(writer) => (
+                  <label class="check">
+                    <input type="checkbox" checked={fullAccess().has(writer.id)} onChange={(e) => void tickFull(writer, e.currentTarget)} />
+                    <span>{writer.name}<Show when={writerReach(writer, devices())}>{(reach) => <span class="sub">{reach()}</span>}</Show></span>
+                  </label>
+                )}</For>
+                <For each={starters()}>{(p) => (
+                  <label class="check">
+                    <input type="checkbox" checked={fullIntegrations().has(p.provider)} onChange={(e) => void tickIntegration(p, e.currentTarget)} />
+                    <span>{p.name}<span class="sub">can {scopeWords(syncedScopes(p.provider))}</span></span>
+                  </label>
+                )}</For>
+                <div class="hint">{starters().length ? "Connected accounts bring in text other people wrote. Others run with their own access." : "Others run with their own access."}</div>
+              </div>
+            </div>
+          </Show>
           <Show when={dropsCopy()}>
             <div class="hint">
               Saving removes the server's copy of the key, because {fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!fixed() && grants() && offered().length ? " Renew to keep it." : ""}
             </div>
           </Show>
-          <FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />
+          <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />}>
+            <Show when={!turnsOn()}><div class="hint">Use AI is off, so it stays paused.</div></Show>
+            <div class="form-actions">
+              <Button size="sm" type="submit">{turnsOn() ? "Save and turn on" : "Save"}</Button>
+              <Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button>
+              <Button size="sm" variant="danger-quiet" type="button" onClick={() => remove(editing()!)}>Discard</Button>
+            </div>
+          </Show>
         </form>
       </AddForm></Show>
     </div>
