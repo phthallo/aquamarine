@@ -519,7 +519,9 @@ workspace, and 20 from one workspace, by any member (429 "You can send 20
 invitations an hour. Try again later." or "This workspace can send 20
 invitations an hour. Try again later."). They are counted from
 `invitation_mails`, one row per mail queued, which deleting or declining an
-invitation does not touch (case `settings/invitations-limited-after-delete`).
+invitation does not touch, and deleting the sender's account keeps with
+`sent_by` null (case `settings/invitations-limited-after-delete`). The
+session cleanup job deletes rows older than a day.
 The invite takes the workspace row lock and the member's advisory lock
 before it reads the pending invitation, so two invites at once are counted
 one after the other and the second reads the first as mailed. Both rules
