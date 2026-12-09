@@ -851,8 +851,9 @@ export class Store extends EventTarget {
       const held = this.held;
       const heldAccount = held?.key.split("|")[1];
       if (held && heldAccount && !names.get(heldAccount)) names.set(heldAccount, held.workspace);
-      // An open tab's own outbox is left to that tab, whose list may be newer.
+      // Another open tab's own outbox is left to that tab, whose list may be newer.
       const open = new Set(((await webLocks()?.query())?.held ?? []).map((l) => l.name));
+      open.delete(TAB_LOCK + this._tab);
       const keys = await this._outboxDb.keys();
       for (const key of keys) {
         const [s, account, person, tab] = key.split("|");

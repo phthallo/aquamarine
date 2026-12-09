@@ -267,6 +267,25 @@ describe("writes kept before the person was known", () => {
   });
 });
 
+describe("a workspace the person lost", () => {
+  it("drops this tab's own unsent writes for it, though this tab is open", async () => {
+    webLocks();
+    const server = fakeServer();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a2" });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    server.state.down = true;
+    await store.updateTask("t1", { title: "Typed in Work" });
+    await store.switchWorkspace("a1");
+    server.state.down = false;
+    server.me.accounts = server.me.accounts.filter((a: { id: string }) => a.id !== "a2");
+    await store.refresh();
+    await vi.waitFor(() => expect(Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a2|"))).toEqual([]));
+  });
+});
+
 describe("a start with a new sessionStorage", () => {
   afterEach(() => clearMocks());
 
