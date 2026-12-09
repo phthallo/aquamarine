@@ -183,6 +183,8 @@ export function fakeServer(options = {}) {
     identity: /** @type {any} */ (null),
     requests: /** @type {{ method: string, path: string, query: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
+    // DELETE /profile went through: the person's tokens are gone.
+    accountDeleted: false,
     down: false,
     // true refuses every write with 422; a number refuses with that status.
     refuse: /** @type {boolean | number} */ (false),
@@ -254,7 +256,7 @@ export function fakeServer(options = {}) {
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
     if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, state.refuse === true ? 422 : state.refuse);
-    if (state.unauthorized) return json({ error: "Sign in again" }, 401);
+    if (state.unauthorized || (state.accountDeleted && path !== "/server")) return json({ error: "Sign in again" }, 401);
     if (state.signedOut.includes(init.headers?.Authorization?.replace(/^Bearer /, ""))) return json({ error: "unauthenticated" }, 401);
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
@@ -302,7 +304,7 @@ export function fakeServer(options = {}) {
       }
       return json(onboarding());
     }
-    if (path === "/profile") {
+    if (path === "/profile" && method === "POST") {
       // Like the server, the first workspace takes the given name or one made from the person's.
       me.account.name = me.accounts[0].name = String(body.workspace || "").trim() || `${body.name}'s workspace`;
       return json({ user: { id: "u1", name: body.name }, accounts: me.accounts }, 201);
@@ -380,6 +382,30 @@ export function fakeServer(options = {}) {
     }
     const membersPayload = () => ({ members: state.members, invitations: state.invitations, files: state.storage });
     if (path === "/settings/members") return json(membersPayload());
+    const you = () => state.members.find((m) => m.you);
+    if (path === "/settings/membership" && method === "DELETE") {
+      if (you()?.role === "owner") return json({ error: "The owner cannot leave the workspace. Delete it instead, once it has no other members." }, 422);
+      state.members = state.members.filter((m) => !m.you);
+      me.accounts = me.accounts.filter((a) => a.id !== me.account.id);
+      return json(null, 204);
+    }
+    // As `destroy_profile`: the code first, which a refusal after it leaves unused.
+    if (path === "/profile" && method === "DELETE") {
+      const found = redeemCode(you()?.email_address, body.pending);
+      if (typeof found === "string") return json({ error: found }, 422);
+      if (String(body.code || "").trim().toUpperCase() !== SIGN_IN_CODE) {
+        found.wrong++;
+        return json({ error: "That code is not right. Check it and try again." }, 422);
+      }
+      if (you()?.role === "owner" && state.members.length > 1) return json({ error: `You own ${me.account.name}, which has other members. Remove them or delete that workspace first.` }, 422);
+      const live = state.pages.filter((p) => p.publication?.live);
+      if (live.length && !body.confirm_takedown) {
+        return json({ error: `This takes ${live.length === 1 ? "a published page" : `${live.length} published pages`} offline.`, publications: live.map((p) => ({ title: p.title, path: p.publication.path, url: `https://s${p.publication.path}` })), linked_from: [] }, 409);
+      }
+      found.used = true;
+      state.accountDeleted = true;
+      return json(null, 204);
+    }
     const membership = path.match(/^\/settings\/members\/([^/]+)$/);
     if (membership && method === "PATCH") {
       const record = state.members.find((m) => m.id === membership[1]);

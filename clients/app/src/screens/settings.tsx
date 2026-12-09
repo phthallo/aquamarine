@@ -35,6 +35,7 @@ import { About, Diagnostics } from "./settings/about";
 import { holdBodyClass } from "~/ui/body-class";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
+import { DeleteAccount } from "./settings/delete_account";
 import { Progress } from "~/ui/progress";
 
 export const SETTINGS_GROUPS = [
@@ -201,6 +202,11 @@ function Workspace(props: { store: Store }) {
   }
   const [members] = createResource(() => !store().offline, () => props.store.api.members().catch(() => null));
   const owner = () => members()?.members.some((m) => m.you && m.role === "owner") ?? false;
+  async function leave() {
+    const name = store().workspaceName || "this workspace";
+    if (!(await confirm(`Leave ${name}?`, { body: "You lose access to its notes, tasks and calendar. What you added stays.", action: "Leave", danger: true }))) return;
+    await attempt(() => props.store.leaveMembership());
+  }
   async function deleteWorkspace() {
     const offline = (urls: string[]) =>
       `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline permanently: ${shortList(urls)}.`;
@@ -278,6 +284,14 @@ function Workspace(props: { store: Store }) {
         <div class="group">
           <Row label="Delete this workspace" hint="Its tasks and notes are deleted and every member loses access.">
             <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
+          </Row>
+        </div>
+      </Show>
+      {/* Only once the list says the person is a member other than the owner. */}
+      <Show when={members()?.members.some((m) => m.you && m.role !== "owner")}>
+        <div class="group">
+          <Row label="Leave this workspace">
+            <Button size="sm" variant="outline" onClick={leave}>Leave</Button>
           </Row>
         </div>
       </Show>
@@ -541,6 +555,7 @@ function SectionBody(props: { store: Store; extension?: string }) {
         <Passkeys store={props.store} />
         <Devices store={props.store} />
         <SubpageLinks />
+        <DeleteAccount store={props.store} />
       </Match>
       <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
       <Match when={tab() === "Developer"}><SubpageLinks /></Match>

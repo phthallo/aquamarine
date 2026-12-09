@@ -238,6 +238,14 @@ export class Api {
   deleteWorkspace(id: string, confirmTakedown = false) {
     return this.send("DELETE", `/accounts/${id}`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
   }
+  // A member other than the owner leaves the open workspace.
+  leaveMembership() { return this.delete("/settings/membership"); }
+  // Deletes the signed-in person's account, confirmed with a fresh emailed
+  // code and its request's `pending` token. Workspaces they own alone go
+  // too; their published pages go offline only with `confirmTakedown`.
+  deleteProfile(code: string, pending: string, confirmTakedown = false) {
+    return this.send("DELETE", "/profile", { body: { code, pending, ...(confirmTakedown ? { confirm_takedown: true } : {}) } });
+  }
 
   // Onboarding
   onboarding() { return this.get<Onboarding>("/onboarding"); }

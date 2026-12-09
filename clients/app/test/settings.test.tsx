@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
@@ -135,6 +135,105 @@ describe("settings", () => {
     expect(rowOf("Files")?.textContent).toBe(`Files${text}`);
     expect(!!rowOf("Files").querySelector("[role=progressbar]")).toBe(bar);
     el.remove();
+  });
+
+  describe("leaving the workspace", () => {
+    const owner = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: false, created_at: "2026-11-01T10:00:00Z" };
+    const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: true, created_at: "2026-11-02T10:00:00Z" };
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text)!;
+
+    it("is offered to a member other than the owner, asks first, and leaves", async () => {
+      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
+      await tick();
+      rowOf("Leave this workspace").querySelector("button")!.click();
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.textContent).toContain("Leave Personal?"));
+      dialogButton("Leave").click();
+      await vi.waitFor(() => expect(store.accountId).toBeNull());
+      expect(server.state.requests.filter((r) => r.path === "/settings/membership").map((r) => r.method)).toEqual(["DELETE"]);
+      el.remove();
+    });
+
+    it("is not offered to the owner", async () => {
+      const { el, rowOf } = await open({}, "members-and-folder");
+      await tick();
+      expect(rowOf("Delete this workspace")).toBeDefined();
+      expect(rowOf("Leave this workspace")).toBeUndefined();
+      el.remove();
+    });
+
+    it("waits until unsent changes have gone, since leaving would drop them", async () => {
+      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
+      await tick();
+      server.state.down = true;
+      await store.capture("Call mum");
+      server.state.down = false;
+      server.state.refuse = 503;
+      rowOf("Leave this workspace").querySelector("button")!.click();
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")).not.toBeNull());
+      dialogButton("Leave").click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("1 change hasn't synced yet. Try again once it has."));
+      expect(server.state.requests.some((r) => r.path === "/settings/membership")).toBe(false);
+      expect(store.accountId).toBe("a1");
+      server.state.refuse = false;
+      store.stop();
+      el.remove();
+    });
+  });
+
+  describe("deleting the account", () => {
+    const dialog = () => document.querySelector<HTMLElement>("[role=dialog]");
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text)!;
+    const typeCode = (value: string) => type(dialog()!.querySelector<HTMLInputElement>("input")!, value);
+    async function codeAsked(options: Record<string, unknown> = {}) {
+      const opened = await open({}, "sign-in-and-devices", options);
+      await tick();
+      opened.button("Delete my account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Delete your account?"));
+      dialogButton("Email me a code").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Code sent to ada@example.com"));
+      return opened;
+    }
+    const deletes = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r) => r.method === "DELETE" && r.path === "/profile").map((r) => r.body);
+
+    it("confirms with the emailed code and its token, then signs this device out", async () => {
+      const { server, store, el } = await codeAsked();
+      expect(server.state.requests.filter((r) => r.path === "/session/code").map((r) => r.body)).toEqual([{ email_address: "ada@example.com" }]);
+      typeCode("WRONG123");
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("That code is not right. Check it and try again."));
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: "WRONG123", pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1" }]);
+      expect(dialog()).toBeNull();
+      el.remove();
+    });
+
+    it("says why it is refused while the person owns a workspace with other members, and stays open", async () => {
+      const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
+      const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
+      const { store, el } = await codeAsked({ members: [ada, bo] });
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("You own Personal, which has other members. Remove them or delete that workspace first."));
+      expect(store.signedIn).toBe(true);
+      dialogButton("Cancel").click();
+      store.stop();
+      el.remove();
+    });
+
+    it("names the published pages that go offline, and takes them offline with the same code on the second press", async () => {
+      const pages = [{ id: "p1", title: "Recipes", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { live: true, path: "/p/recipes" } }];
+      const { server, store, el } = await codeAsked({ pages });
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("1 published page goes offline permanently: https://s/p/recipes."));
+      expect(store.signedIn).toBe(true);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1", confirm_takedown: true }]);
+      el.remove();
+    });
   });
 
   it("adds a passkey with the server's challenge and sends the credential base64url-encoded", async () => {

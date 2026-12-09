@@ -1198,6 +1198,30 @@ export class Store extends EventTarget {
     await this.leaveWorkspace(id, this.accounts.filter((a) => a.id !== id));
   }
 
+  // Leaving drops what is still unsent for the workspace, so it is sent
+  // first and the leave refused while any is left.
+  private async sendAllFirst() {
+    await this.flush();
+    if (this.pending) throw new Error(`${this.pending === 1 ? "1 change hasn't" : `${this.pending} changes haven't`} synced yet. Try again once ${this.pending === 1 ? "it has" : "they have"}.`);
+  }
+
+  // The person leaves the open workspace, as a member other than its owner
+  // may, and moves to another or to the workspace chooser.
+  async leaveMembership() {
+    const id = this.accountId;
+    if (!id) return;
+    await this.sendAllFirst();
+    await this.api.leaveMembership();
+    await this.leaveWorkspace(id, this.accounts.filter((a) => a.id !== id));
+  }
+
+  // Deletes the person's account, then signs this device out.
+  async deleteAccount(code: string, pending: string, confirmTakedown = false) {
+    await this.sendAllFirst();
+    await this.api.deleteProfile(code, pending, confirmTakedown);
+    await this.signOut();
+  }
+
   // Moves off a workspace that is gone, to the only one left or to the
   // workspace chooser. Answers how many writes for it were dropped.
   private async leaveWorkspace(id: string, accounts: Me["accounts"]) {
