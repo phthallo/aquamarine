@@ -259,13 +259,18 @@ describe("settings", () => {
       el.remove();
     });
 
-    it("says when other members' devices haven't opened a key yet, and goes ahead with the same code only on Delete anyway", async () => {
+    it("says when other members haven't opened a key yet, moves to Cancel, ignores Enter, and goes ahead with the same code only on Delete anyway", async () => {
       const { server, store, el } = await codeAsked({ unopenedKeys: 2 });
       typeCode(SIGN_IN_CODE);
       dialogButton("Delete account").click();
-      await vi.waitFor(() => expect(dialog()?.textContent).toContain("2 encrypted collections have a key the other members' devices haven't opened yet. They open it the next time they use the app."));
+      await vi.waitFor(() => expect(dialog()?.querySelector("p[role=alert]")?.textContent).toBe("2 encrypted collections have a key you shared that other members haven't opened yet. If you go now, they lose access to those collections until someone shares the key again."));
       expect(dialogButton("Delete account")).toBeUndefined();
       expect(dialogButton("Delete anyway").dataset.variant).toBe("danger-quiet");
+      expect(document.activeElement).toBe(dialogButton("Cancel"));
+      expect(dialogButton("Send a new code")).toBeDefined();
+      dialog()!.querySelector("form")!.requestSubmit();
+      await tick();
+      expect(deletes(server)).toHaveLength(1);
       dialogButton("Delete anyway").click();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1", confirm_unopened_keys: true }]);
@@ -275,7 +280,7 @@ describe("settings", () => {
 
   describe("leaving keys other members' devices haven't opened", () => {
     const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text);
-    const warning = "1 encrypted collection has a key the other members' devices haven't opened yet. They open it the next time they use the app.";
+    const warning = "1 encrypted collection has a key you shared that other members haven't opened yet. If you go now, they lose access to that collection until someone shares the key again.";
     const owner = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: false, created_at: "2026-11-01T10:00:00Z" };
     const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: true, created_at: "2026-11-02T10:00:00Z" };
     const sent = (server: ReturnType<typeof fakeServer>, path: string) => server.state.requests.filter((r) => r.method === "DELETE" && r.path === path).map((r) => r.body);
