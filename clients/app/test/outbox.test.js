@@ -257,7 +257,9 @@ describe("kept outbox", () => {
       ? Promise.resolve(new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 }))
       : server.fetch(url, init);
     const storage = memoryStorage(signedIn);
-    const store = new Store(storage, { fetch: refuse });
+    // A reload of the same tab; jsdom has no Web Locks to tell a closed tab.
+    const session = memoryStorage();
+    const store = new Store(storage, { fetch: refuse, session });
     await store.refresh();
     await encryptPages(server, store, "Lunch with Anna");
     const page = store.createPage("Launch plan", "Secret launch codes");
@@ -273,7 +275,7 @@ describe("kept outbox", () => {
 
     // Still a draft after a restart, and not sent again by itself.
     let posts = 0;
-    const again = new Store(storage, { fetch: (url, init = {}) => { if (init.method === "POST" && new URL(url).pathname.endsWith("/pages")) posts++; return refuse(url, init); } });
+    const again = new Store(storage, { session, fetch: (url, init = {}) => { if (init.method === "POST" && new URL(url).pathname.endsWith("/pages")) posts++; return refuse(url, init); } });
     again.restore();
     await again.loadOutbox();
     await again.refresh();

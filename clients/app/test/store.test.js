@@ -7,8 +7,11 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function make(options = {}, initial = {}) {
   const server = fakeServer(options);
-  const store = new Store(memoryStorage(initial), { fetch: server.fetch });
-  return { server, store };
+  // Kept across a restart that models a reload: jsdom has no Web Locks, so
+  // a store takes over only its own tab's outbox.
+  const session = memoryStorage();
+  const store = new Store(memoryStorage(initial), { fetch: server.fetch, session });
+  return { server, store, session };
 }
 
 describe("connection", () => {
@@ -230,8 +233,6 @@ describe("sign-in", () => {
       };
       const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
       await store.refresh();
-      const errors = [];
-      store.addEventListener("refused", (e) => errors.push(e.detail));
       const hold = store.holdWorkflowDelete("w9", new Promise(() => {}));
       store.holdTagDelete({ id: "tg1", name: "home" }, new Promise(() => {}));
       if (leave === "gone") {
@@ -826,7 +827,7 @@ describe("held deletes", () => {
 
 describe("outbox", () => {
   it("keeps writes made while the server is down and sends them in order when it is back", async () => {
-    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     const made = await store.createTask({ title: "Pack" });
@@ -841,7 +842,7 @@ describe("outbox", () => {
 
     // The outbox survives a restart.
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     await again.loadOutbox();
     expect(again.pending).toBe(3);
@@ -905,21 +906,21 @@ describe("outbox", () => {
   });
 
   it("keeps the outbox apart from the snapshot, so it outlives a dropped snapshot", async () => {
-    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     await store.capture("Call mum");
     await store.saveNow();
     store.storage.removeItem("snapshot:https://s|a1");
     server.state.down = false;
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     await again.refresh();
     expect(again.pending).toBe(0);
     expect(server.state.tasks.map((t) => t.title)).toEqual(["Buy milk", "Call mum"]);
   });
 
   it("shows an unsent list capture as one task per line, and a line deleted before sending is deleted once it is", async () => {
-    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     const made = await store.capture("Shopping\n- milk\n- eggs\n- bread");
@@ -927,7 +928,7 @@ describe("outbox", () => {
     await store.deleteTask(made[1].id);
     await store.completeTask(made[2].id);
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     await again.loadOutbox();
     server.state.down = false;
@@ -1038,7 +1039,7 @@ describe("outbox", () => {
 
   it("shows the calendar while the server is down, from the last fetch and the tasks on this device", async () => {
     const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
-    const { store, server } = make({ events: [standup] }, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({ events: [standup] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     await store.calendar("2026-11-02", "2026-11-08");
 
@@ -1052,7 +1053,7 @@ describe("outbox", () => {
     expect(offline.hours[0]).toBe(8);
 
     // Survives a restart with the server still down.
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     const restored = await again.calendar("2026-11-02", "2026-11-08");
     expect(restored.days.find((d) => d.date === "2026-11-05").events.map((e) => e.title)).toEqual(["Standup"]);
@@ -1061,7 +1062,7 @@ describe("outbox", () => {
   it("keeps calendar event writes made while the server is down and sends them once it is back", async () => {
     const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
     const review = { id: "e2", title: "Review", starts_at: "2026-11-06T15:00:00", ends_at: "2026-11-06T16:00:00", all_day: false };
-    const { store, server } = make({ events: [standup, review] }, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session } = make({ events: [standup, review] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     await store.calendar("2026-11-02", "2026-11-08");
 
@@ -1077,7 +1078,7 @@ describe("outbox", () => {
     expect(titles(offline, "2026-11-06")).toEqual(["Standup"]);
 
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     expect(titles(await again.calendar("2026-11-02", "2026-11-08"), "2026-11-04")).toEqual(["Lunch"]);
 
@@ -1186,7 +1187,7 @@ describe("outbox", () => {
   });
 
   it("runs a focus session and marks notifications offline, sending the session with its own times once back", async () => {
-    const { store, server } = make({ notifications: [{ id: "n1", kind: "due", title: "Milk", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server, session: tab } = make({ notifications: [{ id: "n1", kind: "due", title: "Milk", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;
     const session = await store.startFocus("t1", 10);
@@ -1203,7 +1204,7 @@ describe("outbox", () => {
     expect(store.pending).toBe(4);
 
     await store.saveNow();
-    const again = new Store(store.storage, { fetch: server.fetch });
+    const again = new Store(store.storage, { fetch: server.fetch, session: tab });
     again.restore();
     server.state.down = false;
     const before = server.state.requests.length;
