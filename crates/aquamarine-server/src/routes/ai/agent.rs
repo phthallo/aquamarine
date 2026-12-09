@@ -776,6 +776,7 @@ async fn prepare(
         keyed,
         ..
     } = mode(&run.context);
+    let pool = author.pool.clone();
     let mut tools = Toolbox::load(conn, author, run.account_id).await?;
     if let Some(previous) = previous {
         tools.carry(&carried_tools(previous)?);
@@ -806,18 +807,20 @@ async fn prepare(
         tools.no_outbound();
     }
     // Read live, never from the context: a client cannot lift the hold, and
-    // turning the permission off holds the saves still to come. A run its
-    // device sent notes or people to counts once they held encrypted data
-    // (`read_encrypted`, whichever kinds); a run the device drives reads
-    // the notes itself.
-    let read_on_device = if from_device("device_notes") {
-        run.context.get("read_encrypted").is_some()
-    } else {
-        from_device("device_loop")
-            && crate::routes::sealed::current_version(conn, run.account_id, "pages")
-                .await?
-                .is_some()
-    };
+    // turning the permission off holds the saves still to come. A run sent
+    // encrypted records (`read_encrypted`) counts, and so does any device
+    // run where notes, or the People it reaches, are end-to-end encrypted.
+    let read_on_device = (from_device("device_notes")
+        && run.context.get("read_encrypted").is_some())
+        || ((from_device("device_read") || from_device("device_loop"))
+            && toolbox::device::reads_sealed(
+                conn,
+                &pool,
+                run.account_id,
+                run.user_id,
+                run.workflow_id,
+            )
+            .await?);
     if read_on_device {
         let save: Option<bool> =
             sqlx::query_scalar("SELECT save_after_read FROM workflows WHERE id = $1")

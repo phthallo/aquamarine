@@ -378,7 +378,9 @@ export function fakeServer(options = {}) {
     }
     const runner = path.match(/^\/settings\/runners\/([^/]+)$/);
     if (runner && method === "DELETE") {
-      if (!state.runners.some((r) => r.id === runner[1])) return json({ error: "Not found" }, 404);
+      const found = state.runners.find((r) => r.id === runner[1]);
+      if (!found) return json({ error: "Not found" }, 404);
+      if (found.approved) return json({ error: "This runner holds your account key. Remove it by replacing the account key, which also moves your encrypted data to new keys." }, 409);
       state.runners = state.runners.filter((r) => r.id !== runner[1]);
       return json(null, 204);
     }

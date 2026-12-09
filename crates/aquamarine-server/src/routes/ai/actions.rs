@@ -15,7 +15,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
-use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedPage};
+use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage};
 use super::{agent, fixed_step, require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Maker;
@@ -309,6 +309,22 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
         Some(Value::Null) | None => None,
         Some(names) => Some(params::to_s(names)),
     };
+    let folder = match sealed.get("folder").filter(|f| !f.is_null()) {
+        Some(folder) => {
+            let SealedEvent {
+                id,
+                ciphertext,
+                key_version,
+                ..
+            } = sealed_event(Some(folder))?.ok_or_else(params::bad_request)?;
+            Some(Box::new(SealedFolder {
+                id,
+                ciphertext,
+                key_version,
+            }))
+        }
+        None => None,
+    };
     Ok(Some(SealedEvent {
         id: Uuid::parse_str(&id).map_err(|_| params::bad_request())?,
         ciphertext: field("ciphertext"),
@@ -320,6 +336,7 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
             base_updated_at: filled("base_updated_at"),
             created: sealed.get("created").and_then(params::boolean) == Some(true),
             parent_id: filled("parent_id"),
+            folder,
         },
     }))
 }

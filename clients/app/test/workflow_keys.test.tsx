@@ -341,7 +341,7 @@ describe("a workflow's key to encrypted data", () => {
     expect(command.mock.calls.map(([r]) => r.save_after_read)).toEqual([true]);
   });
 
-  it("on a desktop that holds the whole key, asks once in one dialog for the workflows saved elsewhere and the copies that end within 14 days", async () => {
+  it("on a desktop that holds the whole key, asks once in one dialog for the workflows saved elsewhere and the copies that end within 14 days, once it can", async () => {
     const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
     const { server, store, sent, batch } = await open({
       desktop: true, section: "encryption",
@@ -349,9 +349,13 @@ describe("a workflow's key to encrypted data", () => {
         { ...saved, id: "w1", name: "Diary", runs_on: "device" },
         { ...saved, id: "w2", name: "News", key: notesKey(inDays(5)) },
         { ...saved, id: "w3", name: "Later", key: notesKey(inDays(60)) },
-        { ...saved, id: "w4", name: "Fetcher", runs_on: "device", fetches: true }
+        { ...saved, id: "w4", name: "Fetcher", runs_on: "device", fetches: true },
+        // An extension's workflow whose tools reach People only needs no notes key.
+        { ...saved, id: "w5", name: "Friends", runs_on: "device", device_context: { extension: "friends", notes: false, people: true, collections: [["people", "people"]] } }
       ]
     });
+    // With AI off nothing is asked yet, and it does not count as asked.
+    await askForCopies(store);
     server.me.user.ai_enabled = true;
     await store.refresh();
     await askForCopies(store);
@@ -359,7 +363,7 @@ describe("a workflow's key to encrypted data", () => {
     expect(batch.mock.calls.map(([rs]) => rs.map((r) => [r.workflow_name, r.days, r.collections]))).toEqual([[
       ["Diary", 90, [[CORE, "pages", 1]]], ["News", 90, [[CORE, "pages", 1]]]
     ]]);
-    expect(["w1", "w2", "w3", "w4"].map((id) => sent("PUT", `/workflows/${id}/key`).length)).toEqual([1, 1, 0, 0]);
+    expect(["w1", "w2", "w3", "w4", "w5"].map((id) => sent("PUT", `/workflows/${id}/key`).length)).toEqual([1, 1, 0, 0, 0]);
   });
 
   it("in the browser says a device workflow runs on the member's devices until a desktop app gives the server a key", async () => {

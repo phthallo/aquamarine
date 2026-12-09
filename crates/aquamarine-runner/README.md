@@ -87,21 +87,25 @@ To keep the file outside the state directory, encrypt it with
 
 ## Container
 
+A push to main that changes the Rust code publishes
+`ghcr.io/phthallo/aquamarine-runner`, tagged `latest` and with the commit's SHA:
+
 ```sh
-docker build -f docker/runner.Dockerfile -t aquamarine-runner .
 docker run -i --rm -v aquamarine-runner:/var/lib/aquamarine-runner \
-  aquamarine-runner init --server https://aquamarine.example.com
+  ghcr.io/phthallo/aquamarine-runner init --server https://aquamarine.example.com
 docker run -d --restart unless-stopped \
-  -v aquamarine-runner:/var/lib/aquamarine-runner aquamarine-runner
+  -v aquamarine-runner:/var/lib/aquamarine-runner ghcr.io/phthallo/aquamarine-runner
 ```
+
+To build it yourself: `docker build -f docker/runner.Dockerfile -t aquamarine-runner .`
 
 ## Sealing changes
 
 When a workflow saves at once, the note changes its runs make to end-to-end
 encrypted notes wait for a device that holds the notes key. The runner seals
-and applies them after each check, the same way the app does. A change to a
-day's note that does not exist yet needs the "Daily notes" folder: the runner
-cannot make folders, so that change waits until the app makes the folder.
+and applies them after each check, the same way the app does. When a day's
+note goes in a "Daily notes" folder that does not exist yet, the runner seals
+the folder too and the server makes both with the change.
 
 With People installed and end-to-end encrypted, a run that reaches People
 gets the people's names and closeness in its prompt, as on a desktop.

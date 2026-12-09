@@ -422,6 +422,13 @@ async fn apply_sealed_note(
             Err(error) => return Err(error.into()),
         };
     }
+    let folder = sent
+        .folder
+        .as_ref()
+        .filter(|_| daily && sent.created && sent.parent_id.is_none());
+    if let Some(folder) = folder {
+        attrs.insert("parent_id".into(), json!(folder.id.to_string()));
+    }
     let base = match sent.base_updated_at.as_deref() {
         _ if sent.created => None,
         Some(base) => Some(time::parse_time(base, ws.zone).ok_or_else(params::bad_request)?),
@@ -434,16 +441,40 @@ async fn apply_sealed_note(
     changes.by_agent();
     let id = sealed.id.to_string();
     let saved = match base {
-        None => create_sealed(
-            conn,
-            account,
-            &mut changes,
-            sealed.id,
-            &Params(attrs),
-            &written,
-        )
-        .await
-        .map(|()| Some(json!({ "kind": "archive_page", "id": id }))),
+        None => {
+            let made = match folder {
+                Some(folder) => {
+                    create_sealed(
+                        conn,
+                        account,
+                        &mut changes,
+                        folder.id,
+                        &Params(Map::from_iter([("kind".into(), json!("folder"))])),
+                        &Params(Map::from_iter([
+                            ("ciphertext".into(), json!(folder.ciphertext)),
+                            ("key_version".into(), json!(folder.key_version)),
+                        ])),
+                    )
+                    .await
+                }
+                None => Ok(()),
+            };
+            match made {
+                Ok(()) => {
+                    create_sealed(
+                        conn,
+                        account,
+                        &mut changes,
+                        sealed.id,
+                        &Params(attrs),
+                        &written,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            }
+            .map(|()| Some(json!({ "kind": "archive_page", "id": id })))
+        }
         Some(base) => {
             replace_sealed(
                 conn,

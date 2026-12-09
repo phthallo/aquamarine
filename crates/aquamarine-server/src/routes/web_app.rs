@@ -176,9 +176,11 @@ async fn web_app_token(state: &AppState, b: &Browser) -> Result<String, ApiError
     let mut token = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
     token.truncate(36);
     sqlx::query(
+        // A bearer token can sign this page in too, so the web app's
+        // session is the app's own only when the session it came from is.
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, \
-         browser_session_id, expires_at, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $8) \
+         browser_session_id, expires_at, interactive, created_at, updated_at) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $9, $8, $8) \
          ON CONFLICT (token) DO UPDATE SET expires_at = EXCLUDED.expires_at, \
          updated_at = EXCLUDED.updated_at WHERE sessions.identity_id = EXCLUDED.identity_id",
     )
@@ -190,6 +192,7 @@ async fn web_app_token(state: &AppState, b: &Browser) -> Result<String, ApiError
     .bind(signed_in.id)
     .bind(signed_in.ends_at())
     .bind(time::now())
+    .bind(signed_in.interactive())
     .execute(&state.pool)
     .await?;
     Ok(token)

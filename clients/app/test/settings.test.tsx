@@ -397,6 +397,33 @@ describe("settings", () => {
     el.remove();
   });
 
+  it("replaces the account key to remove a runner that a desktop approved during its Undo window", async () => {
+    const server = fakeServer({ runners: [{ id: "r0", name: "Old box", registered: true, approved: false, created_at: "2026-12-01T10:00:00Z", last_used_at: null, runs_workflows: false }], wholeKey: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const keys = keysFor(store);
+    vi.spyOn(keys, "ready").mockResolvedValue(undefined as never);
+    vi.spyOn(keys, "desktop", "get").mockReturnValue(true);
+    keys.status = { state: "approved", full: true } as typeof keys.status;
+    const el = settingsScreen(store, "sign-in-and-devices").el;
+    document.body.append(el);
+    await tick(); await tick();
+    const group = [...el.querySelectorAll<HTMLElement>(".group")].find((g) => g.querySelector("h2")?.textContent === "Runners")!;
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      [...group.querySelectorAll("button")].find((b) => b.textContent === "Remove")!.click();
+      server.state.runners[0].approved = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await tick(); await tick();
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "DELETE")).toEqual([]);
+    expect(document.querySelector(".confirm")!.textContent).toContain("replaces the account key");
+    [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Cancel")?.click();
+    el.remove();
+  });
+
   it("applies a preset, then overrides and resets one of its tokens", async () => {
     const { store, el, button } = await open({ theme: "system", accent: "teal" }, "appearance");
     const paper = PRESETS.find((p) => p.id === "paper")!;

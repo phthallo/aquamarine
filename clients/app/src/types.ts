@@ -935,9 +935,10 @@ export interface Workflow extends WorkflowAttrs {
 export interface WorkflowWriter { id: string; name: string; scopes: string; full_access: boolean }
 
 // Whether a device run may be sent the notes tagged with the extension's id,
-// and People's people, as far as the extension's scopes reach; and the notes
-// changed since its last run, which only `read:notes` allows.
-export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; changed_notes: boolean }
+// and People's people, as far as the extension's scopes reach; the notes
+// changed since its last run, which only `read:notes` allows; and the
+// `[extension_id, collection]` pairs the workflow's tools reach.
+export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; changed_notes: boolean; collections?: [string, string][] }
 
 // A tool as the server offers it, in Anthropic's format.
 export interface DeviceTool { name: string; description: string; input_schema: Record<string, unknown> }

@@ -515,10 +515,12 @@ async fn device_token(
 ) -> Result<Response, ApiError> {
     let token = token::secure_token(36)?;
     let now = time::now();
+    // Only a sign-in that asked for no limits is the app's own session; one
+    // limited to scopes or a workspace was asked for by something else.
     sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         account_id, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $8)",
+         account_id, interactive, created_at, updated_at) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $9, $9)",
     )
     .bind(identity)
     .bind(auth::token_digest(&token))
@@ -527,6 +529,7 @@ async fn device_token(
     .bind(visitor.ip.map(|ip| ip.to_string()))
     .bind(limits.and_then(|l| l.scopes.as_ref()))
     .bind(limits.map(|l| l.account))
+    .bind(limits.is_none())
     .bind(now)
     .execute(&mut *conn)
     .await?;
@@ -618,14 +621,20 @@ async fn destroy(
 }
 
 /// `PUT /session/capabilities`: what the device signed in with this token
-/// can do, `{ runs_workflows, background, platform }`, each required. Any
-/// scope may. The workflows job reads `runs_workflows` with `last_used_at`
-/// to tell whether a device may still claim a due workflow.
+/// can do, `{ runs_workflows, background, platform }`, each required. Only
+/// the app's own sessions and runners report it, since the workflows job
+/// reads `runs_workflows` with `last_used_at` to tell whether a device may
+/// still claim a due workflow.
 async fn capabilities(
     ctx: Signed<CapabilitiesController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<StatusCode, ApiError> {
+    if !ctx.session.app() && !ctx.session.runner() {
+        return Err(ApiError::forbidden(
+            "only the app's own sessions and runners report capabilities",
+        ));
+    }
     let mut errors = Vec::new();
     if ctx.session.runner() && params.get("platform").and_then(Value::as_str) != Some("runner") {
         errors.push("a runner's platform is runner".to_string());

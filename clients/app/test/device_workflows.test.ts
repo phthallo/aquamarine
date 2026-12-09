@@ -160,12 +160,14 @@ describe("device workflows", () => {
       providerKey: { kind: "openai", base_url: endpoint, model: "m", api_key: "sk-test-secret" }
     });
     const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("openai", endpoint)] });
+    // A provider on localhost is this computer's only when the server runs here too.
+    const origin = "http://localhost:3000";
     const fetch: typeof ai.fetch = (input: unknown, init?: any) => {
-      if (!String(input).startsWith("https://s/")) throw new Error("The webview may not call the provider.");
+      if (!String(input).startsWith(`${origin}/`)) throw new Error("The webview may not call the provider.");
       return ai.fetch(input, init);
     };
     nativeFetch.mockImplementation(async () => Response.json(formats[1].answers[1]));
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    const store = new Store(memoryStorage({ server: origin, token: "tok", account: "a1" }), { fetch });
     server.me.user.ai_enabled = true;
     await store.refresh();
     desktop.on = true;
@@ -179,6 +181,30 @@ describe("device workflows", () => {
     expect(nativeFetch.mock.calls.map(([url, init]) => [url, init.maxRedirections, init.headers.Authorization, init.headers.Origin])).toEqual([[`${endpoint}/chat/completions`, 0, "Bearer sk-test-secret", ""]]);
     const finished = server.state.requests.filter((r: { path: string }) => r.path === "/ai/runs/wr1/finish").map((r: { body: unknown }) => r.body);
     expect(finished).toEqual([{ reply: "Added a task to call Anna.", failed: false, error: null }]);
+    store.stop();
+  });
+
+  it.each([
+    ["a provider on the server's own localhost", "http://localhost:11434/v1"],
+    ["plain http to another machine, which the app may not send", "http://192.168.1.4:11434/v1"]
+  ])("on the desktop leaves a due run to the server with %s", async (_, endpoint) => {
+    const server = fakeServer({
+      workflows: [{ ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z" }],
+      providerKey: { kind: "openai", base_url: endpoint, model: "m", api_key: "sk-test-secret" }
+    });
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("openai", endpoint)] });
+    nativeFetch.mockClear();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    desktop.on = true;
+    try {
+      await runDueWorkflows(store);
+    } finally {
+      desktop.on = false;
+    }
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/workflows/d1/claim")).toEqual([]);
+    expect(nativeFetch).not.toHaveBeenCalled();
     store.stop();
   });
 
@@ -206,6 +232,33 @@ describe("device workflows", () => {
     expect(await watched("https://api.anthropic.com")).toEqual([off, { ...off, runs_workflows: true }]);
     // An OpenAI-compatible endpoint other than OpenAI's own may refuse requests from a web page.
     expect(await watched("https://llm.example.com/v1")).toEqual([off]);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("sends a capabilities report that failed again at the next check, which a browser makes every 5 minutes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+    const settle = () => new Promise((done) => setTimeout(done, 20));
+    const server = fakeServer({ ai: { providers: [provider("anthropic", "https://api.anthropic.com")] } });
+    let refuse = true;
+    const fetch: typeof server.fetch = (input: unknown, init?: any) => {
+      if (refuse && String(input).endsWith("/session/capabilities")) {
+        refuse = false;
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }
+      return server.fetch(input, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    watchDeviceWorkflows(store);
+    await store.refresh();
+    await settle();
+    const reports = () => server.state.requests.filter((r: { path: string }) => r.path === "/session/capabilities").map((r: { body: unknown }) => r.body);
+    expect(refuse).toBe(false);
+    expect(reports()).toEqual([]);
+    vi.advanceTimersByTime(5 * 60_000);
+    await settle();
+    expect(reports()).toEqual([{ runs_workflows: false, background: false, platform: "browser" }]);
+    store.stop();
     vi.clearAllTimers();
     vi.useRealTimers();
   });

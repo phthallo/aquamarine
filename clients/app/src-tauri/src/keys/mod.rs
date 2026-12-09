@@ -282,7 +282,7 @@ fn check_recovery(keys: &[IdentityKey], current: &IdentityKey, recovery_public_k
         return Err(Error::other("that recovery code does not match this account key"));
     }
     let chain = trust::chain(keys, root);
-    if !chain.last().is_some_and(|k| k.id == current.id) || !chain.iter().any(|k| k.id == setter.id) {
+    if !(chain.last().is_some_and(|k| k.id == current.id) && chain.iter().any(|k| k.id == setter.id)) {
         return Err(Error::untrusted("the current account key does not follow from the one the recovery code made"));
     }
     Ok(())
@@ -887,6 +887,7 @@ pub struct RekeyBody {
 // new key wrapped to this person, the members `people` (identity key ids,
 // each verified) and the key tokens `tokens`.
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn keys_rekey(
     state: State<Keys>,
     account_id: String,

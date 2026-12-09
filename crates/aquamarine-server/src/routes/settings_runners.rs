@@ -168,11 +168,11 @@ async fn create(
     ))
 }
 
-/// `DELETE /settings/runners/:id`: signs the runner out; its grants and
-/// collection keys go with its session. A runner that was approved may
-/// still hold the keys it opened, so the app moves its collections to new
-/// keys with `PUT /identity_key/rotate` and `revoke_session_ids`, as for
-/// any approved device, which also deletes the session.
+/// `DELETE /settings/runners/:id`: signs out a runner that was never
+/// approved. One that holds a grant of the account key may keep the keys it
+/// opened, so it is refused with 409: the app revokes it with
+/// `PUT /identity_key/rotate` and `revoke_session_ids`, as for any approved
+/// device, which moves the collections to new keys and deletes the session.
 async fn destroy(
     ctx: Ctx<RunnersController>,
     State(state): State<AppState>,
@@ -180,17 +180,35 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     require_app(&ctx)?;
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let mut tx = state.pool.begin().await?;
     let deleted = sqlx::query(&format!(
-        "DELETE FROM sessions WHERE identity_id = $1 AND account_id = $2 AND kind = '{RUNNER}' \
-         AND id = $3"
+        "DELETE FROM sessions s WHERE s.identity_id = $1 AND s.account_id = $2 \
+         AND s.kind = '{RUNNER}' AND s.id = $3 \
+         AND NOT EXISTS (SELECT 1 FROM identity_key_grants g WHERE g.session_id = s.id)"
     ))
     .bind(ctx.session.identity_id)
     .bind(ctx.account.id)
     .bind(id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
     if deleted.rows_affected() == 0 {
-        return Err(ApiError::not_found());
+        let exists: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE identity_id = $1 AND account_id = $2 \
+             AND kind = '{RUNNER}' AND id = $3)"
+        ))
+        .bind(ctx.session.identity_id)
+        .bind(ctx.account.id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Err(if exists {
+            ApiError::new(StatusCode::CONFLICT, HOLDS_KEY)
+        } else {
+            ApiError::not_found()
+        });
     }
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+const HOLDS_KEY: &str = "This runner holds your account key. Remove it by replacing the account key, which also moves your encrypted data to new keys.";

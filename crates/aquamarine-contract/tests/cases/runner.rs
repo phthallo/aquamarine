@@ -89,13 +89,66 @@ fn refused_outside(env: &Env) -> Outcome {
     let Setup { ws, runner } = setup(env)?;
     let call =
         |method: &str, path: &str, body: Value| as_token(&ws, &runner.token, method, path, body);
+    // A notes key of another of Kim's workspaces, wrapped to her account key.
+    let other = ws.env.account("Other", ws.user_id)?;
+    ws.env.exec(
+        sqlx::query(
+            "INSERT INTO collection_keys (account_id, extension_id, collection, key_version, \
+             ephemeral_public_key, wrapped_key, identity_key_id, created_at, updated_at) \
+             SELECT $1, 'aquamarine', 'pages', 1, 'e', 'w', id, now(), now() FROM identity_keys \
+             WHERE identity_id = $2 AND retired_at IS NULL",
+        )
+        .bind(other)
+        .bind(ws.identity_id),
+    )?;
     let grant = call("GET", "/identity_key", Value::Null)?;
     grant.status(200)?;
     if grant.at("/grant/wrapped_signing_key") != &Value::Null {
         return Err("the runner was given the signing half".into());
     }
+    grant.same("/recovery_grant", Value::Null)?;
+    let workspaces: Vec<&Value> = grant
+        .at("/collection_keys")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|k| &k["account_id"])
+        .collect();
+    if workspaces.contains(&&json!(other.to_string())) {
+        return Err(format!(
+            "the runner was sent another workspace's keys: {workspaces:?}"
+        ));
+    }
     call("GET", "/collection_keys", Value::Null)?.status(200)?;
     call("GET", "/pages", Value::Null)?.status(200)?;
+    // Only sealed notes: no plain note's text, no calendar events.
+    let plain = ws.create(
+        "/pages",
+        json!({ "title": "PLAIN-TITLE", "body": "PLAIN-BODY" }),
+    )?;
+    let records = call(
+        "GET",
+        "/extensions/aquamarine/encryption/pages/records",
+        Value::Null,
+    )?;
+    records.status(200)?;
+    if records.body.to_string().contains(&plain) {
+        return Err(format!("the runner read a plain note: {}", records.body));
+    }
+    for path in [
+        "/extensions/aquamarine/encryption/calendar_events/records",
+        "/extensions/aquamarine/encryption/pages/attached",
+    ] {
+        call("GET", path, Value::Null)?
+            .refused(403, "a runner reads only the sealed notes here")
+            .map_err(|e| format!("GET {path}: {e}"))?;
+    }
+    call(
+        "PUT",
+        "/session/capabilities",
+        json!({ "runs_workflows": true, "background": true, "platform": "runner" }),
+    )?
+    .status(204)?;
     call("GET", "/workflows/due", Value::Null)?.status(200)?;
     call("GET", "/ai/actions?auto_apply=1", Value::Null)?.status(200)?;
     call(
@@ -174,11 +227,23 @@ fn refused_outside(env: &Env) -> Outcome {
     )?
     .refused(404, "not found")?;
 
-    // Signed out from Settings, it reaches nothing.
+    // An approved runner holds the account key, so removing it takes a new
+    // account key; one never approved is signed out at once and reaches
+    // nothing.
     ws.delete(&format!("/settings/runners/{}", runner.id))?
-        .status(204)?;
-    call("GET", "/workflows/due", Value::Null)?.status(401)
+        .refused(409, RUNNER_HOLDS_KEY)?;
+    call("GET", "/workflows/due", Value::Null)?.status(200)?;
+    let waiting = new_runner(&ws)?;
+    let id = ws.get("/settings/runners")?.at("/1/id").clone();
+    ws.delete(&format!(
+        "/settings/runners/{}",
+        id.as_str().unwrap_or_default()
+    ))?
+    .status(204)?;
+    as_token(&ws, &waiting, "GET", "/workflows/due", Value::Null)?.status(401)
 }
+
+const RUNNER_HOLDS_KEY: &str = "This runner holds your account key. Remove it by replacing the account key, which also moves your encrypted data to new keys.";
 
 /// The runner binary built next to this test, unless `CONTRACT_RUNNER_BIN`
 /// names one.
@@ -250,10 +315,6 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
 
     // The desktop: an account key whose decrypting half the case keeps, and
     // a notes key under it.
-    let folder = ws.create(
-        "/pages",
-        json!({ "title": "Daily notes", "kind": "folder" }),
-    )?;
     ws.create(
         "/pages",
         json!({ "title": "Garden", "body": "Water the tomatoes." }),
@@ -460,21 +521,34 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
         return Err(format!("the task was {held}, not held for the member"));
     }
 
-    // Today's note, made in the daily notes folder and sealed by the runner.
-    let today = super::today().to_string();
-    let made = |column: &str| {
-        env.scalar(
-            sqlx::query_scalar(&format!(
-                "SELECT {column}::text FROM pages WHERE parent_id = $1 AND kind = 'page'"
-            ))
-            .bind(uuid(&folder)?),
-        )
+    // The workspace had no daily notes folder: the runner sealed one, and
+    // today's note went in it.
+    let opened = |kind: &str, parent: &str| -> Result<(String, Value), String> {
+        let column = |name: &str| {
+            env.scalar(
+                sqlx::query_scalar(&format!(
+                    "SELECT {name}::text FROM pages WHERE account_id = $1 AND kind = $2 \
+                     AND {parent}"
+                ))
+                .bind(ws.account_id)
+                .bind(kind),
+            )
+        };
+        let (id, ciphertext): (String, String) = (column("id")?, column("ciphertext")?);
+        let aad = messages::record_aad(&account, "aquamarine", "pages", &id, 1);
+        let plain =
+            crypto::decrypt(notes_key.as_ref(), &ciphertext, &aad).map_err(|e| e.to_string())?;
+        Ok((
+            id,
+            serde_json::from_slice(&plain).map_err(|e| e.to_string())?,
+        ))
     };
-    let (id, ciphertext): (String, String) = (made("id")?, made("ciphertext")?);
-    let aad = messages::record_aad(&account, "aquamarine", "pages", &id, 1);
-    let plain =
-        crypto::decrypt(notes_key.as_ref(), &ciphertext, &aad).map_err(|e| e.to_string())?;
-    let note: Value = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
+    let (folder, sealed) = opened("folder", "parent_id IS NULL")?;
+    if sealed["title"] != json!("Daily notes") {
+        return Err(format!("the runner's folder is {sealed}"));
+    }
+    let (_, note) = opened("page", &format!("parent_id = '{folder}'"))?;
+    let today = super::today().to_string();
     if note["title"] != json!(today) || note["body"] != json!("MARK-APPEND\n") {
         return Err(format!("today's note is {note}"));
     }

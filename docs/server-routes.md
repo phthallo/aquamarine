@@ -161,7 +161,7 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/token (calls GitHub)
 - [x] POST /api/v1/session/github/web
 - [x] POST /api/v1/session/github/web/token
-- [x] PUT /api/v1/session/capabilities (Rust only: `runs_workflows`, `background`, `platform`; case `ai/workflows-device-first`)
+- [x] PUT /api/v1/session/capabilities (Rust only: `runs_workflows`, `background`, `platform`; 403 "only the app's own sessions and runners report capabilities" for a token made in Settings > Devices, a scoped token or an extension token; cases `ai/workflows-device-first`, `ai/workflows-device-loop`)
 - [x] POST /api/v1/profile
 - [x] DELETE /api/v1/profile (new in Rust: deletes one's own account,
   confirmed with a fresh sign-in code and its `pending` token; refused while the person owns a
@@ -588,7 +588,7 @@ are ported.
 - [x] PATCH /api/v1/ai/providers/:id
 - [x] DELETE /api/v1/ai/providers/:id
 - [x] POST /api/v1/ai/providers/:id/test (sends one request to the provider: Anthropic or an OpenAI-compatible endpoint)
-- [x] GET /api/v1/ai/providers/:id/key (Rust only: the provider's kind, address, model and API key, to the member's own full session or one of their runners (Unit 28) only; case `ai/workflows-device-loop`)
+- [x] GET /api/v1/ai/providers/:id/key (Rust only: the provider's kind, address, model and API key, to the member's own app session (a browser session, the web app, or a desktop's sign-in with no scopes, `sessions.interactive`) or one of their runners (Unit 28) only; a token made in Settings > Devices answers 403 "this token cannot take a provider's key"; case `ai/workflows-device-loop`)
 - [x] PATCH /api/v1/ai/web_search
 - [x] DELETE /api/v1/ai/web_search
 - [x] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
@@ -2071,10 +2071,12 @@ any workspace. `GET /ai/actions?auto_apply=1` lists the
 member's waiting ones, oldest first, and `ended` does not count them as
 changes to review. A device accepts one with
 `POST /ai/actions/:id/apply {sealed: {id, ciphertext, key_version, category,
-date, tag_names, base_updated_at | created, parent_id?}}`. `created: true`
+date, tag_names, base_updated_at | created, parent_id?, folder?}}`. `created: true`
 makes the page in the accept's transaction: a `notes_create` takes
 `parent_id` and `kind` from the action, and an append named by `date` may
-send the `parent_id` of a page of the workspace. Otherwise `base_updated_at`
+send the `parent_id` of a page of the workspace, or instead
+`folder: {id, ciphertext, key_version}`, a sealed folder made first to hold
+the note (a runner cannot write pages). Otherwise `base_updated_at`
 is required and `id` must be the note the action names. Refusals that leave
 the action `proposed` with its text: 409 `{error, action}` when the page was
 saved since `base_updated_at`, when the id is taken, when no `sealed` was
@@ -2180,7 +2182,7 @@ whose tool failed ends `failed` with the tool's error; every other run ends
 run's rule for what it saves at once is unchanged. What a fixed step saves is
 logged with origin `agent`, so it starts no workflow.
 
-- [x] GET /api/v1/workflows
+- [x] GET /api/v1/workflows (an extension's workflow carries `device_context`: `{ extension, notes, people, collections }`, where `collections` lists the `[extension_id, collection]` pairs its tools reach, the only collections a key copy for it wraps)
 - [x] GET /api/v1/workflows/tools
 - [x] GET /api/v1/workflows/writers
 - [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also in "Save at once"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
@@ -2325,16 +2327,16 @@ use <controller path>", and `/mcp` answers 403 "a runner cannot use mcp".
 
 - [x] GET /api/v1/settings/runners (`[{ id, name, registered, approved, created_at, last_used_at, runs_workflows }]`, oldest first; `registered` once it sent a device key, `approved` once a desktop granted it the account key)
 - [x] POST /api/v1/settings/runners (`{ name }`, at most 100 characters; answers 201 `{ runner, token }`, the token shown only here; 403 unless the session is the app on a desktop that holds the whole account key)
-- [x] DELETE /api/v1/settings/runners/:id (204; signs the runner out. An approved runner holds the decrypting half of the account key, so the app revokes it with `PUT /identity_key/rotate` and `revoke_session_ids` instead)
+- [x] DELETE /api/v1/settings/runners/:id (204; signs the runner out. An approved runner holds the decrypting half of the account key, so it answers 409 "This runner holds your account key. Remove it by replacing the account key, which also moves your encrypted data to new keys." and the app revokes it with `PUT /identity_key/rotate` and `revoke_session_ids` instead; case `runner/refused-outside-its-routes`)
 
 What a runner reaches:
 
-- `PUT /collection_keys/device`, `GET /identity_key`, `GET /collection_keys`. It is listed in `GET /identity_key` `devices` with kind `runner`, for a desktop to approve; `POST /identity_key/grants` with a `wrapped_signing_key` for it answers 422 "A runner gets only the decrypting half of the account key".
+- `PUT /collection_keys/device`, `GET /identity_key` (with `recovery_grant` null and only its own workspace's `collection_keys`), `GET /collection_keys`. It is listed in `GET /identity_key` `devices` with kind `runner`, for a desktop to approve; `POST /identity_key/grants` with a `wrapped_signing_key` for it answers 422 "A runner gets only the decrypting half of the account key".
 - `PUT /session/capabilities`, where `platform` must be `runner` (422 "a runner's platform is runner").
 - `GET /workflows/due`, `POST /workflows/:id/claim`, and `POST /workflows/:id/run` with `loop: "device"` for a workflow it claimed (else 403 "a runner runs only a device workflow it claimed, with loop: device"). The run's `ran_on` gets `platform: "runner"`.
 - `GET /ai/providers/:id/key`.
 - `POST /ai/runs/:id/tool_calls` and `POST /ai/runs/:id/finish` for runs it started; another run answers 404.
-- `GET /pages`, `GET /pages/:id` and `GET /extensions/aquamarine/encryption/pages/records`. `GET /pages/daily` is refused, since it can make a note.
+- `GET /pages`, `GET /pages/:id` and `GET /extensions/aquamarine/encryption/pages/records`, which lists only sealed pages to it. `GET /pages/daily` is refused, since it can make a note. The records of the other core collections and `GET /extensions/aquamarine/encryption/pages/attached` answer 403 "a runner reads only the sealed notes here".
 - `GET /extensions/:extension_id/records/:collection` for a collection that is end-to-end encrypted (else 403 "a runner reads only end-to-end encrypted records"), without an extension data scope. The runner reads People this way to send them as `context`.
 - `GET /ai/actions?auto_apply=1`, and `POST /ai/actions/:id/apply` with `sealed` or `POST /ai/actions/:id/reject` for a proposed action that waits for a device to seal it. Anything else on `/ai/actions` answers 403 "a runner decides only the note writes that wait for a device". The runner seals these note writes as the app does, with the text helpers in `aquamarine_core::note_write`. It does not make the "Daily notes" folder: a write to a missing day's note waits until the folder exists.
 

@@ -346,6 +346,8 @@ pub struct Session {
     created_at: NaiveDateTime,
     last_used_at: Option<NaiveDateTime>,
     last_used_ip: Option<String>,
+    /// `sessions.interactive`: made by the person signing in.
+    interactive: bool,
     /// An aqm_ token's secret, which opens the keys it carries.
     secret: Option<TokenSecret>,
     /// The plain token this request signed in with.
@@ -386,6 +388,22 @@ impl Session {
     /// workflow run needs ([`Controller::RUNNER_READ`]).
     pub fn runner(&self) -> bool {
         self.kind == RUNNER
+    }
+
+    /// The app's own session: made by signing in (the desktop app, the web
+    /// app or a browser), with every scope and not for an extension. A token
+    /// the member made in Settings > Devices or over OAuth is not one, even
+    /// without scopes.
+    pub fn app(&self) -> bool {
+        self.interactive
+            && self.full()
+            && !self.key_token()
+            && self.kind != "extension"
+            && self.extension_id.is_none()
+    }
+
+    pub(crate) fn interactive(&self) -> bool {
+        self.interactive
     }
 
     /// Whether this is an aqm_ token, which carries collection keys.
@@ -793,7 +811,7 @@ fn session_query(condition: &str) -> String {
     format!(
         "SELECT s.id, s.identity_id, s.kind, s.name, s.scopes, s.account_id, s.extension_id, \
          s.secret_digest, s.expires_at, s.created_at, s.last_used_at, s.last_used_ip, \
-         {IDENTITY_COLUMNS} FROM sessions s JOIN identities i ON i.id = s.identity_id \
+         s.interactive, {IDENTITY_COLUMNS} FROM sessions s JOIN identities i ON i.id = s.identity_id \
          LEFT JOIN users u ON u.identity_id = i.id WHERE {condition}"
     )
 }
@@ -830,6 +848,7 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         created_at: row.try_get("created_at")?,
         last_used_at: row.try_get("last_used_at")?,
         last_used_ip: row.try_get("last_used_ip")?,
+        interactive: row.try_get("interactive")?,
         secret: None,
         presented: None,
         email_address: row.try_get("email_address")?,
@@ -1277,6 +1296,7 @@ mod tests {
             created_at: crate::time::now(),
             last_used_at: None,
             last_used_ip: None,
+            interactive: false,
             secret: None,
             presented: None,
             email_address: String::new(),
