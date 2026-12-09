@@ -241,10 +241,12 @@ describe("saving on close", () => {
     await emit("quit-requested");
     await new Promise((r) => setTimeout(r, 20));
     expect(asked).toBe(1);
+    // A live webview answers the second Quit's fallback with another hold.
+    expect(holds).toEqual([true, true]);
     answer(false);
     await new Promise((r) => setTimeout(r, 20));
     expect(closed).toBe(false);
-    expect(holds).toEqual([true, false]);
+    expect(holds).toEqual([true, true, false]);
     store.stop();
   });
 
