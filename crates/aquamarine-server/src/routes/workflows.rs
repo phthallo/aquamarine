@@ -2791,6 +2791,14 @@ async fn begin(
         workflow_keys::Start::Keyed(_) if call.is_some_and(|call| call.input.is_some()) => {
             return Err(params::invalid(&[INPUT_REFUSED.to_string()]));
         }
+        // A copy that came after the device claimed the run: no run is both
+        // keyed and sent decrypted records, so no grant's permission to save
+        // after reading reaches what a device sent.
+        workflow_keys::Start::Keyed(_) if context.get("device_read").is_some() => {
+            return Err(params::invalid(&[
+                "Only a workflow that runs on a device takes notes".to_string(),
+            ]));
+        }
         workflow_keys::Start::Keyed(_) => {
             context["keyed"] = json!(true);
             Ok(())

@@ -343,6 +343,7 @@ pub(crate) async fn reach(
         reads: None,
         read: AtomicBool::new(false),
         read_kinds: Vec::new(),
+        read_now: Default::default(),
         after_read: AfterRead::default(),
         device: None,
         limited: None,
@@ -698,6 +699,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_keyed_run_names_the_kinds_it_read_not_all_its_copies_cover() {
+        let toolbox = Toolbox {
+            tools: Vec::new(),
+            remote: Vec::new(),
+            loaded: Vec::new(),
+            search: None,
+            author: Author {
+                pool: PgPool::connect_lazy("postgres://localhost/unused").unwrap(),
+                id: Uuid::nil(),
+                name: String::new(),
+                preferences: Value::Null,
+            },
+            bare: true,
+            journal: false,
+            reads: Some(Uuid::nil()),
+            read: AtomicBool::new(true),
+            read_kinds: vec!["notes".into(), "calendar events".into()],
+            read_now: Default::default(),
+            after_read: AfterRead::default(),
+            device: None,
+            limited: None,
+            caller: None,
+        };
+        let tool = |name: &str| {
+            from_workspace(
+                workspace::tools()
+                    .into_iter()
+                    .find(|t| t.name == name)
+                    .unwrap(),
+            )
+        };
+        assert_eq!(toolbox.read_kinds(), vec!["notes", "calendar events"]);
+        toolbox.note_read(&tool("tasks_list"));
+        toolbox.note_read(&tool("notes_get"));
+        toolbox.note_read(&tool("notes_list"));
+        assert_eq!(toolbox.read_kinds(), vec!["notes"]);
+        assert_eq!(
+            toolbox.wait_reason(&tool("tasks_create")),
+            "Waits for you because this run read encrypted notes and tasks are not encrypted."
+        );
+        toolbox.note_read(&tool("events_list"));
+        assert_eq!(toolbox.read_kinds(), vec!["notes", "calendar events"]);
+    }
+
+    #[tokio::test]
     async fn a_device_run_keeps_the_rest_of_a_note_it_was_sent_in_part_and_never_writes_the_memory_note()
      {
         let (id, memory) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
@@ -727,6 +773,7 @@ mod tests {
             reads: None,
             read: AtomicBool::new(false),
             read_kinds: Vec::new(),
+            read_now: Default::default(),
             after_read: AfterRead::default(),
             device: Some(sent),
             limited: None,

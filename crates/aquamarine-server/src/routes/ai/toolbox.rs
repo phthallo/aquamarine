@@ -412,6 +412,9 @@ pub(super) struct Toolbox {
     /// The kinds of encrypted record the run reads, such as "notes", for
     /// the reason a held change gives.
     read_kinds: Vec<String>,
+    /// Of `read_kinds`, those keyed reads reached; or what the run's row or
+    /// its device says it read.
+    read_now: std::sync::Mutex<Vec<String>>,
     /// What a keyed run may still do once `read` is set.
     after_read: AfterRead,
     /// What the device of a device run sent, for the tools `on_device` adds.
@@ -573,6 +576,7 @@ impl Toolbox {
             reads: None,
             read: AtomicBool::new(false),
             read_kinds: Vec::new(),
+            read_now: Default::default(),
             after_read: AfterRead::default(),
             device: None,
             limited: None,
@@ -759,18 +763,25 @@ impl Toolbox {
     pub(super) fn already_read(&mut self, kinds: Vec<String>) {
         self.read.store(true, Ordering::SeqCst);
         if !kinds.is_empty() {
-            self.read_kinds = kinds;
+            *self.read_now.lock().unwrap_or_else(|e| e.into_inner()) = kinds;
         }
     }
 
-    /// The kinds the run reads encrypted, for its row's `read_encrypted`.
-    pub(super) fn read_kinds(&self) -> &[String] {
-        &self.read_kinds
+    /// The kinds the run has read encrypted, for its row's
+    /// `read_encrypted`: those its keyed reads reached, or else all its
+    /// copies cover, or what its row or its device says.
+    pub(super) fn read_kinds(&self) -> Vec<String> {
+        let read = self.read_now.lock().unwrap_or_else(|e| e.into_inner());
+        if read.is_empty() {
+            self.read_kinds.clone()
+        } else {
+            read.clone()
+        }
     }
 
     /// Why `tool`'s change waits although the workflow saves at once.
     pub(super) fn wait_reason(&self, tool: &Tool) -> String {
-        let read = match self.read_kinds.as_slice() {
+        let read = match self.read_kinds().as_slice() {
             [] => "data".to_string(),
             [one] => one.clone(),
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
@@ -1122,7 +1133,33 @@ impl Toolbox {
             let reply = workspace::run(conn, ws, keys_from, &mut writes, &tool.name, &args).await?;
             workspace::for_model(reply)
         };
+        if keys_from.is_some() && self.has_read() {
+            self.note_read(tool);
+        }
         Ok((text.chars().take(RESULT_LIMIT).collect(), error))
+    }
+
+    /// Keeps the kind a keyed read of `tool` reached, among those the run's
+    /// copies cover, for the reason a held change gives. Only the notes and
+    /// events tools and extension tools open copies (`workspace::run`,
+    /// `extension_tools::run`).
+    fn note_read(&self, tool: &Tool) {
+        let kind = if tool.name.starts_with("notes_") {
+            kind_label(sealed::CORE, "pages")
+        } else if tool.name.starts_with("events_") {
+            kind_label(sealed::CORE, "calendar_events")
+        } else if let Some(declared) = &tool.extension {
+            kind_label(&declared.install.extension_id, &declared.collection())
+        } else {
+            return;
+        };
+        if !self.read_kinds.contains(&kind) {
+            return;
+        }
+        let mut read = self.read_now.lock().unwrap_or_else(|e| e.into_inner());
+        if !read.contains(&kind) {
+            read.push(kind);
+        }
     }
 
     async fn web_search(&self, args: &Map<String, Value>) -> Result<(String, bool), ApiError> {

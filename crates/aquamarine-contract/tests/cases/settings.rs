@@ -1580,7 +1580,43 @@ fn tags_changed_meanwhile(env: &Env) -> Outcome {
             .join()
             .map_err(|_| "the request panicked".to_string())?
     })?;
-    renamed.refused(422, "Name has already been taken")
+    renamed.refused(422, "Name has already been taken")?;
+
+    // A colour another request set while a rename runs is not overwritten
+    // with the colour the rename read: the rename answers 409.
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE").bind(beans),
+    )?;
+    let recoloured = std::thread::scope(|scope| {
+        let request = scope.spawn(|| {
+            ws.patch(
+                &format!("/settings/tags/{beans}"),
+                json!({ "name": "runner beans" }),
+            )
+        });
+        env.wait_for_lock("UPDATE tags")?;
+        env.exec_in(
+            &mut tx,
+            sqlx::query("UPDATE tags SET color = 'red' WHERE id = $1").bind(beans),
+        )?;
+        env.commit(tx)?;
+        request
+            .join()
+            .map_err(|_| "the request panicked".to_string())?
+    })?;
+    recoloured.refused(
+        409,
+        "The tag or a record that uses it changed meanwhile. Try again.",
+    )?;
+    let colour: String = env.scalar(
+        sqlx::query_scalar("SELECT name || ' ' || color FROM tags WHERE id = $1").bind(beans),
+    )?;
+    if colour != "beans red" {
+        return Err(format!("the tag after the refused rename: {colour}"));
+    }
+    Ok(())
 }
 
 fn import(env: &Env) -> Outcome {

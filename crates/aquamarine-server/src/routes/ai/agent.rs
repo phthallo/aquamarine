@@ -746,16 +746,18 @@ async fn drive(
                 results.push(handle(&mut conn, &ws, run, &tools, &mut seen, call, now).await?);
                 // Kept on the row once a keyed read opened a copy, so that a
                 // run built again from its row still holds its plain changes.
-                if tools.has_read() && !seen.read_stored {
+                // Written again when a read reaches another kind.
+                let kinds = tools.read_kinds();
+                if tools.has_read() && seen.read_stored.as_ref() != Some(&kinds) {
                     sqlx::query(
                         "UPDATE ai_runs SET context = context || jsonb_build_object('read_encrypted', $2::jsonb) \
                          WHERE id = $1",
                     )
                     .bind(run.id)
-                    .bind(json!(tools.read_kinds()))
+                    .bind(json!(kinds))
                     .execute(&mut *conn)
                     .await?;
-                    seen.read_stored = true;
+                    seen.read_stored = Some(kinds);
                 }
             }
         }
@@ -2105,8 +2107,8 @@ struct Seen {
     /// A change waits that a keyed run would have saved at once, because
     /// the run had read encrypted data.
     held_after_read: bool,
-    /// The row's `read_encrypted` was written in this process.
-    read_stored: bool,
+    /// The row's `read_encrypted` as this process last wrote it.
+    read_stored: Option<Vec<String>>,
 }
 
 /// `web_fetch` calls one run may make, failed ones included.

@@ -4492,6 +4492,15 @@ fn workflow_device_people(env: &Env) -> Outcome {
         if stored.contains("PERSON-TEXT") || stored.contains("device_context") {
             return Err(format!("the run kept what the device sent: {stored}"));
         }
+        // People is sealed and notes are not: the run read encrypted people
+        // only, so its plain changes wait naming them.
+        let read: Value = env.scalar(
+            sqlx::query_scalar("SELECT context -> 'read_encrypted' FROM ai_runs WHERE id = $1")
+                .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if read != json!(["people"]) {
+            return Err(format!("the run's row keeps read_encrypted {read}"));
+        }
         ws.get("/workflows")?.same("/0/waiting", json!(1))?;
 
         let action = done
@@ -8340,6 +8349,52 @@ fn workflow_call_limited(env: &Env) -> Outcome {
             return Err(format!(
                 "a run with no input answers limited_to {}",
                 listed["limited_to"]
+            ));
+        }
+
+        // A caller that reads one extension's records only: the run is
+        // offered that extension's read tools and nothing else.
+        super::extensions::install(&ws, "recipes")?;
+        super::extensions::install(&ws, "people")?;
+        let narrow = ws.scoped(&["read:extensions:recipes", "run:workflows"])?;
+        age_runs(env, &id)?;
+        requests.lock().unwrap().clear();
+        let asked = env.call(
+            "POST",
+            &format!("/workflows/{id}/run"),
+            Some(&narrow),
+            Some(&ws.account()),
+            Body::Json(&json!({ "input": "List the recipes." })),
+        )?;
+        asked.status(201)?;
+        let run = asked.at("/run_id").as_str().ok_or("no run id")?.to_string();
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let first: Value = serde_json::from_str(
+            &requests
+                .lock()
+                .unwrap()
+                .first()
+                .ok_or("the model was not asked")?
+                .body,
+        )
+        .map_err(|e| e.to_string())?;
+        let tools: Vec<String> = first["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+            .collect();
+        if !tools.iter().any(|t| t == "recipes_list") {
+            return Err(format!("the run lost the caller's recipes: {tools:?}"));
+        }
+        let workspace_tools = ["notes_", "tasks_", "events_", "people_", "search", "web_"];
+        if let Some(other) = tools.iter().find(|t| {
+            workspace_tools
+                .iter()
+                .any(|prefix| t.starts_with(prefix) || t.as_str() == "search")
+        }) {
+            return Err(format!(
+                "a run limited to read:extensions:recipes offers {other}: {tools:?}"
             ));
         }
         Ok(())
