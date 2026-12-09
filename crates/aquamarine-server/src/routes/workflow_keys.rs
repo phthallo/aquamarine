@@ -466,6 +466,7 @@ const RUN_CONTEXT: &[&str] = &[
     "keyed",
     "ran_on",
     "started_by_client",
+    "budget",
     "read_encrypted",
 ];
 

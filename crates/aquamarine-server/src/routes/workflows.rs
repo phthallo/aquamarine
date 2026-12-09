@@ -2781,6 +2781,9 @@ pub(crate) struct Call {
     pub(crate) input: Option<String>,
     /// The scopes of the token that asked; every scope for a full one.
     pub(crate) scopes: Vec<String>,
+    /// Whether the token is the member's own full one
+    /// (`Session::members_own`).
+    pub(crate) own: bool,
 }
 
 /// The most characters of `input` an outside client sends with a run.
@@ -2896,6 +2899,7 @@ pub(crate) async fn ask(
                 .map(|s| s.to_string())
                 .collect(),
         },
+        own: session.members_own(),
     };
     // A call that cannot start is an error from `begin`, never `None`.
     let now = time::now();
@@ -3105,8 +3109,11 @@ async fn begin(
         Vec::new()
     };
     if let Some(call) = call {
-        // A run sent input is limited to the token's reach.
-        if call.input.is_some() {
+        // A run sent input is limited to the token's reach. A token that is
+        // not the member's own full one asks within the limited budget even
+        // without input, so that it cannot use up the runs the member's own
+        // changes start.
+        if call.input.is_some() || !call.own {
             budget = Budget::Limited;
         }
         match limit_of(now, &starts, budget) {

@@ -1674,7 +1674,8 @@ and moves to the newest row read for its run.
 
 Runs that changes and outside asks start have two daily budgets
 (`Budget`, `next_batch`, `limit_of`): limited runs, those a limited
-writer's changes or an outside ask with `input` started, are marked
+writer's changes or an outside ask started, unless the ask came without
+`input` from a session that is `members_own` (`Call::own`), are marked
 `context.budget` `"limited"` and counted apart from the others. A cursor's
 run counts against the budget of the run's reach, worked out once `batch`
 has cut the run: a client with full access starts full runs, counted in the

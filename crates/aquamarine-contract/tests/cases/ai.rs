@@ -118,6 +118,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-start-failures", workflow_start_failures),
     case("ai/workflows-daily-limit", workflow_daily_limit),
     case("ai/workflows-limited-budget", workflow_limited_budget),
+    case(
+        "ai/workflows-call-limited-budget",
+        workflow_call_limited_budget,
+    ),
     case("ai/workflows-starts", workflow_starts),
     case("ai/workflows-due-read-after-lock", workflow_due_after_lock),
     case(
@@ -7758,6 +7762,64 @@ fn workflow_limited_budget(env: &Env) -> Outcome {
     workflows_job(env)?;
     if runs()? != 27 {
         return Err("a change started a second run".into());
+    }
+    ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// A token with `run:workflows` that is not the member's own full one asks
+/// within the limited budget even without input: with 24 limited runs in a
+/// day it is refused, and 24 full runs do not hold it back, so it cannot use
+/// up the runs the member's own changes start.
+fn workflow_call_limited_budget(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let id = ws.create(
+        "/workflows",
+        json!({ "name": "Log", "instructions": null, "tool": "tasks_create",
+                "tool_arguments": { "title": "Log ran" }, "starts": [{ "kind": "call" }] }),
+    )?;
+    let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let client = ws.scoped(&["run:workflows"])?;
+    let seed = |context: &str| -> Outcome {
+        env.exec(sqlx::query("DELETE FROM ai_runs WHERE workflow_id = $1").bind(workflow))?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
+                 workflow_id, status, transcript, created_at, updated_at, started_by, started_soon) \
+                 SELECT run.id, $1, $2, 'Create a task', $4::jsonb, run.id, $3, 'done', \
+                 '[]'::jsonb, run.at, run.at, 'person', false FROM (SELECT gen_random_uuid() AS id, \
+                 (now() AT TIME ZONE 'UTC') - make_interval(mins => 30 + n * 55) AS at \
+                 FROM generate_series(1, 24) AS n) run",
+            )
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(workflow)
+            .bind(context.to_string()),
+        )?;
+        Ok(())
+    };
+    let ask = || {
+        env.call(
+            "POST",
+            &format!("/workflows/{id}/run"),
+            Some(&client),
+            Some(&ws.account()),
+            Body::Json(&json!({})),
+        )
+    };
+    seed(r#"{"budget": "limited"}"#)?;
+    ask()?.refused(
+        429,
+        "This workflow started 24 runs with limited access in the last 24 hours. Ask again later.",
+    )?;
+    seed("{}")?;
+    let asked = ask()?;
+    asked.status(201)?;
+    let run = asked.at("/run_id").as_str().ok_or("no run id")?;
+    let run = Uuid::parse_str(run).map_err(|e| e.to_string())?;
+    let context: Value =
+        env.scalar(sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1").bind(run))?;
+    if context["budget"] != json!("limited") {
+        return Err(format!("the ask started a run with {context}"));
     }
     ws.delete(&format!("/workflows/{id}"))?.status(204)
 }
