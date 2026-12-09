@@ -4,7 +4,7 @@ import "./styles/ui.css";
 import { render } from "solid-js/web";
 import { Store } from "./store";
 import { Vault } from "./vault";
-import { inTauri, localFs } from "./platform";
+import { inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
@@ -20,6 +20,7 @@ fitViewport();
 watchKeyboardInset();
 const store = await Store.open(window.localStorage);
 void saveOnClose(store);
+if (inTauriMobile()) void import("./android").then((m) => m.watchAndroid(() => store.pref("start_page") || "today"));
 // The local Markdown mirror follows the store; the settings screen reaches
 // it through the store.
 store.vault = new Vault(store, localFs());

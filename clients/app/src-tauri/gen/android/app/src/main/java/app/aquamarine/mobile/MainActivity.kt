@@ -1,11 +1,40 @@
 package app.aquamarine.mobile
 
 import android.os.Bundle
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    webView.addJavascriptInterface(Host(), "aquamarineAndroid")
+  }
+
+  // What src/android.ts asks of the activity.
+  inner class Host {
+    // Android 15 ignores status bar colours: the page draws behind the
+    // bars, and only the icons' shade can follow the app's theme.
+    @JavascriptInterface
+    fun setDarkBars(dark: Boolean) {
+      runOnUiThread {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+          isAppearanceLightStatusBars = !dark
+          isAppearanceLightNavigationBars = !dark
+        }
+      }
+    }
+
+    // Back on the start page with nothing open: to the home screen, as
+    // Android 12 and later do for a launcher activity.
+    @JavascriptInterface
+    fun leave() {
+      runOnUiThread { moveTaskToBack(true) }
+    }
   }
 }
