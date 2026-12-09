@@ -535,11 +535,11 @@ export class Store extends EventTarget {
   // made. Without the Web Locks API no tab can tell another is closed, so
   // only an earlier version's outbox and those this tab left are taken.
   // `taken` is the writes taken over, in the order they were made.
-  private async readOutbox(key: string): Promise<{ text: string | null; taken: unknown[] }> {
+  // `takeOnly`: this tab's own is read only when there is something to take.
+  private async readOutbox(key: string, takeOnly = false): Promise<{ text: string | null; taken: unknown[] }> {
     const base = baseOf(key);
     const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
     const run = async () => {
-      const own = await this._outboxDb.read(key);
       const all = await this._outboxDb.keys();
       const unknownOurs = this.unknownIsMine(base);
       const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || (unknownOurs && k.startsWith(`${unknown}|tab-`)));
@@ -560,7 +560,8 @@ export class Store extends EventTarget {
         taken.push(k);
         lists.push(list);
       }
-      if (!taken.length) return { text: own, taken: [] };
+      if (!taken.length) return { text: takeOnly ? null : await this._outboxDb.read(key), taken: [] };
+      const own = await this._outboxDb.read(key);
       const text = JSON.stringify({ outbox: byAge([...lists, keptEntries(own) ?? []]) });
       await this._outboxDb.write(key, text, taken);
       if (this.held?.key === unknown && taken.some((k) => k.startsWith(`${unknown}|`))) this.write("held_writes", null);
@@ -578,7 +579,7 @@ export class Store extends EventTarget {
     const key = this._outboxKey;
     if (key == null || !webLocks() || inTauri() || this._secondCopy || this._outboxUnread) return;
     const generation = this._generation;
-    const { text, taken } = await this.readOutbox(key);
+    const { text, taken } = await this.readOutbox(key, true);
     if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
     this._outboxText = text;
     this.outbox = byAge([taken, this.outbox]) as Entry[];

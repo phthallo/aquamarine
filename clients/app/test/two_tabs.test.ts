@@ -90,6 +90,22 @@ describe("two tabs", () => {
     expect(updates).toEqual(["From a", "From b"]);
   });
 
+  it("reads no kept outbox at a sync with no closed tab's writes to take", async () => {
+    webLocks();
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const a = await open(storage, server.fetch);
+    stores.push(a);
+    await vi.waitFor(() => expect(a.syncedAt).not.toBeNull());
+    server.state.down = true;
+    await a.updateTask("t1", { title: "Buy oat milk" });
+    await a.saveNow();
+    server.state.down = false;
+    const read = vi.spyOn(storage, "getItem");
+    await a.sync();
+    expect(read.mock.calls.filter(([k]) => k.startsWith("outbox:"))).toEqual([]);
+  });
+
   it("sends the offline writes of closed tabs in the order they were made", async () => {
     const locks = webLocks();
     const { server, storage, a, b } = await twoTabs();
