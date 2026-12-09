@@ -609,6 +609,24 @@ describe("vault", () => {
     expect(calls.filter((c) => c.startsWith("keep"))).toEqual(["keep /v", "keep /v"]);
   });
 
+  it("writes nothing and makes no note when the workspace switches while it adopts the task lists", async () => {
+    const { server, store, fs, vault } = await setup();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    await store.refresh();
+    fs.files.set("/v/Tasks/Unscheduled.md", "- [ ] Call vet\n");
+    const before = new Map(fs.files);
+    const readText = fs.readText;
+    let switching;
+    fs.readText = async (p) => {
+      if (p === "/v/Tasks/Unscheduled.md" && !switching) { switching = store.switchWorkspace("a2"); await switching; }
+      return readText(p);
+    };
+    await vault.run();
+    await store.flush();
+    expect(new Map(fs.files)).toEqual(before);
+    expect([...store.pages.values(), ...server.state.pages].filter((p) => p.title.endsWith("(earlier version)"))).toEqual([]);
+  });
+
   it("removes no file, and asks, when more than five notes are gone at once", async () => {
     const { server, store, fs, vault } = await setup();
     for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });

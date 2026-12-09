@@ -326,6 +326,8 @@ export class Vault extends EventTarget {
   // The note pointing to the folder row is shown once per start.
   private alerted = false;
   private keptRoot: string | null = null;
+  private runGeneration = 0;
+  private runAccount: string | null = null;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
   private cached: Index | null = null;
@@ -471,8 +473,9 @@ export class Vault extends EventTarget {
     this.root = this.path;
     this.listed.clear();
     const generation = this.store.generation;
-    const account = this.account;
-    const switched = () => this.store.stale(generation) || this.store.accountId !== account;
+    this.runGeneration = generation;
+    this.runAccount = this.account;
+    const switched = () => this.stopped();
     try {
       // Once per start, so a folder an earlier version kept is kept by the
       // path it is used by, through the same checks as a folder picked now.
@@ -590,6 +593,18 @@ export class Vault extends EventTarget {
     this.writtenIndex = text;
   }
 
+  // The workspace changed since the run started: what it read belongs to
+  // the last one, and the store holds the next one's records.
+  private stopped() {
+    return this.busy && (this.store.stale(this.runGeneration) || this.store.accountId !== this.runAccount);
+  }
+
+  // Stops the run before its next file or store write, with nothing more
+  // written. `run` says nothing for it.
+  private stopIfSwitched() {
+    if (this.stopped()) throw new Error("The workspace changed during the run.");
+  }
+
   get notices(): FolderNotice[] { return this.cached?.notices ?? []; }
 
   // Replaces the notice of this kind; it is written with the index.
@@ -659,6 +674,7 @@ export class Vault extends EventTarget {
   // Writes a file when its content differs from the last write: the page's
   // index entry for a note, this session's last write for any other file.
   async put(rel: string, text: string, entry?: IndexEntry | null) {
+    this.stopIfSwitched();
     const h = hash(text);
     if (entry ? entry.hash === h : entry === undefined && this.written.get(rel) === h) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
@@ -913,11 +929,14 @@ export class Vault extends EventTarget {
   // Folder → store ----------------------------------------------------------
 
   async readTaskFile(rel: string) {
+    let text: string | null;
     try {
-      return await this.fs!.readText(this.file(rel));
+      text = await this.fs!.readText(this.file(rel));
     } catch {
-      return null;
+      text = null;
     }
+    this.stopIfSwitched();
+    return text;
   }
 
   // The lines of a task list that aren't tasks, without trailing blanks.
@@ -969,6 +988,7 @@ export class Vault extends EventTarget {
       const task = this.store.tasks.get(ids.get(l) ?? "");
       return !!task && l.done === (task.status === "done");
     };
+    this.stopIfSwitched();
     index.taskFiles = {};
     const kept: string[] = [];
     for (const [rel, text, lines] of read) {
@@ -1068,10 +1088,14 @@ export class Vault extends EventTarget {
     this.notice = lost.length ? `${lost.join(", ")} ${lost.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${lost.length > 1 ? "them" : "it"}.` : null;
     if (this.notice) note(this.notice, "warning");
     for (const [n, id] of changed) {
+      this.stopIfSwitched();
       await this.updateTask(this.store.serverId(id), n.line);
       n.id = id;
     }
-    for (const n of rest) n.id = await this.addTask(n.line);
+    for (const n of rest) {
+      this.stopIfSwitched();
+      n.id = await this.addTask(n.line);
+    }
     // Every deleted task and its subtasks are read before any is deleted:
     // the server deletes a task's subtasks with it.
     const deleted: Deleted[] = [];
@@ -1083,7 +1107,10 @@ export class Vault extends EventTarget {
       deleted.push({ task, prev: lines[gone.at - 1]?.id ?? null, next: lines[gone.at + 1]?.id ?? null, subtasks: await this.subtasksOf(task) });
       from.add(gone.rel);
     }
-    for (const { task } of deleted) await this.store.deleteTask(task.id);
+    for (const { task } of deleted) {
+      this.stopIfSwitched();
+      await this.store.deleteTask(task.id);
+    }
     if (deleted.length) {
       undoNote(`Deleted ${deleted.length} ${deleted.length === 1 ? "task" : "tasks"} from ${[...from].join(", ")}`, () => this.restoreTasks(deleted));
     }
@@ -1183,7 +1210,11 @@ export class Vault extends EventTarget {
     // A file that can't be read (a link to nothing, no permission) is left
     // out of this run, and said once at the end.
     const unreadable = new Set<string>();
-    const read = (rel: string) => this.fs!.readText(this.file(rel)).catch(() => { unreadable.add(rel); return null; });
+    const read = async (rel: string) => {
+      const text = await this.fs!.readText(this.file(rel)).catch(() => { unreadable.add(rel); return null; });
+      this.stopIfSwitched();
+      return text;
+    };
     for (const rel of files) {
       if (known.has(rel)) continue;
       const text = await read(rel);
@@ -1235,6 +1266,7 @@ export class Vault extends EventTarget {
     // Notes not loaded since the workspace changed are not archived.
     for (const id of store.syncedAt ? missing : []) {
       if (hold.has(id)) continue;
+      this.stopIfSwitched();
       delete index.pages[id];
       if (active(id)) await store.archivePage(id);
       touched = true;
@@ -1249,6 +1281,7 @@ export class Vault extends EventTarget {
     }
     const dirs = this.dirs();
     for (const id of relocated) {
+      this.stopIfSwitched();
       const entry = index.pages[id];
       const page = store.pages.get(id);
       touched = true;
@@ -1294,6 +1327,7 @@ export class Vault extends EventTarget {
       added.push([e.path, text]);
     }
     for (const [rel, text] of added) {
+      this.stopIfSwitched();
       const parent = this.parentFor(dirOf(rel), dirs);
       // An `id` line an earlier version wrote names a note that is gone.
       const body = stripId(text, legacyId(text));
