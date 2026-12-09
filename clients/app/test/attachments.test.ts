@@ -288,6 +288,9 @@ describe("attachments", () => {
     expect(srv.posts.filter((p) => p.query.has("ciphertext"))).toHaveLength(1);
     expect(srv.rows.map((r) => r.sealed)).toEqual([false]);
     expect(attachments.notOpened).toBe(1);
+    // Another workspace starts with no such file.
+    attachments.clear();
+    expect(attachments.notOpened).toBe(0);
   });
 
   it("counts a second plain file with the name of one sealed in the same run as not encrypted", async () => {

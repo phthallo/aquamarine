@@ -378,6 +378,7 @@ export class Attachments {
     this.complete = true;
     this.plainLeft = 0;
     this.nameTaken = 0;
+    this.unopened.clear();
     this.loading.clear();
     this.uploads = [];
   }
