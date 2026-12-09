@@ -8,9 +8,12 @@ declare global {
 
 export const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
 
+// The Android app: Tauri without the desktop's tray, folders or shortcuts.
+export const inTauriMobile = () => inTauri() && /Android/.test(navigator.userAgent);
+
 // A browser keeps reload, print, new window and the tab keys for itself, so
 // the app binds Mod+R, P, N, T, W, Tab and the digits only on the desktop.
-export const desktopKeys = inTauri;
+export const desktopKeys = () => inTauri() && !inTauriMobile();
 
 // Opens a link in the system browser. Links come from notes and extensions,
 // and the system opener would hand any other scheme (file:, a custom app
@@ -86,9 +89,10 @@ export interface LocalFs {
   homeDir?(): Promise<string>;
 }
 
-// The folder access, or null in a browser.
+// The folder access, or null in a browser. Android has no folder picker, and
+// a folder in the app's own storage is one no other app can read.
 export function localFs(): LocalFs | null {
-  if (!inTauri()) return null;
+  if (!inTauri() || inTauriMobile()) return null;
   const fs = () => import("@tauri-apps/plugin-fs");
   return {
     readText: async (path) => (await fs()).readTextFile(path),
