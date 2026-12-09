@@ -1236,6 +1236,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .notif button.title:hover { text-decoration: underline; text-underline-offset: 2px; } }
 .notif .meta:has(> button) { flex-wrap: wrap; }
 @media (pointer: coarse) { .notif .meta > button { min-height: 44px; } }
+/* A limited run's row: the time beside the title, the answers on a row of their own. */
+.notif.limited .head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.notif.limited .when { flex: none; color: var(--ink-3); font-size: var(--text-xs); }
+.notif-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+@media (pointer: coarse) { .notif-actions > button { min-height: 44px; } }
 
 /* Routine cards */
 .routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); }
