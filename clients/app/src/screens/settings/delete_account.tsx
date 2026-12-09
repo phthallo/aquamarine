@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } fro
 import { errorText } from "../../notify";
 import { shortList } from "../takedown";
 import { unopenedKeys } from "../confirm";
-import { signInLink } from "../gate";
+import { originOf, signInLink } from "../gate";
 
 // The last row of Sign-in and devices.
 export function DeleteAccount(props: { store: Store }) {
@@ -72,6 +72,7 @@ function deleteAccount(store: Store) {
       if (!typed) throw new Error(pending() ? "Enter the code from the email." : "Paste the link from the email.");
       const link = signInLink(typed);
       if (!link && !pending()) throw new Error("Paste the link from the email, not the code.");
+      if (link && link.origin !== originOf(store.server)) throw new Error("That link is for another server.");
       try {
         await store.deleteAccount(link?.code ?? typed, link?.proof ?? pending()!, { takedown: takedown() != null, unopenedKeys: unopened() != null });
         close();

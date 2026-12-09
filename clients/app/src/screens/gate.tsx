@@ -147,7 +147,7 @@ export function signInLink(text: string): { code: string; email: string; proof: 
   return code && code !== "new" && email && proof ? { code, email, proof, origin: url.origin } : null;
 }
 
-const originOf = (server: string | null) => {
+export const originOf = (server: string | null) => {
   try {
     return server ? new URL(server).origin : null;
   } catch {

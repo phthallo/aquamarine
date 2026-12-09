@@ -253,6 +253,10 @@ describe("settings", () => {
       dialogButton("Delete account").click();
       await vi.waitFor(() => expect(dialog()?.textContent).toContain("Paste the link from the email, not the code."));
       expect(deletes(server)).toEqual([]);
+      typeCode(`https://other/session/magic_link/${SIGN_IN_CODE}?email=ada%40example.com&proof=proof-earlier`);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("That link is for another server."));
+      expect(deletes(server)).toEqual([]);
       typeCode(`https://s/session/magic_link/${SIGN_IN_CODE}?email=ada%40example.com&proof=proof-earlier`);
       dialogButton("Delete account").click();
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
