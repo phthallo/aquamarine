@@ -627,6 +627,34 @@ describe("vault", () => {
     expect([...store.pages.values(), ...server.state.pages].filter((p) => p.title.endsWith("(earlier version)"))).toEqual([]);
   });
 
+  it("removes the files of ten notes archived at once, and asks nothing", async () => {
+    const { server, store, fs, vault } = await setup();
+    for (let i = 1; i <= 10; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    for (let i = 1; i <= 10; i++) await store.archivePage(`n${i}`);
+    await vault.run();
+    expect([...fs.files.keys()].filter((p) => p.startsWith("/v/Day "))).toEqual([]);
+    expect(vault.notices).toEqual([]);
+  });
+
+  it("does not list again a dismissed notice about the same files of notes that are gone", async () => {
+    const { server, store, vault } = await setup();
+    for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    server.state.pages = server.state.pages.filter((p) => !p.id.startsWith("n"));
+    await store.refresh();
+    await vault.run();
+    expect(vault.notices.map((n) => n.kind)).toEqual(["gone"]);
+    await vault.dismiss("gone");
+    await vault.run();
+    expect(vault.notices).toEqual([]);
+    const again = new Vault(store, vault.fs);
+    await again.run();
+    expect(again.notices).toEqual([]);
+  });
+
   it("removes no file, and asks, when more than five notes are gone at once", async () => {
     const { server, store, fs, vault } = await setup();
     for (let i = 1; i <= 6; i++) server.state.pages.push({ id: `n${i}`, title: `Day ${i}`, body: `Day ${i} notes\n`, updated_at: "2026-11-02T10:00:00Z" });
