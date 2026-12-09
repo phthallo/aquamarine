@@ -871,7 +871,7 @@ export class Vault extends EventTarget {
   async adoptTasks(index: Index) {
     if (index.tasks) return;
     if (!this.store.syncedAt) { this.dirty = true; return; }
-    const ours =(await this.readTaskFile(`${META}/tasks.json`)) != null;
+    const ours = (await this.readTaskFile(`${META}/tasks.json`)) != null;
     const tasks = [...this.store.tasks.values()];
     const used = new Set<string>();
     const take = (match: (task: Task) => boolean) => {
