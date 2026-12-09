@@ -60,7 +60,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
         <OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} />
       </header>
       <For each={store().routineList} fallback={
-        <EmptyState title="No routines yet" action={<Button size="sm" onClick={() => routineEditor(props.store)}>New routine</Button>} />
+        <EmptyState title="No routines yet" action={<Button size="sm" variant="outline" onClick={() => routineEditor(props.store)}>New routine</Button>} />
       }>{(r) => (
         <div
           class={`routine-row c-${r.color || "blue"}`}
