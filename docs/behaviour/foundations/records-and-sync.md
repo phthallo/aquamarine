@@ -115,7 +115,7 @@ After an interrupt the user is left with this device's copy as the outcome above
 
 **Archived and locked state.** Archived records stay records and sync like any other. Locked records sync as ciphertext and show as locked.
 
-**Workspace folder.** The folder is written from this device's copy after every change; task lists are written, files removed and notes archived from it only after a sync, except that the file of a note made on this device and then dropped (discarded, or refused by the server) is removed at once, unless it was edited since ([workspace folder](../workspace-folder/workspace-folder.md)). A file edited in the folder becomes a write. A push from the folder that fails leaves the file as it is, and the next pass tries again.
+**Workspace folder.** The folder is written from this device's copy after every change; task lists are written, the files of deleted notes removed and notes archived from it only after a sync. Two removals happen at once: the file of a note renamed or moved on this device, offline too, moves to its new path, and the file of a note made on this device and then dropped (discarded, or refused by the server) is removed, unless it was edited since ([workspace folder](../workspace-folder/workspace-folder.md)). A file edited in the folder becomes a write. A push from the folder that fails leaves the file as it is, and the next pass tries again.
 
 **Publishing.** Publishing and unpublishing go straight to the server. A note published with edits still queued is published with those edits.
 
