@@ -99,7 +99,7 @@ Each row has a "Runs" button, which opens the runs list under the row, and a men
 **Starting a run.** Five things start one:
 
 - **The member**, with "Run now". It works on a paused workflow too. It ignores the workflow's conditions. It sends the request and shows the note "Started <name>"; the row then reads "running" and its list is read again every 3 seconds until no run is in progress. A second start while one runs answers "This workflow is already running.". More than 30 starts in a minute answer "Too many requests. Try again in a minute.". When the run cannot begin, it is saved as a failed run and the error shows.
-- **A time.** The server checks once a minute. "On days at a time" starts at the chosen time on the chosen days on the workspace's clock. A time that a clock change skips runs an hour later, and one the change repeats runs once. "Every few hours" starts N hours after the last scheduled start, counted from the start of a minute. After the server was down, a missed start runs once, not once for each missed time. If a run is still in progress at a start, no run starts for it. The start stays due and is tried again each minute for up to an hour, then moves on. Time starts do not count toward the 5-minute gap or the limit of 24 runs in 24 hours. Only the clock conditions apply to a time start (see "Conditions"). A time start that the clock conditions hold back is skipped, with no run, no failure and no notification, and moves to its next time. The next start skips the times the clock conditions hold back, looking up to eight weeks ahead. Saving the workflow works out a start's next time again when that start is new or changed or the clock conditions change, and resuming works it out again; renaming a workflow does not move it. Changing the workspace's time zone works out schedules again.
+- **A time.** The server checks once a minute. "On days at a time" starts at the chosen time on the chosen days on the workspace's clock. A time that a clock change skips runs an hour later, and one the change repeats runs once. "Every few hours" starts N hours after the last scheduled start, counted from the start of a minute, however late that start ran. After the server was down, a missed start runs once, not once for each missed time. If a run is still in progress at a start, no run starts for it. The start stays due and is tried again each minute for up to an hour, then moves on. Time starts do not count toward the 5-minute gap or the limit of 24 runs in 24 hours. Only the clock conditions apply to a time start (see "Conditions"). A time start that the clock conditions hold back is skipped, with no run, no failure and no notification, and moves to its next time. The next start skips the times the clock conditions hold back, looking up to eight weeks ahead. Saving the workflow works out a start's next time again when that start is new or changed or the clock conditions change, and resuming works it out again; renaming a workflow does not move it. Changing the workspace's time zone works out schedules again, and intervals too, keeping their hours, because the clock conditions are on the new clock.
 - **A change.** See "Change starts" below.
 - **An outside client.** See "Outside asks".
 - **Nothing else.** No webhook, email or completed routine starts a workflow.
@@ -212,7 +212,7 @@ Conditions sit under "Only if" in the form. They decide whether a start starts t
 
 **When each kind is checked.**
 
-- **Clock conditions** are checked when the start comes, on the workspace's clock, for every kind of start except "Run now".
+- **Clock conditions** are checked when the start comes, on the workspace's clock, for every kind of start except "Run now". A time start is checked at the time it was due, so a start inside the window still runs when the server gets to it after the window has closed.
   - A change made while a clock condition is false waits. It is not lost. The workflow starts when the window opens, within the next minute, as one run for the changes that waited, up to 50 records. The 5-minute gap and the limit of 24 runs still apply.
   - A time start that comes while a clock condition is false is skipped (see "Starting a run").
   - An outside client that asks while a clock condition is false is refused.
@@ -239,13 +239,12 @@ Both are unticked at first, so a client has neither unless the member ticks it. 
 
 **What the client is refused.** The client is told:
 
-- "This workflow cannot be started from outside. ..." for a workflow with no outside-client start, one an extension made, or one that runs on a device.
+- One answer, 404 "No workflow of yours with this id or name can be started from outside. ...", for anything the client may not start: a workflow with no outside-client start, one an extension made, one that runs on a device, a proposal still waiting for review, another member's workflow, and one that does not exist. The client cannot tell these apart.
 - "This workflow is paused.", "This workflow is already running.", "This workflow's clock conditions hold it back now."
 - "This workflow started less than 5 minutes ago. Ask again later." and "This workflow started 24 runs in the last 24 hours. Ask again later."
-- "This workflow takes no input: it holds a key copy or runs one tool." when it sends text to such a workflow.
+- "This workflow takes no input: it holds a key copy or runs one tool." when it sends text to such a workflow. A key copy that has ended no longer counts.
 - "Input is too long (maximum is 2000 characters)" and "Input must be text".
-- "This workflow was proposed by an outside client. It runs only after you review and save it." for a workflow still waiting for review.
-- A workflow of another member, or one that does not exist, is not found. With "Use AI" off a workflow that follows instructions is refused.
+- With "Use AI" off a workflow that follows instructions is refused.
 - "The run could not start. Its owner can see why in the app." when the run is saved as failed (for example the owner has no AI model).
 
 At most 30 asks a minute start from one member, as for "Run now".
@@ -267,7 +266,7 @@ An outside client with the permission "Propose" ("Propose workflows for you to r
 - **The review form** is the workflow form, headed "Review <name>". "Save at once" and "Fetch web pages" start unticked, whatever the client asked for. When the client asked for one, "Claude asked for this" shows under it. A proposal has no remote servers and no "Encrypted data" section.
 - **The buttons.** "Save and turn on" saves every setting and turns the workflow on. The workflow then moves under "Yours" as the member's own. With "Use AI" off and instructions, the form shows "Use AI is off, so it stays paused." and the button reads "Save", which saves the workflow paused. "Cancel" closes the form and leaves the proposal. "Discard" removes the row and shows "Discarded <name>" with "Undo", as for "Delete".
 - **It never runs before that.** No time start, change, outside ask or "Run now" starts it. The client that proposed it can replace or withdraw it until the member saves it, and the member is not notified again. After the member saves it, the client can no longer reach it.
-- **Limits.** A proposal counts toward the member's 20 workflows. At most 10 proposals wait for review at once. One client proposes at most 10 in 24 hours. A proposal that nobody reviews is deleted after 30 days, with its notification. A proposal cannot use remote servers, hold a key copy or run on a device. A proposal that follows instructions is refused while "Use AI" is off.
+- **Limits.** A proposal does not count toward the member's 20 workflows until the member saves it. At most 10 proposals wait for review at once. One client proposes at most 10 in 24 hours. A proposal that nobody reviews is deleted after 30 days, with its notification. A proposal cannot use remote servers, hold a key copy or run on a device. A proposal that follows instructions is refused while "Use AI" is off.
 
 ### Key copies
 
@@ -454,7 +453,7 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 **History and undo.** "Undo" in the runs list. Delete has its own 10-second Undo. The runs list keeps the last 10 runs. Workflow runs are not in the AI's History.
 
-**Containers.** Per workspace and per member, at most 20 workflows, proposals included, and at most 10 proposals waiting.
+**Containers.** Per workspace and per member, at most 20 workflows, proposals not included, and at most 10 proposals waiting.
 
 **Archived and locked state.** A locked note or event (key not held here) cannot be read by a run, unless the workflow holds a key copy of its collection and the copy has not ended.
 
@@ -486,6 +485,8 @@ The "before extended" column covers the open form and the menu. "While extended"
 - With a run in progress, deleting the workflow ends the run.
 - Turning a key copy off, or removing it, while a keyed run is going fails that run with "Access to encrypted data was removed during the run.".
 - A change that a keyed run proposes and that nobody decides in 30 days is skipped and keeps only its ids and the tool's name.
+- A task that is created already done does not start "A task is completed": it was added, not completed. It starts "A task is added".
+- A workflow whose stored conditions the server can no longer read does not start at all. Its `warning` reads "This workflow's conditions could not be read, so it does not start. Set its conditions again.", and "Run now" or an outside ask is refused with the same text. Saving new conditions ends it.
 
 ## Open questions and verification
 

@@ -1470,8 +1470,9 @@ skips runs an hour later, and one that it repeats runs once. A workflow
 that runs on a device, and only time starts may start one, is due while
 one of its time starts is due; the job leaves it to the device that claims
 it, and that device's run moves the due starts on. An extension's manifest
-declares a workflow's one start with `trigger` and that kind's fields, and
-its member may change only a schedule start's `run_at`. `GET
+declares a workflow's one start with `trigger` and that kind's fields
+(`trigger: "call"` is refused: only the member opens a workflow to outside
+clients), and its member may change only a schedule start's `run_at`. `GET
 /ai/settings` also answers `workflow_blocks`: `records`, each `{record,
 label, actions, sealed}`, then one `ExtensionRecord` entry per collection
 of each installed extension (by extension name, then collection name) with
@@ -1536,14 +1537,26 @@ extension code decides a start or a condition. An extension's workflow keeps
 the conditions its manifest gives it, which are none.
 
 Clock conditions hold every start back while they are false. A change start
-leaves its changes unread until they hold. A time start that comes while
-they are false is skipped and moves to its next time, with no run and no
-notification; `GET /workflows/due` likewise leaves out a device workflow
-they hold back and moves its due starts on, and its `claim` answers 409. A
-time start's next time skips the times they hold back,
-looking up to eight weeks ahead. A workflow answers `warning: {message,
-starts}` naming the time starts that never fall within them, and null
-otherwise; its `next_run_at` leaves those starts out. Maker and record conditions are checked only for the changes a
+leaves its changes unread until they hold. A time start is checked at the times its due starts were due, not when the
+job or a device gets to it: one that was due while they were false is
+skipped and moves to its next time, with no run and no notification;
+`GET /workflows/due` likewise leaves out a device workflow they hold back
+and moves its due starts on (in a transaction of its own that locks the
+workflow row first), and its `claim` answers 409. A time window includes
+both ends to the minute. A time start's next time skips the times they
+hold back, looking up to eight weeks ahead; an interval steps from its
+scheduled slot, taken to the minute, to the first slot after now. A time
+zone change works out schedules and intervals again, locking the
+workspace's workflow rows before their starts. A workflow answers
+`warning: {message, starts}` naming the time starts that never fall within
+them, and null otherwise; its `next_run_at` leaves those starts out. Stored
+conditions that no longer parse answer `warning: {message: "This
+workflow's conditions could not be read, so it does not start. Set its
+conditions again.", starts: []}`; such a workflow starts on nothing, a time
+start moves on, "Run now" and an outside ask answer 409 with the message,
+the server logs it once per process, and a save without `conditions` keeps
+the stored ones. The client that proposed a workflow gets `warning: null`,
+as it is worked out on the workspace's time zone. Maker and record conditions are checked only for the changes a
 change start reads: a condition for another record kind is left out, as is
 a group with nothing left, and with nothing left the change passes. They
 read the record's state when the job reads the change, not what the change
@@ -1587,7 +1600,11 @@ newest change it has read in `last_change_id`, one cursor for all its change
 starts. It is set to the workspace's newest change when the set of record
 kinds, actions and collections its change starts watch changes and when the workflow is
 resumed, so changes made before then never start it; other edits, a time
-start's included, leave it alone.
+start's included, leave it alone. A start read back as `missing` and the
+same start sent again count as the same watch. When the job's probe finds
+no change past the cursor that the workflow watches, the cursor moves to
+the workspace's newest change (rows another transaction holds are skipped,
+not waited for), so each minute's probe scans only what is new.
 
 Each minute, after the due workflows, the job finds with one query the
 enabled workflows that have an unread change matching one of their change
@@ -1706,7 +1723,8 @@ Both apply the same rules, over MCP for a full token too:
   start at all.
 - `input`: text of at most 2,000 characters (422 "Input is too long
   (maximum is 2000 characters)", or "Input must be text"); blank is none.
-  A workflow that runs one tool or holds a key copy refuses it with 422
+  A workflow that runs one tool or holds a live (unexpired) key copy
+  refuses it with 422
   "This workflow takes no input: it holds a key copy or runs one tool.",
   checked when the row is locked and again once the key copy's verdict is
   known. The prompt gains `<outside_input client="<name>">`, the sentence
@@ -1795,8 +1813,10 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   device claim and `workflows_list` leave proposals out.
 - The member's `PATCH` clears the mark only when it sends every one of
   `name`, `starts`, `conditions`, `saves`, `fetches`, `remote_server_ids`,
-  and `instructions` or `tool` with `tool_arguments` (the client may have
-  replaced the arguments since the member read them). Another save of a
+  and the step the save leaves: `tool` with `tool_arguments` when the
+  workflow ends with a tool (the client may have replaced the arguments
+  since the member read them), or `instructions` that are not blank when
+  it ends with instructions. Another save of a
   proposal that sends
   `enabled: true` answers 422 "A proposed workflow is turned on only by a
   save that sends every setting: …"; a key grant (`PATCH` with `key` or
