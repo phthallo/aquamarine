@@ -395,9 +395,6 @@ export class Store extends EventTarget {
   error: string | null = null;
   syncing = false;
   syncedAt: Date | null = null;
-  // The tasks of this workspace are loaded, from this device's copy or a
-  // sync, since the last workspace or session change.
-  tasksLoaded = false;
   // Notes deleted on this device since the app started.
   readonly deletedPages = new Set<string>();
   // Counts extension record changes from the feed, so an open extension tab
@@ -1327,7 +1324,6 @@ export class Store extends EventTarget {
     // The records are cleared next: until a sync loads them again nothing,
     // such as a workspace folder run, may take them for the workspace's.
     this.syncedAt = null;
-    this.tasksLoaded = false;
     this.syncing = false;
     this._flushHalted = false;
     // Undo would queue writes with the last workspace's ids.
@@ -1421,7 +1417,6 @@ export class Store extends EventTarget {
       this.accounts = me.accounts;
       this.offline = false;
       this.syncedAt = new Date();
-      this.tasksLoaded = true;
       this.writeCopy("refreshed_at", Date.now());
       this.snapshot();
       // Loading the keys stores this workspace's encrypted collections on
@@ -1549,7 +1544,6 @@ export class Store extends EventTarget {
       this.error = null;
       this.offline = false;
       this.syncedAt = new Date();
-      this.tasksLoaded = true;
       if (received || me || today) this.snapshot();
     } catch (e) {
       await this.failSync(e, generation);
@@ -3998,7 +3992,6 @@ export class Store extends EventTarget {
       const days = (list: CalendarDay[]) => list.map((d) => ({ ...d, events: events(d.events) }));
       this.today = data.today && { ...data.today, events: events(data.today.events || []) };
       this.replaceRecords(this.tasks, data.tasks || []);
-      this.tasksLoaded = Array.isArray(data.tasks);
       this.subtasks = new Map(Array.isArray(data.subtasks) ? data.subtasks : []);
       this.replaceRecords(this.projects, data.projects || []);
       this.replaceRecords(this.pages, (data.pages || []).filter(kept).map((p: Page) => this.unopened(p, PAGE_FIELDS)));

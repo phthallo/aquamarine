@@ -52,6 +52,30 @@ async function setup() {
   return { server, store, fs, vault };
 }
 
+// The run after an interrupted or failed one: it makes, deletes and archives
+// nothing, and leaves the folder holding the store's notes and tasks.
+async function expectCleanRun({ server, store, fs, vault, root = "/v" }) {
+  await store.flush();
+  const from = server.state.requests.length;
+  await vault.run();
+  await store.flush();
+  await vault.run();
+  await store.flush();
+  expect(vault.error).toBeNull();
+  const changes = server.state.requests.slice(from).filter((r) => r.method === "DELETE" || (r.method === "POST" && /^\/(tasks|pages)(\/[^/]+\/archive)?$/.test(r.path)));
+  expect(changes.map((r) => `${r.method} ${r.path}`)).toEqual([]);
+  const byPosition = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  for (const [status, list] of [["inbox", "Unscheduled"], ["planned", "Planned"], ["done", "Done"]]) {
+    const lines = (fs.files.get(`${root}/Tasks/${list}.md`) ?? "").split("\n").filter((l) => l.startsWith("- ["));
+    expect(lines, list).toEqual(byPosition.filter((t) => t.status === status).map(taskLine));
+  }
+  const index = JSON.parse(fs.files.get(`${root}/.aquamarine/index.json`));
+  for (const page of store.pages.values()) {
+    if (page.archived_at || page.kind === "section" || page.kind === "folder" || page.body == null) continue;
+    expect(fs.files.get(`${root}/${index.pages[page.id]?.path}`), page.title).toContain(page.body.replace(/^---\n[\s\S]*?\n---\n/, ""));
+  }
+}
+
 describe("vault", () => {
   it("writes each attachment once at the top of the folder and removes it when it is deleted", async () => {
     const { server, store, fs, vault } = await setup();
@@ -752,9 +776,25 @@ describe("vault", () => {
     expect(new Map(fs.files)).toEqual(before);
   });
 
-  it("removes and rewrites no file from records cleared for a workspace switch", async () => {
-    const { fs, before } = await leaveWith(({ vault }) => vault.mirror());
-    for (const [path, text] of before) if (!path.startsWith("/v/.aquamarine/")) expect(fs.files.get(path), path).toBe(text);
+  it("removes no note file and writes no task list in a workspace switched to before its first sync", async () => {
+    const { server, store, fs, vault } = await setup();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    await store.refresh();
+    await vault.run();
+    // Work's folder, written on another device; Work has no copy on this one.
+    for (const [p, text] of [...fs.files]) if (p.startsWith("/v/")) fs.files.set(`/w/${p.slice(3)}`, text);
+    fs.files.set("/w/.aquamarine/index.json", JSON.stringify({ ...JSON.parse(fs.files.get("/v/.aquamarine/index.json")), account: "a2" }));
+    store.write("vault_path:a2", "/w");
+    const before = new Map([...fs.files].filter(([p]) => p.startsWith("/w/") && !p.startsWith("/w/.aquamarine/")));
+    server.state.down = true;
+    await store.switchWorkspace("a2");
+    vault.follow();
+    await vault.run();
+    for (const [path, text] of before) expect(fs.files.get(path), path).toBe(text);
+    server.state.down = false;
+    await store.refresh();
+    await expectCleanRun({ server, store, fs, vault, root: "/w" });
+    store.stop();
   });
 
   it("leaves a note file and the index whole when a write fails part way", async () => {
@@ -1196,33 +1236,27 @@ describe("vault", () => {
     expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages[made.id].path).toBe("A-B test-.md");
   });
 
-  it("writes a task added offline into its list after a start restored from this device's copy", async () => {
+  it("writes no task list at an offline start from a copy with no tasks, and writes a task added offline once synced", async () => {
     const { server, store: first, fs, vault: firstVault } = await setup();
     await firstVault.run();
+    // Saved after a workspace switch, before the refresh brought the tasks.
+    first.tasks.clear();
+    await first.snapshot();
     first.stop();
+    const lists = () => [...fs.files].filter(([p]) => p.startsWith("/v/Tasks/") || p === "/v/.aquamarine/tasks.json");
+    const before = lists();
     server.state.down = true;
     const store = new Store(first.storage, { fetch: server.fetch });
     store.restore();
     const vault = new Vault(store, fs);
     await store.createTask({ title: "Water plants" });
     await vault.run();
-    expect(store.syncedAt).toBeNull();
-    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Water plants");
-    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Buy milk");
-    store.stop();
-  });
-
-  it("writes no task list at a start with no copy on this device and no sync", async () => {
-    const { server, store: first, fs, vault: firstVault } = await setup();
-    await firstVault.run();
-    first.stop();
-    const lists = () => [...fs.files].filter(([p]) => p.startsWith("/v/Tasks/") || p === "/v/.aquamarine/tasks.json");
-    const before = lists();
-    server.state.down = true;
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
-    store.restore();
-    await new Vault(store, fs).run();
     expect(lists()).toEqual(before);
+    server.state.down = false;
+    await store.refresh();
+    await expectCleanRun({ server, store, fs, vault });
+    expect([...store.tasks.values()].filter((t) => t.title === "Water plants")).toHaveLength(1);
+    expect(fs.files.get("/v/Tasks/Unscheduled.md")).toContain("Water plants");
     store.stop();
   });
 
