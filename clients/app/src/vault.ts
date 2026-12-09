@@ -162,6 +162,12 @@ export function fileId(text: string, known?: (id: string) => boolean) {
   return null;
 }
 
+// The note id in an `id` line an earlier version wrote. It held a UUID; any
+// other `id` is the person's own key.
+function legacyId(text: string) {
+  return FRONTMATTER.exec(text)?.[0].split("\n").map((line) => LEGACY_ID_LINE.exec(line)?.[1]).find((id) => id && NOTE_ID.test(id));
+}
+
 // `id`: the note's id, whose legacy `id` line goes too.
 export function stripId(text: string, id?: string) {
   const block = FRONTMATTER.exec(text)?.[0];
@@ -1204,7 +1210,7 @@ export class Vault extends EventTarget {
         continue;
       }
       // Before the first sync, the note a file names may only not be loaded yet.
-      if (at < 0 && named && !owner && !store.syncedAt) { this.dirty = true; continue; }
+      if (at < 0 && (named || legacyId(text)) && !owner && !store.syncedAt) { this.dirty = true; continue; }
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
       index.pages[id].path = rel;
@@ -1289,10 +1295,8 @@ export class Vault extends EventTarget {
     }
     for (const [rel, text] of added) {
       const parent = this.parentFor(dirOf(rel), dirs);
-      // An `id` line an earlier version wrote names a note that is gone. It
-      // held a note id, a UUID; any other `id` is the person's own key.
-      const legacy = FRONTMATTER.exec(text)?.[0].split("\n").map((line) => LEGACY_ID_LINE.exec(line)?.[1]).find((id) => id && NOTE_ID.test(id));
-      const body = stripId(text, legacy);
+      // An `id` line an earlier version wrote names a note that is gone.
+      const body = stripId(text, legacyId(text));
       const page = store.createPage(titleFromPath(rel), body, parent);
       index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
       touched = true;

@@ -1000,13 +1000,13 @@ describe("vault", () => {
     store.stop();
   });
 
-  it("makes no note before the workspace's first sync from a file that names a note this device has not loaded yet", async () => {
+  it.each([["aquamarine-id", "p9"], ["id an earlier version wrote", "3f2a9c1e-7b4d-4e8f-9a6b-1c2d3e4f5a6b"]])("makes no note before the workspace's first sync from a file whose %s names a note this device has not loaded yet", async (line, p9) => {
     const { server, store: first, fs, vault: firstVault } = await setup();
     await firstVault.run();
     await first.saveNow();
     first.stop();
-    server.state.pages.push({ id: "p9", title: "New", body: "From the other device\n", updated_at: "2026-11-05T10:00:00Z" });
-    fs.files.set("/v/New.md", "---\naquamarine-id: p9\n---\nFrom the other device\n");
+    server.state.pages.push({ id: p9, title: "New", body: "From the other device\n", updated_at: "2026-11-05T10:00:00Z" });
+    fs.files.set("/v/New.md", `---\n${line === "aquamarine-id" ? "aquamarine-id" : "id"}: ${p9}\n---\nFrom the other device\n`);
     // A restart offline with the index in place.
     server.state.down = true;
     const store = Store.load(first.storage, { fetch: server.fetch });
@@ -1017,7 +1017,7 @@ describe("vault", () => {
     await store.refresh();
     await vault.run();
     await store.flush();
-    expect(server.state.pages.filter((p) => p.title === "New").map((p) => p.id)).toEqual(["p9"]);
+    expect(server.state.pages.filter((p) => p.title === "New").map((p) => p.id)).toEqual([p9]);
     store.stop();
   });
 
