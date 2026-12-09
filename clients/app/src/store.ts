@@ -490,8 +490,10 @@ export class Store extends EventTarget {
 
   // The desktop app has one window, whose sessionStorage is new on every
   // start, so its tab id is kept across starts and it always reads its own
-  // outbox.
-  private get tabStorage() { return inTauri() ? this.storage : this._session; }
+  // outbox. A second copy of the app running beside it takes an id for this
+  // start only.
+  private _tabKept = inTauri();
+  private get tabStorage() { return this._tabKept ? this.storage : this._session; }
 
   private newTab() {
     const id = crypto.randomUUID();
@@ -513,6 +515,7 @@ export class Store extends EventTarget {
           }).catch(() => resolve(true));
         });
         if (got) return;
+        this._tabKept = false;
         this._tab = this.newTab();
       }
     })();
@@ -804,6 +807,12 @@ export class Store extends EventTarget {
   // keychain first.
   static async open(storage: Storage, options?: StoreOptions) {
     const store = new Store(storage, { session: typeof sessionStorage === "undefined" ? undefined : sessionStorage, ...options });
+    // Two copies of the app are separate processes, whose Web Locks don't
+    // see each other's.
+    if (inTauri() && !(await keychain<boolean>("first_instance").catch(() => true))) {
+      store._tabKept = false;
+      store._tab = store.newTab();
+    }
     if (inTauri()) await store.takeKeychainToken();
     store.begin();
     if (typeof window !== "undefined") window.addEventListener("storage", (e) => store.tokenChanged(e));
@@ -4108,7 +4117,8 @@ function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: Ca
   }
 }
 
-// A command of the desktop app's Rust side (src-tauri/src/session_token.rs).
+// A command of the desktop app's Rust side (src-tauri/src/session_token.rs,
+// lib.rs).
 async function keychain<T = void>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(command, args);

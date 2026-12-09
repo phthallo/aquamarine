@@ -9,7 +9,7 @@ mod memory;
 mod session_token;
 mod workspace_folders;
 
-use tauri::{plugin::TauriPlugin, Runtime, Url};
+use tauri::{plugin::TauriPlugin, Manager, Runtime, Url};
 use tauri_plugin_fs::FsExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -51,6 +51,53 @@ fn open_workspace_folder<R: Runtime>(
         .map_err(|e| e.to_string())
 }
 
+// The first copy of the app to start holds a lock on this file until it
+// exits. A second copy shares the webview's storage with it, so it keeps
+// its unsent writes under an id of its own.
+struct Instance {
+    first: bool,
+    _lock: Option<std::fs::File>,
+}
+
+fn take_instance_lock(dir: &std::path::Path) -> Instance {
+    let file = std::fs::create_dir_all(dir).and_then(|_| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("instance.lock"))
+    });
+    match file {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => Instance { first: true, _lock: Some(file) },
+            Err(std::fs::TryLockError::WouldBlock) => Instance { first: false, _lock: None },
+            Err(_) => Instance { first: true, _lock: None },
+        },
+        Err(_) => Instance { first: true, _lock: None },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_instance_lock;
+
+    #[test]
+    fn only_the_first_copy_running_is_first_and_the_next_start_is_first_again() {
+        let dir = std::env::temp_dir().join(format!("aquamarine-instance-{}", std::process::id()));
+        let first = take_instance_lock(&dir);
+        assert!(first.first);
+        assert!(!take_instance_lock(&dir).first);
+        drop(first);
+        assert!(take_instance_lock(&dir).first);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[tauri::command]
+fn first_instance(instance: tauri::State<Instance>) -> bool {
+    instance.first
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     memory::harden();
@@ -60,6 +107,11 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let instance = match app.path().app_data_dir() {
+                Ok(dir) => take_instance_lock(&dir),
+                Err(_) => Instance { first: true, _lock: None },
+            };
+            app.manage(instance);
             workspace_folders::init(app.handle());
             device_key::init(app.handle());
             keys::init(app.handle());
@@ -67,6 +119,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_workspace_folder,
+            first_instance,
             workspace_folders::create_workspace_folder,
             workspace_folders::keep_workspace_folder,
             workspace_folders::forget_workspace_folder,

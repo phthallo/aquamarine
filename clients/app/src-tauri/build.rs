@@ -6,6 +6,7 @@ use std::{fs, path::Path};
 // cannot reach the keys.
 const COMMANDS: &[&str] = &[
     "open_workspace_folder",
+    "first_instance",
     "create_workspace_folder",
     "keep_workspace_folder",
     "forget_workspace_folder",

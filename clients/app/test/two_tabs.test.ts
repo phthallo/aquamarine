@@ -267,6 +267,25 @@ describe("writes kept before the person was known", () => {
   });
 });
 
+describe("a second copy of the desktop app", () => {
+  afterEach(() => clearMocks());
+
+  it("keeps its writes apart from the first copy's, and leaves the first copy's id for its next start", async () => {
+    mockIPC((cmd) => (cmd === "session_token_get" ? "tok" : cmd === "first_instance" ? false : null));
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", tab: "first" });
+    const store = await open(storage, server.fetch);
+    stores.push(store);
+    await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
+    server.state.down = true;
+    await store.updateTask("t1", { title: "Typed in the second copy" });
+    await store.saveNow();
+    const outboxes = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:"));
+    expect(outboxes).toEqual([expect.not.stringContaining("|tab-first")]);
+    expect(storage.getItem("tab")).toBe("first");
+  });
+});
+
 describe("a workspace the person lost", () => {
   it("drops this tab's own unsent writes for it, though this tab is open", async () => {
     webLocks();
