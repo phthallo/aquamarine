@@ -844,6 +844,19 @@ describe("vault", () => {
     expect(server.state.pages.filter((p) => p.body.includes("Book the hotel"))).toEqual([]);
     expect(new Set(notes.filter((n) => n?.includes("archived")))).toEqual(new Set(["1 file belongs to an archived note and was left alone."]));
     expect(server.state.pages.find((p) => p.id === "p1").archived_at).not.toBeNull();
+    // Not said again after a restart.
+    document.getElementById("note").textContent = "";
+    await new Vault(store, fs).run();
+    expect(document.getElementById("note").textContent).not.toContain("archived");
+  });
+
+  it("makes a file with an `id` line an earlier version wrote for a note that is gone a new note without that line", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Old day.md", "---\nid: 3f2a9c1e-7b4d-4e8f-9a6b-1c2d3e4f5a6b\ntags: [daily]\n---\nOld notes\n");
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.find((p) => p.title === "Old day")?.body).toBe("---\ntags: [daily]\n---\nOld notes\n");
   });
 
   it("matches files whose id line an earlier version wrote as `id` to their notes when the folder's index is lost", async () => {

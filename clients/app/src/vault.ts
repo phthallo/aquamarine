@@ -73,7 +73,8 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // task lists in the folder are the ones this app wrote. `sections` is the
 // hash of the sections.json last written.
 // `files`: the name each attachment was written under, by id.
-interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string> }
+// `toldArchived`: the files of archived notes last said to be left alone.
+interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; toldArchived?: string }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
 // A task deleted from a list file, with the tasks of the lines around it
 // and the subtasks deleted with it.
@@ -139,6 +140,7 @@ export function pageMarkdown(page: Page) {
 const ID_KEY = "aquamarine-id";
 const ID_LINE = /^aquamarine-id:[ \t]*(\S*)[ \t]*$/;
 const LEGACY_ID_LINE = /^id:[ \t]*(\S*)[ \t]*$/;
+const NOTE_ID = /^(local-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // `known`: whether an id is a note's of this workspace, for the legacy key.
 export function fileId(text: string, known?: (id: string) => boolean) {
@@ -306,8 +308,6 @@ export class Vault extends EventTarget {
   // Notes with no file, past MISSING_UNASKED: the ids this session told the
   // person about, and those they asked to archive.
   private toldMissing = "";
-  // The files of archived notes last said to be left alone.
-  private toldArchived = "";
   private archiveMissing: Set<string> | null = null;
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
@@ -1131,10 +1131,11 @@ export class Vault extends EventTarget {
       relocated.push(id);
     }
     const toldArchived = archived.sort().join("\n");
-    if (archived.length && toldArchived !== this.toldArchived) {
-      note(`${archived.length === 1 ? "1 file belongs to an archived note and was" : `${archived.length} files belong to archived notes and were`} left alone.`, "warning");
+    if (toldArchived !== (index.toldArchived ?? "")) {
+      if (archived.length) note(`${archived.length === 1 ? "1 file belongs to an archived note and was" : `${archived.length} files belong to archived notes and were`} left alone.`, "warning");
+      index.toldArchived = toldArchived || undefined;
+      touched = true;
     }
-    this.toldArchived = toldArchived;
     // Many files gone at once are more likely not here yet (a sync tool that
     // brought the index first, a partial restore) than deleted: past
     // MISSING_UNASKED, those notes and their entries stay until the person
@@ -1205,7 +1206,10 @@ export class Vault extends EventTarget {
     }
     for (const [rel, text] of added) {
       const parent = this.parentFor(dirOf(rel), dirs);
-      const body = stripId(text);
+      // An `id` line an earlier version wrote names a note that is gone. It
+      // held a note id, a UUID; any other `id` is the person's own key.
+      const legacy = FRONTMATTER.exec(text)?.[0].split("\n").map((line) => LEGACY_ID_LINE.exec(line)?.[1]).find((id) => id && NOTE_ID.test(id));
+      const body = stripId(text, legacy);
       const page = store.createPage(titleFromPath(rel), body, parent);
       index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
       touched = true;
