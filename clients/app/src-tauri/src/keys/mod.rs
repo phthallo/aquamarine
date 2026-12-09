@@ -73,8 +73,15 @@ const RECOVERY_WINDOW: &str = "recovery";
 #[derive(Default)]
 pub struct RecoveryEntry(Mutex<Option<std::sync::mpsc::SyncSender<Zeroizing<String>>>>);
 
+// A phone has one window, so there is no window of its own to type the code into.
+#[cfg(mobile)]
+fn ask_recovery_code(_app: &AppHandle) -> Result<Zeroizing<String>> {
+    Err(Error { kind: "declined", message: "Recover the account key with its recovery code in the desktop app, then approve this phone from there.".into() })
+}
+
 // The code is typed into a window of its own whose capability allows only
 // `keys_recovery_code`, so the main webview never holds it.
+#[cfg(desktop)]
 fn ask_recovery_code(app: &AppHandle) -> Result<Zeroizing<String>> {
     if let Some(window) = app.get_webview_window(RECOVERY_WINDOW) {
         let _ = window.set_focus();

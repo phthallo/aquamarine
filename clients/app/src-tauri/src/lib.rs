@@ -7,6 +7,7 @@ mod device_key;
 mod keys;
 mod memory;
 mod session_token;
+#[cfg(desktop)]
 mod tray;
 mod workspace_folders;
 
@@ -17,13 +18,16 @@ use tauri_plugin_opener::OpenerExt;
 // The webview never leaves the app: a link to anywhere else is opened in
 // the system browser by the frontend, and a navigation that slips past it
 // is refused. `about:` covers extension frames, which load from srcdoc.
+// A phone running `tauri android dev` loads the dev server from this
+// computer's network address, so a mobile debug build allows any host on
+// the dev server's port.
 fn app_origin(url: &Url) -> bool {
     match url.scheme() {
         "tauri" | "about" => true,
         "http" | "https" => {
             url.host_str() == Some("tauri.localhost")
                 || (cfg!(debug_assertions)
-                    && url.host_str() == Some("localhost")
+                    && (url.host_str() == Some("localhost") || cfg!(mobile))
                     && url.port() == Some(1420))
         }
         _ => false,
@@ -62,7 +66,8 @@ pub fn run() {
     //   tray, shows the running window; two processes would each hold keys;
     // - the app registers itself to start on login. In a debug build the
     //   webview's autostart calls fail and the setting is hidden.
-    #[cfg(not(debug_assertions))]
+    // A phone has neither: Android runs one copy and has no login items.
+    #[cfg(all(desktop, not(debug_assertions)))]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main(app)))
         .plugin(tauri_plugin_autostart::init(
@@ -79,21 +84,25 @@ pub fn run() {
             workspace_folders::init(app.handle());
             device_key::init(app.handle());
             keys::init(app.handle());
-            tray::init(app.handle())?;
-            #[cfg(not(debug_assertions))]
-            tray::autostart_default(app.handle());
-            // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only.
-            if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
-                tray::show_main(app.handle());
+            #[cfg(desktop)]
+            {
+                tray::init(app.handle())?;
+                #[cfg(not(debug_assertions))]
+                tray::autostart_default(app.handle());
+                // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only.
+                if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
+                    tray::show_main(app.handle());
+                }
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(|_window, _event| {
             // Closing the main window hides it; the webview saves on the same request (save_on_close.ts).
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
+            #[cfg(desktop)]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
+                if _window.label() == "main" {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let _ = _window.hide();
                 }
             }
         })
