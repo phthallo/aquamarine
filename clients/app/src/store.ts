@@ -579,6 +579,10 @@ export class Store extends EventTarget {
     const key = this._outboxKey;
     if (key == null || !webLocks() || inTauri() || this._secondCopy || this._outboxUnread) return;
     const generation = this._generation;
+    // A save in flight would write this tab's outbox back without the
+    // writes taken over, after their tab's copy is gone.
+    await within(this._saving.then(() => this._outboxWrites), HOLD_WAIT);
+    if (this.stale(generation) || key !== this._outboxKey) return;
     const { text, taken } = await this.readOutbox(key, true);
     if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
     this._outboxText = text;
