@@ -163,7 +163,15 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
   workspace with other members; workspaces they own alone go through the
   same path as `DELETE /accounts/:id`, files and grant revocations
   included; the others they leave as `DELETE /settings/membership`. Case:
-  `settings/profile-delete`)
+  `settings/profile-delete`. `DELETE /profile`, `DELETE
+  /settings/membership` and `DELETE /settings/members/:id` answer 409 "<n>
+  encrypted collections have a key the other members' devices haven't
+  opened yet. They open it the next time they use the app." when the
+  leaver's identity key signed a current-version `collection_keys` row held
+  by another member's identity key that has not been countersigned
+  (`members::unopened_keys`), unless `confirm_unopened_keys` is true; the
+  profile delete counts every workspace the person leaves and its code
+  stays usable after the 409. Case: `keys/member-deleting-account-leaves-keys`)
 - [x] POST /api/v1/accounts
 - [x] DELETE /api/v1/accounts/:id (once the delete commits, one task off
   the request deletes the workspace's files and revokes each connection's

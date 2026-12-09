@@ -177,7 +177,7 @@
           ],
           "path": "/profile",
           "scope": "full",
-          "description": "Deletes the signed-in person's account, confirmed with `code`, a sign-in code from `POST /session/code` for their own address, and the `pending` token that request answered; a missing, wrong or expired code, or a missing `pending`, answers 422 with the sign-in message, and a wrong code counts as a wrong guess against the code `pending` names. Answers 422 while they own a workspace with other members. A workspace they own alone is deleted as `DELETE /accounts/:id` deletes it (409 with its live publications unless `confirm_takedown` is true); every other workspace they leave as `DELETE /settings/membership`. Then their user, AI providers, search provider, remote servers, runs, sessions, keys, passkeys and codes are deleted. A token bound to a workspace or made for an extension cannot."
+          "description": "Deletes the signed-in person's account, confirmed with `code`, a sign-in code from `POST /session/code` for their own address, and the `pending` token that request answered; a missing, wrong or expired code, or a missing `pending`, answers 422 with the sign-in message, and a wrong code counts as a wrong guess against the code `pending` names. Answers 422 while they own a workspace with other members. A workspace they own alone is deleted as `DELETE /accounts/:id` deletes it (409 with its live publications unless `confirm_takedown` is true); every other workspace they leave as `DELETE /settings/membership`, with one 409 counting the collections of all of them whose current key they signed for a member whose devices have not countersigned it, unless `confirm_unopened_keys` is true; the code stays usable after a 409. Then their user, AI providers, search provider, remote servers, runs, sessions, keys, passkeys and codes are deleted. A token bound to a workspace or made for an extension cannot."
         }
       ]
     },
@@ -1915,7 +1915,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed."
+          "description": "Removes a member and signs out their tokens bound to this workspace. Admins only. The owner cannot be removed. Answers 409 \"<n> encrypted collections have a key the other members' devices haven't opened yet. They open it the next time they use the app.\" while the member signed the current key of a collection for another member whose devices have not countersigned it; `confirm_unopened_keys: true` removes them anyway."
         },
         {
           "verbs": [
@@ -1923,7 +1923,7 @@
           ],
           "path": "/settings/membership",
           "scope": "full",
-          "description": "The signed-in member leaves the workspace, as if removed: their workflows and the proposals they made here (with any key copies) are deleted, their collection keys here are deleted and those collections listed for re-keying, and their tokens bound to this workspace (scoped, MCP, key and extension tokens) are signed out, which ends the key grants to them. Answers 422 for the owner."
+          "description": "The signed-in member leaves the workspace, as if removed: their workflows and the proposals they made here (with any key copies) are deleted, their collection keys here are deleted and those collections listed for re-keying, and their tokens bound to this workspace (scoped, MCP, key and extension tokens) are signed out, which ends the key grants to them. Answers 422 for the owner, and 409 with `confirm_unopened_keys` as `DELETE /settings/members/:id` does."
         },
         {
           "verbs": [
