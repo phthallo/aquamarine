@@ -309,7 +309,27 @@ describe("vault", () => {
     await vault.run();
     expect(vault.error).toBeNull();
     expect([...store.pages.values()].some((p) => p.title === "New idea")).toBe(true);
-    expect(vault.notices.map((n) => n.text)).toEqual(["1 file could not be read and was left out."]);
+    expect(vault.notices.map((n) => n.text)).toEqual(["1 file could not be read and was left as it is."]);
+  });
+
+  it("never writes over or removes a note file or task list it can't read", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    const note = [...fs.files.keys()].find((p) => p.startsWith("/v/") && p.endsWith(".md") && !p.startsWith("/v/Tasks/"));
+    const id = Object.entries(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages).find(([, e]) => `/v/${e.path}` === note)[0];
+    const locked = new Set([note, "/v/Tasks/Unscheduled.md"]);
+    const before = new Map([...locked].map((p) => [p, fs.files.get(p)]));
+    const readText = fs.readText;
+    fs.readText = async (p) => { if (locked.has(p)) throw new Error("Permission denied"); return readText(p); };
+    await store.updatePage(id, { body: "Changed in the app\n" });
+    await store.createTask({ title: "Water plants" });
+    await vault.run();
+    for (const [p, text] of before) expect(fs.files.get(p)).toBe(text);
+    expect(vault.notices.find((n) => n.kind === "unreadable")?.ids?.sort()).toEqual([note.slice(3), "Tasks/Unscheduled.md"].sort());
+    server.state.pages = server.state.pages.filter((p) => p.id !== id);
+    await store.refresh();
+    await vault.run();
+    expect(fs.files.get(note)).toBe(before.get(note));
   });
 
   it("waits to adopt task lists until notes can be written", async () => {

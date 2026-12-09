@@ -330,6 +330,8 @@ export class Vault extends EventTarget {
   private keptRoot: string | null = null;
   private runGeneration = 0;
   private runAccount: string | null = null;
+  // Files this run found and could not read.
+  private unreadable = new Set<string>();
   private unwatch: (() => void) | null = null;
   private watchError: string | null = null;
   private cached: Index | null = null;
@@ -479,6 +481,7 @@ export class Vault extends EventTarget {
     this.error = this.watchError;
     this.root = this.path;
     this.listed.clear();
+    this.unreadable.clear();
     const generation = this.store.generation;
     this.runGeneration = generation;
     this.runAccount = this.account;
@@ -508,6 +511,10 @@ export class Vault extends EventTarget {
       if (switched()) return;
       // Note files not yet read are not written over.
       await this.mirror(generation, pulled, !blocked && read);
+      const unreadable = this.unreadable.size;
+      if (unreadable) this.tell("unreadable", `${unreadable === 1 ? "1 file" : `${unreadable} files`} could not be read and ${unreadable === 1 ? "was" : "were"} left as ${unreadable === 1 ? "it is" : "they are"}.`, [...this.unreadable]);
+      else if (pulled) this.untell("unreadable");
+      if (this.cached) await this.writeIndex(this.cached);
       if (blocked) {
         this.dirty = true;
         throw new Error(blocked);
@@ -691,6 +698,7 @@ export class Vault extends EventTarget {
   // index entry for a note, this session's last write for any other file.
   async put(rel: string, text: string, entry?: IndexEntry | null) {
     this.stopIfSwitched();
+    if (this.unreadable.has(rel)) return false;
     const h = hash(text);
     if (entry ? entry.hash === h : entry === undefined && this.written.get(rel) === h) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
@@ -825,7 +833,7 @@ export class Vault extends EventTarget {
     for (const old of removals) {
       if (store.stale(generation)) return stop();
       if (await this.editedOnDisk([old])) this.dirty = true;
-      else await this.fs!.remove(this.file(old.path));
+      else if (!this.unreadable.has(old.path)) await this.fs!.remove(this.file(old.path));
       for (const [id, entry] of Object.entries(index.pages)) if (entry === old) delete index.pages[id];
     }
     // A file at a new path that the index does not track was made in the
@@ -843,6 +851,11 @@ export class Vault extends EventTarget {
         this.dirty = true;
       }
       await this.put(path, text, old);
+      if (this.unreadable.has(path)) {
+        if (old) next[id] = old;
+        else delete next[id];
+        continue;
+      }
       index.pages[id] = next[id];
     }
     if (store.stale(generation)) return stop();
@@ -876,10 +889,22 @@ export class Vault extends EventTarget {
 
   // Whether a file other than `text` is at `rel`.
   private async otherFileAt(rel: string, text: string) {
+    const now = await this.readFile(rel);
+    return now !== null && now !== text;
+  }
+
+  // The file's text; null when there is no file. A file there that can't be
+  // read is undefined, and is not written over or removed this run.
+  private async readFile(rel: string): Promise<string | null | undefined> {
     try {
-      return (await this.fs!.readText(this.file(rel))) !== text;
+      return await this.fs!.readText(this.file(rel));
     } catch {
-      return false;
+      const path = this.file(rel);
+      const slash = path.lastIndexOf("/");
+      const entries = await this.fs!.readDir(path.slice(0, slash)).catch(() => []);
+      if (!entries.some((e) => e.name === path.slice(slash + 1))) return null;
+      this.unreadable.add(rel);
+      return undefined;
     }
   }
 
@@ -936,12 +961,11 @@ export class Vault extends EventTarget {
   }
 
   // Whether any of these files differs from what the index says was written.
-  // A file that can't be read is not counted.
+  // A file that can't be read is not counted; it is left as it is.
   async editedOnDisk(entries: IndexEntry[]) {
     for (const entry of entries) {
-      let text: string;
-      try { text = await this.fs!.readText(this.file(entry.path)); } catch { continue; }
-      if (!unchanged(text, entry)) return true;
+      const text = await this.readFile(entry.path);
+      if (text != null && !unchanged(text, entry)) return true;
     }
     return false;
   }
@@ -949,14 +973,9 @@ export class Vault extends EventTarget {
   // Folder → store ----------------------------------------------------------
 
   async readTaskFile(rel: string) {
-    let text: string | null;
-    try {
-      text = await this.fs!.readText(this.file(rel));
-    } catch {
-      text = null;
-    }
+    const text = await this.readFile(rel);
     this.stopIfSwitched();
-    return text;
+    return text ?? null;
   }
 
   // The lines of a task list that aren't tasks, without trailing blanks.
@@ -1228,12 +1247,11 @@ export class Vault extends EventTarget {
     const added: [string, string][] = [];
     const archived: string[] = [];
     // A file that can't be read (a link to nothing, no permission) is left
-    // out of this run, and said once at the end.
-    const unreadable = new Set<string>();
+    // out of this run, and said once at the end of the run.
     const read = async (rel: string) => {
-      const text = await this.fs!.readText(this.file(rel)).catch(() => { unreadable.add(rel); return null; });
+      const text = await this.readFile(rel);
       this.stopIfSwitched();
-      return text;
+      return text ?? null;
     };
     for (const rel of files) {
       if (known.has(rel)) continue;
@@ -1431,8 +1449,6 @@ export class Vault extends EventTarget {
     if (fromFolder) {
       note(`${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".`, "warning");
     }
-    if (unreadable.size) this.tell("unreadable", `${unreadable.size === 1 ? "1 file" : `${unreadable.size} files`} could not be read and ${unreadable.size === 1 ? "was" : "were"} left out.`, [...unreadable]);
-    else this.untell("unreadable");
     if (await this.pullSections(index)) touched = true;
     if (touched) await this.writeIndex(index);
     return true;
