@@ -786,6 +786,20 @@ async fn prepare(
     if from_device("device_notes") || from_device("device_loop") {
         tools.no_outbound();
     }
+    // Read live, never from the context: a client cannot lift the hold, and
+    // turning the permission off holds the saves still to come.
+    if (from_device("device_read") || from_device("device_loop"))
+        && crate::routes::sealed::current_version(conn, run.account_id, "pages")
+            .await?
+            .is_some()
+    {
+        let save: Option<bool> =
+            sqlx::query_scalar("SELECT save_after_read FROM workflows WHERE id = $1")
+                .bind(run.workflow_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        tools.read_on_device(save.unwrap_or(false));
+    }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
     let reads = match (keyed, run.workflow_id) {
@@ -985,14 +999,29 @@ pub(crate) async fn device_calls(
             shown: &mut shown,
         };
         calls.seen.notes = NoteReads::stored(run.context.get("device_note_reads"));
+        // Each request answers its calls afresh, and the owner is told of
+        // saves after reading once per run, so the notice carries over.
+        let saved = run.context.get("device_saved_after_read");
+        calls.seen.saved_after_read = saved
+            .and_then(|s| s["count"].as_u64())
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0);
+        calls.seen.saved_notice = saved
+            .and_then(|s| s["notice"].as_str())
+            .and_then(|n| Uuid::parse_str(n).ok());
         let results = calls.answer(made.iter().collect()).await?;
+        let saved = json!({
+            "count": calls.seen.saved_after_read,
+            "notice": calls.seen.saved_notice.map(|n| n.to_string()),
+        });
         sqlx::query(
-            "UPDATE ai_runs SET context = jsonb_set(context, '{device_note_reads}', $2), \
-             updated_at = $3 WHERE id = $1 AND status = 'running'",
+            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
+             '{device_saved_after_read}', $4), updated_at = $3 WHERE id = $1 AND status = 'running'",
         )
         .bind(id)
         .bind(calls.seen.notes.stored_json())
         .bind(time::now())
+        .bind(saved)
         .execute(&mut *conn)
         .await?;
         Ok::<Vec<Value>, Stop>(results)
@@ -1987,8 +2016,30 @@ async fn handle(
         toolbox::device::Check::Sealed => true,
         toolbox::device::Check::Other => false,
     };
-    if !on_device && writes_memory(conn, run, tool, &args).await? {
+    if writes_memory(conn, run, tool, &args).await? {
         return Ok(result(&call.id, toolbox::device::MEMORY_REFUSED, true));
+    }
+    if on_device
+        && let (Some(record), Some(read)) = (
+            args.get("id")
+                .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok()),
+            tools.device_read_at(&args),
+        )
+        && let Some(stale) = actions::device_edit_stale(
+            conn,
+            run.account_id,
+            run.id,
+            record,
+            read,
+            tool.extension.is_none(),
+        )
+        .await?
+    {
+        return Ok(result(
+            &call.id,
+            format!("{stale} Leave it: the next run reads it again."),
+            true,
+        ));
     }
     // A device run checked the body against the note its device sent.
     if tool.server.is_none() && !on_device && replaces_body(&tool.name, &args) {
@@ -2048,12 +2099,19 @@ async fn handle(
             replaced.join("; ")
         )
     };
-    // What a keyed run writes to a published note waits for the member in
-    // every mode, the app's own saving of encrypted notes included.
-    let waits = mode(&run.context).keyed && published_note(conn, ws, tool, &args).await?;
-    // Once a keyed run has read encrypted data, a change the server would
-    // save in plain form waits for the member, unless the grant allows it.
-    let held = save.is_some() && !sealed_note && saves_at_once(tool) && tools.holds_plain_saves();
+    // What a keyed run, or a device run that read encrypted notes, writes to
+    // a published note waits for the member in every mode, the app's own
+    // saving of encrypted notes included.
+    let waits = (mode(&run.context).keyed || tools.has_read())
+        && published_note(conn, ws, tool, &args).await?;
+    // Once a keyed or device run has read encrypted data, a change the
+    // server would save in plain form waits for the member, unless the
+    // run's permission allows it. A device seals its own writes.
+    let held = save.is_some()
+        && !sealed_note
+        && !on_device
+        && saves_at_once(tool)
+        && tools.holds_plain_saves();
     // A device run's change to a sealed record needs a device to seal it.
     let sealed_record = on_device && tool.extension.is_some();
     let save = save.filter(|_| !waits && !held && !sealed_record);
@@ -2291,7 +2349,7 @@ pub(super) async fn propose(
 
 /// Whether an extension's workflow run asks to write the note titled
 /// "memory", which it never may. A device run's writes to the notes it was
-/// sent are checked by `check_device`.
+/// sent with their titles are also checked by `check_device`.
 async fn writes_memory(
     conn: &mut PgConnection,
     run: &Run,
@@ -2357,13 +2415,13 @@ struct Seen {
     notes: NoteReads,
     quick: Vec<Uuid>,
     fetches: usize,
-    /// A keyed run's use of what its grant allows after reading encrypted
-    /// data: whether it searched, and the changes it saved with the notice
-    /// that counts them.
+    /// A keyed or device run's use of what its permissions allow after
+    /// reading encrypted data: whether it searched, and the changes it saved
+    /// with the notice that counts them.
     searched_after_read: bool,
     saved_after_read: usize,
     saved_notice: Option<Uuid>,
-    /// A change waits that a keyed run would have saved at once, because
+    /// A change waits that the run would have saved at once, because
     /// the run had read encrypted data.
     held_after_read: bool,
 }
