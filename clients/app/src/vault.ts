@@ -386,11 +386,15 @@ export class Vault extends EventTarget {
       .then((text) => (JSON.parse(text) as Partial<Index>).account)
       .catch(() => undefined);
     const other = writer && writer !== this.store.accountId ? this.store.accounts.find((a) => a.id === writer) : null;
-    if (other) {
+    // A folder refused is not kept for the next start; the grant this
+    // session made for it cannot be taken back.
+    try {
+      if (other) throw new Error(`That folder belongs to ${other.name}. Each workspace needs its own folder.`);
+      await this.fs!.mkdir(path);
+    } catch (e) {
       if (path !== old) await this.fs!.forgetFolder?.(path).catch(() => {});
-      throw new Error(`That folder belongs to ${other.name}. Each workspace needs its own folder.`);
+      throw e;
     }
-    await this.fs!.mkdir(path);
     this.store.write(pathKey(this.account!), path);
     if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.reset();

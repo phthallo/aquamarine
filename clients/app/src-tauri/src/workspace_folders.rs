@@ -28,8 +28,12 @@ fn list_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 // requires a literal leading dot, so the folder's `**` grant leaves out its
 // `.aquamarine` directory, where the workspace keeps its index; that one is
 // allowed by name. Other dot paths such as `.git` stay closed, and a folder
-// picked only to import from gets no `.aquamarine` grant.
+// picked only to import from gets no `.aquamarine` grant. A `.aquamarine`
+// that is a link could point anywhere, so such a folder gets no grant.
 fn allow_workspace_folder(scope: &Scope, folder: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(folder.join(META)).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{META} in that folder is a link. Choose another folder."));
+    }
     scope
         .allow_directory(folder, true)
         .map_err(|e| e.to_string())?;
@@ -112,28 +116,44 @@ pub fn create_workspace_folder<R: Runtime>(
     Ok(folder)
 }
 
-// Keeps a folder allowed after a restart, and allows its `.aquamarine`
-// now. Only one whose contents are allowed already, as a folder picked in
-// the dialog with them is, can be kept; a folder the parent's pick only
-// lists is refused.
+// The folder `path` names, with links resolved, when its contents are
+// allowed already: a folder picked in the dialog with them, or one inside a
+// workspace folder allowed before. The scope does not say which of those
+// it is. A path with "." or ".." in it, a folder the parent's pick only
+// lists, and a link out of an allowed folder are refused.
+fn kept_path(scope: &Scope, path: &Path) -> Result<PathBuf, String> {
+    let again = || "Choose the folder again.".to_string();
+    let plain = path
+        .components()
+        .all(|c| matches!(c, Component::Prefix(_) | Component::RootDir | Component::Normal(_)));
+    if !path.is_absolute() || !plain {
+        return Err(again());
+    }
+    let folder = fs::canonicalize(path).map_err(|_| again())?;
+    if !folder.is_dir() || !scope.is_allowed(folder.join("a").join("b")) {
+        return Err(again());
+    }
+    Ok(folder)
+}
+
+// Keeps a folder allowed after a restart, and allows its `.aquamarine` now.
 #[tauri::command]
 pub fn keep_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> Result<(), String> {
-    let inside = path.join("a").join("b");
-    if !path.is_absolute() || !path.is_dir() || !app.fs_scope().is_allowed(&inside) {
-        return Err("Choose the folder again.".into());
-    }
-    allow_workspace_folder(&app.fs_scope(), &path)?;
-    remember(&app, &path)
+    let folder = kept_path(&app.fs_scope(), &path)?;
+    allow_workspace_folder(&app.fs_scope(), &folder)?;
+    remember(&app, &folder)
 }
 
 // Stops allowing a folder the workspace moved away from, from the next
-// start on.
+// start on. The scope has no way to take a grant back in this session; a
+// forbid would also refuse the folder if it were picked again.
 #[tauri::command]
 pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> Result<(), String> {
+    let kept = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
     let state = app.state::<Folders>();
     let mut folders = state.0.lock().map_err(|e| e.to_string())?;
     let before = folders.len();
-    folders.retain(|f| f != &path);
+    folders.retain(|f| f != &path && f != &kept);
     if folders.len() != before {
         save(&app, &folders)?;
     }
@@ -142,7 +162,7 @@ pub fn forget_workspace_folder<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{allow_workspace_folder, single_name, META};
+    use super::{allow_workspace_folder, kept_path, single_name, META};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -260,6 +280,48 @@ mod tests {
         assert!(scope.is_allowed(root.0.join("Note.md")));
         assert!(!scope.is_allowed(meta.join("index.json")));
         assert!(!may_rename(&scope, &meta.join("index.json")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_whose_index_directory_is_a_link_gets_no_grant() {
+        let root = TempDir::new("meta-link");
+        let folder = root.0.join("Notes");
+        let outside = root.0.join("outside");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join(META)).unwrap();
+        let scope = plugin_scope();
+        assert!(allow_workspace_folder(&scope, &folder).is_err());
+        assert!(!scope.is_allowed(folder.join("Note.md")));
+        assert!(!scope.is_allowed(folder.join(META).join("secret")));
+        assert!(!scope.is_allowed(outside.join("secret")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_an_allowed_folder_itself_is_kept_never_a_link_out_of_it_or_a_dotted_path() {
+        let root = TempDir::new("keep");
+        let picked = root.0.join("picked");
+        let outside = root.0.join("outside");
+        fs::create_dir_all(picked.join("Notes")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, picked.join("link")).unwrap();
+        let scope = plugin_scope();
+        scope.allow_directory(&picked, true).unwrap();
+        let canonical = fs::canonicalize(&picked).unwrap();
+        assert_eq!(kept_path(&scope, &picked), Ok(canonical.clone()));
+        assert_eq!(kept_path(&scope, &picked.join("Notes")), Ok(canonical.join("Notes")));
+        for refused in [
+            picked.join("link"),
+            outside.clone(),
+            picked.join("Notes").join("..").join("..").join("outside"),
+            picked.join("Notes").join(".."),
+            PathBuf::from("picked"),
+        ] {
+            assert!(kept_path(&scope, &refused).is_err(), "{}", refused.display());
+        }
     }
 
     #[test]
