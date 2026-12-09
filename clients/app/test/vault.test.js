@@ -1239,6 +1239,36 @@ describe("vault", () => {
     expect(fs.files.get("/w/Other.md")).toContain("Mine\n");
   });
 
+  it("archives nothing and imports nothing twice from a run started while the last folder is let go", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/w/Other.md", "Mine\n");
+    fs.forgetFolder = async (p) => { if (p === "/v") await vault.run(); };
+    await vault.open("/w");
+    await expectCleanRun({ server, store, fs, vault, root: "/w" });
+    expect(server.state.requests.filter((r) => /\/archive$/.test(r.path))).toEqual([]);
+    expect(server.state.pages.filter((p) => p.title === "Other")).toHaveLength(1);
+  });
+
+  it("archives nothing and imports nothing twice when another folder is chosen while a run reads the last folder's index", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    fs.files.set("/w/Other.md", "Mine\n");
+    const vault = new Vault(store, fs);
+    const readText = fs.readText;
+    let opening;
+    fs.readText = async (p) => {
+      if (p === "/v/.aquamarine/index.json" && !opening) await (opening = vault.open("/w"));
+      return readText(p);
+    };
+    await vault.run();
+    fs.readText = readText;
+    await vi.waitFor(() => expect(vault.busy).toBe(false));
+    await expectCleanRun({ server, store, fs, vault, root: "/w" });
+    expect(server.state.requests.filter((r) => /\/archive$/.test(r.path))).toEqual([]);
+    expect(server.state.pages.filter((p) => p.title === "Other")).toHaveLength(1);
+  });
+
   it("leaves the notes of held files alone when those files are deleted or fall to five, and never imports them unasked", async () => {
     for (const change of ["deleted", "five left"]) {
       const { server, store, fs, vault: first } = await setup();

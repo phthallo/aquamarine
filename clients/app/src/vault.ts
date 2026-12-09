@@ -418,8 +418,8 @@ export class Vault extends EventTarget {
       throw e;
     }
     this.store.write(pathKey(this.account!), path);
-    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.reset();
+    if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.changed();
     await this.run();
     this.watch();
@@ -569,12 +569,11 @@ export class Vault extends EventTarget {
 
   // An index written for another workspace, or none, starts empty: pull
   // matches the files that name a note of this workspace to it and adopts
-  // the rest as new. `reset` drops the one held when the folder or
-  // workspace changes.
+  // the rest as new. One held for another folder or workspace is not used.
   private async load(): Promise<Held> {
-    if (this.held) return this.held;
     const root = this.root!;
     const account = this.account!;
+    if (this.held?.root === root && this.held.account === account) return this.held;
     let index: Index | null = null;
     try {
       index = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
