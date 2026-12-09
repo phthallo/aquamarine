@@ -403,8 +403,12 @@ pub(super) struct Toolbox {
     reads: Option<Uuid>,
     /// Set once a read of this run opened a key copy; never cleared.
     read: AtomicBool,
-    /// What a keyed run may still do once `read` is set.
+    /// What a keyed run may still do once `read` is set, and a device run
+    /// once `read_on_device` is.
     after_read: AfterRead,
+    /// A device run where notes are end-to-end encrypted: its device may
+    /// have read any of them, which the server cannot see.
+    read_on_device: bool,
     /// What the device of a device run sent, for the tools `on_device` adds.
     device: Option<device::Sent>,
     /// For a run of an extension's workflow: that extension and the scopes
@@ -541,6 +545,7 @@ impl Toolbox {
             reads: None,
             read: AtomicBool::new(false),
             after_read: AfterRead::default(),
+            read_on_device: false,
             device: None,
             limited: None,
         })
@@ -700,9 +705,21 @@ impl Toolbox {
         out
     }
 
-    /// Whether this keyed run has read with a key copy.
+    /// For a device run where notes are end-to-end encrypted: it counts as
+    /// having read them from its start, and `save` is the workflow's "save
+    /// after read". It searches nothing, as `no_outbound` left it.
+    pub(super) fn read_on_device(&mut self, save: bool) {
+        self.read_on_device = true;
+        self.after_read = AfterRead {
+            search: false,
+            save,
+        };
+    }
+
+    /// Whether this run has read encrypted data: a keyed run once it read
+    /// with a key copy, a device run where notes are encrypted from its start.
     pub(super) fn has_read(&self) -> bool {
-        self.reads.is_some() && self.read.load(Ordering::SeqCst)
+        self.read_on_device || (self.reads.is_some() && self.read.load(Ordering::SeqCst))
     }
 
     /// Whether `web_search` is refused now: the run has read and the grant
@@ -721,21 +738,29 @@ impl Toolbox {
     }
 
     /// Whether a change outside encrypted collections waits for the member
-    /// because the run has read and the grant does not allow saving after
-    /// that.
+    /// because the run has read and its permission (the key copy's for a
+    /// keyed run, the workflow's for a device run) does not allow saving
+    /// after that. The one rule for server, keyed and device runs.
     pub(super) fn holds_plain_saves(&self) -> bool {
         self.has_read() && !self.after_read.save
     }
 
-    /// Whether a plain save now uses the grant's permission to save after
-    /// reading, which its owner is told of.
+    /// Whether a plain save now uses the permission to save after reading,
+    /// which its owner is told of.
     pub(super) fn saves_after_read(&self) -> bool {
         self.has_read() && self.after_read.save
     }
 
-    /// For a keyed run, the system prompt's sentences on what changes once
-    /// it has read encrypted data.
+    /// For a keyed or device run, the system prompt's sentences on what
+    /// changes once it has read encrypted data.
     pub(super) fn after_read_prompt(&self, saves: bool) -> String {
+        if self.read_on_device {
+            return if saves && !self.after_read.save {
+                "\n\nThis run has read encrypted data, so its changes outside encrypted records wait for the person instead of being saved.".into()
+            } else {
+                String::new()
+            };
+        }
         if self.reads.is_none() {
             return String::new();
         }

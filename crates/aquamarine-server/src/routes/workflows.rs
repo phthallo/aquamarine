@@ -105,7 +105,7 @@ macro_rules! columns {
         "w.id, w.name, w.instructions, w.saves, w.enabled, w.remote_server_ids, w.fetches, \
          w.failures, w.trigger, w.days, w.run_at, w.every_hours, w.next_run_at, w.on_record, \
          w.on_action, w.may_loop_client, w.tool, w.tool_arguments, w.extension_id, \
-         w.extension_key, w.runs_on"
+         w.extension_key, w.runs_on, w.save_after_read"
     };
 }
 const COLUMNS: &str = columns!();
@@ -204,6 +204,9 @@ struct Workflow {
     extension: Option<(String, String)>,
     /// `server`, or `device` for one an open app of its owner starts.
     runs_on: String,
+    /// Whether a run its device drives, once it has read encrypted notes,
+    /// still saves changes outside encrypted collections at once.
+    save_after_read: bool,
 }
 
 impl Workflow {
@@ -230,6 +233,7 @@ impl Workflow {
             may_loop: None,
             extension: None,
             runs_on: "server".into(),
+            save_after_read: false,
         }
     }
 
@@ -259,6 +263,7 @@ impl Workflow {
                 .try_get::<Option<String>, _>("extension_id")?
                 .zip(row.try_get::<Option<String>, _>("extension_key")?),
             runs_on: row.try_get("runs_on")?,
+            save_after_read: row.try_get("save_after_read")?,
         })
     }
 
@@ -407,6 +412,7 @@ fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
         "device_context": Value::Null,
         "waiting_for_device": row.try_get::<i64, _>("waiting_for_device")?,
         "runs_on": workflow.runs_on,
+        "save_after_read": workflow.save_after_read,
         "due": row.try_get::<Option<bool>, _>("due")?.unwrap_or(false),
         "extension": workflow.extension.as_ref().map(|(id, key)| json!({
             "id": id,
@@ -464,6 +470,7 @@ struct WorkflowPatch {
     on_record: Patch<String>,
     on_action: Patch<String>,
     runs_on: Patch<String>,
+    save_after_read: Patch<bool>,
     remote_server_ids: Option<Vec<Value>>,
 }
 
@@ -509,6 +516,9 @@ impl Workflow {
         }
         if let Some(Some(runs_on)) = p.runs_on.sent() {
             self.runs_on = runs_on;
+        }
+        if let Some(Some(save)) = p.save_after_read.sent() {
+            self.save_after_read = save;
         }
         if let Some(ids) = p.remote_server_ids {
             let mut servers = Vec::new();
@@ -738,9 +748,10 @@ async fn create(
     sqlx::query(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
          remote_server_ids, fetches, trigger, days, run_at, every_hours, next_run_at, \
-         created_at, updated_at, on_record, on_action, tool, tool_arguments, runs_on) \
+         created_at, updated_at, on_record, on_action, tool, tool_arguments, runs_on, \
+         save_after_read) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, \
-         $18, $19, $20)",
+         $18, $19, $20, $21)",
     )
     .bind(workflow.id)
     .bind(ctx.account.id)
@@ -762,6 +773,7 @@ async fn create(
     .bind(&workflow.tool)
     .bind(&workflow.tool_arguments)
     .bind(&workflow.runs_on)
+    .bind(workflow.save_after_read)
     .execute(&mut *tx)
     .await?;
     if workflow.watched().is_some() {
@@ -866,8 +878,8 @@ async fn update_once(
          run_at = $12, every_hours = $13, next_run_at = $14, on_record = $15, on_action = $16, \
          may_loop_client = CASE WHEN $9 THEN NULL ELSE may_loop_client END, tool = $17, \
          tool_arguments = $18, resumed_at = CASE WHEN $9 THEN $10 ELSE resumed_at END, \
-         runs_on = $19, claimed_until = CASE WHEN $5 THEN claimed_until END \
-         WHERE id = $1",
+         runs_on = $19, claimed_until = CASE WHEN $5 THEN claimed_until END, \
+         save_after_read = $20 WHERE id = $1",
     )
     .bind(workflow.id)
     .bind(&workflow.name)
@@ -888,6 +900,7 @@ async fn update_once(
     .bind(&workflow.tool)
     .bind(&workflow.tool_arguments)
     .bind(&workflow.runs_on)
+    .bind(workflow.save_after_read)
     .execute(&mut *tx)
     .await?;
     let definition = Definition {

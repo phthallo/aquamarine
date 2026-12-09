@@ -309,6 +309,7 @@ pub(crate) async fn reach(
         reads: None,
         read: AtomicBool::new(false),
         after_read: AfterRead::default(),
+        read_on_device: false,
         device: None,
         limited: None,
     };
@@ -685,6 +686,7 @@ mod tests {
             reads: None,
             read: AtomicBool::new(false),
             after_read: AfterRead::default(),
+            read_on_device: false,
             device: Some(sent),
             limited: None,
         };
