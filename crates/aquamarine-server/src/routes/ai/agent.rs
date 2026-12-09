@@ -1079,9 +1079,11 @@ async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
 fn refusal(stop: &Stop, id: Uuid) -> ApiError {
     match stop {
         Stop::Cancelled => ApiError::new(StatusCode::CONFLICT, RUN_ENDED),
-        Stop::Provider(message) | Stop::Model(message) => params::invalid(&[message.clone()]),
+        Stop::Provider(message) | Stop::Model(message) => {
+            params::invalid(std::slice::from_ref(message))
+        }
         Stop::Broken(reason) => {
-            let reason: &'static str = *reason;
+            let reason: &'static str = reason;
             tracing::error!(%id, reason, "a device's run could not go on");
             super::internal(reason)
         }

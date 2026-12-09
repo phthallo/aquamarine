@@ -201,24 +201,30 @@ export async function runDueWorkflows(store: Store, wait = sleep) {
   }
 }
 
-// Tells the server what this session can do for workflows. An older server
-// has no such route.
-export function reportCapabilities(store: Store) {
-  const desktop = inTauri();
-  return store.api.reportCapabilities({ runs_workflows: true, background: desktop, platform: desktop ? "desktop" : "browser" }).catch(() => {});
-}
-
 // On a workspace's first sync, then every minute on the desktop and every
-// 15 minutes in a browser. The capabilities go once per session and workspace.
+// 15 minutes in a browser. The capabilities go once per session and
+// workspace, and again when whether this device can take a run changes.
 export function watchDeviceWorkflows(store: Store) {
   let checked: string | null = null;
-  let reported: string | null = null;
+  let seen: string | null = null;
+  let sent: string | null = null;
+  // Tells the server whether this session can take a device run. An older
+  // server has no such route.
+  async function report() {
+    const session = `${store.token}|${store.accountId}`;
+    const runs = await ready(store);
+    if (sent === `${session}|${runs}`) return;
+    sent = `${session}|${runs}`;
+    const desktop = inTauri();
+    await store.api.reportCapabilities({ runs_workflows: runs, background: desktop, platform: desktop ? "desktop" : "browser" }).catch(() => {});
+  }
   store.subscribe(() => {
     if (!store.syncedAt) return;
-    const session = `${store.token}|${store.accountId}`;
-    if (reported !== session) {
-      reported = session;
-      void reportCapabilities(store);
+    // Cheap to read on every change; `ready` itself may load the keys.
+    const state = `${store.token}|${store.accountId}|${store.aiEnabled}|${store.holdsNotesKey}`;
+    if (seen !== state) {
+      seen = state;
+      void report();
     }
     if (checked === store.accountId) return;
     checked = store.accountId;

@@ -199,7 +199,7 @@ fn sentence(items: &[String]) -> String {
 
 // The dialog's title and text.
 pub fn statement(grant: &Grant) -> (String, String) {
-    compose(&[grant.workflow_name.clone()], grant)
+    compose(std::slice::from_ref(&grant.workflow_name), grant)
 }
 
 // One dialog for the copies of several workflows. Every value the statement

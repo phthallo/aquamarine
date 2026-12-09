@@ -7,32 +7,26 @@ import type { Store } from "./store";
 import type { Workflow, WorkflowKeyHolder } from "./types";
 import { keysFor, type CollectionKeys, type WorkflowKeyAsk } from "./collection_keys";
 import { KeyError } from "./account_keys";
-import { errorText, note } from "./notify";
+import { attempt, errorText, note } from "./notify";
 
 // What a copy made by default is given: the longest time the server allows,
 // and neither permission to search or save after reading.
 export const FALLBACK_DAYS = 90;
 const RENEW_WITHIN_MS = 14 * 86_400_000;
 
-// Kept on this device until the server stores it as a member preference.
-const offKey = (store: Store) => `workflow_fallback_off|${store.server}|${store.accountId}|${store.me?.user?.id ?? ""}`;
-
-function offList(store: Store): string[] {
-  try {
-    const list = JSON.parse(store.read(offKey(store)) || "[]");
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
+// The member's `workflow_fallback` preference, so a switch follows them to
+// every device: "<extension_id>|<collection>" is false when off, missing when on.
+function switches(store: Store): Record<string, unknown> {
+  const value = store.preferences.workflow_fallback;
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-export const fallbackOn = (store: Store, extensionId: string, collection: string) => !offList(store).includes(`${extensionId}|${collection}`);
+export const fallbackOn = (store: Store, extensionId: string, collection: string) => switches(store)[`${extensionId}|${collection}`] !== false;
 
 export function setFallback(store: Store, extensionId: string, collection: string, on: boolean) {
   const id = `${extensionId}|${collection}`;
-  const list = offList(store).filter((x) => x !== id);
-  store.write(offKey(store), JSON.stringify(on ? list : [...list, id]));
-  store.changed();
+  const rest = Object.fromEntries(Object.entries(switches(store)).filter(([k]) => k !== id));
+  attempt(() => store.updatePreferences({ workflow_fallback: on ? rest : { ...rest, [id]: false } }));
 }
 
 // A workflow that reads encrypted collections: it runs on the member's

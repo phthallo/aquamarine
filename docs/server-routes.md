@@ -137,6 +137,7 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/token (calls GitHub)
 - [x] POST /api/v1/session/github/web
 - [x] POST /api/v1/session/github/web/token
+- [x] PUT /api/v1/session/capabilities (Rust only: `runs_workflows`, `background`, `platform`; case `ai/workflows-device-first`)
 - [x] POST /api/v1/profile
 - [x] POST /api/v1/accounts
 - [x] DELETE /api/v1/accounts/:id
@@ -509,6 +510,7 @@ are ported.
 - [x] PATCH /api/v1/ai/providers/:id
 - [x] DELETE /api/v1/ai/providers/:id
 - [x] POST /api/v1/ai/providers/:id/test (sends one request to the provider: Anthropic or an OpenAI-compatible endpoint)
+- [x] GET /api/v1/ai/providers/:id/key (Rust only: the provider's kind, address, model and API key, to the member's own full session only; case `ai/workflows-device-loop`)
 - [x] PATCH /api/v1/ai/web_search
 - [x] DELETE /api/v1/ai/web_search
 - [x] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
@@ -625,6 +627,9 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
+- [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
+- [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)
 - [x] POST /api/v1/ai/actions/batch (Rust only)
@@ -1656,7 +1661,7 @@ logged with origin `agent`, so it starts no workflow.
 - [x] POST /api/v1/workflows
 - [x] PATCH /api/v1/workflows/:id
 - [x] DELETE /api/v1/workflows/:id
-- [x] POST /api/v1/workflows/:id/run
+- [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/workflows/:id/runs
 - [x] GET /api/v1/workflows/key_holder
 - [x] GET /api/v1/workflows/keys

@@ -40,15 +40,23 @@ describe("device workflows", () => {
     store.stop();
   });
 
-  it("tells the server once per session that a browser runs workflows only while open", async () => {
+  it("tells the server that a browser runs workflows only while open, and takes runs only once the member's AI is on", async () => {
     vi.useFakeTimers({ toFake: ["setInterval"] });
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     watchDeviceWorkflows(store);
+    const reports = async () => {
+      await new Promise((done) => setTimeout(done, 0));
+      return server.state.requests.filter((r: { path: string }) => r.path === "/session/capabilities").map((r: { body: unknown }) => r.body);
+    };
     await store.refresh();
     await store.refresh();
-    expect(server.state.requests.filter((r: { path: string }) => r.path === "/session/capabilities").map((r: { method: string; body: unknown }) => [r.method, r.body]))
-      .toEqual([["PUT", { runs_workflows: true, background: false, platform: "browser" }]]);
+    const off = { runs_workflows: false, background: false, platform: "browser" };
+    expect(await reports()).toEqual([off]);
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    await store.refresh();
+    expect(await reports()).toEqual([off, { ...off, runs_workflows: true }]);
     vi.clearAllTimers();
     vi.useRealTimers();
     store.stop();

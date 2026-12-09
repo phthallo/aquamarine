@@ -5,7 +5,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
 import { CORE, keysFor } from "../src/collection_keys";
 import { KeyError, type KeyBackend, type WorkflowKeyGrant, type WorkflowKeyRequest } from "../src/account_keys";
-import { askForCopies, fallbackOn, setFallback } from "../src/workflow_fallback";
+import { askForCopies, setFallback } from "../src/workflow_fallback";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
@@ -371,7 +371,9 @@ describe("a workflow's key to encrypted data", () => {
     await wait();
     expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/workflows/w1/key"]);
     expect(toggle().checked).toBe(false);
-    expect(fallbackOn(store, CORE, "pages")).toBe(false);
+    // The switch is a member preference, so the member's other devices see it off.
+    await store.flush();
+    expect(server.me.account.preferences.workflow_fallback).toEqual({ [`${CORE}|pages`]: false });
   });
 
   it("says on delete that changes waiting for a device are discarded", async () => {
