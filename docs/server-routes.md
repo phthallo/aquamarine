@@ -510,7 +510,7 @@ are ported.
 - [x] PATCH /api/v1/ai/providers/:id
 - [x] DELETE /api/v1/ai/providers/:id
 - [x] POST /api/v1/ai/providers/:id/test (sends one request to the provider: Anthropic or an OpenAI-compatible endpoint)
-- [x] GET /api/v1/ai/providers/:id/key (Rust only: the provider's kind, address, model and API key, to the member's own full session only; case `ai/workflows-device-loop`)
+- [x] GET /api/v1/ai/providers/:id/key (Rust only: the provider's kind, address, model and API key, to the member's own full session or one of their runners (Unit 28) only; case `ai/workflows-device-loop`)
 - [x] PATCH /api/v1/ai/web_search
 - [x] DELETE /api/v1/ai/web_search
 - [x] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
