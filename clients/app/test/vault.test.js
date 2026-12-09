@@ -897,6 +897,27 @@ describe("vault", () => {
     store.stop();
   });
 
+  it("makes no note before the workspace's first sync from a file that names a note this device has not loaded yet", async () => {
+    const { server, store: first, fs, vault: firstVault } = await setup();
+    await firstVault.run();
+    await first.saveNow();
+    first.stop();
+    server.state.pages.push({ id: "p9", title: "New", body: "From the other device\n", updated_at: "2026-11-05T10:00:00Z" });
+    fs.files.set("/v/New.md", "---\naquamarine-id: p9\n---\nFrom the other device\n");
+    // A restart offline with the index in place.
+    server.state.down = true;
+    const store = Store.load(first.storage, { fetch: server.fetch });
+    const vault = new Vault(store, fs);
+    await vault.run();
+    expect([...store.pages.values()].filter((p) => p.title === "New")).toEqual([]);
+    server.state.down = false;
+    await store.refresh();
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.filter((p) => p.title === "New").map((p) => p.id)).toEqual(["p9"]);
+    store.stop();
+  });
+
   it("never writes a note over a file the folder's index does not track", async () => {
     const { store, fs, vault } = await setup();
     fs.watch = () => () => {};

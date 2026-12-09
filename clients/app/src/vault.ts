@@ -1123,6 +1123,8 @@ export class Vault extends EventTarget {
         touched = true;
         continue;
       }
+      // Before the first sync, the note a file names may only not be loaded yet.
+      if (at < 0 && named && !owner && !store.syncedAt) { this.dirty = true; continue; }
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
       index.pages[id].path = rel;
