@@ -1101,7 +1101,7 @@ async fn run_now(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut notes = DeviceNotes::parse(&params, ctx.zone)?;
-    let driven = DeviceLoop::parse(&params, ctx.zone)?;
+    let mut driven = DeviceLoop::parse(&params, ctx.zone)?;
     if driven.is_some() && notes.is_some() {
         return Err(params::invalid(&[
             "A run its device drives is sent no notes".to_string(),
@@ -1145,8 +1145,13 @@ async fn run_now(
         false
     };
     // The context goes only as far as the tools the run will be offered.
-    if let Some(notes) = notes.as_mut()
-        && let Some(sent) = notes.context.as_mut()
+    let context = match (notes.as_mut(), driven.as_mut()) {
+        (Some(notes), _) => Some(&mut notes.context),
+        (_, Some(driven)) => Some(&mut driven.context),
+        _ => None,
+    };
+    if let Some(context) = context
+        && let Some(sent) = context.as_mut()
     {
         let reach = device_reach(
             &mut tx,
@@ -1158,7 +1163,7 @@ async fn run_now(
         .await?;
         sent.narrow(&reach);
         if sent.is_empty() {
-            notes.context = None;
+            *context = None;
         }
     }
     let sent = match (&notes, &driven) {
@@ -1225,6 +1230,10 @@ pub(crate) struct DeviceLoop {
     /// As for [`DeviceNotes`].
     through: Option<String>,
     more: bool,
+    /// The records the device puts in its own `<device_context>`, by id and
+    /// `updated_at` only, so that the run is offered the tools that change
+    /// them and a change to one saved since is refused.
+    context: Option<DeviceContext>,
 }
 
 impl DeviceLoop {
@@ -1265,6 +1274,7 @@ impl DeviceLoop {
                 .get("more")
                 .and_then(params::boolean)
                 .unwrap_or(false),
+            context: DeviceContext::parse_ids(params.get("context"), zone)?,
         }))
     }
 }
@@ -1395,9 +1405,9 @@ impl DeviceNotes {
     }
 }
 
-/// After a run with notes from a device ends: cuts the notes and the
-/// context after them from its prompt and its row's context, and drops its
-/// transcript, which holds them too.
+/// After a run with notes or a context from a device ends: cuts the notes
+/// and the context after them from its prompt and its row's context, and
+/// drops its transcript, which holds them too.
 pub(crate) async fn forget_device_notes(
     conn: &mut PgConnection,
     run: Uuid,
@@ -1405,7 +1415,8 @@ pub(crate) async fn forget_device_notes(
     sqlx::query(
         "UPDATE ai_runs SET prompt = split_part(prompt, $2, 1), transcript = '[]'::jsonb, \
          context = context - 'device_notes' - 'device_context' \
-         WHERE id = $1 AND status <> 'running' AND context ? 'device_notes'",
+         WHERE id = $1 AND status <> 'running' \
+         AND (context ? 'device_notes' OR context ? 'device_context')",
     )
     .bind(run)
     .bind(NOTES_MARK)
@@ -2172,6 +2183,9 @@ async fn begin(
         if !driven.memory_notes.is_empty() {
             let ids: Vec<String> = driven.memory_notes.iter().map(Uuid::to_string).collect();
             context["memory_notes"] = json!(ids);
+        }
+        if let Some(sent) = driven.context.as_ref() {
+            context["device_context"] = sent.stored();
         }
         if matches!(trigger, Trigger::Due) {
             context["notes_through"] = json!(driven.through);

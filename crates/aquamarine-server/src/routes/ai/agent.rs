@@ -2016,8 +2016,30 @@ async fn handle(
         toolbox::device::Check::Sealed => true,
         toolbox::device::Check::Other => false,
     };
-    if !on_device && writes_memory(conn, run, tool, &args).await? {
+    if writes_memory(conn, run, tool, &args).await? {
         return Ok(result(&call.id, toolbox::device::MEMORY_REFUSED, true));
+    }
+    if on_device
+        && let (Some(record), Some(read)) = (
+            args.get("id")
+                .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok()),
+            tools.device_read_at(&args),
+        )
+        && let Some(stale) = actions::device_edit_stale(
+            conn,
+            run.account_id,
+            run.id,
+            record,
+            read,
+            tool.extension.is_none(),
+        )
+        .await?
+    {
+        return Ok(result(
+            &call.id,
+            format!("{stale} Leave it: the next run reads it again."),
+            true,
+        ));
     }
     // A device run checked the body against the note its device sent.
     if tool.server.is_none() && !on_device && replaces_body(&tool.name, &args) {
@@ -2327,7 +2349,7 @@ pub(super) async fn propose(
 
 /// Whether an extension's workflow run asks to write the note titled
 /// "memory", which it never may. A device run's writes to the notes it was
-/// sent are checked by `check_device`.
+/// sent with their titles are also checked by `check_device`.
 async fn writes_memory(
     conn: &mut PgConnection,
     run: &Run,

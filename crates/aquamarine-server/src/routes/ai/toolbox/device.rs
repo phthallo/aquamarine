@@ -49,10 +49,17 @@ fn is_people(declared: &Declared) -> bool {
 /// The `context` a device sends with a run: `{ notes: [{ id, title, body,
 /// cut, updated_at }], people: [{ id, name, close, updated_at }] }`. Either
 /// may be left out. `updated_at` is the record's as the device decrypted it.
+/// A run its device drives sends the same without any text (`parse_ids`):
+/// `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }`.
 pub(crate) struct Context {
     notes: Vec<Note>,
     people: Option<Vec<Person>>,
+    /// False for a run its device drives: the server has ids and times
+    /// only, and the device answers reads itself.
+    text: bool,
 }
+
+pub(crate) const CONTEXT_TEXT_REFUSED: &str = "A run its device drives is sent no record text: send each context item's id, updated_at and cut only";
 
 struct Note {
     id: Uuid,
@@ -85,6 +92,15 @@ pub(crate) fn is_memory(title: &str) -> bool {
 impl Context {
     /// `None` when the request sends no `context`.
     pub(crate) fn parse(sent: Option<&Value>, zone: Tz) -> Result<Option<Self>, ApiError> {
+        Self::parse_as(sent, zone, true)
+    }
+
+    /// For a run its device drives: as `parse`, refusing any record text.
+    pub(crate) fn parse_ids(sent: Option<&Value>, zone: Tz) -> Result<Option<Self>, ApiError> {
+        Self::parse_as(sent, zone, false)
+    }
+
+    fn parse_as(sent: Option<&Value>, zone: Tz, with_text: bool) -> Result<Option<Self>, ApiError> {
         let Some(sent) = sent.filter(|v| !v.is_null()) else {
             return Ok(None);
         };
@@ -92,6 +108,20 @@ impl Context {
         let sent = sent
             .as_object()
             .ok_or_else(|| refused("Context must be an object"))?;
+        let has_text = |item: &Value| {
+            ["title", "body", "name", "close"]
+                .iter()
+                .any(|key| item.get(*key).is_some_and(|v| !v.is_null()))
+        };
+        if !with_text {
+            for key in ["notes", "people"] {
+                if let Some(Value::Array(items)) = sent.get(key)
+                    && items.iter().any(has_text)
+                {
+                    return Err(refused(CONTEXT_TEXT_REFUSED));
+                }
+            }
+        }
         let list = |key: &str| -> Result<Option<&Vec<Value>>, ApiError> {
             match sent.get(key) {
                 None | Some(Value::Null) => Ok(None),
@@ -169,7 +199,11 @@ impl Context {
                 format!("The context is longer than {CONTEXT_CHARS} characters. Send less."),
             ));
         }
-        Ok(Some(Self { notes, people }))
+        Ok(Some(Self {
+            notes,
+            people,
+            text: with_text,
+        }))
     }
 
     /// Drops what the run may not be offered tools for.
@@ -223,24 +257,31 @@ impl Context {
             .notes
             .iter()
             .map(|n| {
-                json!({
-                    "id": n.id.to_string(), "title": n.title, "body": n.body, "whole": n.whole,
-                    "updated_at": stamp(n.updated_at),
-                })
+                let mut note = json!({
+                    "id": n.id.to_string(), "whole": n.whole, "updated_at": stamp(n.updated_at),
+                });
+                if self.text {
+                    note["title"] = json!(n.title);
+                    note["body"] = json!(n.body);
+                }
+                note
             })
             .collect();
         let people = self.people.as_ref().map(|people| {
             people
                 .iter()
                 .map(|p| {
-                    json!({
-                        "id": p.id.to_string(), "name": p.name, "close": p.close,
-                        "updated_at": stamp(p.updated_at),
-                    })
+                    let mut person =
+                        json!({ "id": p.id.to_string(), "updated_at": stamp(p.updated_at) });
+                    if self.text {
+                        person["name"] = json!(p.name);
+                        person["close"] = p.close.clone();
+                    }
+                    person
                 })
                 .collect::<Vec<Value>>()
         });
-        json!({ "notes": notes, "people": people })
+        json!({ "notes": notes, "people": people, "text": self.text })
     }
 }
 
@@ -329,13 +370,16 @@ pub(crate) struct Sent {
     read_at: HashMap<String, NaiveDateTime>,
     /// The tools `on_device` added, which `check` applies to.
     added: Vec<String>,
+    /// As [`Context`]'s: false when the device sent ids and times only.
+    text: bool,
 }
 
 struct SentNote {
     /// Lowercase.
     id: String,
     title: String,
-    body: String,
+    /// `None` when the device drives the run and sent no text.
+    body: Option<String>,
     /// The device sent the whole body.
     whole: bool,
 }
@@ -344,6 +388,7 @@ impl Sent {
     /// From the run's `context.device_context`, which only `begin` writes.
     pub(crate) fn from_context(context: &Map<String, Value>) -> Option<Self> {
         let stored = context.get("device_context")?.as_object()?;
+        let text = stored.get("text").and_then(Value::as_bool).unwrap_or(true);
         let mut read_at = HashMap::new();
         let notes = stored
             .get("notes")
@@ -358,7 +403,11 @@ impl Sent {
                 Some(SentNote {
                     id,
                     title: n.get("title").and_then(Value::as_str).unwrap_or("").into(),
-                    body: n.get("body")?.as_str()?.to_string(),
+                    body: match n.get("body").and_then(Value::as_str) {
+                        Some(body) => Some(body.to_string()),
+                        None if text => return None,
+                        None => None,
+                    },
                     whole: n.get("whole").and_then(Value::as_bool).unwrap_or(false),
                 })
             })
@@ -389,6 +438,7 @@ impl Sent {
             people,
             read_at,
             added: Vec::new(),
+            text,
         })
     }
 
@@ -453,9 +503,10 @@ impl Toolbox {
         }
         if sent.people.is_some() {
             for declared in extension_tools::declared(conn, account).await? {
+                // Without the text, the device answers reads itself.
                 if !is_people(&declared)
                     || !declared.encrypted()
-                    || !(declared.updates() || declared.reads())
+                    || !(declared.updates() || (sent.text && declared.reads()))
                     || self.tools.iter().any(|t| t.name == declared.name)
                 {
                     continue;
@@ -517,7 +568,11 @@ impl Toolbox {
                     .to_string(),
             );
         }
-        if tool.name == "notes_replace_section" {
+        // Without the text, the device checks the heading when it applies
+        // the change.
+        if tool.name == "notes_replace_section"
+            && let Some(body) = body
+        {
             let heading = args.get("heading").map(params::to_s).unwrap_or_default();
             if let Err(no) = workspace::with_section(body, &heading, "") {
                 return Check::Refused(no.message("The note has no heading with that text."));

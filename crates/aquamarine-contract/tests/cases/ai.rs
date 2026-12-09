@@ -4368,6 +4368,9 @@ fn workflow_extension_steps(
 /// those only, as far as the extension's scopes reach; the device seals the
 /// edit on accept. People are not sent to a workflow whose scopes don't
 /// reach them. When the run ends, the server keeps none of what was sent.
+/// A run its device drives sends the same context without text, gets the
+/// same tools, and an edit of a note saved since the device read it is
+/// refused when it is made.
 fn workflow_device_context(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -4554,6 +4557,81 @@ fn workflow_device_context(env: &Env) -> Outcome {
         applied.same("/status", json!("applied"))?;
         applied.same("/arguments", json!({ "id": page }))?;
         ws.get("/workflows")?.same("/0/waiting", json!(0))?;
+
+        // A run its device drives sends the context by id and time only:
+        // it gets the same tools, and an edit of a note saved since is
+        // refused when it is made.
+        let read = ws.get(&format!("/pages/{page}"))?.at("/updated_at").clone();
+        let run_loop = |note: Value| {
+            ws.post(
+                &format!("/workflows/{id}/run"),
+                json!({ "loop": "device", "context": { "notes": [note] } }),
+            )
+        };
+        run_loop(json!({ "id": page, "title": "Health", "updated_at": read }))?.refused(
+            422,
+            "A run its device drives is sent no record text: send each context item's id, updated_at and cut only",
+        )?;
+        let started = run_loop(json!({ "id": page, "cut": false, "updated_at": read }))?;
+        started.status(201)?;
+        let offered: Vec<&str> = started
+            .at("/tools")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        if !offered.contains(&"notes_replace_section") {
+            return Err(format!("the device's run was offered {offered:?}"));
+        }
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("no run_id")?
+            .to_string();
+        let edit = |text: &str| {
+            ws.post(
+                &format!("/ai/runs/{run}/tool_calls"),
+                json!({ "calls": [{ "id": "e", "name": "notes_replace_section", "arguments": { "id": page, "heading": "Health", "text": text } }] }),
+            )
+        };
+        edit("MARK-LOOP")?.same("/results/0/is_error", json!(false))?;
+        let proposed: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT string_agg(status || ' ' || read_on_device::text, ', ') FROM ai_actions \
+                 WHERE ai_run_id = $1",
+            )
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if proposed != "proposed true" {
+            return Err(format!("the device's edit stands as {proposed:?}"));
+        }
+        shift("+")?;
+        let stale = edit("MARK-STALE")?;
+        stale.same("/results/0/is_error", json!(true))?;
+        if !stale
+            .at("/results/0/content")
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("This note changed after the update read it.")
+        {
+            return Err(format!(
+                "a stale edit was answered {}",
+                stale.at("/results/0")
+            ));
+        }
+        ws.post(
+            &format!("/ai/runs/{run}/finish"),
+            json!({ "reply": "Done." }),
+        )?
+        .same("/status", json!("done"))?;
+        let kept: Value = env.scalar(
+            sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+                .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if kept.get("device_context").is_some() {
+            return Err(format!("the run kept its device's context: {kept}"));
+        }
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
