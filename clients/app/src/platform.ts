@@ -100,8 +100,8 @@ export function localFs(): LocalFs | null {
   return {
     readText: async (path) => (await fs()).readTextFile(path),
     writeText: async (path, text, mode) => (await fs()).writeTextFile(path, text, mode == null ? undefined : { mode }),
-    // Needs the fs plugin's stat permission; refused without it, and the
-    // mode is then not kept.
+    // Needs the fs plugin's stat permission (`fs:allow-stat` in
+    // capabilities/default.json); where it is refused the mode is not kept.
     mode: async (path) => {
       const mode = (await (await fs()).stat(path)).mode;
       return mode == null ? null : mode & 0o7777;
