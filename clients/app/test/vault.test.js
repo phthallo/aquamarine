@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault";
+import { Vault, NOTICE_ACTIONS, pagePath, pageMarkdown, taskLine } from "../src/vault";
 import { undoLast } from "../src/notify";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 
@@ -1292,6 +1292,87 @@ describe("vault", () => {
     expect(server.state.pages.find((p) => p.title === "Day 1 (from folder)").body).toBe("Day 1 notes from a backup\n");
     await vault.run();
     expect(fs.files.get("/v/Day 1.md")).toContain("Day 1 notes\n");
+  });
+
+  // Files with no id line, as another app or a person makes them.
+  function dropFiles(fs, count) {
+    const dropped = new Map();
+    for (let i = 1; i <= count; i++) dropped.set(`/v/${i % 2 ? "Inbox/" : ""}Idea ${i}.md`, `Idea ${i} text\n`);
+    for (const [path, text] of dropped) fs.files.set(path, text);
+    return dropped;
+  }
+  const ideas = (pages) => [...pages].filter((p) => /^Idea \d+$/.test(p.title));
+
+  it("makes no note from more than five new files in the folder until asked, and then makes each once", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    const dropped = dropFiles(fs, 6);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    expect(ideas(server.state.pages)).toEqual([]);
+    expect([...store.pages.values()].map((p) => p.title)).not.toContain("Inbox");
+    for (const [path, text] of dropped) expect(fs.files.get(path)).toBe(text);
+    expect(vault.notices.map((n) => [n.text, NOTICE_ACTIONS[n.kind]])).toEqual([["6 files in the folder aren't notes yet.", "Import as notes"]]);
+
+    await vault.act("new");
+    await store.flush();
+    await vault.run();
+    await store.flush();
+    expect(ideas(server.state.pages).map((p) => p.title).sort()).toEqual([1, 2, 3, 4, 5, 6].map((i) => `Idea ${i}`).sort());
+    expect(vault.notices).toEqual([]);
+    await expectCleanRun({ server, store, fs, vault });
+    expect(ideas(server.state.pages)).toHaveLength(6);
+  });
+
+  it("makes notes from five new files in the folder without asking", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    dropFiles(fs, 5);
+    await vault.run();
+    await store.flush();
+    expect(ideas(server.state.pages)).toHaveLength(5);
+    expect(vault.notices).toEqual([]);
+    await expectCleanRun({ server, store, fs, vault });
+  });
+
+  it("matches the files of known notes in a folder with no index and makes no note from twenty other files until asked", async () => {
+    const { server, store, fs, vault } = await setup();
+    const known = {
+      "/v/Trip.md": "---\naquamarine-id: p1\n---\n# Plan\n",
+      "/v/Trip/Packing.md": "---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n",
+      "/v/A-B test-.md": "---\naquamarine-id: p3\n---\n"
+    };
+    for (const [path, text] of Object.entries(known)) fs.files.set(path, text);
+    const dropped = dropFiles(fs, 20);
+    await vault.run();
+    await vault.run();
+    await store.flush();
+    const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
+    expect(Object.fromEntries(["p1", "p2", "p3"].map((id) => [id, index.pages[id]?.path]))).toEqual({ p1: "Trip.md", p2: "Trip/Packing.md", p3: "A-B test-.md" });
+    expect(ideas(server.state.pages)).toEqual([]);
+    for (const [path, text] of dropped) expect(fs.files.get(path)).toBe(text);
+    expect(vault.notices.map((n) => n.text)).toEqual(["20 files in the folder aren't notes yet."]);
+    await vault.act("new");
+    await vi.waitFor(() => expect(ideas(store.pages.values())).toHaveLength(20));
+    await store.flush();
+    expect(ideas(server.state.pages)).toHaveLength(20);
+    await vi.waitFor(() => expect(vault.busy).toBe(false));
+    await expectCleanRun({ server, store, fs, vault });
+  });
+
+  it("does not list again a dismissed notice about the same new files, and lists it once the files change", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    dropFiles(fs, 6);
+    await vault.run();
+    await vault.dismiss("new");
+    await vault.run();
+    expect(vault.notices).toEqual([]);
+    fs.files.set("/v/Idea 7.md", "Idea 7 text\n");
+    await vault.run();
+    expect(vault.notices.map((n) => n.text)).toEqual(["7 files in the folder aren't notes yet."]);
+    expect(ideas(store.pages.values())).toEqual([]);
   });
 
   it("imports nothing and keeps each folder's index to its own files when another folder is chosen during a run, after Import was pressed", async () => {
