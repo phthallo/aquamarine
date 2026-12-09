@@ -53,16 +53,22 @@ async function setup(): Promise<Setup> {
   return { server, storage, store, gone };
 }
 
+async function openNote(store: Store) {
+  const screen = pageScreen(store, nav, "p1");
+  document.body.append(screen.el);
+  await vi.waitFor(() => expect(screen.el.querySelector(".mode button[aria-label=Source]")).not.toBeNull());
+  screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Source]")!.click();
+  await vi.waitFor(() => expect(screen.el.querySelector(".source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
+  return { screen, view: EditorView.findFromDOM(screen.el.querySelector(".source-host .cm-editor")!)! };
+}
+
+const keys = (storage: Setup["storage"]) => Array.from({ length: storage.length }, (_, i) => storage.key(i)!);
+
 describe("leaving a workspace", () => {
   it.each(paths)("on %s, keeps the open draft, the held delete and the queued write for the workspace left, and puts none of them in the next", async (_, leave) => {
     const s = await setup();
     const { server, storage, store } = s;
-    const screen = pageScreen(store, nav, "p1");
-    document.body.append(screen.el);
-    await vi.waitFor(() => expect(screen.el.querySelector(".mode button[aria-label=Source]")).not.toBeNull());
-    screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Source]")!.click();
-    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
-    const view = EditorView.findFromDOM(screen.el.querySelector(".source-host .cm-editor")!)!;
+    const { screen, view } = await openNote(store);
     // Typed, and still waiting on the editor's save timer.
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Draft text" } });
     store.holdDelete("task", "t1", new Promise(() => {}));
@@ -71,6 +77,8 @@ describe("leaving a workspace", () => {
     server.state.down = false;
     // A capture message still being written to the daily note.
     void store.captureChat.send("Note this");
+    const refused: string[] = [];
+    store.addEventListener("refused", (e) => refused.push((e as CustomEvent<string>).detail));
 
     await leave(s);
     // Typed into the editor still open on a1's note, after the workspace changed.
@@ -85,12 +93,15 @@ describe("leaving a workspace", () => {
     expect(JSON.stringify(elsewhere.map((r) => r.body))).not.toMatch(/Draft text|Late text|Call mum|Note this/);
     expect(elsewhere.filter((r) => r.method === "DELETE")).toEqual([]);
     expect(server.state.pages.map((p: { title: string }) => p.title).join()).not.toContain("conflict copy");
-    // A workspace that is gone keeps nothing; any other gets them, sent or
-    // kept on this device for it.
-    if (s.gone.a1) return store.stop();
-    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)!);
-    const kept = keys.filter((k) => k.startsWith("outbox:https://s|a1|u1")).map((k) => storage.getItem(k)).join();
-    const keptForA1 = keys.filter((k) => k.includes("https://s|a1|u1")).map((k) => storage.getItem(k)).join();
+    const keptForA1 = keys(storage).filter((k) => k.includes("https://s|a1|")).map((k) => storage.getItem(k)).join();
+    // A workspace that is gone keeps nothing on this device, and says so
+    // once; any other gets them, sent or kept on this device for it.
+    if (s.gone.a1) {
+      expect(keptForA1).not.toMatch(/Draft text|Call mum|Note this/);
+      expect(refused.filter((r) => r.includes("dropped because you no longer have access"))).toHaveLength(1);
+      return store.stop();
+    }
+    const kept = keys(storage).filter((k) => k.startsWith("outbox:https://s|a1|u1")).map((k) => storage.getItem(k)).join();
     const toA1 = JSON.stringify(server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] === "a1").map((r) => r.body));
     for (const text of ["Draft text", "Call mum", "Note this"]) expect(toA1 + keptForA1, text).toContain(text);
     const deleted = server.state.requests.some((r) => r.method === "DELETE" && r.path === "/tasks/t1" && r.headers?.["X-Aquamarine-Account"] === "a1");

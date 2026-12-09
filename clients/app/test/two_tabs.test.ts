@@ -67,18 +67,24 @@ describe("two tabs", () => {
     server.state.down = true;
     await a.capture("Call mum");
     await b.capture("Pack bags");
+    // Unlike a create, an update sent twice reaches the server twice.
+    await a.updateTask("t1", { title: "From a" });
+    await b.updateTask("t1", { title: "From b" });
     await a.saveNow();
     await b.saveNow();
 
     a.stop();
     locks.close(lockA);
     server.state.down = false;
+    const online = server.state.requests.length;
     const c = await open(storage, server.fetch);
     stores.push(c);
     await b.flush();
     await vi.waitFor(() => expect([c.pending, b.pending]).toEqual([0, 0]));
     await vi.waitFor(() => expect(made(server, "Call mum")).toHaveLength(1));
     expect(made(server, "Pack bags")).toHaveLength(1);
+    const updates = server.state.requests.slice(online).filter((r) => r.method === "PATCH" && r.path === "/tasks/t1").map((r) => r.body?.title);
+    expect(updates.sort()).toEqual(["From a", "From b"]);
   });
 
   it("sends the offline writes of closed tabs in the order they were made", async () => {
