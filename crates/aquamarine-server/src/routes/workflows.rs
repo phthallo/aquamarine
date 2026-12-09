@@ -3327,11 +3327,14 @@ async fn begin(
     // A device calls the provider itself and cannot be held to the toolbox
     // limits of a limited run, so no limited run reaches one. Only a time
     // start or "Run now" of a device workflow is ever handed to a device,
-    // and neither is limited: this holds that even if that changes.
+    // and neither is limited or an outside ask: no request reaches this,
+    // which holds that even if that changes.
     if device.is_some() && (context.get("limited_to").is_some() || call.is_some()) {
-        return Err(params::invalid(&[
-            "A run with limited access runs on the server".to_string(),
-        ]));
+        tracing::error!(%workflow_id, "a limited run or an outside ask was handed to a device");
+        return Err(ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error",
+        ));
     }
     // A fixed step runs on the server whoever started it.
     context["ran_on"] = match device.filter(|_| tool.is_none()) {
@@ -3570,7 +3573,8 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
          AND s.kind = 'change' AND {installed} \
          AND c.account_id = w.account_id AND c.id > {OLDEST_CURSOR} \
          AND c.origin IS DISTINCT FROM 'agent') AS hit FROM workflows w \
-         WHERE w.enabled AND w.proposed_by IS NULL AND w.last_change_id IS NOT NULL \
+         WHERE w.enabled AND w.proposed_by IS NULL AND NOT {ON_DEVICE} \
+         AND w.last_change_id IS NOT NULL \
          AND EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id AND s.kind = 'change')), \
          quiet AS (SELECT w.id FROM workflows w JOIN probed p ON p.id = w.id \
          WHERE NOT p.hit AND p.newest > p.cursor ORDER BY w.id FOR UPDATE OF w SKIP LOCKED), \

@@ -1861,7 +1861,8 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   answers it with the checks of `PUT /workflows/:id/clients/:client_id`
   (404 for another provider), and the workflow JSON has
   `full_access_integrations` (`[]` for a proposer). The task `google.rs`
-  unschedules when its event is cancelled is not a sync change.
+  unschedules when its event is cancelled is saved `by_provider` too:
+  whoever cancelled the event caused it.
 - `batch` stops before the first passing, non-echo change whose reach
   differs. The rest start the next run of their cursor, after the 5-minute
   gap of its budget. The owner's change behind clients' changes is read by
