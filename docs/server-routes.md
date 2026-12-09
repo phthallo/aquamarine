@@ -1826,11 +1826,14 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   the app, can choose which clients start this workflow with full access".
   In a proposal or from a proposer: 422 "A proposed workflow can't give any
   client full access". On an extension's workflow: 422 "An extension's
-  workflow can't give any client full access". An id that is not the
-  member's own client (scoped, an extension's or a key token, bound to no
-  workspace or this one): 422 "Full access clients can only name your own
-  clients that are limited to scopes, an extension's token or a token that
-  carries keys". A client taken off the list is kept `limited`.
+  workflow can't give any client full access". The member's own extension
+  token or key token: 422 "An extension's token or a token that carries keys
+  can't start this workflow with full access"; their writes stay within
+  their own scopes. Any other id that is not the member's own scoped client
+  (bound to no workspace or this one): 422 "Full access clients can only
+  name your own clients that are limited to scopes". A client taken off the
+  list is kept `limited`. Neither kind of token is in `writers` or gets a
+  `workflow_limited` notification.
 - `PUT /workflows/:id/clients/:client_id` `{access: "full" | "limited"}`
   answers the notification's two buttons with the same checks, and answers
   the workflow.

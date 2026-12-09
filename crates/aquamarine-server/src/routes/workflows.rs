@@ -385,41 +385,39 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
 }
 
 /// The owner's `full_access_clients` of `workflow` and its `writers`: the
-/// owner's clients whose changes could start it, each `{id, name, scopes,
-/// full_access}`, with a short summary of its scopes. Only the owner's own
-/// views have these, never a proposer's.
+/// owner's clients that may be listed and whose changes could start it, each
+/// `{id, name, scopes, full_access}`, with a short summary of its scopes.
+/// Only the owner's own views have these, never a proposer's.
 async fn clients(
     conn: &mut PgConnection,
     workflow: &Workflow,
     account: Uuid,
     user: Uuid,
 ) -> Result<(Value, Value), sqlx::Error> {
-    let wanted: Vec<(String, Option<String>)> = workflow
+    let wanted: Vec<String> = workflow
         .starts
         .iter()
         .filter(|start| start.kind == "change")
         .filter_map(|start| {
             let record = start.on_record.as_deref()?;
             if record == EXTENSION_RECORD {
-                let extension = start.extension_id.clone()?;
-                let scope = crate::auth::extension_scope("write:extensions", &extension);
-                return Some((scope, Some(extension)));
+                let extension = start.extension_id.as_deref()?;
+                return Some(crate::auth::extension_scope("write:extensions", extension));
             }
             let (_, scope, ..) = workflow_starts::RECORDS
                 .iter()
                 .find(|(kind, ..)| *kind == record)?;
-            Some((scope.to_string(), None))
+            Some(scope.to_string())
         })
         .collect();
-    let rows = sqlx::query(
-        "SELECT s.id, s.name, s.kind, s.scopes, s.extension_id, c.access FROM sessions s \
+    let rows = sqlx::query(&format!(
+        "SELECT s.id, s.name, s.scopes, c.access FROM sessions s \
          JOIN users u ON u.identity_id = s.identity_id LEFT JOIN workflow_clients c \
          ON c.session_id = s.id AND c.workflow_id = $2 WHERE u.id = $1 \
          AND (s.account_id IS NULL OR s.account_id = $3) \
-         AND (s.expires_at IS NULL OR s.expires_at > $4) \
-         AND (s.scopes IS NOT NULL OR s.extension_id IS NOT NULL OR s.secret_digest <> '') \
-         ORDER BY s.created_at, s.id",
-    )
+         AND (s.expires_at IS NULL OR s.expires_at > $4) AND {LISTABLE} \
+         ORDER BY s.created_at, s.id"
+    ))
     .bind(user)
     .bind(workflow.id)
     .bind(account)
@@ -434,28 +432,17 @@ async fn clients(
         if listed {
             full.push(id.to_string());
         }
-        let scopes: Option<Vec<String>> = row.try_get("scopes")?;
-        let extension: Option<String> = row.try_get("extension_id")?;
-        let own_extension = (row.try_get::<String, _>("kind")? == "extension")
-            .then_some(extension)
-            .flatten();
+        let scopes: Vec<String> = row.try_get("scopes")?;
         let writes = wanted
             .iter()
-            .any(|(scope, of)| match (&own_extension, &scopes) {
-                (Some(own), _) => of.as_ref() == Some(own),
-                (None, None) => true,
-                (None, Some(scopes)) => scopes.iter().any(|s| crate::auth::covers(s, scope)),
-            });
+            .any(|scope| scopes.iter().any(|s| crate::auth::covers(s, scope)));
         if !writes {
             continue;
         }
-        let summary = match (&own_extension, &scopes) {
-            (Some(own), _) => format!("The {own} extension's records"),
-            (None, None) => "Every scope".to_string(),
-            (None, Some(scopes)) if scopes.len() > 3 => {
-                format!("{} and {} more", scopes[..3].join(", "), scopes.len() - 3)
-            }
-            (None, Some(scopes)) => scopes.join(", "),
+        let summary = if scopes.len() > 3 {
+            format!("{} and {} more", scopes[..3].join(", "), scopes.len() - 3)
+        } else {
+            scopes.join(", ")
         };
         writers.push(json!({
             "id": id.to_string(),
@@ -849,9 +836,16 @@ fn proposal_refusals(params: &Params) -> Vec<String> {
 /// The field that lists the member's clients whose changes start full runs.
 const FULL_ACCESS_CLIENTS: &str = "full_access_clients";
 const NOT_OWN_CLIENT: &str = "Full access clients can only name your own clients that are \
-    limited to scopes, an extension's token or a token that carries keys";
+    limited to scopes";
+const NOT_LISTABLE: &str = "An extension's token or a token that carries keys can't start this \
+    workflow with full access";
 const ONLY_THE_MEMBER: &str = "Only you, signed in to the app, can choose which clients start \
     this workflow with full access";
+/// Whether the session `s` may be listed in `full_access_clients`: a client
+/// limited to scopes. An extension's token stays within the extension's
+/// scopes and a key token within its own, whatever the member chooses.
+const LISTABLE: &str = "s.scopes IS NOT NULL AND s.extension_id IS NULL \
+    AND COALESCE(s.secret_digest, '') = ''";
 
 /// The clients of `identity` among `ids` that may be listed in a workflow
 /// of the workspace `account`: their own sessions whose changes would start
@@ -862,17 +856,21 @@ async fn own_clients(
     account: Uuid,
     ids: &[Uuid],
 ) -> Result<(), ApiError> {
-    let found: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM sessions WHERE id = ANY($1) AND identity_id = $2 \
-         AND (account_id IS NULL OR account_id = $3) \
-         AND (scopes IS NOT NULL OR extension_id IS NOT NULL OR secret_digest <> '')",
-    )
+    let (listable, unlistable): (i64, i64) = sqlx::query_as(&format!(
+        "SELECT COUNT(*) FILTER (WHERE {LISTABLE}), \
+         COUNT(*) FILTER (WHERE s.extension_id IS NOT NULL OR s.secret_digest <> '') \
+         FROM sessions s WHERE s.id = ANY($1) AND s.identity_id = $2 \
+         AND (s.account_id IS NULL OR s.account_id = $3)"
+    ))
     .bind(ids)
     .bind(identity)
     .bind(account)
     .fetch_one(&mut *conn)
     .await?;
-    if usize::try_from(found).ok() != Some(ids.len()) {
+    if unlistable > 0 {
+        return Err(params::invalid(&[NOT_LISTABLE.to_string()]));
+    }
+    if usize::try_from(listable).ok() != Some(ids.len()) {
         return Err(params::invalid(&[NOT_OWN_CLIENT.to_string()]));
     }
     Ok(())
@@ -3503,12 +3501,13 @@ async fn notify_limited(
     client: Uuid,
     lost: &[&str],
 ) -> Result<(), sqlx::Error> {
-    // The client may have been signed out since its change.
-    let first: Option<i32> = sqlx::query_scalar(
+    // The client may have been signed out since its change, and one that
+    // can't be listed has nothing to choose.
+    let first: Option<i32> = sqlx::query_scalar(&format!(
         "INSERT INTO workflow_clients (workflow_id, session_id, access, created_at, updated_at) \
-         SELECT $1, $2, 'told', $3, $3 WHERE EXISTS (SELECT 1 FROM sessions WHERE id = $2) \
-         ON CONFLICT DO NOTHING RETURNING 1",
-    )
+         SELECT $1, $2, 'told', $3, $3 WHERE EXISTS (SELECT 1 FROM sessions s \
+         WHERE s.id = $2 AND {LISTABLE}) ON CONFLICT DO NOTHING RETURNING 1"
+    ))
     .bind(workflow)
     .bind(client)
     .bind(now)

@@ -8646,9 +8646,40 @@ fn workflow_change_limited(env: &Env) -> Outcome {
         )?
         .refused(
             422,
-            "Full access clients can only name your own clients that are limited to \
-                 scopes, an extension's token or a token that carries keys",
+            "Full access clients can only name your own clients that are limited to scopes",
         )?;
+        // The member's own extension token and key token stay limited.
+        let not_listable = "An extension's token or a token that carries keys can't start \
+                            this workflow with full access";
+        for (kind, extension, digest) in [
+            ("extension", Some("people"), None),
+            ("device", None, Some("abc")),
+        ] {
+            let other: Uuid = env.scalar(
+                sqlx::query_scalar(
+                    "INSERT INTO sessions (identity_id, token, kind, name, scopes, account_id, \
+                     extension_id, secret_digest, created_at, updated_at) \
+                     VALUES ($1, $2, $3, 'Other', $4, $5, $6, $7, now(), now()) RETURNING id",
+                )
+                .bind(ws.identity_id)
+                .bind(Uuid::new_v4().simple().to_string())
+                .bind(kind)
+                .bind(vec!["read:tasks".to_string(), "write:tasks".to_string()])
+                .bind(ws.account_id)
+                .bind(extension)
+                .bind(digest),
+            )?;
+            ws.patch(&path, json!({ "full_access_clients": [other.to_string()] }))?
+                .refused(422, not_listable)?;
+            ws.put(
+                &format!("{path}/clients/{other}"),
+                json!({ "access": "full" }),
+            )?
+            .refused(422, not_listable)?;
+        }
+        if shown()?["writers"] != writers {
+            return Err("an extension's token or a key token is offered in writers".into());
+        }
 
         let listed = ws.patch(&path, json!({ "full_access_clients": [client_id] }))?;
         listed.status(200)?;
