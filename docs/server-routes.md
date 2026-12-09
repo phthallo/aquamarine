@@ -1628,13 +1628,18 @@ of a collection to end-to-end encryption, which update a live row. `finished` is
 record, such as a task's status moving to done; such a row is what a
 `completed` start reads, and its `action` stays `updated`. No save path
 calls the workflows: the job reads the table. A workflow keeps the id of the
-newest change it has read in `last_change_id`, one cursor for all its change
-starts. It is set to the workspace's newest change when the set of record
+newest change it has read in two cursors for all its change starts
+(`Writers`): `last_change_id` for the changes of the owner's own full
+sessions and of the server, and `last_client_change_id` (migration
+`20261209096000`) for everyone else's, clients given full access included.
+Which cursor reads a change depends only on what its row stores, so giving
+a client full access or taking it away never moves a change between them.
+Both are set to the workspace's newest change when the set of record
 kinds, actions and collections its change starts watch changes and when the workflow is
 resumed, so changes made before then never start it; other edits, a time
 start's included, leave it alone. A start read back as `missing` and the
 same start sent again count as the same watch. When the job's probe finds
-no change past the cursor that the workflow watches, the cursor moves to
+no change past the older cursor that the workflow watches, both cursors move to
 the workspace's newest change (rows another transaction holds are skipped,
 not waited for), so each minute's probe scans only what is new.
 
@@ -1655,25 +1660,41 @@ task's completion reads `completed` when the workflow has that start, and
 task or event changed here, by anyone, is pushed to the provider and pulled
 back, sometimes more than once (case `ai/workflows-sync-echo`). A change really made at the
 provider inside those 10 minutes is left out with it.
-`last_change_id` moves to the newest row read. What holds a start back, each
-checked before any row is read:
+Each cursor reads past the other cursor's changes without handling them,
+and moves to the newest row read for its run.
+
+Runs that changes and outside asks start have two daily budgets
+(`Budget`, `next_batch`, `limit_of`): limited runs, those a limited
+writer's changes or an outside ask with `input` started, are marked
+`context.budget` `"limited"` and counted apart from the others. A cursor's
+run counts against the budget of the run's reach, worked out once `batch`
+has cut the run: a client with full access starts full runs, counted in the
+full budget. A cursor whose next run's budget waits or is used up holds
+back only its own changes. When both cursors have a run to start, the one
+whose changes are older starts. What holds a start back (a cursor reads no
+rows while every budget its runs may count against is held back):
 
 - A run of the workflow is still running: nothing is read, and the changes
   start a run later.
-- A run that a change started began less than 5 minutes ago: nothing is
-  read, so the changes of those minutes start one run together.
-- 24 runs that changes started began in the last 24 hours: nothing is read
-  and no run starts, until the oldest of those runs is 24 hours old. The
-  first time in 24 hours, the owner gets a `workflow_limit` notification,
-  "<name> reached 24 runs in 24 hours" with the body "It carries on when the
-  oldest of those runs is a day old, with the changes that are waiting."
-  (`workflows.limit_notified_at`; case
-  `ai/workflows-daily-limit`).
+- A run of the same budget that a change or an ask started began less than
+  5 minutes ago: the run waits, so the changes of those minutes start one
+  run together.
+- 24 runs of the same budget began in the last 24 hours: no run of it
+  starts until the oldest of those runs is 24 hours old, and the cursor
+  stays, while the other cursor carries on. The first time in 24 hours for
+  each budget, the owner gets a `workflow_limit` notification, "<name>
+  reached 24 runs in 24 hours" with the body "It carries on when the oldest
+  of those runs is a day old, with the changes that are waiting." for the
+  full budget (`workflows.limit_notified_at`), and "<name> reached 24 runs
+  in 24 hours for clients with limited access" with "Their changes wait
+  until the oldest of those runs is a day old. Your own changes still start
+  it." for the limited one (`workflows.limited_limit_notified_at`; cases
+  `ai/workflows-daily-limit` and `ai/workflows-limited-budget`).
 - The owner cannot run it (left the workspace, AI off, no model): the rows
   are read and the run is saved as failed.
-- Starting it fails with an error: `last_change_id` stays, and the next tick
+- Starting it fails with an error: the cursors stay, and the next tick
   tries again. After 3 ticks in a row that fail (`workflows.start_failures`),
-  it moves past the rows that tick read (past every change made so far when
+  both cursors move past the rows a run would read, whoever wrote them (past every change made so far when
   those rows cannot be read) and commits that. Then, in a transaction of its
   own, a failed run is saved with "This workflow could not be started 3 times
   in a row. The changes it had not read were skipped.", which tells the owner
@@ -1832,8 +1853,9 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   `full_access_integrations` (`[]` for a proposer). The task `google.rs`
   unschedules when its event is cancelled is not a sync change.
 - `batch` stops before the first passing, non-echo change whose reach
-  differs, and the workflow keeps one cursor. The rest start the next run
-  after the 5-minute gap.
+  differs. The rest start the next run of their cursor, after the 5-minute
+  gap of its budget. The owner's change behind clients' changes is read by
+  `last_change_id` and does not wait for them.
 - A limited run of a workflow with instructions gets the outside ask's
   `context.limited_to`, `fetches` false and `remote_servers` `[]`, and no
   key verdict is taken, so it is never keyed. A fixed step runs as saved.

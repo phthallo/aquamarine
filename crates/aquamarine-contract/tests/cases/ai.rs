@@ -115,6 +115,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-change-kinds", workflow_change_kinds),
     case("ai/workflows-start-failures", workflow_start_failures),
     case("ai/workflows-daily-limit", workflow_daily_limit),
+    case("ai/workflows-limited-budget", workflow_limited_budget),
     case("ai/workflows-starts", workflow_starts),
     case("ai/workflows-due-read-after-lock", workflow_due_after_lock),
     case(
@@ -7235,6 +7236,138 @@ fn workflow_daily_limit(env: &Env) -> Outcome {
     ws.delete(&format!("/workflows/{id}"))?.status(204)
 }
 
+/// Runs that a limited client's changes start have a daily budget of their
+/// own. With it used up, the client's change waits, the owner is told which
+/// budget is used up, and the owner's own later change still starts a full
+/// run. The client's change starts its limited run once the budget allows,
+/// and neither change starts a second run. A client change that waits and
+/// whose client is then given full access starts a full run, once.
+fn workflow_limited_budget(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let id = ws.create("/workflows", watcher("Log", "Task", "created"))?;
+    let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let client = ws.scoped(&["read:tasks", "write:tasks"])?;
+    let client_id = session_of(env, &client)?;
+    // 24 limited runs, the oldest 22 and a half hours ago.
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
+             workflow_id, status, transcript, created_at, updated_at, started_by, started_soon) \
+             SELECT run.id, $1, $2, 'Create a task', '{\"budget\": \"limited\"}'::jsonb, run.id, \
+             $3, 'done', '[]'::jsonb, run.at, run.at, 'person', false FROM (SELECT \
+             gen_random_uuid() AS id, (now() AT TIME ZONE 'UTC') - make_interval(mins => 30 + n * 55) \
+             AS at FROM generate_series(1, 24) AS n) run",
+        )
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(workflow),
+    )?;
+    let runs = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT COUNT(*) FROM ai_runs WHERE workflow_id = $1")
+                .bind(workflow),
+        )
+    };
+    let newest = || -> Result<Value, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT context FROM ai_runs WHERE workflow_id = $1 \
+                 ORDER BY created_at DESC, id DESC LIMIT 1",
+            )
+            .bind(workflow),
+        )
+    };
+    env.call(
+        "POST",
+        "/tasks",
+        Some(&client),
+        Some(&ws.account()),
+        Body::Json(&json!({ "title": "From the client" })),
+    )?
+    .status(201)?;
+    workflows_job(env)?;
+    if runs()? != 24 {
+        return Err("a limited change started a run past the limited budget".into());
+    }
+    let told = notified(&ws, &ws.token, "workflow_limit")?;
+    let [told] = told.as_slice() else {
+        return Err(format!("the owner has {} limit notifications", told.len()));
+    };
+    if told["title"] != json!("Log reached 24 runs in 24 hours for clients with limited access")
+        || told["body"]
+            != json!(
+                "Their changes wait until the oldest of those runs is a day old. Your own changes still start it."
+            )
+    {
+        return Err(format!("the limit notification: {told}"));
+    }
+
+    // The owner's change is behind the client's waiting one.
+    ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
+    workflows_job(env)?;
+    step_run(&ws, &id, 10)?;
+    let full = newest()?;
+    if runs()? != 25 || full.get("budget").is_some() || full.get("started_by_client").is_some() {
+        return Err(format!("the owner's change started {full}"));
+    }
+    workflows_job(env)?;
+    if runs()? != 25 {
+        return Err("a change started a second run".into());
+    }
+
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_runs SET created_at = created_at - interval '3 hours' WHERE workflow_id = $1",
+        )
+        .bind(workflow),
+    )?;
+    workflows_job(env)?;
+    step_run(&ws, &id, 10)?;
+    let limited = newest()?;
+    if runs()? != 26
+        || limited["budget"] != json!("limited")
+        || limited["started_by_client"]["id"] != json!(client_id)
+    {
+        return Err(format!("the waiting limited change started {limited}"));
+    }
+
+    // A change that waits for the limited gap, and whose client is then given
+    // full access, starts a full run: it is neither dropped nor run twice.
+    env.call(
+        "POST",
+        "/tasks",
+        Some(&client),
+        Some(&ws.account()),
+        Body::Json(&json!({ "title": "Again from the client" })),
+    )?
+    .status(201)?;
+    workflows_job(env)?;
+    if runs()? != 26 {
+        return Err("a limited change started a run inside the limited gap".into());
+    }
+    ws.put(
+        &format!("/workflows/{id}/clients/{client_id}"),
+        json!({ "access": "full" }),
+    )?
+    .status(200)?;
+    workflows_job(env)?;
+    step_run(&ws, &id, 10)?;
+    let granted = newest()?;
+    if runs()? != 27
+        || granted.get("budget").is_some()
+        || granted["started_by_client"]["id"] != json!(client_id)
+    {
+        return Err(format!(
+            "the change of a client given full access started {granted}"
+        ));
+    }
+    workflows_job(env)?;
+    if runs()? != 27 {
+        return Err("a change started a second run".into());
+    }
+    ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
 /// An interval steps from its scheduled slot: run 90 minutes late, an
 /// hourly start next starts two hours after its slot, not an hour after
 /// the job.
@@ -9073,12 +9206,13 @@ fn workflow_call_steps(
     )?;
     ask()?.refused(409, "This workflow is already running.")?;
     env.exec(sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(running))?;
-    // The outside ask and 23 runs that changes started make 24 in a day.
+    // The outside ask with text and 23 limited runs that changes started
+    // make 24 limited runs in a day.
     env.exec(
         sqlx::query(
             "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
              workflow_id, status, transcript, created_at, updated_at, started_by, started_soon) \
-             SELECT run.id, $1, $2, 'Write the brief.', '{}'::jsonb, run.id, $3, 'done', \
+             SELECT run.id, $1, $2, 'Write the brief.', '{\"budget\": \"limited\"}'::jsonb, run.id, $3, 'done', \
              '[]'::jsonb, run.at, run.at, 'person', false FROM (SELECT gen_random_uuid() AS id, \
              (now() AT TIME ZONE 'UTC') - make_interval(mins => 30 + n * 55) AS at \
              FROM generate_series(1, 23) AS n) run",
@@ -9089,7 +9223,7 @@ fn workflow_call_steps(
     )?;
     ask()?.refused(
         429,
-        "This workflow started 24 runs in the last 24 hours. Ask again later.",
+        "This workflow started 24 runs with limited access in the last 24 hours. Ask again later.",
     )?;
     env.exec(
         sqlx::query("DELETE FROM ai_runs WHERE workflow_id = $1 AND started_by = 'person'")

@@ -181,6 +181,11 @@ fn select() -> String {
 const NEWEST_CHANGE: &str =
     "(SELECT COALESCE(max(c.id), 0) FROM changes c WHERE c.account_id = w.account_id)";
 
+/// The older of the workflow `w`'s two change cursors ([`Writers`]): every
+/// change after it may be unread.
+const OLDEST_CURSOR: &str =
+    "LEAST(w.last_change_id, COALESCE(w.last_client_change_id, w.last_change_id))";
+
 #[derive(Clone)]
 struct Workflow {
     id: Uuid,
@@ -1197,7 +1202,8 @@ async fn add(
 /// Moves a workflow's change starts past every change made so far.
 async fn read_from_now(conn: &mut PgConnection, workflow: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(&format!(
-        "UPDATE workflows w SET last_change_id = {NEWEST_CHANGE} WHERE w.id = $1"
+        "UPDATE workflows w SET last_change_id = {NEWEST_CHANGE}, \
+         last_client_change_id = {NEWEST_CHANGE} WHERE w.id = $1"
     ))
     .bind(workflow)
     .execute(&mut *conn)
@@ -2760,7 +2766,8 @@ async fn begin(
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(&format!(
         "SELECT account_id, user_id, name, instructions, tool, saves, remote_server_ids, fetches, \
-         enabled, last_change_id, limit_notified_at, conditions, (SELECT a.preferences \
+         enabled, last_change_id, last_client_change_id, limit_notified_at, \
+         limited_limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
          {CALLABLE} AS callable, \
          EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id \
@@ -2852,13 +2859,14 @@ async fn begin(
         let starts = workflow_starts::of_one(conn, workflow_id).await?;
         let watched = workflow_starts::watched(&starts);
         let cursor: Option<i64> = row.try_get("last_change_id")?;
+        let others: Option<i64> = row.try_get("last_client_change_id")?;
         // While the clock conditions hold it back, the changes wait unread.
         let (true, false, Some(cursor), false) =
             (row.try_get("enabled")?, watched.is_empty(), cursor, held)
         else {
             return Ok(None);
         };
-        Some((watched, cursor))
+        Some((watched, [cursor, others.unwrap_or(cursor)]))
     } else {
         None
     };
@@ -2876,23 +2884,28 @@ async fn begin(
     let mut started_by = None;
     let mut reach = Reach::Full;
     let mut started_by_client = None;
-    // The runs a call or a change started in the last day, which `limit`
-    // counts; a time start and "Run now" have no limit.
-    let allowed = if call.is_some() || watched.is_some() {
-        let starts: Vec<NaiveDateTime> = sqlx::query_scalar(
-            "SELECT created_at FROM ai_runs WHERE workflow_id = $1 AND started_by IS NOT NULL \
-             AND created_at > $2",
+    let mut budget = Budget::Full;
+    // The runs a call or a change started in the last day, each with whether
+    // it counts against the limited budget, which `limit_of` counts; a time
+    // start and "Run now" have no limit.
+    let starts: Vec<(NaiveDateTime, bool)> = if call.is_some() || watched.is_some() {
+        sqlx::query_as(
+            "SELECT created_at, context->>'budget' IS NOT DISTINCT FROM 'limited' FROM ai_runs \
+             WHERE workflow_id = $1 AND started_by IS NOT NULL AND created_at > $2",
         )
         .bind(workflow_id)
         .bind(now - TimeDelta::days(1))
         .fetch_all(&mut *conn)
-        .await?;
-        limit(now, &starts)
+        .await?
     } else {
-        Limit::Start
+        Vec::new()
     };
     if let Some(call) = call {
-        match allowed {
+        // A run sent input is limited to the token's reach.
+        if call.input.is_some() {
+            budget = Budget::Limited;
+        }
+        match limit_of(now, &starts, budget) {
             Limit::Start => {}
             Limit::Wait => {
                 return Err(ApiError::new(
@@ -2901,10 +2914,14 @@ async fn begin(
                 ));
             }
             Limit::Capped => {
+                let runs = match budget {
+                    Budget::Full => "runs",
+                    Budget::Limited => "runs with limited access",
+                };
                 return Err(ApiError::new(
                     StatusCode::TOO_MANY_REQUESTS,
                     format!(
-                        "This workflow started {MAX_PER_DAY} runs in the last 24 hours. Ask \
+                        "This workflow started {MAX_PER_DAY} {runs} in the last 24 hours. Ask \
                          again later."
                     ),
                 ));
@@ -2913,38 +2930,18 @@ async fn begin(
         extra_prompt = call.input.as_deref().map(|input| input_prompt(call, input));
         started_by = Some((format!("{CALL_PREFIX}{}", call.client), false));
     }
-    // The changes are read only once a run may start: a workflow that waits
-    // would otherwise read the same rows every minute.
-    if let Some((watched, cursor)) = &watched {
-        if allowed == Limit::Wait {
-            return Ok(None);
-        }
-        let told: Option<NaiveDateTime> = row.try_get("limit_notified_at")?;
-        if allowed == Limit::Capped && told.is_some_and(|at| now - at < TimeDelta::days(1)) {
-            return Ok(None);
-        }
-        let mut rows = unhandled(conn, account, watched, *cursor).await?;
-        sift(conn, account, conditions.as_ref(), &mut rows, now, zone).await?;
-        let trusted = full_access(conn, workflow_id, user).await?;
-        for row in &mut rows {
-            row.reach = reach_of(row, &trusted);
-        }
-        let (read_to, batch) = batch(&rows);
-        let Some(batch) = batch else {
-            // Nothing in them starts a run, so they are not read again.
-            if let Some(read_to) = read_to {
-                read_on(conn, workflow_id, read_to).await?;
-            }
+    if let Some((watched, cursors)) = &watched {
+        let at = (workflow_id, account, user, now);
+        let filter = (conditions.as_ref(), zone);
+        let Some((writers, batch)) =
+            next_batch(conn, &row, at, watched, *cursors, &starts, filter).await?
+        else {
             return Ok(None);
         };
-        if allowed == Limit::Capped {
-            let name: String = row.try_get("name")?;
-            notify_capped(conn, workflow_id, account, user, &name, now).await?;
-            return Ok(None);
-        }
+        budget = batch.reach.budget();
         // Read on now: whether the run starts or is saved as failed, these
         // changes have had their run.
-        read_on(conn, workflow_id, batch.read_to).await?;
+        read_on(conn, workflow_id, writers, batch.read_to).await?;
         // The newest run that changes started, which has ended: when it
         // started and when it ended. A run a time start or "Run now" started
         // between two of those does not break a loop.
@@ -2999,6 +2996,9 @@ async fn begin(
         "remote_servers": servers,
         "fetches": row.try_get::<bool, _>("fetches")?,
     });
+    if budget == Budget::Limited {
+        context["budget"] = json!("limited");
+    }
     if let Some(notes) = notes.filter(|_| tool.is_none()) {
         context["device_notes"] = json!(true);
         // Kept after `forget_device_notes`, so that the run's changes, which
@@ -3286,16 +3286,17 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     // rather than waited for, so this takes no row locks out of order.
     let installed = installed();
     let changed: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "WITH probed AS (SELECT w.id, w.last_change_id, {NEWEST_CHANGE} AS newest, EXISTS \
+        "WITH probed AS (SELECT w.id, {OLDEST_CURSOR} AS cursor, {NEWEST_CHANGE} AS newest, EXISTS \
          (SELECT 1 FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
          AND s.kind = 'change' AND {installed} \
-         AND c.account_id = w.account_id AND c.id > w.last_change_id \
+         AND c.account_id = w.account_id AND c.id > {OLDEST_CURSOR} \
          AND c.origin IS DISTINCT FROM 'agent') AS hit FROM workflows w \
          WHERE w.enabled AND w.proposed_by IS NULL AND w.last_change_id IS NOT NULL \
          AND EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id AND s.kind = 'change')), \
          quiet AS (SELECT w.id FROM workflows w JOIN probed p ON p.id = w.id \
-         WHERE NOT p.hit AND p.newest > p.last_change_id ORDER BY w.id FOR UPDATE OF w SKIP LOCKED), \
-         moved AS (UPDATE workflows w SET last_change_id = GREATEST(w.last_change_id, p.newest) \
+         WHERE NOT p.hit AND p.newest > p.cursor ORDER BY w.id FOR UPDATE OF w SKIP LOCKED), \
+         moved AS (UPDATE workflows w SET last_change_id = GREATEST(w.last_change_id, p.newest), \
+         last_client_change_id = GREATEST(w.last_client_change_id, p.newest) \
          FROM probed p, quiet q WHERE w.id = q.id AND p.id = q.id) \
          SELECT id FROM probed WHERE hit ORDER BY id"
     ))
@@ -3371,7 +3372,8 @@ async fn not_started(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Resul
     let mut tx = pool.begin().await?;
     let row = sqlx::query(
         "UPDATE workflows SET start_failures = start_failures + 1 WHERE id = $1 \
-         RETURNING start_failures, account_id, user_id, instructions, tool, last_change_id",
+         RETURNING start_failures, account_id, user_id, instructions, tool, last_change_id, \
+         last_client_change_id",
     )
     .bind(workflow)
     .fetch_optional(&mut *tx)
@@ -3383,16 +3385,24 @@ async fn not_started(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Resul
     }
     let account: Uuid = row.try_get("account_id")?;
     let watched = workflow_starts::watched(&workflow_starts::of_one(&mut tx, workflow).await?);
-    if let (false, Some(cursor)) = (watched.is_empty(), row.try_get("last_change_id")?) {
+    if let (false, Some(own)) = (watched.is_empty(), row.try_get("last_change_id")?) {
+        let others: Option<i64> = row.try_get("last_client_change_id")?;
         sqlx::query("SAVEPOINT not_started")
             .execute(&mut *tx)
             .await?;
-        match unhandled(&mut tx, account, &watched, cursor).await {
-            Ok(rows) => {
+        // Which cursor's run failed is not known, so both move on.
+        let skipped = async {
+            for (writers, cursor) in Writers::BOTH.into_iter().zip([own, others.unwrap_or(own)]) {
+                let rows = unhandled(&mut tx, account, &watched, cursor).await?;
                 if let Some(read_to) = batch(&rows).0 {
-                    read_on(&mut tx, workflow, read_to).await?;
+                    read_on(&mut tx, workflow, writers, read_to).await?;
                 }
             }
+            Ok::<(), sqlx::Error>(())
+        }
+        .await;
+        match skipped {
+            Ok(()) => {}
             // The rows cannot be read, so every change made so far is skipped.
             Err(error) => {
                 tracing::error!(%workflow, %error, "the changes to skip could not be read");
@@ -3453,8 +3463,84 @@ async fn not_started(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Resul
     Ok(())
 }
 
-/// Tells a workflow's owner, once in 24 hours, that it has started
-/// `MAX_PER_DAY` runs and waits. The changes stay unread.
+/// The next run a workflow's unread changes start, and the cursor that read
+/// them; `None` when no run starts now. Each cursor reads only its writers'
+/// changes and reads past the others' without handling them. Its run counts
+/// against the budget of the run's reach, so that a budget that waits or is
+/// used up holds back only the cursor whose next run needs it. When both
+/// have a run to start, the one with the older changes starts.
+async fn next_batch(
+    conn: &mut PgConnection,
+    row: &PgRow,
+    (workflow, account, user, now): (Uuid, Uuid, Uuid, NaiveDateTime),
+    watched: &BTreeSet<Watch>,
+    cursors: [i64; 2],
+    starts: &[(NaiveDateTime, bool)],
+    (conditions, zone): (Option<&Conditions>, Tz),
+) -> Result<Option<(Writers, Batch)>, ApiError> {
+    let told = |budget: Budget| -> Result<bool, sqlx::Error> {
+        let at: Option<NaiveDateTime> = row.try_get(budget.told())?;
+        Ok(at.is_some_and(|at| now - at < TimeDelta::days(1)))
+    };
+    let mut trusted = None;
+    let mut next: Option<(Writers, Batch)> = None;
+    for (writers, cursor) in Writers::BOTH.into_iter().zip(cursors) {
+        // Changes are read only when a run they may start could start: a
+        // cursor that waits would otherwise read the same rows every minute.
+        let mut open = false;
+        for budget in writers.budgets() {
+            open |= match limit_of(now, starts, *budget) {
+                Limit::Start => true,
+                Limit::Wait => false,
+                Limit::Capped => !told(*budget)?,
+            };
+        }
+        if !open {
+            continue;
+        }
+        let mut rows = unhandled(conn, account, watched, cursor).await?;
+        sift(conn, account, conditions, &mut rows, now, zone).await?;
+        let trusted = match trusted {
+            Some(ref trusted) => trusted,
+            None => trusted.insert(full_access(conn, workflow, user).await?),
+        };
+        for change in &mut rows {
+            change.passes &= Writers::of(change, trusted.owner) == writers;
+            change.reach = reach_of(change, trusted);
+        }
+        let (read_to, batch) = batch(&rows);
+        let Some(batch) = batch else {
+            // Nothing in them starts a run, so this cursor reads past them.
+            if let Some(read_to) = read_to {
+                read_on(conn, workflow, writers, read_to).await?;
+            }
+            continue;
+        };
+        let budget = batch.reach.budget();
+        match limit_of(now, starts, budget) {
+            Limit::Start => {}
+            Limit::Wait => continue,
+            Limit::Capped => {
+                if !told(budget)? {
+                    let name: String = row.try_get("name")?;
+                    notify_capped(conn, workflow, account, user, &name, now, budget).await?;
+                }
+                continue;
+            }
+        }
+        if next
+            .as_ref()
+            .is_none_or(|(_, older)| batch.from < older.from)
+        {
+            next = Some((writers, batch));
+        }
+    }
+    Ok(next)
+}
+
+/// Tells a workflow's owner, once in 24 hours for each budget, that it has
+/// started `MAX_PER_DAY` runs of `budget` and waits. The changes stay
+/// unread.
 async fn notify_capped(
     conn: &mut PgConnection,
     workflow: Uuid,
@@ -3462,22 +3548,36 @@ async fn notify_capped(
     user: Uuid,
     name: &str,
     now: NaiveDateTime,
+    budget: Budget,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE workflows SET limit_notified_at = $2 WHERE id = $1")
-        .bind(workflow)
-        .bind(now)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(&format!(
+        "UPDATE workflows SET {} = $2 WHERE id = $1",
+        budget.told()
+    ))
+    .bind(workflow)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    let (title, body) = match budget {
+        Budget::Full => (
+            format!("{name} reached {MAX_PER_DAY} runs in 24 hours"),
+            "It carries on when the oldest of those runs is a day old, with the changes that are waiting.",
+        ),
+        Budget::Limited => (
+            format!(
+                "{name} reached {MAX_PER_DAY} runs in 24 hours for clients with limited access"
+            ),
+            "Their changes wait until the oldest of those runs is a day old. Your own changes still start it.",
+        ),
+    };
     notifications::notify_member(
         conn,
         ForMember {
             account,
             user,
             kind: "workflow_limit",
-            title: &format!("{name} reached {MAX_PER_DAY} runs in 24 hours"),
-            body: Some(
-                "It carries on when the oldest of those runs is a day old, with the changes that are waiting.",
-            ),
+            title: &title,
+            body: Some(body),
             path: &path(account, workflow),
         },
     )
@@ -4046,14 +4146,107 @@ fn batch(rows: &[Change]) -> (Option<i64>, Option<Batch>) {
     (read_to, batch)
 }
 
-/// Sets the newest change a workflow has read.
-async fn read_on(conn: &mut PgConnection, workflow: Uuid, to: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE workflows SET last_change_id = $2 WHERE id = $1")
-        .bind(workflow)
-        .bind(to)
-        .execute(&mut *conn)
-        .await?;
+/// Sets the newest change a workflow's cursor for `writers` has read.
+async fn read_on(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    writers: Writers,
+    to: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE workflows SET {} = $2 WHERE id = $1",
+        writers.cursor()
+    ))
+    .bind(workflow)
+    .bind(to)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
+}
+
+/// Whose changes each of a workflow's two change cursors reads. Which one a
+/// change belongs to depends only on what its row stores, so that a client
+/// the owner gives full access, or takes it from, never moves a change from
+/// one cursor to the other: no change is read past by both or handled by
+/// both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Writers {
+    /// The owner's own full sessions and the server.
+    Owner,
+    /// Everyone else, clients with full access to the workflow included.
+    Others,
+}
+
+impl Writers {
+    const BOTH: [Writers; 2] = [Writers::Owner, Writers::Others];
+
+    fn of(change: &Change, owner: Uuid) -> Writers {
+        let alone = Trusted {
+            owner,
+            clients: Vec::new(),
+            providers: Vec::new(),
+        };
+        match reach_of(change, &alone) {
+            Reach::Full => Writers::Owner,
+            Reach::Limited { .. } | Reach::Synced { .. } => Writers::Others,
+        }
+    }
+
+    fn cursor(self) -> &'static str {
+        match self {
+            Writers::Owner => "last_change_id",
+            Writers::Others => "last_client_change_id",
+        }
+    }
+
+    /// The budgets the runs their changes start may count against.
+    fn budgets(self) -> &'static [Budget] {
+        match self {
+            Writers::Owner => &[Budget::Full],
+            Writers::Others => &[Budget::Full, Budget::Limited],
+        }
+    }
+}
+
+/// The two daily budgets of a workflow's runs that changes and outside asks
+/// start, each `MAX_PER_DAY` runs and `MIN_GAP` apart: a limited writer
+/// cannot use up the runs the owner's own changes need.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Budget {
+    Full,
+    /// Limited runs, which a limited writer's changes or an outside ask with
+    /// input started, marked `context.budget` `limited`.
+    Limited,
+}
+
+impl Budget {
+    /// The workflow's column of when the owner was last told this budget
+    /// was used up.
+    fn told(self) -> &'static str {
+        match self {
+            Budget::Full => "limit_notified_at",
+            Budget::Limited => "limited_limit_notified_at",
+        }
+    }
+}
+
+impl Reach {
+    fn budget(&self) -> Budget {
+        match self {
+            Reach::Full => Budget::Full,
+            Reach::Limited { .. } | Reach::Synced { .. } => Budget::Limited,
+        }
+    }
+}
+
+/// [`limit`] over the starts, `(when, limited)`, of `budget` only.
+fn limit_of(now: NaiveDateTime, starts: &[(NaiveDateTime, bool)], budget: Budget) -> Limit {
+    let of: Vec<NaiveDateTime> = starts
+        .iter()
+        .filter(|(_, limited)| *limited == (budget == Budget::Limited))
+        .map(|(at, _)| *at)
+        .collect();
+    limit(now, &of)
 }
 
 /// What follows the instructions in the prompt of a run that changes
@@ -4934,6 +5127,15 @@ mod tests {
             limit(now + TimeDelta::minutes(25), &hourly(24)),
             Limit::Start
         );
+
+        // Limited runs neither use up nor hold back the full budget.
+        let limited: Vec<(NaiveDateTime, bool)> = hourly(24)
+            .into_iter()
+            .map(|at| (at, true))
+            .chain([(now - TimeDelta::minutes(1), true)])
+            .collect();
+        assert_eq!(limit_of(now, &limited, Budget::Limited), Limit::Capped);
+        assert_eq!(limit_of(now, &limited, Budget::Full), Limit::Start);
     }
 
     fn reason(started_by: Option<&str>, soon: bool) -> Reason {
