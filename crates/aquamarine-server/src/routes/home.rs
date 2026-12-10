@@ -285,6 +285,16 @@ pub(super) fn connect_agent(base_url: &str, other: &str) -> String {
         .replace("{url}", &esc(&url))
 }
 
+/// The self-hosting commands, and a prompt that sends an agent to this
+/// server's own Markdown copy of the self-hosting docs.
+pub(super) fn self_host(base_url: &str) -> String {
+    let prompt = format!(
+        "Set up Aquamarine on this server by following {base_url}/docs/self-hosting.md. \
+         Ask me for the domain and the sign-in details before you start."
+    );
+    embedded_str!("src/routes/home/self_host.html").replace("{prompt}", &esc(&prompt))
+}
+
 /// `GET /`: home/show.html.erb.
 async fn show(mut b: Browser) -> Response {
     let nonce = nonce();
@@ -356,6 +366,7 @@ fn page(base_url: &str, signed_in: bool) -> String {
             embedded_str!("src/routes/home/build_api.html").into(),
         ),
         ("{connect_agent}", connect_agent(base_url, "")),
+        ("{self_host}", self_host(base_url)),
     ] {
         body = body.replace(placeholder, &value);
     }

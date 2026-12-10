@@ -1,0 +1,164 @@
+# Self-hosting
+
+Run Aquamarine on your own server with Docker Compose: the server image and a Postgres database.
+
+{{tabs}}
+
+{{md}}
+> **Agents:** before you run anything, read "What to ask the person" and "Don't", and ask the person every question in the first list. Then run the steps under "Install" in order. Each step is one command followed by a check. If a check fails, stop and tell the person what it printed.
+{{/md}}
+
+## Requirements
+
+- Linux on a 64-bit Intel or AMD processor, because the image is built for `linux/amd64` only. Check: `uname -m` prints `x86_64`.
+- Docker Engine 24 or later with the Compose v2 plugin. Check: `docker version --format '{{.Server.Version}}'` prints 24 or later, and `docker compose version` prints `v2` or later. Install it from https://docs.docker.com/engine/install/ if it's missing. If your user isn't in the `docker` group, put `sudo` before each `docker` command below.
+- 1 GB of RAM for the server and the database. Check: `free -m` shows a total of 900 or more.
+- A domain whose DNS `A` or `AAAA` record points at this server. Check: `getent hosts notes.example.com` prints the server's public address.
+- A reverse proxy on the same machine that serves the domain over HTTPS, such as Caddy 2.6 or later, with ports 80 and 443 open. Passkeys and GitHub sign-in need HTTPS.
+- A way to sign in: a GitHub OAuth app, or an SMTP server for emailed codes. See [Sign-in](#sign-in).
+
+## What to ask the person
+
+Ask for these before you start. Don't guess them or make up placeholder values.
+
+1. The domain, such as `notes.example.com`.
+2. The sign-in method: GitHub, emailed codes, or both.
+3. For GitHub, the client ID and client secret of an OAuth app they created with the settings under [Sign-in](#sign-in). The app belongs to their GitHub account, so they have to create it.
+4. For emailed codes, the SMTP server's address and port, its user name and password if it needs them, and the address to send from if it isn't `no-reply@` the domain.
+5. Whether you may install Docker and Caddy, and run commands with `sudo`, if they aren't there yet.
+6. Whether another reverse proxy, such as nginx, already serves sites on this server, and whether you may add a site to its config.
+7. Whether a firewall in front of the server, such as a cloud provider's, lets in ports 80 and 443. You can see a firewall on the server itself, but not one in front of it.
+
+You can check the rest yourself with the checks under [Requirements](#requirements).
+
+## Don't
+
+- Don't run `init` a second time for the same server, and don't replace the keys in `aquamarine.env`. New keys make the stored data unreadable.
+- Don't delete the `db` or `files` volumes. They hold every note and attachment, and `docker compose down -v` deletes them.
+- Don't delete `aquamarine.env`, and keep a backup of it somewhere other than this server. It holds the encryption keys and the database password.
+- Don't change a proxy config that serves other sites without asking the person first.
+
+## Sign-in
+
+Set up at least one way to create an account before step 2:
+
+- **GitHub**: create an OAuth app at https://github.com/settings/developers with homepage URL `https://notes.example.com`, callback URL `https://notes.example.com/session/github` and Device Flow on. Pass its client ID and secret to `init` with `--github-client-id` and `--github-client-secret`.
+- **Emailed codes**: pass your SMTP server to `init` with `--smtp-address`, and `--smtp-port` (default 587, STARTTLS), `--smtp-user` and `--smtp-password` if it needs them. Mail is sent from `no-reply@` your domain. To send from another address, add a line such as `AQUAMARINE_MAIL_FROM="Aquamarine <mail@example.org>"` to `aquamarine.env` after step 2.
+
+Passkeys can be added after the first sign-in.
+
+## Install
+
+Run every step in one new, empty directory, such as `~/aquamarine`. Replace `notes.example.com` with the domain.
+
+### 1. Download the compose file
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/phthallo/aquamarine/main/docker/compose.yml
+```
+
+Check: `grep -c image: compose.yml` prints `2`.
+
+### 2. Write the settings file
+
+Skip this step if `aquamarine.env` already exists. Run one of these commands, with the sign-in method the person chose. To offer both methods, pass both sets of flags to one command.
+
+GitHub:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/phthallo/aquamarine:latest aquamarine-server init --host https://notes.example.com --github-client-id '<client id>' --github-client-secret '<client secret>'
+```
+
+Emailed codes:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/phthallo/aquamarine:latest aquamarine-server init --host https://notes.example.com --smtp-address smtp.example.com --smtp-port 587 --smtp-user '<user>' --smtp-password '<password>'
+```
+
+This writes `aquamarine.env` into the current directory, which the command mounts at `/out`, where `init` writes by default. The file holds new encryption keys, a database password and the sign-in settings, and only its owner can read it. Values can't contain a single quote or a line break. If the file already exists, `init` exits with status 1 and leaves it unchanged. `init` saves the domain from `--host` without the `https://`.
+
+Check: `grep AQUAMARINE_HOST aquamarine.env` prints `AQUAMARINE_HOST=notes.example.com`.
+
+### 3. Start the server
+
+```sh
+docker compose up -d
+```
+
+The server applies its database migrations on start and runs background jobs in the same process.
+
+Check: within two minutes, `docker compose ps` shows `aquamarine` as `healthy`. Run it again until it does. Then `curl -fsS http://127.0.0.1:8080/up` succeeds. If it doesn't turn healthy, `docker compose logs aquamarine` shows why.
+
+### 4. Point the reverse proxy at it
+
+The compose file publishes plain HTTP on `127.0.0.1:8080` only. If the server has no reverse proxy yet, install Caddy from https://caddyserver.com/docs/install. It gets the HTTPS certificate on its own. Add this site to `/etc/caddy/Caddyfile`. On a new Caddy install, replace the file's contents with it:
+
+```
+notes.example.com {
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+Then reload Caddy:
+
+```sh
+sudo systemctl reload caddy
+```
+
+With another proxy, forward the domain to `http://127.0.0.1:8080` and pass the `Host`, `X-Forwarded-For` and `X-Forwarded-Proto` headers. Caddy passes them without extra config.
+
+Check: `curl -fsS https://notes.example.com/up` succeeds. Caddy can take a minute to get the certificate, so try again for a minute before calling it a failure. `journalctl -u caddy` shows why it failed.
+
+### 5. Check the version
+
+```sh
+curl -fsS https://notes.example.com/version
+```
+
+Check: it prints JSON with a `version` field.
+
+### 6. Sign in
+
+The person opens `https://notes.example.com` and signs in with the method from step 2. An agent can't do this step for them.
+
+## Integrations
+
+Slack, Google Calendar and Todoist each need an OAuth app with redirect URI `https://<host>/integrations/<provider>/callback`. Add its client ID and secret to `aquamarine.env` with the names in [`.env.example`](https://github.com/phthallo/aquamarine/blob/main/.env.example), then run `docker compose up -d`. A provider without credentials shows as not set up.
+
+## Updating
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Migrations run on start. Check: `curl -fsS https://notes.example.com/version` prints the new version.
+
+## Without compose
+
+To use a Postgres 16 or 17 server you already run, write the settings file as in step 2, then change the `AQUAMARINE_DATABASE_*` lines in it to your server's host, port, user, password and database name. Create the database and its user first. Then run:
+
+```sh
+docker run -d --name aquamarine --restart unless-stopped --env-file aquamarine.env -p 127.0.0.1:8080:80 -v aquamarine-files:/app/storage ghcr.io/phthallo/aquamarine:latest
+```
+
+`docker run --env-file` keeps quotes as part of a value, so remove any single quotes `init` put around a password.
+
+## Without Docker
+
+You need a Postgres 16 or 17 server, with a database and a user for Aquamarine. Each release has a Linux server binary, a build of the web app and the community extension index. Download all three into the same directory:
+
+```sh
+curl -fsSLo aquamarine-server https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-server-linux-x86_64 && chmod +x aquamarine-server
+curl -fsSL https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-web.tar.gz | tar -xz
+curl -fsSL https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-community.tar.gz | tar -xz
+```
+
+Check: `ls aquamarine-web/index.html community/index.json` finds both files.
+
+Write the settings with `./aquamarine-server init --host https://notes.example.com --out .` and the sign-in flags from step 2, then change the `AQUAMARINE_DATABASE_*` lines to your Postgres server's. Start the server with those settings:
+
+```sh
+set -a && . ./aquamarine.env && set +a && AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:8080 AQUAMARINE_WEB_DIST="$PWD/aquamarine-web" AQUAMARINE_COMMUNITY_DIR="$PWD/community" ./aquamarine-server
+```
+
+Check: `curl -fsS http://127.0.0.1:8080/up` succeeds. Then set up the reverse proxy as in step 4. Download the three files from the same release, and update them together. `SHA256SUMS` in the release lists their checksums.

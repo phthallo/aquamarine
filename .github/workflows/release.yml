@@ -2,8 +2,8 @@ name: Release
 
 # script/release commits a version bump and tags it. Pushing a v* tag builds
 # the Linux desktop app, the browser extension zip, the standalone server and
-# runner, and the web app the standalone server serves, and puts them on a
-# draft GitHub release for the owner to publish.
+# runner, and the web app and community extensions the standalone server
+# serves, and puts them on a draft GitHub release for the owner to publish.
 # Each file is uploaded under a versioned name and a fixed one, so
 # releases/latest/download/<fixed name> keeps working (the /download page
 # links those).
@@ -230,6 +230,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: zip -qrX "$GITHUB_WORKSPACE/dist/aquamarine-extension-${TAG#v}.zip" .
 
+      # The standalone server reads the extension index from
+      # AQUAMARINE_COMMUNITY_DIR; the tarball unpacks to community/.
+      - name: Pack the community extensions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: tar -czf "dist/aquamarine-community-${TAG#v}.tar.gz" community
+
       # Fixed names are what /download and the docs link to.
       - name: Add the fixed names and SHA256SUMS
         working-directory: dist
@@ -245,6 +252,7 @@ jobs:
           cp -p "aquamarine-server-${version}-linux-x86_64" aquamarine-server-linux-x86_64
           cp -p "aquamarine-runner-${version}-linux-x86_64" aquamarine-runner-linux-x86_64
           cp -p "aquamarine-web-${version}.tar.gz" aquamarine-web.tar.gz
+          cp -p "aquamarine-community-${version}.tar.gz" aquamarine-community.tar.gz
           sha256sum -- * >SHA256SUMS
           cat SHA256SUMS
 
