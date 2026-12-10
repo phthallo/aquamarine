@@ -1,6 +1,7 @@
 //! The build's version and request ids. The Image workflow sets
 //! `AQUAMARINE_GIT_SHA` and `AQUAMARINE_BUILT_AT` when it compiles the
-//! server; a local build reports commit "dev".
+//! server, and `AQUAMARINE_RELEASE_TAG` when it builds from a release tag;
+//! a local build reports commit "dev".
 use axum::Json;
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -13,15 +14,28 @@ use crate::routes::web_app;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The source repository, which the site links for source, issues and
+/// releases.
+pub const REPO: &str = "https://github.com/phthallo/aquamarine";
+
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const X_VERSION: HeaderName = HeaderName::from_static("x-aquamarine-version");
 
 /// The commit's first 7 characters, as the client shows its own.
 pub fn commit() -> &'static str {
-    match option_env!("AQUAMARINE_GIT_SHA") {
-        Some(sha) if !sha.is_empty() => sha.get(..7).unwrap_or(sha),
-        _ => "dev",
+    match full_commit() {
+        Some(sha) => sha.get(..7).unwrap_or(sha),
+        None => "dev",
     }
+}
+
+pub fn full_commit() -> Option<&'static str> {
+    option_env!("AQUAMARINE_GIT_SHA").filter(|sha| !sha.is_empty())
+}
+
+/// The release tag the build was made from, such as `v0.2.0`.
+pub fn release_tag() -> Option<&'static str> {
+    option_env!("AQUAMARINE_RELEASE_TAG").filter(|tag| !tag.is_empty())
 }
 
 fn built_at() -> Option<&'static str> {
