@@ -224,8 +224,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
             <h2 id="site-foot-project">Project</h2>
             <a href="{REPO}">Source on GitHub</a>
             <a href="{bug}">Report a bug</a>
-            <a href="{REPO}/releases">Releases</a>
-            <a href="{REPO}/releases">Changelog</a>
+            <a href="{REPO}/releases">Releases and changelog</a>
           </nav>
         </div>
         <div class="site-foot-bottom">
@@ -277,7 +276,7 @@ pub(super) fn connect_agent(base_url: &str, other: &str) -> String {
     );
     // Claude: https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp
     // Claude Code: https://code.claude.com/docs/en/mcp
-    // The request's host goes in last, so it can't hold another placeholder.
+    // The host can't hold placeholders: `site::request_origin` rejects braces.
     embedded_str!("src/routes/home/connect_agent.html")
         .replace("{other}", other)
         .replace("{cursor}", &esc(&cursor))

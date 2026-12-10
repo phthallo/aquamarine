@@ -48,6 +48,7 @@ const SERVER: &[(&str, &str)] = &[
     ("Server", "aquamarine-server-linux-x86_64"),
     ("Web app", "aquamarine-web.tar.gz"),
     ("Workflow runner", "aquamarine-runner-linux-x86_64"),
+    ("Community extensions", "aquamarine-community.tar.gz"),
     ("Checksums", "SHA256SUMS"),
 ];
 

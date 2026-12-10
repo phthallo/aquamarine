@@ -50,7 +50,6 @@ jobs:
           exit "$status"
 
   # ubuntu-22.04 for the older glibc, so the AppImage runs on more systems.
-  # This is the first Tauri build on a hosted runner: watch its memory and time.
   app:
     name: Build the desktop app
     needs: [ check ]

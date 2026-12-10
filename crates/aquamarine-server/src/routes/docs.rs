@@ -1,6 +1,6 @@
 //! The docs pages (`DocsController`, `DocsHelper`, app/views/docs), each also
 //! served as Markdown at `/docs/<page>.md`. Every page has one Markdown
-//! source: the four built-in pages are in `docs/`, the rest are the repo's
+//! source: the built-in pages are in `docs/`, the rest are the repo's
 //! Markdown files. comrak renders them as Commonmarker does; Commonmarker
 //! wraps it.
 //!

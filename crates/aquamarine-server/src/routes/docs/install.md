@@ -60,7 +60,7 @@ curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/aqua
 sudo dnf install ./aquamarine.x86_64.rpm
 ```
 
-Check: `rpm -q aquamarine` prints the package version. Start the app from the application menu, or run `aquamarine`.
+Check: `rpm -q aquamarine-desktop` prints the package version. Start the app from the application menu, or run `aquamarine`.
 
 ### Debian and Ubuntu
 
@@ -72,7 +72,7 @@ curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/aqua
 sudo apt install ./aquamarine_amd64.deb
 ```
 
-Check: `dpkg -s aquamarine` prints `Status: install ok installed`. Start the app from the application menu, or run `aquamarine`.
+Check: `dpkg -s aquamarine-desktop` prints `Status: install ok installed`. Start the app from the application menu, or run `aquamarine`.
 
 The `./` in front of the file name makes `dnf` and `apt` install the local file instead of searching their repositories.
 
@@ -90,7 +90,7 @@ curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/SHA2
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-Check: every file you downloaded prints `OK`. A line ending in `FAILED` means the file is damaged or was changed. Delete it and download it again. `--ignore-missing` skips the files you didn't download.
+Check: every file you downloaded prints `OK`. A line ending in `FAILED` means the file was damaged in transit. Delete it and download it again. `--ignore-missing` skips the files you didn't download. `SHA256SUMS` is published in the same release as the files, so it catches corrupted downloads but doesn't prove who built them.
 
 ## Browser extension
 
