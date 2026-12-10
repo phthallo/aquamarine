@@ -57,6 +57,8 @@ const FILES: &[(&str, &str, Body)] = &[
     ("/assets/home.js", JS, site_file!("home.js")),
     ("/assets/dusk.js", JS, site_file!("dusk.js")),
     ("/assets/public.js", JS, site_file!("public.js")),
+    ("/assets/download.js", JS, site_file!("download.js")),
+    ("/assets/download.css", CSS, site_file!("download.css")),
     (
         "/assets/geist-latin.woff2",
         WOFF2,

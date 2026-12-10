@@ -676,11 +676,13 @@ fn self_hosting() -> Doc {
 
 "#);
     doc.heading("Without Docker");
-    doc.raw(r#"<p>Each release has a Linux server binary:</p>
-<pre><code>curl -fsSLo aquamarine-server https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-server-linux-x86_64 &amp;&amp; chmod +x aquamarine-server</code></pre>
+    doc.raw(r#"<p>Each release has a Linux server binary and a build of the web app. Download both into the same directory:</p>
+<pre><code>curl -fsSLo aquamarine-server https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-server-linux-x86_64 &amp;&amp; chmod +x aquamarine-server
+curl -fsSL https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-web.tar.gz | tar -xz</code></pre>
+<p>Check: <code>ls aquamarine-web/index.html</code> finds the file.</p>
 <p>Write the settings with <code>./aquamarine-server init --host https://notes.example.com --out .</code> and edit the database lines as above. Then start the server with those settings:</p>
-<pre><code>set -a &amp;&amp; . ./aquamarine.env &amp;&amp; set +a &amp;&amp; AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:8080 ./aquamarine-server</code></pre>
-<p>Check: <code>curl -fsS http://localhost:8080/up</code> succeeds. The binary serves the API, the MCP server, sign-in and published pages. The web app is a separate build: run <code>pnpm install &amp;&amp; pnpm build</code> in <code>clients/app</code> of the same release and set <code>AQUAMARINE_WEB_DIST</code> to its <code>dist</code> directory.</p>
+<pre><code>set -a &amp;&amp; . ./aquamarine.env &amp;&amp; set +a &amp;&amp; AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:8080 AQUAMARINE_WEB_DIST="$PWD/aquamarine-web" ./aquamarine-server</code></pre>
+<p>Check: <code>curl -fsS http://localhost:8080/up</code> succeeds. Download both files from the same release, and update them together. <code>SHA256SUMS</code> in the release lists their checksums.</p>
 "#);
     doc
 }

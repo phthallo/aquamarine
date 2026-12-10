@@ -1,8 +1,9 @@
 name: Release
 
 # script/release commits a version bump and tags it. Pushing a v* tag builds
-# the Linux desktop app, the browser extension zip and the standalone server,
-# and puts them on a draft GitHub release for the owner to publish.
+# the Linux desktop app, the browser extension zip, the standalone server and
+# runner, and the web app the standalone server serves, and puts them on a
+# draft GitHub release for the owner to publish.
 # Each file is uploaded under a versioned name and a fixed one, so
 # releases/latest/download/<fixed name> keeps working (the /download page
 # links those).
@@ -138,16 +139,17 @@ jobs:
         env:
           AQUAMARINE_GIT_SHA: ${{ github.sha }}
           AQUAMARINE_RELEASE_TAG: ${{ github.ref_name }}
-        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server --bin aquamarine-server
+        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server -p aquamarine-runner --bin aquamarine-server --bin aquamarine-runner
 
-      - name: Name the server
+      - name: Name the server and the runner
         env:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir -p out
           cp target/release/aquamarine-server "out/aquamarine-server-${TAG#v}-linux-x86_64"
+          cp target/release/aquamarine-runner "out/aquamarine-runner-${TAG#v}-linux-x86_64"
 
-      - name: Upload the server
+      - name: Upload the server and the runner
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server
@@ -155,9 +157,56 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The same build as the Image workflow's web job. The standalone server
+  # reads it from AQUAMARINE_WEB_DIST; the tarball unpacks to aquamarine-web/.
+  web:
+    name: Build the web app
+    needs: [ check ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      - name: Build the client
+        working-directory: clients/app
+        env:
+          AQUAMARINE_GIT_SHA: ${{ github.sha }}
+        run: |
+          pnpm install --frozen-lockfile
+          AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm build
+
+      # Packed here, because merging the artifacts flattens directories.
+      - name: Pack the web app
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p out
+          tar -czf "out/aquamarine-web-${TAG#v}.tar.gz" -C clients/app --transform 's,^dist,aquamarine-web,' dist
+
+      - name: Upload the web app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: Create the draft release
-    needs: [ app, server ]
+    needs: [ app, server, web ]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -188,12 +237,14 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#v}
-          chmod 755 "Aquamarine_${version}_x86_64.AppImage" "aquamarine-server-${version}-linux-x86_64"
+          chmod 755 "Aquamarine_${version}_x86_64.AppImage" "aquamarine-server-${version}-linux-x86_64" "aquamarine-runner-${version}-linux-x86_64"
           cp -p "Aquamarine_${version}_x86_64.AppImage" Aquamarine_x86_64.AppImage
           cp -p "aquamarine_${version}_amd64.deb" aquamarine_amd64.deb
           cp -p "aquamarine-${version}.x86_64.rpm" aquamarine.x86_64.rpm
           cp -p "aquamarine-extension-${version}.zip" aquamarine-extension.zip
           cp -p "aquamarine-server-${version}-linux-x86_64" aquamarine-server-linux-x86_64
+          cp -p "aquamarine-runner-${version}-linux-x86_64" aquamarine-runner-linux-x86_64
+          cp -p "aquamarine-web-${version}.tar.gz" aquamarine-web.tar.gz
           sha256sum -- * >SHA256SUMS
           cat SHA256SUMS
 
