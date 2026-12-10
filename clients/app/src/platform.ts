@@ -43,7 +43,10 @@ export function reloadApp() {
 export async function saveFile(filename: string, bytes: Uint8Array, type: string): Promise<boolean> {
   if (inTauri()) {
     const { save } = await import("@tauri-apps/plugin-dialog");
-    const path = await save({ defaultPath: filename, title: "Save export" });
+    // Android's save dialog takes MIME types as filter "extensions"; without
+    // one it creates the document with the type */*.
+    const filters = inTauriMobile() ? [{ name: filename, extensions: [type] }] : undefined;
+    const path = await save({ defaultPath: filename, title: "Save export", filters });
     if (!path) return false;
     const { writeFile } = await import("@tauri-apps/plugin-fs");
     await writeFile(path, bytes);

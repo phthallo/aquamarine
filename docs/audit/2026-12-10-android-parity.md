@@ -1,0 +1,84 @@
+# Android app parity with the desktop app
+
+Branch `feat/android-app`. The Android app is the same Solid client as the
+desktop app (`clients/app`) in the Tauri 2 Android shell, so every screen ships
+in both. This list tracks the places where the two differ.
+
+Status:
+
+- **done**: works on Android the same way as on the desktop, or has a mobile
+  equivalent.
+- **gap**: missing or wrong on Android, and fixable on this branch.
+- **blocked**: needs a decision from the owner.
+- **desktop-only**: has no meaning on a phone; the reason is given.
+
+Evidence:
+
+- **built**: the code path is in a debug APK that compiled. Nobody has run it
+  on a device.
+- **code**: read in the source only.
+- **shot**: a phone-width screenshot of the web build.
+
+No row is device-verified: the owner tests builds on a phone.
+
+## Screens
+
+All screens come from `src/screens/routes.ts` and use the same components on
+both platforms. Below 768px they follow the 2026-12-05 mobile picks.
+
+| Screen | Status | Evidence | Files |
+|---|---|---|---|
+| Today (timeline, Now row, tray) | done | built | `screens/today.tsx`, `today_timeline.tsx`, `today_tray.tsx` |
+| Lists and task views | done | built | `screens/views.tsx`, `tasks.tsx`, `task_editor.tsx` |
+| Calendar | done | built | `screens/calendar.tsx`, `week_card.tsx` |
+| Routines and routine runs | done | built | `screens/routines.tsx` |
+| Notes, page tree and page editor | done | built | `screens/pages.tsx`, `page_tree.tsx`, `page_editors.tsx` |
+| Search and command palette | done | built | `screens/search.tsx`, `palette.tsx` |
+| Tag pages | done | built | `screens/tag.tsx` |
+| Focus | done | built | `screens/focus.tsx` |
+| Notifications | done | built | `screens/notifications.tsx` |
+| Onboarding and sign-in (email code, GitHub device or browser flow) | done | code | `screens/onboarding.tsx`, `store.ts` `setServer`/`githubWebStart` |
+| Extension views (People, Personal, Recipes) | done | built | `extensions/view.ts`; frames load from `about:srcdoc`, which `src-tauri/src/lib.rs` `app_origin` allows |
+| Publish | done | built | `screens/publish.tsx` |
+| Local graph widget, widgets and panes | done | built | `screens/link_graph_widget.tsx`, `widgets.tsx`, `workspace.tsx` |
+| AI bar, inline suggestions, autoplan | done | built | `screens/ai_bar.tsx`, `ai_inline.tsx`, `note_suggestions.tsx`, `autoplan.tsx` |
+| Settings (all sections in `screens/settings/`) | done, except the rows below | built | `screens/settings.tsx` |
+
+## Mobile layout picks (2026-12-05)
+
+| Pick | Status | Evidence | Files |
+|---|---|---|---|
+| Bottom navigation bar | done | built | `screens/bottom_nav.tsx` |
+| Capture button (replaces Ctrl+N) | done | built | `screens/shell.tsx` `.capture-fab` |
+| Settings as a section list, sheets, keyboard toolbar, drawer Edit, today circle | done | built | on main before this branch |
+| Night polish (touch targets, 360px calendar title, contrast) | blocked | code | `feat/mobile-night-polish`, 9 commits not merged: the merge needs the owner's word |
+
+## Platform features
+
+| Feature | Status | Evidence | Files |
+|---|---|---|---|
+| Device key, account keys and session token | done | built | `src-tauri/src/keys/android_keystore.rs`, `KeyFiles.kt` (Keystore-sealed files) |
+| Links open in the system browser | done | built | `platform.ts` `openExternal`, opener plugin |
+| AI provider calls from the app | done | built | `device_workflows.ts` `providerUsable`, http plugin |
+| Saving when the app is left | done | code | `save_on_close.ts` saves on `visibilitychange`; Android has no close request |
+| Android Back gesture | done | built | `src/android.ts`, `MainActivity.kt` |
+| System bar colours follow the theme | done | built | `src/android.ts` |
+| App data left out of backups | done | built | `gen/android/.../data_extraction_rules.xml` |
+| Keyboard shortcuts (Mod+N, Mod+T, digits) | done | code | mobile equivalent: bottom nav, capture button, More menu; `platform.ts` `desktopKeys` |
+| Export to a file | done | code | `platform.ts` `saveFile` passes the MIME type to Android's save dialog. A cancel returns null (dialog plugin `mobile.rs`), and the fs plugin writes the returned `content://` URI through the content resolver |
+| Import, theme file and extension image pickers | done | code | `<input type="file">`; wry 0.57 handles `onShowFileChooser` |
+| About: platform in the diagnostics report | done | code | `settings/about.tsx` `reportFor` reports "Android (Tauri)" |
+| About: update notice | done | code | `settings/about.tsx` names the Android app |
+| Recovering the account key with the recovery code | gap | code | `src-tauri/src/keys/mod.rs` `ask_recovery_code` declines on mobile. The desktop asks in a separate window so the main webview never holds the code; Android has one window, so it needs a native dialog |
+| Workspace folder (Markdown mirror) | blocked | code | `platform.ts` `localFs` returns null on Android. The dialog plugin has no folder picker on Android, so the choice is between a Storage Access Framework picker written for this app and a folder in app storage that no other app can read |
+| Passkey settings | done | code | `settings/passkeys.tsx` hides passkeys in every Tauri build, desktop included |
+| Tray, close to tray, Quit hold | desktop-only | code | `src-tauri/src/tray.rs`; Android manages app lifetime itself |
+| Start on login | desktop-only | code | `settings.tsx` `StartOnLogin` hides when the autostart plugin is missing; Android has no login items |
+| One copy at a time | desktop-only | code | `lib.rs` `take_instance_lock`; Android runs one copy |
+| Workflow runs while the app is closed | desktop-only | code | `device_workflows.ts` reports `background: false`; Android stops background apps, so the server fallback runs them (commit 23f10795) |
+
+## Open questions for the owner
+
+1. Workspace folder on Android: a folder picker through the Storage Access
+   Framework, or a folder inside the app that only Aquamarine can read?
+2. Merge `feat/mobile-night-polish` into `feat/android-app` (or main first)?
