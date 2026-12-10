@@ -601,74 +601,82 @@ https:// {
 fn self_hosting() -> Doc {
     let mut doc = Doc::default();
     doc.raw(r#"<h1>Self-hosting</h1>
-<p class="docs-lede">Run Aquamarine on your own server from one Docker image and a Postgres database.</p>
+<p class="docs-lede">Run Aquamarine on your own server with Docker Compose: the server image and a Postgres database.</p>
 
 "#);
     doc.heading("Requirements");
     doc.raw(
-        r#"<ul class="docs-list">
-  <li>Docker</li>
-  <li>Postgres 16 or 17</li>
-  <li>A domain with HTTPS in front of the container. Passkeys and OAuth sign-in need it.</li>
+        r##"<ul class="docs-list">
+  <li>Docker Engine 24 or later with Compose v2 (<code>docker compose version</code> prints v2).</li>
+  <li>1 GB of RAM.</li>
+  <li>A domain, and a reverse proxy on the same machine that serves it over HTTPS. Passkeys and GitHub sign-in need HTTPS.</li>
+  <li>A way to sign in: a GitHub OAuth app, or an SMTP server for emailed codes. See <a href="#sign-in">Sign-in</a>.</li>
 </ul>
 
-"#,
+"##,
     );
-    doc.heading("Build the image");
-    doc.raw(
-        r#"<pre><code>git clone &lt;repository&gt; aquamarine
-cd aquamarine
-docker build -f docker/server.Dockerfile -t aquamarine .</code></pre>
-
-"#,
-    );
-    doc.heading("Generate secrets");
-    doc.raw(r#"<p>Production won't start without these. Generate them once and keep them. Changing the encryption keys makes stored API keys and connected accounts unreadable.</p>
-<pre><code>openssl rand -hex 64   # SECRET_KEY_BASE
-openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_PRIMARY_KEY
-openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY
-openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT</code></pre>
-
-"#);
-    doc.heading("Configure");
-    doc.raw(r#"<p>Put these settings in an env file. Per-user choices such as themes, routines and connected accounts are set in the app.</p>
-<pre><code>AQUAMARINE_HOST=notes.example.org
-AQUAMARINE_PORT=443
-AQUAMARINE_SCHEME=https
-AQUAMARINE_MAIL_FROM="Aquamarine &lt;no-reply@notes.example.org&gt;"
-
-AQUAMARINE_DATABASE_HOST=db.internal
-AQUAMARINE_DATABASE_PORT=5432
-AQUAMARINE_DATABASE_USER=aquamarine
-AQUAMARINE_DATABASE_PASSWORD=...
-
-SECRET_KEY_BASE=...
-AQUAMARINE_ENCRYPTION_PRIMARY_KEY=...
-AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY=...
-AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT=...</code></pre>
-<p>The app uses one database, named by <code>AQUAMARINE_DATABASE_NAME</code> (default <code>aquamarine_production</code>). The background job queue is a table in it. Create the database and a user that can use it before the first start.</p>
-
-"#);
     doc.heading("Sign-in");
-    doc.raw(r#"<p>Set up at least one way to create an account:</p>
+    doc.raw(r#"<p>Set up at least one way to create an account before step 2:</p>
 <ul class="docs-list">
-  <li><strong>GitHub</strong>: create an OAuth app with callback URL <code>https://&lt;host&gt;/session/github</code> and Device Flow on, then set <code>AQUAMARINE_GITHUB_CLIENT_ID</code> and <code>AQUAMARINE_GITHUB_CLIENT_SECRET</code>.</li>
-  <li><strong>Emailed codes</strong>: set <code>AQUAMARINE_SMTP_ADDRESS</code>, <code>AQUAMARINE_SMTP_PORT</code>, <code>AQUAMARINE_SMTP_USER</code> and <code>AQUAMARINE_SMTP_PASSWORD</code>. Used when GitHub is not set up.</li>
+  <li><strong>GitHub</strong>: create an OAuth app at github.com/settings/developers with callback URL <code>https://&lt;host&gt;/session/github</code> and Device Flow on. Pass its client ID and secret to <code>init</code> with <code>--github-client-id</code> and <code>--github-client-secret</code>.</li>
+  <li><strong>Emailed codes</strong>: pass your SMTP server to <code>init</code> with <code>--smtp-address</code>, and <code>--smtp-port</code> (default 587, STARTTLS), <code>--smtp-user</code> and <code>--smtp-password</code> if it needs them.</li>
 </ul>
 <p>Passkeys can be added after the first sign-in.</p>
 
 "#);
-    doc.heading("Run");
-    doc.raw(r#"<pre><code>docker run -d --name aquamarine --env-file aquamarine.env -p 8080:80 aquamarine</code></pre>
-<p>The server applies its migrations to the database on start, and runs background jobs in the same process. Point your reverse proxy at port 8080.</p>
+    doc.heading("Install");
+    doc.raw(r#"<p>Make a new, empty directory, such as <code>~/aquamarine</code>, and run every step in it. Replace <code>notes.example.com</code> with your domain.</p>
+<h3>1. Download the compose file</h3>
+<pre><code>curl -fsSLO https://raw.githubusercontent.com/phthallo/aquamarine/main/docker/compose.yml</code></pre>
+<p>Check: <code>grep -c image: compose.yml</code> prints <code>2</code>.</p>
+<h3>2. Write the settings file</h3>
+<pre><code>docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/phthallo/aquamarine:latest aquamarine-server init --host https://notes.example.com --github-client-id &lt;id&gt; --github-client-secret &lt;secret&gt;</code></pre>
+<p>This writes <code>aquamarine.env</code> with new encryption keys, a database password and your sign-in settings. Run it once. If the file already exists, <code>init</code> exits with status 1 and leaves it unchanged.</p>
+<p>Check: <code>grep AQUAMARINE_HOST aquamarine.env</code> prints <code>AQUAMARINE_HOST=notes.example.com</code>.</p>
+<h3>3. Start the server</h3>
+<pre><code>docker compose up -d</code></pre>
+<p>The server applies its database migrations on start and runs background jobs in the same process.</p>
+<p>Check: <code>docker compose ps</code> shows both services, with <code>aquamarine</code> as <code>healthy</code> within a minute, and <code>curl -fsS http://localhost:8080/up</code> succeeds.</p>
+<h3>4. Point your reverse proxy at it</h3>
+<p>The compose file publishes plain HTTP on <code>127.0.0.1:8080</code> only. With Caddy, the whole Caddyfile is:</p>
+<pre><code>notes.example.com {
+  reverse_proxy 127.0.0.1:8080
+}</code></pre>
+<p>Check: <code>curl -fsS https://notes.example.com/version</code> prints the version.</p>
+<h3>5. Sign in</h3>
+<p>Open <code>https://notes.example.com</code> and sign in with the method from step 2.</p>
+
+"#);
+    doc.heading("Keep the settings file");
+    doc.raw(r#"<ul class="docs-list">
+  <li>Back up <code>aquamarine.env</code>. It holds the encryption keys, and without them the stored API keys and connected accounts can't be read.</li>
+  <li>Never run <code>init</code> again for the same server, and never replace the keys in the file.</li>
+  <li>Never delete the <code>db</code> volume (<code>docker compose down -v</code> does). It holds every note.</li>
+</ul>
 
 "#);
     doc.heading("Integrations");
-    doc.raw(r#"<p>Slack, Google Calendar and Todoist each need an OAuth app with redirect URI <code>https://&lt;host&gt;/integrations/&lt;provider&gt;/callback</code>. Set the client ID and secret as listed in <code>.env.example</code>. A provider without credentials shows as not set up.</p>
+    doc.raw(r#"<p>Slack, Google Calendar and Todoist each need an OAuth app with redirect URI <code>https://&lt;host&gt;/integrations/&lt;provider&gt;/callback</code>. Add its client ID and secret to <code>aquamarine.env</code> with the names in <code>.env.example</code>, then run <code>docker compose up -d</code>. A provider without credentials shows as not set up.</p>
 
 "#);
     doc.heading("Updating");
-    doc.raw("<p>Pull, rebuild the image and restart the container. Migrations run on start.</p>\n");
+    doc.raw(r#"<pre><code>docker compose pull &amp;&amp; docker compose up -d</code></pre>
+<p>Migrations run on start. Check: <code>curl -fsS https://notes.example.com/version</code> prints the new version.</p>
+
+"#);
+    doc.heading("Without compose");
+    doc.raw(r#"<p>To use a Postgres 16 or 17 server you already run, write the settings file as in step 2, then change the <code>AQUAMARINE_DATABASE_*</code> lines in it to your server's host, port, user, password and database name. Create the database and its user first. Then run:</p>
+<pre><code>docker run -d --name aquamarine --restart unless-stopped --env-file aquamarine.env -p 127.0.0.1:8080:80 -v aquamarine-files:/app/storage ghcr.io/phthallo/aquamarine:latest</code></pre>
+<p><code>docker run --env-file</code> keeps quotes as part of a value, so remove any single quotes <code>init</code> put around a password.</p>
+
+"#);
+    doc.heading("Without Docker");
+    doc.raw(r#"<p>Each release has a Linux server binary:</p>
+<pre><code>curl -fsSLo aquamarine-server https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-server-linux-x86_64 &amp;&amp; chmod +x aquamarine-server</code></pre>
+<p>Write the settings with <code>./aquamarine-server init --host https://notes.example.com --out .</code> and edit the database lines as above. Then start the server with those settings:</p>
+<pre><code>set -a &amp;&amp; . ./aquamarine.env &amp;&amp; set +a &amp;&amp; AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:8080 ./aquamarine-server</code></pre>
+<p>Check: <code>curl -fsS http://localhost:8080/up</code> succeeds. The binary serves the API, the MCP server, sign-in and published pages. The web app is a separate build: run <code>pnpm install &amp;&amp; pnpm build</code> in <code>clients/app</code> of the same release and set <code>AQUAMARINE_WEB_DIST</code> to its <code>dist</code> directory.</p>
+"#);
     doc
 }
 

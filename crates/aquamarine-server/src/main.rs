@@ -5,8 +5,14 @@ use aquamarine_server::{Config, app, migrate, queue, sweep_files, warn_of_privat
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::LevelFilter;
 
+mod init;
+
 #[tokio::main]
 async fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "init") {
+        return init::main(args.skip(1));
+    }
     // AQUAMARINE_LOG is one level (error, warn, info, debug, trace) for every target.
     let level = std::env::var("AQUAMARINE_LOG")
         .ok()
