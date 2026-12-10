@@ -4,9 +4,9 @@ import type { Store } from "../../store";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
-import { inTauri, reloadApp } from "../../platform";
+import { inTauri, openExternal, reloadApp } from "../../platform";
 import {
-  CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, staleClient, versionLine,
+  bugReportUrl, CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, staleClient, versionLine,
   type Failure, type ServerVersion
 } from "../../diagnostics";
 import { Row } from "./row";
@@ -80,12 +80,27 @@ export function About(props: { store: Store }) {
     const state = s.offline ? "Offline" : s.syncing ? "Syncing" : `Synced ${s.syncedAt ? fmtRelative(s.syncedAt.toISOString()) : "never"}`;
     return s.pending ? `${state}, ${s.pending} waiting to send` : state;
   };
+  const [bugHint, setBugHint] = createSignal("Copies diagnostics, then opens a new issue on GitHub.");
+  // Copy before opening: the new tab takes focus, and the clipboard refuses
+  // writes from a page without it.
+  async function reportBug() {
+    try {
+      await navigator.clipboard.writeText(reportFor(props.store, server()));
+      setBugHint("Diagnostics copied. Paste them into the Diagnostics field of the form.");
+    } catch {
+      setBugHint("Diagnostics weren't copied. Copy them from Developer → Diagnostics and paste them into the form.");
+    }
+    await attempt(() => openExternal(bugReportUrl(CLIENT_VERSION, inTauri() ? "desktop" : "web")));
+  }
   return (
     <>
       <div class="group about">
         <Row label="Client"><span class="version">{versionLine(CLIENT_VERSION)}</span></Row>
         <Row label="Server">
           <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
+        </Row>
+        <Row label="Bugs" hint={bugHint()}>
+          <Button size="sm" variant="outline" onClick={reportBug}>Report a bug</Button>
         </Row>
         <Show when={updateAvailable()}>
           <Row label="Update available" hint="Reload to use the version the server has.">

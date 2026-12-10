@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in Aquamarine doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a note
+        2. ...
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+  # Prefill by query parameter works only for text fields, so version and
+  # platform are inputs rather than a dropdown.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Settings → About and in the site footer.
+      placeholder: v0.1.0 (abc1234)
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      placeholder: web, desktop or extension
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Optional. Report a bug in Settings → About copies them for you, and Settings → Developer → Diagnostics has a Copy button.
+      render: text
