@@ -1,0 +1,35 @@
+<div class="connect" data-tabs>
+  <div class="connect-tabs" role="tablist" aria-label="MCP client" hidden>
+    <button type="button" role="tab" id="connect-tab-claude" aria-controls="connect-claude" aria-selected="true">Claude</button>
+    <button type="button" role="tab" id="connect-tab-claude-code" aria-controls="connect-claude-code" aria-selected="false" tabindex="-1">Claude Code</button>
+    <button type="button" role="tab" id="connect-tab-cursor" aria-controls="connect-cursor" aria-selected="false" tabindex="-1">Cursor</button>
+    <button type="button" role="tab" id="connect-tab-vscode" aria-controls="connect-vscode" aria-selected="false" tabindex="-1">VS Code</button>
+    <button type="button" role="tab" id="connect-tab-other" aria-controls="connect-other" aria-selected="false" tabindex="-1">Other</button>
+  </div>
+  <div class="connect-panel" role="tabpanel" id="connect-claude" aria-labelledby="connect-tab-claude">
+    <p class="connect-name">Claude</p>
+    <p>In Claude, open <a href="https://claude.ai/customize/connectors">Customize → Connectors</a>, choose Add, then Add custom connector, and paste:</p>
+    <div class="copy-box"><pre><code>{url}</code></pre><button type="button" class="copy-btn" data-copy aria-live="polite" hidden>Copy</button></div>
+  </div>
+  <div class="connect-panel" role="tabpanel" id="connect-claude-code" aria-labelledby="connect-tab-claude-code">
+    <p class="connect-name">Claude Code</p>
+    <div class="copy-box"><pre><code>claude mcp add --transport http aquamarine {url}</code></pre><button type="button" class="copy-btn" data-copy aria-live="polite" hidden>Copy</button></div>
+    <p>Then run <code>/mcp</code> in Claude Code to sign in.</p>
+  </div>
+  <div class="connect-panel" role="tabpanel" id="connect-cursor" aria-labelledby="connect-tab-cursor">
+    <p class="connect-name">Cursor</p>
+    <p><a class="connect-open" href="{cursor}">Add to Cursor</a></p>
+    <p>Opens Cursor with the server filled in.</p>
+  </div>
+  <div class="connect-panel" role="tabpanel" id="connect-vscode" aria-labelledby="connect-tab-vscode">
+    <p class="connect-name">VS Code</p>
+    <p><a class="connect-open" href="{vscode}">Add to VS Code</a></p>
+    <p>Opens VS Code with the server filled in, for you to confirm.</p>
+  </div>
+  <div class="connect-panel" role="tabpanel" id="connect-other" aria-labelledby="connect-tab-other">
+    <p class="connect-name">Other</p>
+    <p>Clients that sign in with OAuth need only the URL. For the rest, make a token in Settings → Sign-in and devices → Apps and tokens.</p>
+    <div class="copy-box"><pre><code>{url}</code></pre><button type="button" class="copy-btn" data-copy aria-live="polite" hidden>Copy</button></div>{other}
+  </div>
+  <p class="connect-note">You choose which workspace it can use when it first signs in.</p>
+</div>

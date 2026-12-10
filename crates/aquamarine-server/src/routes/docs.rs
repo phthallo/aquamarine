@@ -17,7 +17,7 @@ use comrak::nodes::NodeValue;
 use comrak::{Arena, Options, create_formatter, parse_document};
 use serde_json::Value;
 
-use super::home::{SitePage, nonce, site_response};
+use super::home::{SitePage, connect_agent, nonce, site_response};
 use crate::browser::{Browser, esc};
 use crate::{ApiError, AppState};
 
@@ -396,10 +396,9 @@ fn mcp(base_url: &str) -> Doc {
 
 "#);
     doc.heading("Connecting");
-    doc.raw(&format!(
-        r#"<p><code>POST {url}</code> is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.</p>
-<p>A client that signs in with OAuth, such as a claude.ai connector, needs only the URL <code>{url}</code>. It registers itself, sends you to Aquamarine to pick a workspace and allow it, and gets a token for that workspace. The token appears in Settings → Sign-in and devices → Apps and tokens, where you can sign it out. It can read and write notes, tasks, routines, calendar events and extension records, and it can publish notes if you tick that box.</p>
-<p>For a client that sends its own header, make a token in the app under Settings → Sign-in and devices → Apps and tokens. Give it only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>. You can leave it out when you have one workspace or the token is scoped.</p>
+    let token_config = format!(
+        r#"
+    <p>Give the token only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>. You can leave it out when you have one workspace or the token is scoped.</p>
 <pre><code>{{
   "mcpServers": {{
     "aquamarine": {{
@@ -411,7 +410,13 @@ fn mcp(base_url: &str) -> Doc {
       }}
     }}
   }}
-}}</code></pre>
+}}</code></pre>"#
+    );
+    doc.raw(&connect_agent(base_url, &token_config));
+    doc.raw(&format!(
+        r#"
+<p><code>POST {url}</code> is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.</p>
+<p>A client that signs in with OAuth registers itself, sends you to Aquamarine to pick a workspace and allow it, and gets a token for that workspace. The token appears in Settings → Sign-in and devices → Apps and tokens, where you can sign it out. It can read and write notes, tasks, routines, calendar events and extension records, and it can publish notes if you tick that box.</p>
 <p>To check a token by hand:</p>
 <pre><code>curl {url} \
   -H "Authorization: Bearer &lt;token&gt;" \
@@ -795,4 +800,18 @@ fn clean_path(path: &str) -> String {
         }
     }
     parts.join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mcp;
+
+    #[test]
+    fn mcp_connecting_shows_the_requests_own_server() {
+        let body = mcp("http://notes.example.com:8080").body;
+        let connecting = &body[body.find(r#"<h2 id="connecting">"#).unwrap()..];
+        assert!(connecting.contains(
+            "<code>claude mcp add --transport http aquamarine http://notes.example.com:8080/mcp</code>"
+        ));
+    }
 }

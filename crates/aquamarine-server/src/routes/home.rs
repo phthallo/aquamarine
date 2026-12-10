@@ -4,6 +4,8 @@
 //!
 //! The site pages recognise a signed-in browser but never ask for a sign-in,
 //! and do not touch the Rails session, so they set no cookie.
+use std::fmt::Write as _;
+
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, header};
@@ -11,6 +13,7 @@ use axum::response::Response;
 use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use serde_json::json;
 
 use super::sessions;
 use crate::browser::{self, Browser, esc, html, logo, redirect};
@@ -132,6 +135,7 @@ try {{
 </script>
     <link rel="stylesheet" href="/assets/app.css" />
     {scripts}
+    <script src="/assets/public.js" defer="defer" nonce="{nonce}"></script>
     {head}{live_reload}
   </head>
   <body class="site">
@@ -240,18 +244,77 @@ fn icon(name: &str, width: u32) -> String {
     format!(r#"<img alt="" width="{width}" height="16" src="/assets/home/icons/{name}.svg" />"#)
 }
 
+/// `encodeURIComponent`.
+fn uri_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// The tabs that connect each MCP client to `{base_url}/mcp`, with `other`
+/// added to the Other tab. The URL comes from the request, so a self-hosted
+/// server shows its own.
+pub(super) fn connect_agent(base_url: &str, other: &str) -> String {
+    let url = format!("{base_url}/mcp");
+    // https://docs.grok.com/build/agents-window/mcp/install-links (where
+    // cursor.com/docs/context/mcp/install-links redirects): `config` is the
+    // base64 of the server's own object, without its name around it.
+    let cursor = format!(
+        "cursor://anysphere.cursor-deeplink/mcp/install?name=aquamarine&config={}",
+        uri_component(&STANDARD.encode(json!({ "url": url }).to_string()))
+    );
+    // https://code.visualstudio.com/api/extension-guides/ai/mcp and, for the
+    // http server's fields, https://code.visualstudio.com/docs/agents/reference/mcp-configuration
+    let vscode = format!(
+        "vscode:mcp/install?{}",
+        uri_component(&json!({ "name": "aquamarine", "type": "http", "url": url }).to_string())
+    );
+    // Claude: https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp
+    // Claude Code: https://code.claude.com/docs/en/mcp
+    // The request's host goes in last, so it can't hold another placeholder.
+    embedded_str!("src/routes/home/connect_agent.html")
+        .replace("{other}", other)
+        .replace("{cursor}", &esc(&cursor))
+        .replace("{vscode}", &esc(&vscode))
+        .replace("{url}", &esc(&url))
+}
+
 /// `GET /`: home/show.html.erb.
 async fn show(mut b: Browser) -> Response {
     let nonce = nonce();
-    let (main_label, main_path) = if b.signed_in.is_some() {
-        ("Open app", "/accounts")
-    } else {
-        ("Sign in", "/session/new")
-    };
     let head = format!(
         r#"<script src="/assets/home.js" defer="defer" nonce="{nonce}"></script>
 <script src="/assets/dusk.js" defer="defer" nonce="{nonce}"></script>"#
     );
+    let body = page(&b.base_url(), b.signed_in.is_some());
+    site_response(
+        &mut b,
+        &nonce,
+        &SitePage {
+            title: None,
+            description: Some(
+                "A free, open source second brain you host yourself: notes, tasks and calendar, saved as Markdown, with an optional AI model.",
+            ),
+            head: &head,
+            docs: false,
+            body: &body,
+        },
+    )
+}
+
+/// The home page's `<main>`.
+fn page(base_url: &str, signed_in: bool) -> String {
+    let (main_label, main_path) = if signed_in {
+        ("Open app", "/accounts")
+    } else {
+        ("Sign in", "/session/new")
+    };
     let bars = format!(
         r#"<div class="home-bars">
           <a class="home-bar home-bar-primary" href="{main_path}">{main_label}{ARROW}</a>
@@ -290,22 +353,11 @@ async fn show(mut b: Browser) -> Response {
             "{build_api}",
             embedded_str!("src/routes/home/build_api.html").into(),
         ),
+        ("{connect_agent}", connect_agent(base_url, "")),
     ] {
         body = body.replace(placeholder, &value);
     }
-    site_response(
-        &mut b,
-        &nonce,
-        &SitePage {
-            title: None,
-            description: Some(
-                "A free, open source second brain you host yourself: notes, tasks and calendar, saved as Markdown, with an optional AI model.",
-            ),
-            head: &head,
-            docs: false,
-            body: &body,
-        },
-    )
+    body
 }
 
 /// `GET /:account_id` and `GET /:account_id/start`: the workspace's web
@@ -344,7 +396,52 @@ async fn start(
 
 #[cfg(test)]
 mod tests {
-    use super::{footer, script_tags};
+    use super::{footer, page, script_tags};
+
+    /// The decoded value of the link in `html` that starts with `prefix`.
+    fn link(html: &str, prefix: &str) -> String {
+        let start = html.find(&format!(r#"href="{prefix}"#)).expect("link") + 6;
+        let end = start + html[start..].find('"').expect("closing quote");
+        html[start..end].replace("&amp;", "&")
+    }
+
+    #[test]
+    fn home_connects_agents_to_the_requests_own_server() {
+        let body = page("http://notes.example.com:8080", false);
+        let url = "http://notes.example.com:8080/mcp";
+        assert!(body.contains(&format!("<pre><code>{url}</code></pre>")));
+        assert!(body.contains(&format!(
+            "<code>claude mcp add --transport http aquamarine {url}</code>"
+        )));
+
+        let cursor = url::Url::parse(&link(&body, "cursor:")).unwrap();
+        assert_eq!(cursor.host_str(), Some("anysphere.cursor-deeplink"));
+        let query: std::collections::HashMap<_, _> = cursor.query_pairs().collect();
+        assert_eq!(query["name"], "aquamarine");
+        let config = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            query["config"].as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&config).unwrap(),
+            serde_json::json!({ "url": url })
+        );
+
+        let vscode = link(&body, "vscode:mcp/install?");
+        let query = vscode.strip_prefix("vscode:mcp/install?").unwrap();
+        let (json, _) = url::form_urlencoded::parse(query.as_bytes())
+            .next()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            serde_json::json!({ "name": "aquamarine", "type": "http", "url": url })
+        );
+
+        let hostile = page(r#"http://a"><b>"#, false);
+        assert!(!hostile.contains(r#"a"><b>"#));
+        assert!(hostile.contains("<pre><code>http://a&quot;&gt;&lt;b&gt;/mcp</code></pre>"));
+    }
 
     #[test]
     fn footer_links_the_version_to_its_release_or_commit() {
