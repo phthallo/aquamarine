@@ -392,6 +392,9 @@ body.site:has(> .home) {
 .home-facts dd { margin: 0; }
 .home-facts img { display: inline-block; vertical-align: -2px; margin: 0 6px 0 2px; }
 #own .home-spread { align-items: start; }
+.home-own-side { display: grid; gap: 32px; min-width: 0; }
+.site .is-close .copy-box pre { background: rgb(255 255 255 / 0.06); color: var(--ink); }
+.site .is-close .copy-btn { background: transparent; border-color: rgb(255 255 255 / 0.4); color: var(--ink); }
 
 @media (max-width: 1100px) {
   .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: 600px; }
