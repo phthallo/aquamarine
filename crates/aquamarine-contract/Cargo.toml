@@ -1,6 +1,6 @@
 [package]
 name = "aquamarine-contract"
-version = "0.1.0"
+version.workspace = true
 description = "HTTP-level contract tests for the /api/v1 server"
 edition.workspace = true
 license.workspace = true

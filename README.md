@@ -24,6 +24,17 @@ development.
 - For developers: a JSON API, webhooks, an MCP server and
   [extensions](docs/extensions/guide.md).
 
+## Install
+
+Download the Linux desktop app or the browser extension at
+https://is.underwhelm.ing/download. The steps for each build, and how to check
+a download against `SHA256SUMS`, are in
+[/docs/install](https://is.underwhelm.ing/docs/install). To run your own
+server, follow [/docs/self-hosting](https://is.underwhelm.ing/docs/self-hosting).
+To connect an AI client, see
+[/docs/mcp](https://is.underwhelm.ing/docs/mcp). An agent can read
+https://is.underwhelm.ing/llms.txt for the docs as Markdown.
+
 ## Run it locally
 
 Needs the Rust toolchain in `rust-toolchain.toml` (installed by rustup), Postgres

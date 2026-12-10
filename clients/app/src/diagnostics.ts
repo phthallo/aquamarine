@@ -108,6 +108,14 @@ export function versionLine(v: { version: string; commit: string }) {
   return `${v.version} (${short(v.commit)})`;
 }
 
+export const REPO = "https://github.com/phthallo/aquamarine";
+
+// The new-issue form with the version and platform filled in. Diagnostics
+// never go in the URL: the person reads them before pasting them in public.
+export function bugReportUrl(client: { version: string; commit: string }, platform: "web" | "desktop") {
+  return `${REPO}/issues/new?template=bug.yml&version=${encodeURIComponent(`v${versionLine(client)}`)}&platform=${platform}`;
+}
+
 // True when the server hands out a different web app build than this one,
 // so a reload picks up the new one. Dev builds never count.
 export function staleClient(server: ServerVersion | null) {

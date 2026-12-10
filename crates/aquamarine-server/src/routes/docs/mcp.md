@@ -1,0 +1,67 @@
+# MCP server
+
+An MCP endpoint for assistants and agents to read and write a workspace's notes, tasks and routines.
+
+{{md}}
+> **Agents:** if you are an agent connecting yourself, use the Claude Code steps if you are Claude Code, and the token config under "Other clients" for anything else. When you have connected, call `tools/list` as the check: a list of tools means the connection works. Ask the person to sign in or to make a token when a step needs their account.
+{{/md}}
+
+## Connecting
+
+{{connect}}
+
+{{md}}
+The server's MCP URL is `{origin}/mcp`.
+
+- **Claude:** open Customize → Connectors (https://claude.ai/customize/connectors), choose Add, then Add custom connector, and paste the URL.
+- **Claude Code:** run `claude mcp add --transport http aquamarine {origin}/mcp`, then run `/mcp` in Claude Code to sign in.
+- **Cursor and VS Code:** add an HTTP MCP server named `aquamarine` with that URL.
+- **Other clients:** clients that sign in with OAuth need only the URL. For the rest, make a token in Settings → Sign-in and devices → Apps and tokens, and use the config below.
+
+You choose which workspace the client can use when it first signs in.
+{{/md}}
+
+{{token}}
+Give the token only the scopes the client needs. Add the workspace id in `X-Aquamarine-Account`. You can leave it out when you have one workspace or the token is scoped.
+
+```json
+{
+  "mcpServers": {
+    "aquamarine": {
+      "type": "http",
+      "url": "{origin}/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "X-Aquamarine-Account": "<workspace id>"
+      }
+    }
+  }
+}
+```
+{{/token}}
+
+`POST {origin}/mcp` is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.
+
+A client that signs in with OAuth registers itself, sends you to Aquamarine to pick a workspace and allow it, and gets a token for that workspace. The token appears in Settings → Sign-in and devices → Apps and tokens, where you can sign it out. It can read and write notes, tasks, routines, calendar events and extension records, and it can publish notes if you tick that box.
+
+To check a token by hand:
+
+```
+curl {origin}/mcp \
+  -H "Authorization: Bearer <token>" \
+  -H "X-Aquamarine-Account: <workspace id>" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+A call needing a scope the token lacks is refused with HTTP 403 and `{ "error", "scopes" }` before it reaches the server. `tools/list` and `resources/templates/list` show only what the token can use. The scopes are the same as the [REST API's](/docs/api#scopes).
+
+## Tools
+
+{{tools}}
+
+## Resources
+
+`resources/list` lists the 200 most recently changed notes to a token holding `read:notes`. Each record family is also a resource template:
+
+{{resources}}

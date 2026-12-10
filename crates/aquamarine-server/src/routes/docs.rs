@@ -1,15 +1,19 @@
-//! The docs pages (`DocsController`, `DocsHelper`, app/views/docs). Four
-//! pages are the repo's Markdown files rendered as Commonmarker renders
-//! them; comrak is the library Commonmarker wraps.
+//! The docs pages (`DocsController`, `DocsHelper`, app/views/docs), each also
+//! served as Markdown at `/docs/<page>.md`. Every page has one Markdown
+//! source: the built-in pages are in `docs/`, the rest are the repo's
+//! Markdown files. comrak renders them as Commonmarker does; Commonmarker
+//! wraps it.
 //!
 //! The REST and MCP reference lists come from `docs/reference.json`, which
 //! was written from Rails' `ApiDocs` (the route table and
 //! config/api_docs.yml), `ApiScope` and `McpWorkspace`.
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use axum::Router;
 use axum::extract::Path;
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use comrak::html::format_node_default;
@@ -17,7 +21,7 @@ use comrak::nodes::NodeValue;
 use comrak::{Arena, Options, create_formatter, parse_document};
 use serde_json::Value;
 
-use super::home::{SitePage, nonce, site_response};
+use super::home::{SitePage, connect_agent, nonce, self_host, site_response};
 use crate::browser::{Browser, esc};
 use crate::{ApiError, AppState};
 
@@ -25,19 +29,74 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/docs", get(index))
         .route("/docs/{page}", get(show))
+        .merge(super::llms::router())
         .method_not_allowed_fallback(super::not_found)
 }
 
+pub(super) struct Page {
+    pub slug: &'static str,
+    pub title: &'static str,
+    /// One line for the docs index and `/llms.txt`, with `code` in backticks.
+    pub summary: &'static str,
+}
+
 /// `DocsController::PAGES`, in the nav's order.
-const PAGES: [(&str, &str); 8] = [
-    ("api", "REST API"),
-    ("mcp", "MCP server"),
-    ("publishing", "Publishing"),
-    ("self-hosting", "Self-hosting"),
-    ("extensions", "Writing extensions"),
-    ("extension-components", "Extension components"),
-    ("extension-api", "Extension API"),
-    ("sharing-extensions", "Sharing extensions"),
+pub(super) const PAGES: [Page; 9] = [
+    Page {
+        slug: "api",
+        title: "REST API",
+        summary: "Every endpoint under `/api/v1`, the token scopes and the error format.",
+    },
+    Page {
+        slug: "mcp",
+        title: "MCP server",
+        summary: "Connecting an MCP client to `/mcp`, and its tools and resources.",
+    },
+    Page {
+        slug: "publishing",
+        title: "Publishing",
+        summary: "Public pages: what visitors see, passwords and expiry, slugs and custom domains.",
+    },
+    Page {
+        slug: "install",
+        title: "Install",
+        summary: "Installing the web app, the Linux desktop app and the browser extension, and checking a download.",
+    },
+    Page {
+        slug: "self-hosting",
+        title: "Self-hosting",
+        summary: "Running the server and Postgres with Docker Compose, one command and one check per step.",
+    },
+    Page {
+        slug: "extensions",
+        title: "Writing extensions",
+        summary: "Building an extension step by step: widgets, commands, tabs and records.",
+    },
+    Page {
+        slug: "extension-components",
+        title: "Extension components",
+        summary: "Ready-made lists, forms, tables, pickers, charts and confirmations for extension tabs.",
+    },
+    Page {
+        slug: "extension-api",
+        title: "Extension API",
+        summary: "Every `aquamarine` method, the scopes, extension records and their MCP tools.",
+    },
+    Page {
+        slug: "sharing-extensions",
+        title: "Sharing extensions",
+        summary: "The manifest rules and how to add an extension to the community index.",
+    },
+];
+
+/// The pages written for these docs. `{origin}` and `{host}` stand for the
+/// request's; see `split` for the `{{…}}` lines.
+const BUILT_IN: [(&str, &str); 5] = [
+    ("api", include_str!("docs/api.md")),
+    ("mcp", include_str!("docs/mcp.md")),
+    ("publishing", include_str!("docs/publishing.md")),
+    ("self-hosting", include_str!("docs/self-hosting.md")),
+    ("install", include_str!("docs/install.md")),
 ];
 
 /// `DocsController::MARKDOWN`: page, repo path and source.
@@ -70,33 +129,6 @@ const MARKDOWN: [(&str, &str, &str); 4] = [
 struct Doc {
     body: String,
     outline: Vec<(String, String)>,
-}
-
-impl Doc {
-    fn raw(&mut self, html: &str) {
-        self.body.push_str(html);
-    }
-
-    /// `doc_heading`: an `h2` with the parameterized text as its id.
-    fn heading(&mut self, text: &str) {
-        let id = parameterize(text);
-        let _ = writeln!(self.body, r#"<h2 id="{}">{}</h2>"#, esc(&id), esc(text));
-        self.outline.push((id, text.to_string()));
-    }
-}
-
-/// `String#parameterize` for ASCII text: runs of anything but letters,
-/// digits, `-` and `_` become one `-`, without one at either end.
-fn parameterize(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_string()
 }
 
 /// GitHub's anchor for a heading, which the Markdown files' own links use:
@@ -163,13 +195,16 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
     };
     let links: String = PAGES
         .iter()
-        .map(|(slug, name)| {
-            let current = if page == Some(slug) {
+        .map(|p| {
+            let current = if page == Some(p.slug) {
                 r#" aria-current="page""#
             } else {
                 ""
             };
-            format!("\n        <a{current} href=\"/docs/{slug}\">{name}</a>")
+            format!(
+                "\n        <a{current} href=\"/docs/{}\">{}</a>",
+                p.slug, p.title
+            )
         })
         .collect();
     let outline = if doc.outline.is_empty() {
@@ -198,6 +233,9 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
   </div>"#,
         doc.body
     );
+    let head = page.map_or_else(String::new, |slug| {
+        format!(r#"<link rel="alternate" type="text/markdown" href="/docs/{slug}.md">"#)
+    });
     let nonce = nonce();
     site_response(
         b,
@@ -205,7 +243,7 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
         &SitePage {
             title: Some(title),
             description: None,
-            head: "",
+            head: &head,
             docs: true,
             body: &body,
         },
@@ -214,61 +252,231 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
 
 /// `GET /docs`.
 async fn index(mut b: Browser) -> Response {
+    let mut body = String::from(
+        r#"<h1>Docs</h1>
+<p class="docs-lede">Running Aquamarine, building on it and sharing pages publicly. Every page is also served as Markdown, listed in <a href="/llms.txt">llms.txt</a>.</p>
+
+<dl class="docs-index">"#,
+    );
+    for page in &PAGES {
+        let _ = write!(
+            body,
+            "\n  <dt><a href=\"/docs/{}\">{}</a></dt>\n  <dd>{}</dd>",
+            page.slug,
+            page.title,
+            inline_code(page.summary)
+        );
+    }
+    body.push_str("\n</dl>\n");
     let doc = Doc {
-        body: INDEX.to_string(),
+        body,
         outline: Vec::new(),
     };
     respond(&mut b, None, "Docs", &doc)
 }
 
-/// `GET /docs/:page`. Rails' route constraint allows only the listed
-/// pages, so anything else is not routed.
+/// `GET /docs/:page` and `GET /docs/:page.md`. Rails' route constraint
+/// allows only the listed pages, so anything else is not routed.
 async fn show(mut b: Browser, Path(page): Path<String>) -> Response {
-    let Some(&(slug, title)) = PAGES.iter().find(|(slug, _)| *slug == page) else {
+    let base_url = b.base_url();
+    if let Some(slug) = page.strip_suffix(".md") {
+        return markdown_response(slug, &base_url)
+            .unwrap_or_else(|| ApiError::not_found().into_response());
+    }
+    let Some(found) = PAGES.iter().find(|p| p.slug == page) else {
         return ApiError::not_found().into_response();
     };
-    let base_url = b.base_url();
-    let doc = match slug {
-        "api" => api(&base_url),
-        "mcp" => mcp(&base_url),
-        "publishing" => publishing(&base_url),
-        "self-hosting" => self_hosting(),
-        _ => {
-            let rendered = markdown_docs()
-                .iter()
-                .find(|(page, _)| *page == slug)
-                .map(|(_, doc)| doc);
-            return match rendered {
-                Some(doc) => respond(&mut b, Some(slug), title, doc),
-                None => ApiError::not_found().into_response(),
-            };
-        }
+    let doc = if let Some(source) = built_in(found.slug) {
+        built_in_html(source, &base_url)
+    } else {
+        let rendered = markdown_docs()
+            .iter()
+            .find(|(page, _)| *page == found.slug)
+            .map(|(_, doc)| doc);
+        return match rendered {
+            Some(doc) => respond(&mut b, Some(found.slug), found.title, doc),
+            None => ApiError::not_found().into_response(),
+        };
     };
-    respond(&mut b, Some(slug), title, &doc)
+    respond(&mut b, Some(found.slug), found.title, &doc)
 }
 
-const INDEX: &str = r#"<h1>Docs</h1>
-<p class="docs-lede">Running Aquamarine, building on it and sharing pages publicly.</p>
+fn built_in(slug: &str) -> Option<&'static str> {
+    BUILT_IN
+        .iter()
+        .find(|(page, _)| *page == slug)
+        .map(|(_, source)| *source)
+}
 
-<dl class="docs-index">
-  <dt><a href="/docs/self-hosting">Self-hosting</a></dt>
-  <dd>Running the Docker image with Postgres: secrets, sign-in and integrations.</dd>
-  <dt><a href="/docs/api">REST API</a></dt>
-  <dd>Every endpoint under <code>/api/v1</code>, the token scopes and the error format.</dd>
-  <dt><a href="/docs/mcp">MCP server</a></dt>
-  <dd>Connecting an MCP client to <code>/mcp</code>, and its tools and resources.</dd>
-  <dt><a href="/docs/publishing">Publishing</a></dt>
-  <dd>Public pages: what visitors see, passwords and expiry, slugs and custom domains.</dd>
-  <dt><a href="/docs/extensions">Writing extensions</a></dt>
-  <dd>Building an extension step by step: widgets, commands, tabs and records.</dd>
-  <dt><a href="/docs/extension-components">Extension components</a></dt>
-  <dd>Ready-made lists, forms, tables, pickers, charts and confirmations for extension tabs.</dd>
-  <dt><a href="/docs/extension-api">Extension API</a></dt>
-  <dd>Every <code>aquamarine</code> method, the scopes, extension records and their MCP tools.</dd>
-  <dt><a href="/docs/sharing-extensions">Sharing extensions</a></dt>
-  <dd>The manifest rules and how to add an extension to the community index.</dd>
-</dl>
-"#;
+/// A page's Markdown, with the request's origin in its links.
+fn markdown_text(slug: &str, base_url: &str) -> Option<String> {
+    if let Some(source) = built_in(slug) {
+        return Some(built_in_markdown(source, base_url));
+    }
+    let (_, path, source) = MARKDOWN.iter().find(|(page, _, _)| *page == slug)?;
+    Some(absolute_links(source, path, base_url))
+}
+
+fn markdown_response(slug: &str, base_url: &str) -> Option<Response> {
+    let body = markdown_text(slug, base_url)?;
+    Some(
+        (
+            [
+                (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+                (header::CACHE_CONTROL, "max-age=0, private, must-revalidate"),
+            ],
+            body,
+        )
+            .into_response(),
+    )
+}
+
+/// One part of a built-in source. `split` reads these lines:
+///
+/// - `{{name}}` alone: generated content, different for HTML and Markdown;
+/// - `{{md}}` to `{{/md}}`: only in the Markdown;
+/// - `{{name}}` to `{{/name}}`: in the Markdown where it stands, and in the
+///   HTML only where the `{{name}}`-using generated content puts it.
+enum Part<'a> {
+    Text(&'a str),
+    Generated(&'a str),
+    MarkdownOnly(&'a str),
+    Region(&'a str, &'a str),
+}
+
+fn marker(line: &str) -> Option<&str> {
+    line.trim_end()
+        .strip_prefix("{{")?
+        .strip_suffix("}}")
+        .filter(|name| !name.is_empty() && !name.starts_with('/'))
+}
+
+fn split(source: &str) -> Vec<Part<'_>> {
+    let mut parts = Vec::new();
+    let (mut text_start, mut pos) = (0, 0);
+    while pos < source.len() {
+        let line_end = source[pos..]
+            .find('\n')
+            .map_or(source.len(), |i| pos + i + 1);
+        let Some(name) = marker(&source[pos..line_end]) else {
+            pos = line_end;
+            continue;
+        };
+        if text_start < pos {
+            parts.push(Part::Text(&source[text_start..pos]));
+        }
+        let close = format!("{{{{/{name}}}}}");
+        pos = match source[line_end..].find(&close) {
+            Some(end) => {
+                let inner = &source[line_end..line_end + end];
+                parts.push(if name == "md" {
+                    Part::MarkdownOnly(inner)
+                } else {
+                    Part::Region(name, inner)
+                });
+                let after = line_end + end + close.len();
+                after + usize::from(source[after..].starts_with('\n'))
+            }
+            None => {
+                parts.push(Part::Generated(name));
+                line_end
+            }
+        };
+        text_start = pos;
+    }
+    if text_start < source.len() {
+        parts.push(Part::Text(&source[text_start..]));
+    }
+    parts
+}
+
+/// Generated content for the HTML page: Markdown, or HTML kept out of
+/// comrak's reach.
+enum Piece {
+    Markdown(String),
+    Html(String),
+}
+
+fn generated_html(name: &str, base_url: &str, regions: &HashMap<&str, String>) -> Vec<Piece> {
+    let region = |name: &str| regions.get(name).cloned().unwrap_or_default();
+    match name {
+        "scopes" => vec![Piece::Markdown(scopes_table())],
+        "endpoints" => endpoints_html(),
+        "tools" => vec![Piece::Html(tools_html())],
+        "resources" => vec![Piece::Html(resources_html())],
+        "connect" => vec![Piece::Html(connect_agent(base_url, &region("token")))],
+        "tabs" => vec![Piece::Html(self_host(base_url))],
+        _ => Vec::new(),
+    }
+}
+
+fn generated_markdown(name: &str) -> String {
+    match name {
+        "scopes" => scopes_table(),
+        "endpoints" => endpoints_markdown(),
+        "tools" => tools_markdown(),
+        "resources" => resources_markdown(),
+        _ => String::new(),
+    }
+}
+
+/// The request's origin and host in place of `{origin}` and `{host}`.
+fn substitute(text: &str, base_url: &str, escape: fn(&str) -> String) -> String {
+    text.replace("{origin}", &escape(base_url))
+        .replace("{host}", &escape(host(base_url)))
+}
+
+fn built_in_html(source: &str, base_url: &str) -> Doc {
+    let parts = split(source);
+    let regions: HashMap<&str, String> = parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Region(name, inner) => Some((*name, render(inner, "", false).body)),
+            _ => None,
+        })
+        .collect();
+    let mut markdown = String::new();
+    let mut blocks = Vec::new();
+    for part in &parts {
+        match part {
+            Part::Text(text) => markdown.push_str(text),
+            Part::Generated(name) => {
+                for piece in generated_html(name, base_url, &regions) {
+                    match piece {
+                        Piece::Markdown(text) => markdown.push_str(&text),
+                        Piece::Html(html) => {
+                            let _ = write!(markdown, "\n\nAQUAMARINE-BLOCK-{}\n\n", blocks.len());
+                            blocks.push(html);
+                        }
+                    }
+                }
+            }
+            Part::MarkdownOnly(_) | Part::Region(..) => {}
+        }
+    }
+    let mut doc = render(&markdown, "", true);
+    for (i, html) in blocks.iter().enumerate() {
+        doc.body = doc
+            .body
+            .replacen(&format!("<p>AQUAMARINE-BLOCK-{i}</p>"), html, 1);
+    }
+    doc.body = substitute(&doc.body, base_url, esc);
+    doc
+}
+
+fn built_in_markdown(source: &str, base_url: &str) -> String {
+    let mut markdown = String::new();
+    for part in split(source) {
+        match part {
+            Part::Text(text) | Part::MarkdownOnly(text) | Part::Region(_, text) => {
+                markdown.push_str(text);
+            }
+            Part::Generated(name) => markdown.push_str(&generated_markdown(name)),
+        }
+    }
+    let markdown = substitute(&markdown, base_url, str::to_string);
+    absolute_links(&markdown, "", base_url)
+}
 
 /// `api_scope_label`.
 fn api_scope_label(scope: &Value) -> String {
@@ -278,7 +486,7 @@ fn api_scope_label(scope: &Value) -> String {
         Value::String(s) if s == "any_read" => "Any read: scope".into(),
         Value::Array(scopes) => scopes
             .iter()
-            .map(|s| format!("<code>{}</code>", esc(s.as_str().unwrap_or_default())))
+            .map(|s| format!("`{}`", s.as_str().unwrap_or_default()))
             .collect::<Vec<_>>()
             .join(" "),
         _ => String::new(),
@@ -290,84 +498,48 @@ fn mcp_scope_label(scope: &str) -> String {
     match scope {
         "any_read" => "Any read: scope".into(),
         "any_write" => "Any write: scope".into(),
-        _ => format!("<code>{}</code>", esc(scope)),
+        _ => format!("`{scope}`"),
     }
 }
 
-/// docs/api.html.erb.
-fn api(base_url: &str) -> Doc {
+fn scopes_table() -> String {
     let reference = reference();
-    let base = esc(&format!("{base_url}/api/v1"));
-    let mut doc = Doc::default();
-    doc.raw(r#"<h1>REST API</h1>
-<p class="docs-lede">The JSON API that the web app, desktop app and browser extension use. A token can do anything they can.</p>
-
-"#);
-    doc.heading("Requests");
-    doc.raw(&format!(
-        r#"<p>Send JSON to <code>{base}</code> and read JSON back. Every request after sign-in carries a token:</p>
-<pre><code>curl {base}/tasks \
-  -H "Authorization: Bearer &lt;token&gt;" \
-  -H "X-Aquamarine-Account: &lt;workspace id&gt;"</code></pre>
-<p>Make a token in the app under Settings → Sign-in and devices → Apps and tokens, or with <code>POST /settings/devices</code>. Native clients get one from the sign-in endpoints below. <code>X-Aquamarine-Account</code> (or an <code>account_id</code> parameter) picks the workspace. You can leave it out when the person has one workspace or the token is scoped, because a scoped token only works in the workspace it was made in.</p>
-<p>Clients that keep a local copy poll <code>GET /changes?since=&lt;cursor&gt;</code> to catch up with what changed elsewhere.</p>
-
-"#
-    ));
-    doc.heading("Scopes");
-    let mut rows = String::new();
+    let mut table = String::from("| Scope | Covers |\n| --- | --- |\n");
     for family in list(reference, "scopes") {
-        let (name, covers) = (esc(text(family, "family")), esc(text(family, "covers")));
-        let _ = write!(
-            rows,
-            "\n        <tr><td><code>read:{name}</code></td><td>Read {covers}</td></tr>\n        <tr><td><code>write:{name}</code></td><td>Change {covers}</td></tr>"
-        );
+        let (name, covers) = (text(family, "family"), text(family, "covers"));
+        let _ = writeln!(table, "| `read:{name}` | Read {covers} |");
+        let _ = writeln!(table, "| `write:{name}` | Change {covers} |");
     }
     for extra in list(reference, "extra_scopes") {
-        let _ = write!(
-            rows,
-            "\n        <tr><td><code>{}</code></td><td>{}</td></tr>",
-            esc(text(extra, "scope")),
-            esc(text(extra, "covers"))
+        let _ = writeln!(
+            table,
+            "| `{}` | {} |",
+            text(extra, "scope"),
+            text(extra, "covers")
         );
     }
-    doc.raw(&format!(
-        r#"<p>A token made without a scope list can do everything its owner can. A token with a list is refused anything outside it. GET requests need the read scope of their family, and other methods need the write scope.</p>
-<div class="docs-table">
-  <table>
-    <thead><tr><th>Scope</th><th>Covers</th></tr></thead>
-    <tbody>{rows}
-    </tbody>
-  </table>
-</div>
-<p>Each endpoint below lists what a scoped token needs. "Full token" means scoped tokens are refused.</p>
+    table
+}
 
-"#
-    ));
-    doc.heading("Errors");
-    doc.raw(r#"<p>Errors answer <code>{ "error": "…" }</code> with these statuses:</p>
-<div class="docs-table">
-  <table>
-    <tbody>
-      <tr><td><code>401</code></td><td>No token, or one that has been signed out.</td></tr>
-      <tr><td><code>403</code></td><td>The token lacks a scope (the body lists them under <code>scopes</code>), the profile is not set up, or the workspace is not the caller's.</td></tr>
-      <tr><td><code>404</code></td><td>No such record in this workspace.</td></tr>
-      <tr><td><code>409</code></td><td>The action needs confirmation, such as taking a published page down. The body says what would be affected. Repeat the request with the flag it names.</td></tr>
-      <tr><td><code>422</code></td><td>The record did not validate. <code>error</code> holds the messages.</td></tr>
-      <tr><td><code>429</code></td><td>Too many sign-in attempts. Try again in a few minutes.</td></tr>
-    </tbody>
-  </table>
-</div>
+fn verbs(endpoint: &Value) -> String {
+    list(endpoint, "verbs")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
-"#);
-    for section in list(reference, "api") {
-        doc.heading(text(section, "title"));
+fn endpoints_html() -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    for section in list(reference(), "api") {
+        pieces.push(Piece::Markdown(format!(
+            "\n## {}\n",
+            text(section, "title")
+        )));
+        let mut cards = String::new();
         for endpoint in list(section, "endpoints") {
-            let verbs: Vec<&str> = list(endpoint, "verbs")
-                .iter()
-                .filter_map(Value::as_str)
-                .collect();
-            doc.raw(&format!(
+            let _ = write!(
+                cards,
                 r#"    <div class="endpoint">
       <p class="endpoint-head">
         <code>{} {}</code>
@@ -376,54 +548,40 @@ fn api(base_url: &str) -> Doc {
       <p>{}</p>
     </div>
 "#,
-                esc(&verbs.join(", ")),
+                esc(&verbs(endpoint)),
                 esc(text(endpoint, "path")),
-                api_scope_label(endpoint.get("scope").unwrap_or(&Value::Null)),
+                inline_code(&api_scope_label(
+                    endpoint.get("scope").unwrap_or(&Value::Null)
+                )),
                 inline_code(text(endpoint, "description")),
-            ));
+            );
         }
+        pieces.push(Piece::Html(cards));
     }
-    doc
+    pieces
 }
 
-/// docs/mcp.html.erb.
-fn mcp(base_url: &str) -> Doc {
-    let reference = reference();
-    let url = esc(&format!("{base_url}/mcp"));
-    let mut doc = Doc::default();
-    doc.raw(r#"<h1>MCP server</h1>
-<p class="docs-lede">An MCP endpoint for assistants and agents to read and write a workspace's notes, tasks and routines.</p>
+fn endpoints_markdown() -> String {
+    let mut out = String::new();
+    for section in list(reference(), "api") {
+        let _ = writeln!(out, "\n## {}\n", text(section, "title"));
+        for endpoint in list(section, "endpoints") {
+            let _ = writeln!(
+                out,
+                "- `{} {}` ({}): {}",
+                verbs(endpoint),
+                text(endpoint, "path"),
+                api_scope_label(endpoint.get("scope").unwrap_or(&Value::Null)),
+                text(endpoint, "description"),
+            );
+        }
+    }
+    out
+}
 
-"#);
-    doc.heading("Connecting");
-    doc.raw(&format!(
-        r#"<p><code>POST {url}</code> is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.</p>
-<p>A client that signs in with OAuth, such as a claude.ai connector, needs only the URL <code>{url}</code>. It registers itself, sends you to Aquamarine to pick a workspace and allow it, and gets a token for that workspace. The token appears in Settings → Sign-in and devices → Apps and tokens, where you can sign it out. It can read and write notes, tasks, routines, calendar events and extension records, and it can publish notes if you tick that box.</p>
-<p>For a client that sends its own header, make a token in the app under Settings → Sign-in and devices → Apps and tokens. Give it only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>. You can leave it out when you have one workspace or the token is scoped.</p>
-<pre><code>{{
-  "mcpServers": {{
-    "aquamarine": {{
-      "type": "http",
-      "url": "{url}",
-      "headers": {{
-        "Authorization": "Bearer &lt;token&gt;",
-        "X-Aquamarine-Account": "&lt;workspace id&gt;"
-      }}
-    }}
-  }}
-}}</code></pre>
-<p>To check a token by hand:</p>
-<pre><code>curl {url} \
-  -H "Authorization: Bearer &lt;token&gt;" \
-  -H "X-Aquamarine-Account: &lt;workspace id&gt;" \
-  -H "Content-Type: application/json" \
-  -d '{{"jsonrpc":"2.0","id":1,"method":"tools/list"}}'</code></pre>
-<p>A call needing a scope the token lacks is refused with HTTP 403 and <code>{{ "error", "scopes" }}</code> before it reaches the server. <code>tools/list</code> and <code>resources/templates/list</code> show only what the token can use. The scopes are the same as the <a href="/docs/api#scopes">REST API's</a>.</p>
-
-"#
-    ));
-    doc.heading("Tools");
-    for tool in list(reference, "mcp_tools") {
+fn tools_html() -> String {
+    let mut out = String::new();
+    for tool in list(reference(), "mcp_tools") {
         let arguments = list(tool, "arguments");
         let args = if arguments.is_empty() {
             String::new()
@@ -455,7 +613,8 @@ fn mcp(base_url: &str) -> Doc {
                 .collect();
             format!("\n      <ul class=\"endpoint-args\">{items}\n      </ul>")
         };
-        doc.raw(&format!(
+        let _ = write!(
+            out,
             r#"  <div class="endpoint">
     <p class="endpoint-head">
       <code>{}</code>
@@ -465,15 +624,50 @@ fn mcp(base_url: &str) -> Doc {
   </div>
 "#,
             esc(text(tool, "name")),
-            mcp_scope_label(text(tool, "scope")),
+            inline_code(&mcp_scope_label(text(tool, "scope"))),
             inline_code(text(tool, "description")),
-        ));
+        );
     }
-    doc.raw("\n");
-    doc.heading("Resources");
-    doc.raw("<p><code>resources/list</code> lists the 200 most recently changed notes to a token holding <code>read:notes</code>. Each record family is also a resource template:</p>\n");
-    for resource in list(reference, "mcp_resources") {
-        doc.raw(&format!(
+    out
+}
+
+fn tools_markdown() -> String {
+    let mut out = String::new();
+    for tool in list(reference(), "mcp_tools") {
+        let _ = writeln!(
+            out,
+            "- `{}` ({}): {}",
+            text(tool, "name"),
+            mcp_scope_label(text(tool, "scope")),
+            text(tool, "description"),
+        );
+        for arg in list(tool, "arguments") {
+            let required = if arg.get("required").and_then(Value::as_bool) == Some(true) {
+                ", required"
+            } else {
+                ""
+            };
+            let description = arg
+                .get("description")
+                .and_then(Value::as_str)
+                .map(|d| format!(": {d}"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "  - `{}` ({}{required}){description}",
+                text(arg, "name"),
+                text(arg, "type"),
+            );
+        }
+    }
+    out
+}
+
+fn resources_html() -> String {
+    let mut out = String::new();
+    for resource in list(reference(), "mcp_resources") {
+        let _ = write!(
+            out,
             r#"  <div class="endpoint">
     <p class="endpoint-head">
       <code>{}</code>
@@ -485,9 +679,23 @@ fn mcp(base_url: &str) -> Doc {
             esc(text(resource, "uri")),
             esc(text(resource, "scope")),
             esc(text(resource, "singular")),
-        ));
+        );
     }
-    doc
+    out
+}
+
+fn resources_markdown() -> String {
+    let mut out = String::new();
+    for resource in list(reference(), "mcp_resources") {
+        let _ = writeln!(
+            out,
+            "- `{}` (`{}`): One {} as JSON, the same shape the REST API answers.",
+            text(resource, "uri"),
+            text(resource, "scope"),
+            text(resource, "singular"),
+        );
+    }
+    out
 }
 
 /// `request.host`: the base URL without scheme and port.
@@ -499,195 +707,29 @@ fn host(base_url: &str) -> &str {
     }
 }
 
-/// docs/publishing.html.erb.
-fn publishing(base_url: &str) -> Doc {
-    let mut doc = Doc::default();
-    doc.raw(
-        r#"<h1>Publishing</h1>
-<p class="docs-lede">Share a page as a read-only copy at a public URL. Visitors need no account.</p>
-
-"#,
-    );
-    doc.heading("Publishing a page");
-    doc.raw(r#"<p>Open a page and use the globe button in its header. Publishing takes a snapshot of the page as it is now. Later edits stay private until you republish. The button shows a dot while there are unpublished changes.</p>
-<p>Only pages can be published. Folders, sections, archived pages and conflict copies cannot.</p>
-<p>The published copy has the page's title, body and table of contents, in the workspace's theme and custom CSS at the time of publishing. You choose whether it also shows:</p>
-<ul class="docs-list">
-  <li>the author, the member who first published the page</li>
-  <li>when the page was last edited and when it was published</li>
-  <li>the table of contents</li>
-  <li>word, character and backlink counts</li>
-  <li>a "Written with Aquamarine" badge</li>
-  <li>the page's properties (frontmatter), which are hidden by default</li>
-</ul>
-<p>Republishing replaces the snapshot and keeps the URL, the toggles, the password and the expiry.</p>
-
-"#);
-    doc.heading("What stays private");
-    doc.raw(r#"<ul class="docs-list">
-  <li>A link to another page works only if that page is published too. Otherwise it shows as plain text, and an alias hides the target's title.</li>
-  <li>Links are checked each time the page is viewed. A link starts working when its target is published and turns grey when the target is taken down, without a republish.</li>
-  <li>Embedded pages show a link if published, otherwise "Embedded page not shared". Local image embeds show "Image not available". Images from <code>https</code> URLs are kept.</li>
-  <li>Tags are plain text. Obsidian <code>%%comments%%</code> and HTML comments are removed when publishing.</li>
-  <li>Backlink counts include only published pages.</li>
-</ul>
-<p>Before publishing, a check lists links and embeds that will not work for visitors. Publishing with any of them needs a confirmation.</p>
-
-"#);
-    doc.heading("Password and expiry");
-    doc.raw(r#"<p>A password puts a form in front of the page. A correct password unlocks it in that browser for 30 days. Changing the password signs every visitor out. After 10 tries in 5 minutes from one address, the form refuses more for a few minutes.</p>
-<p>An expiry date takes the page offline at that time. Visitors then see "This page is no longer shared." Pages with a password or an expiry are not indexed by search engines.</p>
-
-"#);
-    doc.heading("Taking a page down");
-    doc.raw(r#"<p>Unpublishing, moving a published page to the trash or deleting the workspace takes the public copy down. Each asks for confirmation first and lists the published pages that link to it. Visitors then get a <code>410</code> page. Restoring a page from the trash brings its publication back.</p>
-
-"#);
-    doc.heading("Slugs");
-    doc.raw(&format!(
-        r#"<p>Published pages live at <code>{}/p/&lt;slug&gt;</code>. The default slug is the title plus six random characters, such as <code>weekly-review-k3f9q2</code>.</p>
-<ul class="docs-list">
-  <li>A custom slug uses <code>a-z</code>, <code>0-9</code> and <code>-</code>, 3 to 80 characters, unique per domain.</li>
-  <li>The default domain reserves <code>p</code>, <code>docs</code>, <code>api</code>, <code>mcp</code>, <code>session</code>, <code>profile</code>, <code>accounts</code>, <code>integrations</code>, <code>up</code>, <code>client</code> and <code>assets</code>.</li>
-  <li>Changing a slug redirects the old one to the new one with a <code>301</code> while the page stays published.</li>
-  <li>A slug that was taken down is held for 30 days before anyone can claim it again.</li>
-</ul>
-
-"#,
-        esc(base_url)
-    ));
-    doc.heading("Custom domains");
-    doc.raw(&format!(
-        r#"<p>Add a domain under Settings → Members and folder → Custom domains. Settings shows two DNS records to create at your DNS provider:</p>
-<div class="docs-table">
-  <table>
-    <thead><tr><th>Type</th><th>Name</th><th>Value</th></tr></thead>
-    <tbody>
-      <tr><td><code>CNAME</code></td><td><code>notes.example.com</code></td><td><code>{}</code></td></tr>
-      <tr><td><code>TXT</code></td><td><code>_aquamarine.notes.example.com</code></td><td>The token Settings shows</td></tr>
-    </tbody>
-  </table>
-</div>
-<p>A domain without a subdomain, such as <code>example.com</code>, cannot hold a <code>CNAME</code>. When the server sets <code>AQUAMARINE_PUBLIC_IPV4</code> or <code>AQUAMARINE_PUBLIC_IPV6</code>, Settings shows <code>A</code> and <code>AAAA</code> records with those addresses in its place. Without them, Settings shows an <code>ALIAS</code> row: use your DNS provider's <code>ALIAS</code>, <code>ANAME</code> or flattened <code>CNAME</code> pointing at the server's host. Only the <code>TXT</code> record is checked, so any of these verifies. The domain is checked when it is added, then every 10 minutes for a day, then hourly for a week. Settings shows "Waiting for DNS", "Verified" or "Failed" with what was found, and "Check now" checks again at once. Only one workspace can verify a domain.</p>
-<p>Once verified, pick the domain in a page's Publish panel. The page moves to <code>https://&lt;domain&gt;/&lt;slug&gt;</code> and its old address redirects there with a <code>301</code>. The domain's root lists its published pages that have no password.</p>
-<p>Removing a domain asks first and names the pages on it. They move back to <code>/p/&lt;slug&gt;</code> under the same slugs, or a suffixed slug when one is taken. Links shared with the domain address stop working.</p>
-
-"#,
-        esc(host(base_url))
-    ));
-    doc.heading("TLS for custom domains");
-    doc.raw(r#"<p>Self-hosted servers need a reverse proxy that gets certificates for custom domains on demand. The server answers <code>GET /domains/tls_allowed?domain=&lt;host&gt;</code> with <code>200</code> for verified domains and an error for anything else, which is the check Caddy's on-demand TLS expects:</p>
-<pre><code>{
-  on_demand_tls {
-    ask http://localhost:3000/domains/tls_allowed
-  }
-}
-
-https:// {
-  tls {
-    on_demand
-  }
-  reverse_proxy localhost:3000
-}</code></pre>
-
-"#);
-    doc.heading("API");
-    doc.raw(r#"<p>Publishing needs the <code>publish:notes</code> scope. See <a href="/docs/api#publishing">publication endpoints</a> in the REST API and the <code>notes_publish</code>, <code>notes_unpublish</code> and <code>notes_publication_get</code> <a href="/docs/mcp#tools">MCP tools</a>.</p>
-"#);
-    doc
-}
-
-/// docs/self-hosting.html.erb.
-fn self_hosting() -> Doc {
-    let mut doc = Doc::default();
-    doc.raw(r#"<h1>Self-hosting</h1>
-<p class="docs-lede">Run Aquamarine on your own server from one Docker image and a Postgres database.</p>
-
-"#);
-    doc.heading("Requirements");
-    doc.raw(
-        r#"<ul class="docs-list">
-  <li>Docker</li>
-  <li>Postgres 16 or 17</li>
-  <li>A domain with HTTPS in front of the container. Passkeys and OAuth sign-in need it.</li>
-</ul>
-
-"#,
-    );
-    doc.heading("Build the image");
-    doc.raw(
-        r#"<pre><code>git clone &lt;repository&gt; aquamarine
-cd aquamarine
-docker build -f docker/server.Dockerfile -t aquamarine .</code></pre>
-
-"#,
-    );
-    doc.heading("Generate secrets");
-    doc.raw(r#"<p>Production won't start without these. Generate them once and keep them. Changing the encryption keys makes stored API keys and connected accounts unreadable.</p>
-<pre><code>openssl rand -hex 64   # SECRET_KEY_BASE
-openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_PRIMARY_KEY
-openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY
-openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT</code></pre>
-
-"#);
-    doc.heading("Configure");
-    doc.raw(r#"<p>Put these settings in an env file. Per-user choices such as themes, routines and connected accounts are set in the app.</p>
-<pre><code>AQUAMARINE_HOST=notes.example.org
-AQUAMARINE_PORT=443
-AQUAMARINE_SCHEME=https
-AQUAMARINE_MAIL_FROM="Aquamarine &lt;no-reply@notes.example.org&gt;"
-
-AQUAMARINE_DATABASE_HOST=db.internal
-AQUAMARINE_DATABASE_PORT=5432
-AQUAMARINE_DATABASE_USER=aquamarine
-AQUAMARINE_DATABASE_PASSWORD=...
-
-SECRET_KEY_BASE=...
-AQUAMARINE_ENCRYPTION_PRIMARY_KEY=...
-AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY=...
-AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT=...</code></pre>
-<p>The app uses one database, named by <code>AQUAMARINE_DATABASE_NAME</code> (default <code>aquamarine_production</code>). The background job queue is a table in it. Create the database and a user that can use it before the first start.</p>
-
-"#);
-    doc.heading("Sign-in");
-    doc.raw(r#"<p>Set up at least one way to create an account:</p>
-<ul class="docs-list">
-  <li><strong>GitHub</strong>: create an OAuth app with callback URL <code>https://&lt;host&gt;/session/github</code> and Device Flow on, then set <code>AQUAMARINE_GITHUB_CLIENT_ID</code> and <code>AQUAMARINE_GITHUB_CLIENT_SECRET</code>.</li>
-  <li><strong>Emailed codes</strong>: set <code>AQUAMARINE_SMTP_ADDRESS</code>, <code>AQUAMARINE_SMTP_PORT</code>, <code>AQUAMARINE_SMTP_USER</code> and <code>AQUAMARINE_SMTP_PASSWORD</code>. Used when GitHub is not set up.</li>
-</ul>
-<p>Passkeys can be added after the first sign-in.</p>
-
-"#);
-    doc.heading("Run");
-    doc.raw(r#"<pre><code>docker run -d --name aquamarine --env-file aquamarine.env -p 8080:80 aquamarine</code></pre>
-<p>The server applies its migrations to the database on start, and runs background jobs in the same process. Point your reverse proxy at port 8080.</p>
-
-"#);
-    doc.heading("Integrations");
-    doc.raw(r#"<p>Slack, Google Calendar and Todoist each need an OAuth app with redirect URI <code>https://&lt;host&gt;/integrations/&lt;provider&gt;/callback</code>. Set the client ID and secret as listed in <code>.env.example</code>. A provider without credentials shows as not set up.</p>
-
-"#);
-    doc.heading("Updating");
-    doc.raw("<p>Pull, rebuild the image and restart the container. Migrations run on start.</p>\n");
-    doc
-}
-
 /// The Markdown pages, rendered once.
 fn markdown_docs() -> &'static [(&'static str, Doc)] {
     static DOCS: OnceLock<Vec<(&'static str, Doc)>> = OnceLock::new();
     DOCS.get_or_init(|| {
         MARKDOWN
             .iter()
-            .map(|(page, path, source)| (*page, markdown_doc(path, source)))
+            .map(|(page, path, source)| (*page, render(source, path, false)))
             .collect()
     })
+}
+
+#[derive(Default)]
+struct Rendering {
+    outline: Vec<(String, String)>,
+    /// Whether the paragraph under the `h1` gets the docs' lede style.
+    lede: bool,
 }
 
 /// `markdown_doc`: Commonmarker's defaults with raw HTML dropped and soft
 /// line breaks kept; `h2` and `h3` get GitHub's anchors, lists the docs
 /// class, tables a scrolling wrapper, and links to the other rendered
 /// files point at their docs page.
-fn markdown_doc(path: &str, source: &str) -> Doc {
+fn render(source: &str, path: &str, lede: bool) -> Doc {
     let mut options = Options::default();
     options.extension.strikethrough = true;
     options.extension.table = true;
@@ -702,12 +744,19 @@ fn markdown_doc(path: &str, source: &str) -> Doc {
         }
     }
     let mut body = String::new();
-    let outline = MarkdownFormatter::format_document(root, &options, &mut body, Vec::new())
+    let rendering = Rendering {
+        outline: Vec::new(),
+        lede,
+    };
+    let rendering = MarkdownFormatter::format_document(root, &options, &mut body, rendering)
         .expect("writing to a String");
-    Doc { body, outline }
+    Doc {
+        body,
+        outline: rendering.outline,
+    }
 }
 
-create_formatter!(MarkdownFormatter<Vec<(String, String)>>, {
+create_formatter!(MarkdownFormatter<Rendering>, {
     NodeValue::Heading(ref heading) => |context, node, entering| {
         if !matches!(heading.level, 2 | 3) {
             return format_node_default(context, node, entering);
@@ -720,10 +769,25 @@ create_formatter!(MarkdownFormatter<Vec<(String, String)>>, {
             context.escape(&id)?;
             context.write_str("\">")?;
             if heading.level == 2 {
-                context.user.push((id, text));
+                context.user.outline.push((id, text));
             }
         } else {
             write!(context, "</h{}>", heading.level)?;
+            context.lf()?;
+        }
+    },
+    NodeValue::Paragraph => |context, node, entering| {
+        let under_title = node.previous_sibling().is_some_and(|previous| {
+            matches!(previous.data().value, NodeValue::Heading(ref h) if h.level == 1)
+        });
+        if !(context.user.lede && under_title) {
+            return format_node_default(context, node, entering);
+        }
+        if entering {
+            context.cr()?;
+            context.write_str("<p class=\"docs-lede\">")?;
+        } else {
+            context.write_str("</p>")?;
             context.lf()?;
         }
     },
@@ -782,6 +846,33 @@ fn markdown_link(from: &str, href: &str) -> String {
     }
 }
 
+/// The inline links of a Markdown page served as Markdown, made absolute,
+/// with links to docs pages pointing at their Markdown copy, so a reader
+/// holding only the text can follow them.
+fn absolute_links(markdown: &str, from: &str, base_url: &str) -> String {
+    let mut out = String::with_capacity(markdown.len());
+    let mut rest = markdown;
+    while let Some(start) = rest.find("](") {
+        let (before, after) = rest.split_at(start + 2);
+        out.push_str(before);
+        let end = after.find([')', ' ']).unwrap_or(after.len());
+        let href = markdown_link(from, &after[..end]);
+        let href = match href.strip_prefix("/docs/") {
+            Some(page) => {
+                let (slug, anchor) = page.split_once('#').map_or((page, ""), |(s, a)| (s, a));
+                let hash = if anchor.is_empty() { "" } else { "#" };
+                format!("{base_url}/docs/{slug}.md{hash}{anchor}")
+            }
+            None if href.starts_with('/') => format!("{base_url}{href}"),
+            None => href,
+        };
+        out.push_str(&href);
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `Pathname#cleanpath` for a relative path.
 fn clean_path(path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
@@ -795,4 +886,109 @@ fn clean_path(path: &str) -> String {
         }
     }
     parts.join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{StatusCode, header};
+
+    use super::{BUILT_IN, PAGES, built_in_html, markdown_response, markdown_text};
+
+    const BASE: &str = "http://notes.example.com:8080";
+
+    #[test]
+    fn every_page_is_served_as_markdown_with_the_requests_origin() {
+        for page in &PAGES {
+            let response = markdown_response(page.slug, BASE).expect(page.slug);
+            assert_eq!(response.status(), StatusCode::OK, "{}", page.slug);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/markdown; charset=utf-8",
+                "{}",
+                page.slug
+            );
+        }
+        assert!(markdown_response("nope", BASE).is_none());
+
+        let mcp = markdown_text("mcp", BASE).unwrap();
+        assert!(mcp.contains(&format!(
+            "`claude mcp add --transport http aquamarine {BASE}/mcp`"
+        )));
+        assert!(mcp.contains("`tools/list`"));
+        assert!(
+            markdown_text("api", BASE)
+                .unwrap()
+                .contains(&format!("curl {BASE}/api/v1/tasks"))
+        );
+        assert!(
+            markdown_text("publishing", BASE)
+                .unwrap()
+                .contains("| `CNAME` | `notes.example.com` | `notes.example.com` |")
+        );
+        // Links between pages go to the other page's Markdown copy.
+        assert!(mcp.contains(&format!("]({BASE}/docs/api.md#scopes)")));
+        assert!(
+            markdown_text("extensions", BASE)
+                .unwrap()
+                .contains(&format!("]({BASE}/docs/extension-api.md)"))
+        );
+    }
+
+    #[test]
+    fn html_pages_show_the_requests_origin_escaped() {
+        let body = built_in_html(BUILT_IN[1].1, BASE).body;
+        assert!(body.contains(&format!(
+            "<code>claude mcp add --transport http aquamarine {BASE}/mcp</code>"
+        )));
+        assert!(body.contains(&format!("<code>POST {BASE}/mcp</code>")));
+        let tabs = built_in_html(BUILT_IN[3].1, BASE).body;
+        assert!(tabs.contains(&format!(
+            "Set up Aquamarine on this server by following {BASE}/docs/self-hosting.md."
+        )));
+
+        let hostile = built_in_html(BUILT_IN[1].1, r#"http://a"><b>"#).body;
+        assert!(!hostile.contains(r#"a"><b>"#));
+        assert!(hostile.contains("<code>POST http://a&quot;&gt;&lt;b&gt;/mcp</code>"));
+    }
+
+    /// The HTML and Markdown of a built-in page come from one source: the
+    /// same second-level headings, and every anchor a page links to exists.
+    #[test]
+    fn built_in_pages_render_one_source_to_both_forms() {
+        let html: Vec<(&str, super::Doc)> = BUILT_IN
+            .iter()
+            .map(|(slug, source)| (*slug, built_in_html(source, BASE)))
+            .collect();
+        for (slug, doc) in &html {
+            let markdown = markdown_text(slug, BASE).unwrap();
+            let headings: Vec<&str> = markdown
+                .lines()
+                .filter_map(|line| line.strip_prefix("## "))
+                .collect();
+            let outline: Vec<&str> = doc.outline.iter().map(|(_, text)| text.as_str()).collect();
+            assert_eq!(headings, outline, "{slug}");
+            assert!(!doc.body.contains("raw HTML omitted"), "{slug}");
+            assert!(!doc.body.contains("AQUAMARINE-BLOCK"), "{slug}");
+            assert!(!doc.body.contains("<p>{{"), "{slug}");
+
+            for link in doc.body.split("href=\"").skip(1) {
+                let href = &link[..link.find('"').unwrap()];
+                let (target, anchor) = match href.split_once('#') {
+                    Some(("", anchor)) => (*slug, anchor),
+                    Some((path, anchor)) => match path.strip_prefix("/docs/") {
+                        Some(page) => (page, anchor),
+                        None => continue,
+                    },
+                    None => continue,
+                };
+                let Some((_, target_doc)) = html.iter().find(|(s, _)| *s == target) else {
+                    continue;
+                };
+                assert!(
+                    target_doc.body.contains(&format!(" id=\"{anchor}\"")),
+                    "{slug} links to {href}"
+                );
+            }
+        }
+    }
 }

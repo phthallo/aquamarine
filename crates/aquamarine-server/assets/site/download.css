@@ -1,0 +1,37 @@
+/* /download (routes/download.html). */
+
+.dl { padding-top: 56px; }
+.dl-top { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+.dl h1 { margin: 0 0 8px; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -0.03em; text-wrap: balance; }
+.dl-meta { margin: 0; color: var(--ink-2); }
+.dl-meta a { white-space: nowrap; }
+.dl-btns { display: flex; flex-wrap: wrap; gap: 10px; margin: 24px 0 12px; }
+.dl-note { margin: 0; font-size: 14px; color: var(--ink-3); }
+.dl-note a, .dl-meta a { color: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
+
+.dl-also { display: grid; gap: 12px; padding: 16px 18px; font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.dl-also h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.dl-also-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.dl-caveat { margin: -6px 0 0; font-size: 13px; color: var(--ink-3); text-wrap: pretty; }
+
+.dl-h { margin: 56px 0 8px; font-size: 18px; font-weight: 600; }
+.dl-table { overflow-x: auto; }
+.dl table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.dl th { padding: 6px 8px; text-align: left; font-weight: 500; color: var(--ink-3); border-bottom: 1px solid var(--line); }
+.dl td { padding: 10px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.dl td:first-child { width: 34%; }
+.dl-file { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+.dl .dl-size { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dl-off td { color: var(--ink-3); }
+.dl-end { margin-top: 14px; }
+
+@media (max-width: 800px) {
+  .dl { padding-top: 32px; }
+  .dl-top { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .dl h1 { font-size: 30px; }
+  .dl-h { margin-top: 40px; }
+}
+@media (max-width: 560px) {
+  .dl-btns { display: grid; grid-template-columns: 1fr 1fr; }
+  .dl-btns > :first-child { grid-column: 1 / -1; }
+}

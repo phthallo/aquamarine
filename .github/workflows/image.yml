@@ -88,10 +88,24 @@ jobs:
         with:
           cache-key: image-server
 
+      # A release commit's tag reaches GitHub in the same push as the branch
+      # (script/release prints `git push --atomic`), so it is there by now.
+      # This workflow doesn't run on tag pushes: a second run would push the
+      # same sha tag that the deploy job moves `latest` to.
+      - name: Find this commit's release tag
+        id: release
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          tag=$(git ls-remote --tags origin 'refs/tags/v*' \
+            | awk -v sha="$SHA" '$1 == sha { sub(/^refs\/tags\//, "", $2); sub(/\^[{][}]$/, "", $2); print $2; exit }')
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
       - name: Build the server
         env:
           CARGO_INCREMENTAL: "0"
           AQUAMARINE_GIT_SHA: ${{ github.sha }}
+          AQUAMARINE_RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server -p aquamarine-runner --bin aquamarine-server --bin aquamarine-runner
 
       - name: Upload the server

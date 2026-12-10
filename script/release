@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Bumps the version in every file that keeps it, commits
+# "chore: release vX.Y.Z" and tags vX.Y.Z. It never pushes.
+#
+#   script/release 0.2.0
+#
+# Refuses uncommitted changes to tracked files, an existing tag, and a version
+# that isn't greater than the current one.
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+new=${1:-}
+# Browser extension manifests accept only dot-separated integers, so a
+# pre-release suffix such as -rc.1 can't go in the version fields.
+if [[ ! $new =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo "usage: script/release X.Y.Z" >&2
+  exit 2
+fi
+
+fail() {
+  echo "script/release: $*" >&2
+  exit 1
+}
+
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  fail "tracked files have uncommitted changes; commit or stash them first"
+fi
+
+branch=$(git rev-parse --abbrev-ref HEAD)
+[[ $branch != HEAD ]] || fail "HEAD is detached; check out a branch first"
+
+current=$(awk '/^\[/ { s = ($0 == "[workspace.package]") } s && /^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' Cargo.toml)
+[[ -n $current ]] || fail "no version in Cargo.toml [workspace.package]"
+
+# True when $1 is a greater X.Y.Z than $2.
+greater() {
+  local IFS=.
+  local -a a b
+  read -r -a a <<<"$1"
+  read -r -a b <<<"$2"
+  local i
+  for i in 0 1 2; do
+    if ((10#${a[i]} > 10#${b[i]})); then return 0; fi
+    if ((10#${a[i]} < 10#${b[i]})); then return 1; fi
+  done
+  return 1
+}
+
+greater "$new" "$current" || fail "$new is not greater than the current version $current"
+
+tag="v$new"
+if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+  fail "tag $tag already exists"
+fi
+
+files=(
+  Cargo.toml
+  Cargo.lock
+  clients/app/package.json
+  clients/app/src-tauri/Cargo.toml
+  clients/app/src-tauri/Cargo.lock
+  clients/app/src-tauri/tauri.conf.json
+  clients/extension/manifest.json
+)
+
+restore() {
+  git checkout -- "${files[@]}"
+}
+
+# bump FILE COUNT PROGRAM [awk args]: PROGRAM must change exactly COUNT lines.
+bump() {
+  local file=$1 count=$2 program=$3
+  shift 3
+  local out changed
+  out=$(mktemp)
+  awk -v old="$current" -v new="$new" "$@" "$program" "$file" >"$out"
+  changed=$(diff "$file" "$out" | grep -c '^>' || true)
+  if [[ $changed != "$count" ]]; then
+    rm -f "$out"
+    restore
+    fail "$file: expected $count version line(s) at $current, changed $changed"
+  fi
+  cat "$out" >"$file"
+  rm -f "$out"
+}
+
+toml_section='
+  /^\[/ { s = ($0 == section) }
+  s && $0 == "version = \"" old "\"" { $0 = "version = \"" new "\""; s = 0 }
+  { print }'
+lock_entries='
+  p && $0 == "version = \"" old "\"" { $0 = "version = \"" new "\"" }
+  { p = ($0 ~ names); print }'
+json_top_level='
+  !done && $0 == "  \"version\": \"" old "\"," { $0 = "  \"version\": \"" new "\","; done = 1 }
+  { print }'
+
+bump Cargo.toml 1 "$toml_section" -v section='[workspace.package]'
+bump Cargo.lock 4 "$lock_entries" -v names='^name = "aquamarine-(contract|core|runner|server)"$'
+bump clients/app/src-tauri/Cargo.toml 1 "$toml_section" -v section='[package]'
+bump clients/app/src-tauri/Cargo.lock 1 "$lock_entries" -v names='^name = "aquamarine"$'
+bump clients/app/package.json 1 "$json_top_level"
+bump clients/app/src-tauri/tauri.conf.json 1 "$json_top_level"
+bump clients/extension/manifest.json 1 "$json_top_level"
+
+git add -- "${files[@]}"
+git commit -q -m "chore: release $tag"
+git tag -a "$tag" -m "$tag"
+
+echo "Tagged $tag on $branch ($current -> $new)."
+echo "Push the branch and the tag together, so the Image workflow labels the image with the tag:"
+echo "  git push --atomic origin $branch $tag"

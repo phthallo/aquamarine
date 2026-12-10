@@ -46,10 +46,18 @@ pub fn public_ipv6() -> Option<std::net::Ipv6Addr> {
 }
 
 /// The scheme and host the client reached, as Rails' URL helpers and
-/// `request.base_url` read them, or [`origin`] without a Host header.
+/// `request.base_url` read them, or [`origin`] without a valid Host header.
+/// Pages put the host into templates that are substituted again, so a
+/// host holding `{` or `}` could expand into placeholders.
 pub fn request_origin(headers: &HeaderMap) -> String {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let Some(host) = header("host").filter(|h| !h.is_empty()) else {
+    let valid = |h: &&str| {
+        !h.is_empty()
+            && h.len() <= 255
+            && h.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-_:[]".contains(&c))
+    };
+    let Some(host) = header("host").filter(valid) else {
         return origin();
     };
     let https = header("x-forwarded-proto")
@@ -71,5 +79,32 @@ pub fn origin() -> String {
         format!("{scheme}://{host}")
     } else {
         format!("{scheme}://{host}:{port}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_host(host: &str) -> String {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", host.parse().unwrap());
+        request_origin(&headers)
+    }
+
+    #[test]
+    fn request_origin_uses_only_plain_hosts() {
+        assert_eq!(
+            with_host("notes.example.com:8080"),
+            "http://notes.example.com:8080"
+        );
+        assert_eq!(with_host("[::1]:3000"), "http://[::1]:3000");
+        assert_eq!(
+            with_host("aquamarine_app:8080"),
+            "http://aquamarine_app:8080"
+        );
+        for hostile in ["a{origin}{host}", "a\"><b>", "a b", &"a".repeat(256)] {
+            assert_eq!(with_host(hostile), origin(), "{hostile}");
+        }
     }
 }

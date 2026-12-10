@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clearFailures, diagnosticsReport, recordError, recordRequestFailure, recentFailures } from "../src/diagnostics";
+import { bugReportUrl, clearFailures, diagnosticsReport, recordError, recordRequestFailure, recentFailures } from "../src/diagnostics";
 
 const context = {
   platform: "web", userAgent: "Mozilla/5.0", server: null, workspaceId: "0b7c3a52-5e1f-4d7e-9a43-2f0c1e8d6b90",
@@ -30,6 +30,14 @@ describe("the diagnostics report", () => {
     expect(report).toContain("at invite (https://aquamarine.test/client/assets/index-Ab12Cd.js:10:5)");
     expect(report).toContain("accept@https://aquamarine.test/client/assets/index-Ab12Cd.js:30:9");
     expect(report).toContain(`Workspace: ${context.workspaceId}`);
+  });
+
+  it("links the bug form with only the version and platform filled in", () => {
+    recordError(new Error("Sync failed for note 4f1c"));
+
+    const url = bugReportUrl({ version: "0.2.0", commit: "3e5a9c1d0b7f" }, "desktop");
+
+    expect(url).toBe("https://github.com/phthallo/aquamarine/issues/new?template=bug.yml&version=v0.2.0%20(3e5a9c1)&platform=desktop");
   });
 
   it("keeps the last 50 failures", () => {

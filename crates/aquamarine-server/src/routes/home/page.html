@@ -126,7 +126,8 @@
         <div class="home-build-row">
           <div class="home-build-text">
             <h3>Let Claude read and write your notes</h3>
-            <p>Point any MCP client at <code>/mcp</code> with a token that has only the scopes you pick. <a href="/docs/mcp">MCP docs</a></p>
+            {connect_agent}
+            <p><a href="/docs/mcp">MCP docs</a></p>
           </div>
           {build_mcp}
         </div>
@@ -150,24 +151,14 @@
           <div><dt>License</dt><dd>GPL-3.0-or-later</dd></div>
           <div><dt>Runs on</dt><dd>{docker}Docker and {postgres}Postgres</dd></div>
           <div><dt>Sign in</dt><dd>GitHub, email code or passkey</dd></div>
-          <div><dt>Apps</dt><dd>Web, offline desktop app, browser extension</dd></div>
+          <div><dt>Apps</dt><dd><a href="/accounts">Web</a>, <a href="/download">offline desktop app</a>, <a href="/download#all">browser extension</a></dd></div>
           <div><dt>Connects to</dt><dd>{slack}Slack, {google}Google Calendar and {todoist}Todoist</dd></div>
         </dl>
       </div>
-      {bars}
+      <div class="home-own-side">
+        {self_host}
+        {bars}
+      </div>
     </div>
   </section>
 </main>
-
-<footer class="home-colophon">
-  <div class="home-wrap home-foot">
-    <a class="site-wordmark" href="/">{logo}Aquamarine</a>
-    <nav aria-label="Docs">
-      <a href="/docs">Docs</a>
-      <a href="/docs/api">API</a>
-      <a href="/docs/mcp">MCP</a>
-      <a href="/docs/publishing">Publishing</a>
-    </nav>
-    <p>Product names and logos are trademarks of their owners.</p>
-  </div>
-</footer>
