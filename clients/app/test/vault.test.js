@@ -1823,6 +1823,19 @@ describe("vault", () => {
     expect(fs.files.has("/v/Trip.md.aquamarine-tmp")).toBe(false);
   });
 
+  // Android has no atomic replace: the note's file is deleted before the copy
+  // is renamed over it, so a crash between the two leaves only the copy.
+  it("puts back a copy whose note file is gone instead of archiving the note", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.delete("/v/Trip.md");
+    fs.files.set("/v/Trip.md.aquamarine-tmp", "# Plan\nDay one: the coast\n");
+    await vault.run();
+    expect(fs.files.has("/v/Trip.md.aquamarine-tmp")).toBe(false);
+    expect(fs.files.get("/v/Trip.md")).toContain("Day one: the coast");
+    expect(store.pages.get("p1").archived_at).toBeFalsy();
+  });
+
   // The read drops an index entry whose file is not in the folder before
   // anything is written or removed by its path.
   it("leaves alone a file outside the folder that the index names", async () => {

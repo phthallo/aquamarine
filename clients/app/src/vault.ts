@@ -1586,13 +1586,23 @@ export class Vault extends EventTarget {
   // Note paths under `dir`, relative to the vault, skipping hidden entries.
   async notes(dir: string): Promise<string[]> {
     const out: string[] = [];
-    for (const entry of await this.fs!.readDir(this.file(dir))) {
+    const entries = await this.fs!.readDir(this.file(dir));
+    const names = new Set(entries.map((e) => e.name));
+    for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.isDirectory) out.push(...await this.notes(rel));
       else if (entry.name.endsWith(".md") && !TASK_PATHS.has(rel)) out.push(rel);
-      // Left by a write cut short before its rename; the file it was for is whole.
-      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) await this.fs!.remove(this.file(rel)).catch(() => {});
+      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) {
+        // Left by a write cut short before its rename. Where the file it was
+        // for is gone (Android deletes it before the rename), the copy holds
+        // the newest text and takes its place; otherwise that file is whole.
+        const target = rel.slice(0, -TEMP_SUFFIX.length);
+        const restored = !names.has(entry.name.slice(0, -TEMP_SUFFIX.length)) && this.fs!.rename &&
+          await this.fs!.rename(this.file(rel), this.file(target)).then(() => true, () => false);
+        if (restored) { if (!TASK_PATHS.has(target)) out.push(target); }
+        else await this.fs!.remove(this.file(rel)).catch(() => {});
+      }
     }
     return out;
   }
