@@ -41,7 +41,7 @@ pub(super) struct Page {
 }
 
 /// `DocsController::PAGES`, in the nav's order.
-pub(super) const PAGES: [Page; 8] = [
+pub(super) const PAGES: [Page; 9] = [
     Page {
         slug: "api",
         title: "REST API",
@@ -56,6 +56,11 @@ pub(super) const PAGES: [Page; 8] = [
         slug: "publishing",
         title: "Publishing",
         summary: "Public pages: what visitors see, passwords and expiry, slugs and custom domains.",
+    },
+    Page {
+        slug: "install",
+        title: "Install",
+        summary: "Installing the web app, the Linux desktop app and the browser extension, and checking a download.",
     },
     Page {
         slug: "self-hosting",
@@ -86,11 +91,12 @@ pub(super) const PAGES: [Page; 8] = [
 
 /// The pages written for these docs. `{origin}` and `{host}` stand for the
 /// request's; see `split` for the `{{…}}` lines.
-const BUILT_IN: [(&str, &str); 4] = [
+const BUILT_IN: [(&str, &str); 5] = [
     ("api", include_str!("docs/api.md")),
     ("mcp", include_str!("docs/mcp.md")),
     ("publishing", include_str!("docs/publishing.md")),
     ("self-hosting", include_str!("docs/self-hosting.md")),
+    ("install", include_str!("docs/install.md")),
 ];
 
 /// `DocsController::MARKDOWN`: page, repo path and source.
