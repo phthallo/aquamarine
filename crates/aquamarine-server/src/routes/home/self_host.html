@@ -9,12 +9,12 @@
     <div class="copy-box"><pre><code>curl -fsSLO https://raw.githubusercontent.com/phthallo/aquamarine/main/docker/compose.yml
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/phthallo/aquamarine:latest aquamarine-server init --host https://notes.example.com --github-client-id '&lt;client id&gt;' --github-client-secret '&lt;client secret&gt;'
 docker compose up -d</code></pre><button type="button" class="copy-btn" data-copy aria-live="polite" hidden>Copy</button></div>
-    <p>Then point your reverse proxy at port 8080. <a href="/docs/self-hosting#install">Every step, with a check after each</a></p>
+    <p>Then point your reverse proxy at port 8080. <a href="/docs/self-hosting#install">All steps</a></p>
   </div>
   <div class="connect-panel" role="tabpanel" id="self-host-agent" aria-labelledby="self-host-tab-agent">
     <p class="connect-name">Tell your agent</p>
-    <p>Paste this into Claude Code or another agent that can run commands on the server:</p>
+    <p>For an agent that can run commands on the server:</p>
     <div class="copy-box"><pre><code>{prompt}</code></pre><button type="button" class="copy-btn" data-copy aria-live="polite" hidden>Copy</button></div>
-    <p>It asks you for the domain and the sign-in details, then runs the steps on <a href="/docs/self-hosting">the self-hosting page</a>.</p>
+    <p>It asks for your domain and sign-in details first.</p>
   </div>
 </div>

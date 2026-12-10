@@ -220,7 +220,7 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
                 esc(&r.tag)
             )
         }
-        None => format!(r#"Latest version · <a href="{REPO}/releases">Release notes</a>"#),
+        None => format!(r#"<a href="{REPO}/releases">Release notes</a>"#),
     };
     let sizes = release.map(|r| &r.sizes);
     let size_cell = |file: Option<&str>| match sizes {
