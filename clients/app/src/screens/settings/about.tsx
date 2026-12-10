@@ -80,13 +80,13 @@ export function About(props: { store: Store }) {
     const state = s.offline ? "Offline" : s.syncing ? "Syncing" : `Synced ${s.syncedAt ? fmtRelative(s.syncedAt.toISOString()) : "never"}`;
     return s.pending ? `${state}, ${s.pending} waiting to send` : state;
   };
-  const [bugHint, setBugHint] = createSignal("Copies diagnostics, then opens a new issue on GitHub.");
+  const [bugHint, setBugHint] = createSignal("Copies diagnostics and opens a GitHub issue.");
   // Copy before opening: the new tab takes focus, and the clipboard refuses
   // writes from a page without it.
   async function reportBug() {
     try {
       await navigator.clipboard.writeText(reportFor(props.store, server()));
-      setBugHint("Diagnostics copied. Paste them into the Diagnostics field of the form.");
+      setBugHint("Diagnostics copied. Paste them into the form.");
     } catch {
       setBugHint("Diagnostics weren't copied. Copy them from Developer → Diagnostics and paste them into the form.");
     }
