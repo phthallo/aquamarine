@@ -182,7 +182,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         </p>
       </Show>
       <Show when={tasks().length > 0} fallback={
-        <EmptyState title="No tasks yet" action={<Button size="sm" onClick={() => props.nav.newTask({})}>New task</Button>}>
+        <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => props.nav.newTask({})}>New task</Button>}>
           Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
         </EmptyState>
       }>
