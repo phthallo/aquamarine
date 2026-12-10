@@ -51,6 +51,37 @@ a.site-foot-version:hover { color: var(--ink); border-color: var(--line-strong);
   .site-foot-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 24px; }
 }
 
+/* Copy buttons and tabs (public.js) */
+.copy-box { position: relative; min-width: 0; }
+.site .copy-box pre { margin: 0; padding: 12px 80px 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy-btn { position: absolute; top: 7px; right: 7px; min-height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+.copy-btn:hover { background: var(--surface-2); }
+
+/* Connect an agent */
+.connect { display: grid; gap: 12px; min-width: 0; font-size: 15px; }
+.site .connect p { margin: 0; }
+.connect-tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.connect-tabs[hidden], .connect-panel[hidden] { display: none; }
+.connect-tabs [role="tab"] { min-height: 40px; padding: 0 12px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.connect-tabs [role="tab"]:hover { color: var(--ink); }
+.connect-tabs [aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 500; }
+.connect-panel { display: grid; gap: 8px; min-width: 0; }
+.connect-name { font-weight: 600; }
+.connect.is-tabbed .connect-name { display: none; }
+.connect:not(.is-tabbed) .connect-panel + .connect-panel { padding-top: 12px; border-top: 1px solid var(--line); }
+.connect-open { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-weight: 500; }
+.site .connect-open { color: var(--accent-ink); }
+.connect-open:hover { text-decoration: none; }
+.connect-note { font-size: 14px; color: var(--ink-3); }
+:is(.connect [role="tab"], .copy-btn, .connect-open):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .connect-tabs [role="tab"] { padding: 0 8px; }
+}
+@media (pointer: coarse) {
+  .connect-tabs [role="tab"], .connect-open { min-height: 44px; }
+  .copy-btn { min-height: 36px; }
+}
+
 /* Docs */
 /* The home page's paper, Night text and deep blue links, for the Default
    light theme only. data-site-theme is the picker's choice (site.ts); a

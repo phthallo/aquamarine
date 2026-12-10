@@ -7,6 +7,7 @@ import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
+import { openExternal } from "../../platform";
 import { AddForm, removeItem, Row, Secret, SettingsList, useLoad, usePaging } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
@@ -108,6 +109,12 @@ export function Devices(props: { store: Store }) {
     load();
   }
 
+  const connectDocs = () => new URL("/docs/mcp#connecting", props.store.server || location.origin).href;
+  function openConnectDocs(e: MouseEvent) {
+    e.preventDefault();
+    attempt(() => openExternal(connectDocs()));
+  }
+
   return (
     <>
       <div class="group">
@@ -153,6 +160,7 @@ export function Devices(props: { store: Store }) {
             </form>
           </Row>
         </AddForm>
+        <div class="row"><a class="hint" href={connectDocs()} onClick={openConnectDocs}>Connect an AI client</a></div>
       </div>
       <Show when={browsers().length}>
         <div class="group">
