@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "keys_forget",
     "session_token_get",
     "session_token_set",
+    "workspace_folder_op",
     "quit_hold",
 ];
 

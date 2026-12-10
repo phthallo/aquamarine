@@ -51,7 +51,7 @@ both platforms. Below 768px they follow the 2026-12-05 mobile picks.
 | Bottom navigation bar | done | built | `screens/bottom_nav.tsx` |
 | Capture button (replaces Ctrl+N) | done | built | `screens/shell.tsx` `.capture-fab` |
 | Settings as a section list, sheets, keyboard toolbar, drawer Edit, today circle | done | built | on main before this branch |
-| Night polish (touch targets, 360px calendar title, contrast) | blocked | code | `feat/mobile-night-polish`, 9 commits not merged: the merge needs the owner's word |
+| Night polish (touch targets, 360px calendar title, contrast) | done | built | `feat/mobile-night-polish`, merged in 5a486e7c |
 
 ## Platform features
 
@@ -73,16 +73,16 @@ both platforms. Below 768px they follow the 2026-12-05 mobile picks.
 | Holding the whole account key (set up the key, approve devices, rekey collections, workflow keys, runners) | done | code | `account_keys.ts` `desktopBackend` answers `desktop: true` in every Tauri build, so `settings/account_key.tsx`, `devices.tsx`, `runners.tsx` and `collection_keys.ts` treat the phone as a full-key device |
 | Showing a new recovery code | done | code | `keys/mod.rs` `keys_commit` shows it in the dialog plugin's message dialog (`tell`), which Android draws as a readable alert |
 | Approving devices, verifying members, replacing the account key | done | code | `keys/mod.rs` `ask` uses the dialog plugin's message dialog, which Android shows with the same button labels |
-| Workspace folder (Markdown mirror) | blocked | code | `platform.ts` `localFs` returns null on Android. The dialog plugin has no folder picker on Android, so the choice is between a Storage Access Framework picker written for this app and a folder in app storage that no other app can read |
-| Extensions loaded from the workspace folder | blocked | code | `extensions/host.ts` reads local extensions from the workspace folder, so they follow the row above. Installed extensions work |
+| Workspace folder (Markdown mirror) | done | built | Picked with the system folder picker (Storage Access Framework), so other apps can read it: `platform.ts` `androidFs`, `src-tauri/src/android_folder.rs`, `WorkspaceFolder.kt`, `capabilities/android-folder.json`. Differences from the desktop: changes other apps make are picked up when Aquamarine comes back to the front, not while it runs in the background; a rename deletes the old file first, as the system has no atomic replace; moving a workspace to another folder keeps access to the old one |
+| Extensions loaded from the workspace folder | done | code | `extensions/host.ts` reads local extensions through the same folder access |
 | Passkey settings | done | code | `settings/passkeys.tsx` hides passkeys in every Tauri build, desktop included |
 | Tray, close to tray, Quit hold | desktop-only | code | `src-tauri/src/tray.rs`; Android manages app lifetime itself |
 | Start on login | desktop-only | code | `settings.tsx` `StartOnLogin` hides when the autostart plugin is missing; Android has no login items |
 | One copy at a time | desktop-only | code | `lib.rs` `take_instance_lock`; Android runs one copy |
 | Workflow runs while the app is closed | desktop-only | code | `device_workflows.ts` reports `background: false`; Android stops background apps, so the server fallback runs them (commit 23f10795) |
 
-## Open questions for the owner
+## Owner decisions (2026-12-10)
 
-1. Workspace folder on Android: a folder picker through the Storage Access
-   Framework, or a folder inside the app that only Aquamarine can read?
-2. Merge `feat/mobile-night-polish` into `feat/android-app` (or main first)?
+1. The workspace folder uses the system folder picker, not a folder inside
+   the app.
+2. `feat/mobile-night-polish` is merged into `feat/android-app`.

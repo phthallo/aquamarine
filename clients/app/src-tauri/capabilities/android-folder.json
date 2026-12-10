@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "android-folder",
+  "description": "On Android, only the main window, loading the app's own files, may pick the workspace folder with the system folder picker, keep access to it, show it in the file manager, and read, write, list, rename and delete files inside it.",
+  "windows": ["main"],
+  "local": true,
+  "platforms": ["android"],
+  "permissions": ["allow-workspace-folder-op"]
+}

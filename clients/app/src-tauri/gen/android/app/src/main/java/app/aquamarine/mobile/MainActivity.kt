@@ -12,6 +12,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     RecoveryCode.activity = WeakReference(this)
+    WorkspaceFolder.register(this)
   }
 
   override fun onWebViewCreate(webView: WebView) {

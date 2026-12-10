@@ -372,6 +372,7 @@ export class Vault extends EventTarget {
 
   // The path with the home directory shortened to ~.
   displayPath(path: string | null) {
+    if (path && this.fs?.label) return this.fs.label(path);
     if (!path || !this.home) return path;
     const home = this.home.replace(/[\\/]+$/, "");
     return path === home ? "~" : path.startsWith(home + "/") || path.startsWith(home + "\\") ? "~" + path.slice(home.length) : path;

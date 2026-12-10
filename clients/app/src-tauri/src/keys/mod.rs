@@ -6,7 +6,7 @@
 // replacing the account key and making a token that carries keys each ask
 // in a native dialog, which the webview cannot draw or answer.
 #[cfg(target_os = "android")]
-mod android_keystore;
+pub(crate) mod android_keystore;
 #[cfg(target_os = "android")]
 mod android_recovery;
 mod crypto;

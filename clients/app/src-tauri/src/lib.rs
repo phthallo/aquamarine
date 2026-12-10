@@ -3,6 +3,8 @@
 // window, the tray icon and the system browser, gives the workspace folder its access, and
 // holds the keys for encrypted collections (the device key and the session
 // token in the OS keychain, the account and collection keys in this process).
+#[cfg(target_os = "android")]
+mod android_folder;
 mod device_key;
 mod keys;
 mod memory;
@@ -176,6 +178,8 @@ pub fn run() {
             keys::keys_forget,
             session_token::session_token_get,
             session_token::session_token_set,
+            #[cfg(target_os = "android")]
+            android_folder::workspace_folder_op,
             #[cfg(desktop)]
             tray::quit_hold
         ])
