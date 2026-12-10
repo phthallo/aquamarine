@@ -1884,6 +1884,22 @@ describe("vault", () => {
     expect(store.tasks.size + store.pages.size).toBe(count);
   });
 
+  it("lets a workspace skip its folder only where the folder is optional, until one is chosen", async () => {
+    const { store, fs, vault } = await setup();
+    store.accounts = [{ id: "a1", name: "Personal" }, { id: "a2", name: "Work" }];
+    store.chooseWorkspace("a2");
+    vault.follow();
+    vault.skip();
+    expect(vault.needsFolder).toBe(true);
+    fs.optional = true;
+    vault.skip();
+    expect(vault.needsFolder).toBe(false);
+    expect(vault.skipped).toBe(true);
+    await vault.open("/w");
+    expect(vault.skipped).toBe(false);
+    expect(vault.path).toBe("/w");
+  });
+
   it("gives each workspace its own folder", async () => {
     const { store, fs, vault } = await setup();
     store.accounts = [{ id: "a1", name: "Personal" }, { id: "a2", name: "Work" }];

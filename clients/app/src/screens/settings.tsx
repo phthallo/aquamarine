@@ -267,6 +267,11 @@ function Workspace(props: { store: Store }) {
             <Button size="sm" variant="outline" onClick={() => newWorkspace(props.store)}>New workspace</Button>
           </div>
         </Row>
+        <Show when={vault()?.skipped && !vault().enabled}>
+          <Row label="Folder" hint={`None: notes are kept only on the Aquamarine server at ${store().server}, with no copy as files on this phone.`}>
+            <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
+          </Row>
+        </Show>
         <Show when={vault()?.enabled}>
           <Row label="Folder" hint={vaultStatus()}>
             <div class="row">

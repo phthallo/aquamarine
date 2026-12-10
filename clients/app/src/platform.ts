@@ -100,6 +100,8 @@ export interface LocalFs {
   homeDir?(): Promise<string>;
   // A short name for the folder to show in place of its path.
   label?(path: string): string;
+  // A workspace may go without a folder, keeping its notes on the server only.
+  optional?: boolean;
 }
 
 // The folder access, or null in a browser.
@@ -184,6 +186,7 @@ function androidFs(): LocalFs {
   };
   const at = (op: string, path: string) => ({ op, ...treePath(path) });
   return {
+    optional: true,
     readText: (path) => op<string>(at("read", path)),
     writeText: (path, text) => op({ ...at("write", path), text }),
     writeBytes: (path, bytes) => op({ ...at("write", path), bytes: Array.from(bytes) }),

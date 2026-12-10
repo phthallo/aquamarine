@@ -58,7 +58,13 @@ export function WorkspaceFolder(props: { store: Store }) {
         <div class="row">
           <Button size="lg" onClick={() => choose(true)} disabled={busy() || !name()}>New folder</Button>
           <Button size="lg" variant="outline" onClick={() => choose(false)} disabled={busy()}>Use existing folder</Button>
+          <Show when={props.store.vault.fs?.optional}>
+            <Button size="lg" variant="ghost" onClick={() => props.store.vault.skip()} disabled={busy()}>Skip</Button>
+          </Show>
         </div>
+        <Show when={props.store.vault.fs?.optional}>
+          <span class="muted">If you skip, your notes are kept only on the Aquamarine server at {store().server}, with no copy as files on this phone. You can choose a folder later in Settings.</span>
+        </Show>
       </div>
       <GateFoot store={props.store} />
     </Gate>

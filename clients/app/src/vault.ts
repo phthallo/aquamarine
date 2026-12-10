@@ -98,6 +98,8 @@ interface OldLine { id: string; text: string; rel: string; at: number; used?: bo
 interface NewLine { line: TaskLine; text: string; rel: string; at: number; id?: string }
 
 const pathKey = (account: string) => `vault_path:${account}`;
+// Set when the person chose to keep a workspace without a folder.
+const skipKey = (account: string) => `vault_skipped:${account}`;
 
 // A title of only dots would be "." or ".." on disk. A leading dot would
 // make a hidden file, which the folder scan skips and then takes for deleted.
@@ -378,8 +380,15 @@ export class Vault extends EventTarget {
     return path === home ? "~" : path.startsWith(home + "/") || path.startsWith(home + "\\") ? "~" + path.slice(home.length) : path;
   }
   get enabled() { return this.available && this.path != null; }
-  // Desktop workspaces can't be used until they have a folder.
-  get needsFolder() { return this.available && this.store.hasWorkspace && this.store.read(pathKey(this.store.accountId!)) == null; }
+  // Desktop workspaces can't be used until they have a folder. Where the
+  // folder is optional (the Android app) the person may skip it.
+  get needsFolder() { return this.available && this.store.hasWorkspace && this.store.read(pathKey(this.store.accountId!)) == null && !this.skipped; }
+  get skipped() { return !!this.fs?.optional && !!this.store.accountId && this.store.read(skipKey(this.store.accountId)) != null; }
+  skip() {
+    if (!this.fs?.optional || !this.store.accountId) return;
+    this.store.write(skipKey(this.store.accountId), "1");
+    this.changed();
+  }
 
   // Another workspace on this device whose folder is `path`, holds it or
   // is inside it: either mirror would read the other's notes as its own.
@@ -423,6 +432,7 @@ export class Vault extends EventTarget {
       throw e;
     }
     this.store.write(pathKey(this.account!), path);
+    this.store.write(skipKey(this.account!), null);
     this.reset();
     if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.changed();
