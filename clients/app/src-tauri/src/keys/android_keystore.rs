@@ -26,7 +26,7 @@ const LOST: [&str; 3] = [
 
 // The IV and the ciphertext with its tag.
 pub(crate) fn seal(plain: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failure> {
-    call(|env, class| {
+    call(CLASS, |env, class| {
         let input = env.byte_array_from_slice(plain)?;
         let out: JObjectArray = env.call_static_method(class, "seal", "([B)[[B", &[JValue::Object(&input)])?.l()?.into();
         let iv: JByteArray = env.get_object_array_element(&out, 0)?.into();
@@ -36,7 +36,7 @@ pub(crate) fn seal(plain: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failure> {
 }
 
 pub(crate) fn open(iv: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Failure> {
-    call(|env, class| {
+    call(CLASS, |env, class| {
         let iv = env.byte_array_from_slice(iv)?;
         let sealed = env.byte_array_from_slice(sealed)?;
         let plain: JByteArray = env
@@ -50,7 +50,8 @@ pub(crate) fn open(iv: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Failure> {
     })
 }
 
-fn call<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> Result<T, JniError>) -> Result<T, Failure> {
+// Calls into one of the app's Kotlin classes from the current thread.
+pub(crate) fn call<T>(class_name: &str, f: impl FnOnce(&mut JNIEnv, &JClass) -> Result<T, JniError>) -> Result<T, Failure> {
     let context = ndk_context::android_context();
     // tao sets the context when the activity is created, before any
     // command runs, and keeps it for the life of the process.
@@ -61,7 +62,7 @@ fn call<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> Result<T, JniError>) -> Resul
         // A thread started in Rust finds only the system's classes by name,
         // so the app's own class comes from the app's class loader.
         let loader = env.call_method(&app, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-        let name = env.new_string(CLASS)?;
+        let name = env.new_string(class_name)?;
         let class: JClass = env
             .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
             .l()?

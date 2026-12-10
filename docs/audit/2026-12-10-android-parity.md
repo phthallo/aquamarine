@@ -69,7 +69,8 @@ both platforms. Below 768px they follow the 2026-12-05 mobile picks.
 | Import, theme file and extension image pickers | done | code | `<input type="file">`; wry 0.57 handles `onShowFileChooser` |
 | About: platform in the diagnostics report | done | code | `settings/about.tsx` `reportFor` reports "Android (Tauri)" |
 | About: update notice | done | code | `settings/about.tsx` names the Android app |
-| Recovering the account key with the recovery code | gap | code | `src-tauri/src/keys/mod.rs` `ask_recovery_code` declines on mobile. The desktop asks in a separate window so the main webview never holds the code; Android has one window, so it needs a native dialog |
+| Recovering the account key with the recovery code | done | built | The desktop asks in a separate window so the main webview never holds the code. Android asks in a native dialog with a hidden, screenshot-blocked field: `RecoveryCode.kt`, `src-tauri/src/keys/android_recovery.rs`, `keys/mod.rs` `ask_recovery_code` |
+| Approving devices, verifying members, replacing the account key | done | code | `keys/mod.rs` `ask` uses the dialog plugin's message dialog, which Android shows with the same button labels |
 | Workspace folder (Markdown mirror) | blocked | code | `platform.ts` `localFs` returns null on Android. The dialog plugin has no folder picker on Android, so the choice is between a Storage Access Framework picker written for this app and a folder in app storage that no other app can read |
 | Passkey settings | done | code | `settings/passkeys.tsx` hides passkeys in every Tauri build, desktop included |
 | Tray, close to tray, Quit hold | desktop-only | code | `src-tauri/src/tray.rs`; Android manages app lifetime itself |

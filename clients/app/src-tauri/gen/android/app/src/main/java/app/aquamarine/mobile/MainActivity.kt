@@ -5,11 +5,13 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
+import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    RecoveryCode.activity = WeakReference(this)
   }
 
   override fun onWebViewCreate(webView: WebView) {
