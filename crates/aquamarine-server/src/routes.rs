@@ -21,6 +21,7 @@ pub(crate) mod client_ids;
 pub mod community;
 pub mod connections;
 pub mod docs;
+pub mod download;
 pub mod export;
 pub mod extension_encryptions;
 pub mod extension_files;

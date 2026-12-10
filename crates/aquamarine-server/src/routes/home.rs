@@ -250,11 +250,13 @@ async fn show(mut b: Browser) -> Response {
     };
     let head = format!(
         r#"<script src="/assets/home.js" defer="defer" nonce="{nonce}"></script>
-<script src="/assets/dusk.js" defer="defer" nonce="{nonce}"></script>"#
+<script src="/assets/dusk.js" defer="defer" nonce="{nonce}"></script>
+<script src="/assets/download.js" defer="defer" nonce="{nonce}"></script>"#
     );
     let bars = format!(
         r#"<div class="home-bars">
           <a class="home-bar home-bar-primary" href="{main_path}">{main_label}{ARROW}</a>
+          <a class="home-bar" href="/download"><span data-download-label>Download</span>{ARROW}</a>
           <a class="home-bar" href="/docs/self-hosting">Host your own{ARROW}</a>
         </div>"#
     );
