@@ -70,8 +70,11 @@ both platforms. Below 768px they follow the 2026-12-05 mobile picks.
 | About: platform in the diagnostics report | done | code | `settings/about.tsx` `reportFor` reports "Android (Tauri)" |
 | About: update notice | done | code | `settings/about.tsx` names the Android app |
 | Recovering the account key with the recovery code | done | built | The desktop asks in a separate window so the main webview never holds the code. Android asks in a native dialog with a hidden, screenshot-blocked field: `RecoveryCode.kt`, `src-tauri/src/keys/android_recovery.rs`, `keys/mod.rs` `ask_recovery_code` |
+| Holding the whole account key (set up the key, approve devices, rekey collections, workflow keys, runners) | done | code | `account_keys.ts` `desktopBackend` answers `desktop: true` in every Tauri build, so `settings/account_key.tsx`, `devices.tsx`, `runners.tsx` and `collection_keys.ts` treat the phone as a full-key device |
+| Showing a new recovery code | done | code | `keys/mod.rs` `keys_commit` shows it in the dialog plugin's message dialog (`tell`), which Android draws as a readable alert |
 | Approving devices, verifying members, replacing the account key | done | code | `keys/mod.rs` `ask` uses the dialog plugin's message dialog, which Android shows with the same button labels |
 | Workspace folder (Markdown mirror) | blocked | code | `platform.ts` `localFs` returns null on Android. The dialog plugin has no folder picker on Android, so the choice is between a Storage Access Framework picker written for this app and a folder in app storage that no other app can read |
+| Extensions loaded from the workspace folder | blocked | code | `extensions/host.ts` reads local extensions from the workspace folder, so they follow the row above. Installed extensions work |
 | Passkey settings | done | code | `settings/passkeys.tsx` hides passkeys in every Tauri build, desktop included |
 | Tray, close to tray, Quit hold | desktop-only | code | `src-tauri/src/tray.rs`; Android manages app lifetime itself |
 | Start on login | desktop-only | code | `settings.tsx` `StartOnLogin` hides when the autostart plugin is missing; Android has no login items |
