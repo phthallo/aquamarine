@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Asks for the account key's recovery code in a native dialog, so the page
 // never holds it, as the desktop's recovery window does. Called from Rust
@@ -18,11 +19,22 @@ object RecoveryCode {
   @Volatile
   var activity: WeakReference<Activity>? = null
 
+  private val open = AtomicBoolean(false)
+
   // The code, or null when the dialog was cancelled.
   @JvmStatic
   fun ask(): String? {
     val activity = activity?.get()
     if (activity == null || activity.isFinishing) throw IllegalStateException("the app window is not open")
+    if (!open.compareAndSet(false, true)) throw IllegalStateException("the recovery code dialog is already open")
+    try {
+      return show(activity)
+    } finally {
+      open.set(false)
+    }
+  }
+
+  private fun show(activity: Activity): String? {
     val done = CountDownLatch(1)
     var code: String? = null
     activity.runOnUiThread {
