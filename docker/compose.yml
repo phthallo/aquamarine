@@ -1,0 +1,34 @@
+# Aquamarine and its Postgres database. Write aquamarine.env beside this file
+# once, with `aquamarine-server init` (see /docs/self-hosting), then run
+# `docker compose up -d`.
+name: aquamarine
+
+services:
+  aquamarine:
+    image: ghcr.io/phthallo/aquamarine:latest
+    restart: unless-stopped
+    env_file: aquamarine.env
+    # Plain HTTP for the reverse proxy on this machine, which serves HTTPS.
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - files:/app/storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: docker.io/library/postgres:17
+    restart: unless-stopped
+    env_file: aquamarine.env
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db:
+  files:
