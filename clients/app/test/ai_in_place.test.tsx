@@ -229,4 +229,22 @@ describe("AI changes in place", () => {
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Call the dentist"]);
     store.stop();
   });
+
+  it("says why a workflow's change waits for a decision, until it is decided", async () => {
+    location.hash = "#/inbox";
+    const server = fakeServer();
+    server.me.user.ai_enabled = true;
+    const reason = "Waits for you because this run read encrypted notes and tasks are not encrypted.";
+    const ai = fakeAi(server, [{ ...task("a1", { title: "Call the dentist" }), wait_reason: reason }], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    await wait(60);
+    const row = () => content().querySelector<HTMLElement>(".task.ai-pending");
+    expect(row()!.querySelector(".wait-reason")!.textContent).toBe(reason);
+    fireEvent.click(button(row()!, "Add task"));
+    await wait(60);
+    expect(content().textContent).not.toContain(reason);
+    store.stop();
+  });
 });

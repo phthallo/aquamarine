@@ -72,15 +72,38 @@ async fn index(
     Ok(Json(rows.iter().map(tag).collect::<Result<_, _>>()?))
 }
 
-/// `PATCH` and `PUT /settings/tags/:id`: `name` and `color`.
+/// `PATCH` and `PUT /settings/tags/:id`: `name` and `color`. A note save
+/// can take the tag and the note in the other order from this, so when
+/// Postgres ends a deadlock between the two this tries once more and then
+/// answers 409.
 async fn update(
     ctx: Ctx<TagsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Json<TagUse>, ApiError> {
+    match update_once(&ctx, &state, &id, &params).await {
+        Err(error) if error.deadlock() => once_more(update_once(&ctx, &state, &id, &params).await),
+        done => done,
+    }
+}
+
+/// The second try after a deadlock: a deadlock again answers 409.
+fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
+    match done {
+        Err(error) if error.deadlock() => Err(tag_changed()),
+        done => done,
+    }
+}
+
+async fn update_once(
+    ctx: &Ctx<TagsController>,
+    state: &AppState,
+    id: &str,
+    params: &Params,
+) -> Result<Json<TagUse>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let (tag_id, before) = find(&mut tx, ctx.account.id, &id).await?;
+    let (tag_id, before) = find(&mut tx, ctx.account.id, id).await?;
     // `normalizes :name` skips nil.
     let name = match params.scalar("name") {
         Some(value) => {
@@ -123,15 +146,6 @@ async fn update(
         return Err(params::invalid(&errors));
     }
     let (name, color) = (name.unwrap_or_default(), color.unwrap_or_default());
-    if name != before.name || color != before.color {
-        sqlx::query("UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1")
-            .bind(tag_id)
-            .bind(&name)
-            .bind(&color)
-            .bind(time::now())
-            .execute(&mut *tx)
-            .await?;
-    }
     let mut changes = Changes::new(ctx.account.id);
     if name != before.name {
         retag(
@@ -142,6 +156,36 @@ async fn update(
             Some(&name),
         )
         .await?;
+    }
+    // After the notes and tasks: the app's note save locks its note before
+    // it makes the note's tags (`base_updated_at`), and taking the new name
+    // first would wait for that note while holding what its save waits for.
+    // A save without `base_updated_at` makes the tag first, so a deadlock
+    // with one is still possible; `update` tries again.
+    if name != before.name || color != before.color {
+        let renamed = sqlx::query(
+            "UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1 AND name = $5 \
+             AND color = $6",
+        )
+        .bind(tag_id)
+        .bind(&name)
+        .bind(&color)
+        .bind(time::now())
+        .bind(&before.name)
+        .bind(&before.color)
+        .execute(&mut *tx)
+        .await;
+        let taken = "Name has already been taken".to_string();
+        match renamed {
+            // Renamed or deleted by another request since it was read.
+            Ok(done) if done.rows_affected() == 0 => return Err(tag_changed()),
+            Ok(_) => {}
+            // A note saved since the check above made a tag with that name.
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                return Err(params::invalid(&[taken]));
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
     changes.updated("Tag", tag_id);
     let events = changes.save(&mut tx).await?;
@@ -154,24 +198,41 @@ async fn update(
     }))
 }
 
-/// `DELETE /settings/tags/:id`: its taggings go with it.
+/// `DELETE /settings/tags/:id`: its taggings go with it. Tried once more
+/// after a deadlock with a note save, as `update` is.
 async fn destroy(
     ctx: Ctx<TagsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    match destroy_once(&ctx, &state, &id).await {
+        Err(error) if error.deadlock() => once_more(destroy_once(&ctx, &state, &id).await),
+        done => done,
+    }
+}
+
+async fn destroy_once(
+    ctx: &Ctx<TagsController>,
+    state: &AppState,
+    id: &str,
+) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let (tag_id, tag) = find(&mut tx, ctx.account.id, &id).await?;
+    let (tag_id, tag) = find(&mut tx, ctx.account.id, id).await?;
     let mut changes = Changes::new(ctx.account.id);
     retag(&mut tx, &mut changes, ctx.account.id, &tag.name, None).await?;
     sqlx::query("DELETE FROM taggings WHERE tag_id = $1")
         .bind(tag_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM tags WHERE id = $1")
+    // Renamed since it was read: the text was retagged under the old name.
+    let deleted = sqlx::query("DELETE FROM tags WHERE id = $1 AND name = $2")
         .bind(tag_id)
+        .bind(&tag.name)
         .execute(&mut *tx)
         .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(tag_changed());
+    }
     changes.deleted("Tag", tag_id);
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
@@ -189,48 +250,117 @@ async fn retag(
     old: &str,
     new: Option<&str>,
 ) -> Result<(), ApiError> {
-    let pattern = format!("%{}%", like_escape(old));
-    let now = time::now();
-    let pages = sqlx::query(
+    // Read without a lock: each row is written only if it still holds what
+    // was read here, so a note or task saved in the meantime is not
+    // overwritten, and only the rows that change are locked.
+    let pages: Vec<(Uuid, Option<String>)> = sqlx::query_as(
         "SELECT id, body FROM pages WHERE account_id = $1 AND COALESCE(btrim(ciphertext), '') = '' \
-         AND body ILIKE $2",
+         AND body ILIKE $2 ORDER BY id",
     )
     .bind(account)
-    .bind(&pattern)
+    .bind(format!("%{}%", like_escape(old)))
     .fetch_all(&mut *conn)
     .await?;
-    for row in pages {
-        let id: Uuid = row.try_get("id")?;
-        let body: Option<String> = row.try_get("body")?;
-        let Some(body) = text::retag_body(body.as_deref().unwrap_or_default(), old, new) else {
-            continue;
-        };
-        sqlx::query("UPDATE pages SET body = $2, updated_at = $3 WHERE id = $1")
-            .bind(id)
-            .bind(&body)
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-        changes.updated("Page", id);
+    let tasks: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2 ORDER BY id",
+    )
+    .bind(account)
+    .bind(format!("%#{}%", like_escape(old)))
+    .fetch_all(&mut *conn)
+    .await?;
+    let now = time::now();
+    let note = TextColumn {
+        table: "pages",
+        column: "body",
+        plain: "AND COALESCE(btrim(ciphertext), '') = ''",
+    };
+    for (id, body) in pages {
+        let edit = |b: &str| text::retag_body(b, old, new);
+        if rewrite(conn, &note, id, body, now, edit).await? {
+            changes.updated("Page", id);
+        }
     }
-    let tasks = sqlx::query("SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2")
-        .bind(account)
-        .bind(format!("%#{}%", like_escape(old)))
-        .fetch_all(&mut *conn)
-        .await?;
-    for row in tasks {
-        let id: Uuid = row.try_get("id")?;
-        let title: String = row.try_get("title")?;
-        let Some(title) = text::retag_inline(&title, old, new) else {
-            continue;
-        };
-        sqlx::query("UPDATE tasks SET title = $2, updated_at = $3 WHERE id = $1")
-            .bind(id)
-            .bind(&title)
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-        changes.updated("Task", id);
+    let task = TextColumn {
+        table: "tasks",
+        column: "title",
+        plain: "",
+    };
+    for (id, title) in tasks {
+        let edit = |t: &str| text::retag_inline(t, old, new);
+        if rewrite(conn, &task, id, title, now, edit).await? {
+            changes.updated("Task", id);
+        }
     }
     Ok(())
+}
+
+/// How many times [`rewrite`] reads a row again after a save got there
+/// first.
+const REWRITE_TRIES: usize = 3;
+
+/// The text column [`rewrite`] changes, and the condition that keeps it to
+/// rows the server can read.
+struct TextColumn {
+    table: &'static str,
+    column: &'static str,
+    plain: &'static str,
+}
+
+/// Writes `edit` of `read` to row `id` if the row still holds `read`, and
+/// otherwise reads it again, up to [`REWRITE_TRIES`] times. True when it was
+/// written; a row that is gone, sealed or unchanged by `edit` is left as it
+/// is. A row saved again on every try answers 409, so that the rename,
+/// rolled back, does not leave that row with the old tag in its text.
+async fn rewrite(
+    conn: &mut PgConnection,
+    row: &TextColumn,
+    id: Uuid,
+    mut read: Option<String>,
+    now: chrono::NaiveDateTime,
+    edit: impl Fn(&str) -> Option<String>,
+) -> Result<bool, ApiError> {
+    let TextColumn {
+        table,
+        column,
+        plain,
+    } = row;
+    for _ in 0..REWRITE_TRIES {
+        let Some(edited) = edit(read.as_deref().unwrap_or_default()) else {
+            return Ok(false);
+        };
+        let written = sqlx::query(&format!(
+            "UPDATE {table} SET {column} = $2, updated_at = $3 \
+             WHERE id = $1 AND {column} IS NOT DISTINCT FROM $4 {plain}"
+        ))
+        .bind(id)
+        .bind(&edited)
+        .bind(now)
+        .bind(&read)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        if written > 0 {
+            return Ok(true);
+        }
+        let again: Option<Option<String>> = sqlx::query_scalar(&format!(
+            "SELECT {column} FROM {table} WHERE id = $1 {plain}"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(again) = again else {
+            return Ok(false);
+        };
+        read = again;
+    }
+    Err(tag_changed())
+}
+
+/// 409: a tag, or a note or task that holds it, changed while it was being
+/// renamed or deleted.
+fn tag_changed() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "The tag or a record that uses it changed meanwhile. Try again.",
+    )
 }

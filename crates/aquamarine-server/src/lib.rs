@@ -56,13 +56,19 @@ pub struct AppState {
     pub files: Arc<files::Files>,
 }
 
-/// Logs, once at start, a setting that lets the server request addresses
+/// Logs, once at start, each setting that lets the server request addresses
 /// inside its own network.
 pub fn warn_of_private_hosts() {
     if outbound::private_hosts_allowed() {
         tracing::warn!(
             "AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS is on: model providers, web search, MCP servers \
-             and webhooks may use http and local or private addresses"
+             and integrations may use http and local or private addresses"
+        );
+    }
+    if outbound::webhook_private_hosts_allowed() {
+        tracing::warn!(
+            "AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS is on: webhooks may be delivered to local \
+             or private addresses"
         );
     }
 }
@@ -171,6 +177,13 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         }))
         // Outside the trace layer, so its span has the id.
         .layer(axum::middleware::from_fn(version::request_id))
+        .layer(axum::middleware::from_fn(writer_slot))
+}
+
+/// Gives each request room for the session that signs it in, which the
+/// changes it saves record.
+async fn writer_slot(request: Request<axum::body::Body>, next: axum::middleware::Next) -> Response {
+    changes::with_writer_slot(next.run(request)).await
 }
 
 /// The path as logged: a sign-in link's code signs its holder in.

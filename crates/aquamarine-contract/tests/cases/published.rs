@@ -19,6 +19,7 @@ pub const CASES: &[Case] = &[
     case("published/body-is-escaped", escaped),
     case("published/wikilink", wikilink),
     case("published/addresses", addresses),
+    case("published/deleted-page", deleted_page),
     case("published/custom-domain", custom_domain),
     case("published/tls-allowed", tls_allowed),
 ];
@@ -613,6 +614,36 @@ fn addresses(env: &Env) -> Outcome {
         .status(200)?;
     status_page(
         &visitor.get(&format!("/p/{renamed}"))?,
+        410,
+        "This page is no longer shared.",
+    )
+}
+
+/// Deleting an archived, published page drops its published snapshot, and
+/// its address then answers as an unpublished page's does.
+fn deleted_page(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let mut visitor = Visitor::new(env);
+    let (id, slug) = publish(&ws, "Diary", "secret body", json!({ "confirm": true }))?;
+    ws.post(
+        &format!("/pages/{id}/archive"),
+        json!({ "confirm_takedown": true }),
+    )?
+    .status(200)?;
+    ws.delete(&format!("/pages/{id}"))?.status(204)?;
+    let kept: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM publications WHERE account_id = $1 AND slug = $2 \
+             AND (title <> '' OR body <> '')",
+        )
+        .bind(ws.account_id)
+        .bind(slug.clone()),
+    )?;
+    if kept != 0 {
+        return Err(format!("{kept} publication kept the deleted page's text"));
+    }
+    status_page(
+        &visitor.get(&format!("/p/{slug}"))?,
         410,
         "This page is no longer shared.",
     )

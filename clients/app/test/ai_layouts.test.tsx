@@ -201,8 +201,9 @@ describe("AI layouts", () => {
     store.stop();
   });
 
-  it("command box: a failed run's notice sends the same message again on Try again", async () => {
-    localStorage.setItem("aquamarine.ai_layout", "command");
+  // The first run times out; the one after proposes adding a task.
+  async function failingOnce(layout: string) {
+    localStorage.setItem("aquamarine.ai_layout", layout);
     location.hash = "#/inbox";
     const server = fakeServer();
     const ai = fakeAi(server, [addTask]);
@@ -220,6 +221,13 @@ describe("AI layouts", () => {
     await wait();
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
+    const prompts = () => ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST").map((r) => r.body.prompt);
+    const contexts = () => ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST").map((r) => r.body.context);
+    return { store, prompts, contexts };
+  }
+
+  it("command box: a failed run's notice sends the same message again on Try again, about the screen it was asked on", async () => {
+    const { store, prompts, contexts } = await failingOnce("command");
     const input = document.querySelector<HTMLTextAreaElement>(".ai-command textarea")!;
     type(input, "remind me");
     // A failed run keeps the box open, so the notice shows only once it is closed.
@@ -228,11 +236,51 @@ describe("AI layouts", () => {
 
     const receipt = document.querySelector<HTMLElement>(".ai-receipt")!;
     expect(receipt.textContent).toContain("The model timed out");
+    location.hash = "#/calendar";
+    await wait(100);
     fireEvent.click(button(receipt, "Try again"));
     await wait(400);
-    const sent = ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST");
-    expect(sent.map((r) => r.body.prompt)).toEqual(["remind me", "remind me"]);
+    expect(prompts()).toEqual(["remind me", "remind me"]);
+    expect(contexts()[0].screen).toBe("tasks");
+    expect(contexts()[1]).toEqual(contexts()[0]);
+    location.hash = "#/inbox";
+    await wait(100);
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
+    store.stop();
+  });
+
+  it.each([
+    ["command box", "command", ".ai-command"],
+    ["docked panel", "docked", ".ai-bar"]
+  ])("%s: a failed answer sends the same message again on Try again, about the screen it was asked on", async (_name, layout, root) => {
+    const { store, prompts, contexts } = await failingOnce(layout);
+    const box = document.querySelector<HTMLElement>(root)!;
+    type(box.querySelector("textarea")!, "remind me");
+    await wait(400);
+    const error = box.querySelector<HTMLElement>(".ai-error")!;
+    expect(error.textContent).toContain("The model timed out");
+    (document.activeElement as HTMLElement).blur();
+    location.hash = "#/calendar";
+    await wait(100);
+    fireEvent.click(button(box, "Try again"));
+    await wait(400);
+    expect(prompts()).toEqual(["remind me", "remind me"]);
+    expect(contexts()[0].screen).toBe("tasks");
+    expect(contexts()[1]).toEqual(contexts()[0]);
+    store.stop();
+  });
+
+  it("docked panel: reads out each finished answer once, not the error before it", async () => {
+    const { store } = await failingOnce("docked");
+    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
+    const live = () => bar.querySelector('[aria-live="polite"]')!.textContent;
+    type(bar.querySelector("textarea")!, "remind me");
+    await wait(400);
+    expect(live()).toBe("");
+    fireEvent.click(button(bar.querySelector(".ai-error")!, "Try again"));
+    await wait(400);
+    expect(live()).toBe("1 change proposed");
+    expect(button(bar, "Try again")).toBeUndefined();
     store.stop();
   });
 

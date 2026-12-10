@@ -6,6 +6,7 @@ use std::{fs, path::Path};
 // cannot reach the keys.
 const COMMANDS: &[&str] = &[
     "open_workspace_folder",
+    "first_instance",
     "create_workspace_folder",
     "keep_workspace_folder",
     "forget_workspace_folder",
@@ -32,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "keys_forget",
     "session_token_get",
     "session_token_set",
+    "quit_hold",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<String>) {

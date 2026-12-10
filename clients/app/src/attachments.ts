@@ -29,6 +29,8 @@ export interface Attachment {
 // The pages key, as the store holds it.
 export interface AttachmentKeys {
   encrypted(): Promise<boolean>;
+  // The keys are loaded, notes are encrypted and this device can seal them.
+  sealing(): boolean;
   seal(id: string, data: Record<string, unknown>): Promise<{ ciphertext: string; key_version: number }>;
   // Each row's sealed data, or null for one this device cannot open.
   open(rows: StoredAttachment[]): Promise<(Record<string, unknown> | null)[]>;
@@ -36,8 +38,11 @@ export interface AttachmentKeys {
 
 export interface AttachmentHost {
   api(): Api;
+  // The open workspace's keys; they refuse to seal or open once it changes.
   keys(): AttachmentKeys;
   account(): string | null;
+  // Changes with every workspace or session change.
+  generation(): number;
   changed(): void;
   // A note's id as the server knows it, also for one made on this device.
   noteId(page: string): string;
@@ -209,9 +214,9 @@ export class Attachments {
     this.urls.delete(id);
   }
 
-  private async opened(rows: StoredAttachment[]): Promise<Attachment[]> {
+  private async opened(rows: StoredAttachment[], keys = this.host.keys()): Promise<Attachment[]> {
     const sealed = rows.filter((r) => r.sealed);
-    const data = sealed.length ? await this.host.keys().open(sealed).catch(() => sealed.map(() => null)) : [];
+    const data = sealed.length ? await keys.open(sealed).catch(() => sealed.map(() => null)) : [];
     const open = new Map(sealed.map((r, i) => [r.id, data[i]]));
     const out: Attachment[] = [];
     for (const row of rows) {
@@ -242,11 +247,119 @@ export class Attachments {
       const known = this.byId.get(a.id);
       return known?.name === a.name && known.key === a.key && known.content_type === a.content_type;
     });
+    this.plainLeft = this.host.keys().sealing() ? rows.filter((r) => !r.sealed && r.name).length : 0;
+    // An earlier run on any device that stopped part way is finished here.
+    if (this.plainLeft) void this.sealPlain().catch(() => {});
     if (same) return;
     const kept = new Set(list.map((a) => a.id));
     for (const id of [...this.byId.keys()]) if (!kept.has(id)) this.drop(id);
     for (const a of list) this.put(a);
     this.changed();
+  }
+
+  // Plain files added before notes were encrypted, still to be uploaded
+  // again sealed; counted once this device can seal.
+  plainLeft = 0;
+  private sealingPlain: Promise<void> | null = null;
+
+  // Uploads each plain file again sealed, under the same name so the notes'
+  // `![[name]]` links keep pointing at it, and deletes the plain one only
+  // once its sealed copy is on the server. One file at a time; a sealed
+  // file with the same name and bytes counts as done, so a run cut short
+  // finishes on the next. A file that fails stays plain for the next run.
+  // `progress` also hears a run already going, as one a sync started.
+  sealPlain(progress?: (done: number, total: number) => void): Promise<void> {
+    if (progress) this.sealProgress = progress;
+    this.sealingPlain ??= this.runSealPlain().finally(() => { this.sealingPlain = null; this.sealProgress = null; });
+    return this.sealingPlain;
+  }
+
+  private sealProgress: ((done: number, total: number) => void) | null = null;
+
+  // Plain files left as they are because a different sealed file has their
+  // name, which the links cannot tell apart.
+  nameTaken = 0;
+  // Plain files whose sealed copy did not open on this device: not tried
+  // again until the app starts again.
+  private unopened = new Set<string>();
+  get notOpened() { return this.unopened.size; }
+
+  // Uses only the workspace, keys and Api it started with, and stops as soon
+  // as the workspace changes, before anything more is uploaded or deleted.
+  private async runSealPlain() {
+    const generation = this.host.generation();
+    const account = this.host.account();
+    const api = this.host.api();
+    const keys = this.host.keys();
+    const moved = () => this.host.generation() !== generation;
+    if (!account || !(await keys.encrypted()) || moved()) return;
+    const rows = await api.attachments();
+    if (moved()) return;
+    const sealed = await this.opened(rows.filter((r) => r.sealed), keys);
+    if (moved()) return;
+    const taken = (row: StoredAttachment) => {
+      const name = key(row.name!);
+      return !sealed.some((a) => key(a.name) === name && a.sha256 === row.sha256) && sealed.some((a) => key(a.name) === name);
+    };
+    const plain = rows.filter((r) => !r.sealed && r.name);
+    this.plainLeft = plain.length;
+    this.nameTaken = 0;
+    this.changed();
+    let done = 0;
+    for (const row of plain) {
+      if (moved()) return;
+      // Taken by a file sealed in this run too.
+      if (taken(row)) this.nameTaken++;
+      else if (!this.unopened.has(row.id)) {
+        try {
+          let copy = sealed.find((a) => key(a.name) === key(row.name!) && a.sha256 === row.sha256);
+          if (!copy) {
+            copy = await this.sealedCopy(row, account, api, keys, moved);
+            sealed.push(copy);
+          }
+          if (moved()) return;
+          await api.deleteAttachment(row.id).catch((e) => {
+            if (!(e instanceof ApiError && e.status === 404)) throw e;
+          });
+          if (moved()) return;
+          this.drop(row.id);
+          this.put(copy);
+          this.plainLeft--;
+        } catch (e) {
+          if (moved()) return;
+          console.warn("A file could not be encrypted; it stays as it is until the next try", e);
+        }
+      }
+      this.sealProgress?.(++done, plain.length);
+      this.changed();
+    }
+  }
+
+  // A copy whose details do not open is deleted again, so a later run does
+  // not leave another one beside it.
+  private async sealedCopy(row: StoredAttachment, account: string, api: Api, keys: AttachmentKeys, moved: () => boolean): Promise<Attachment> {
+    const switched = () => { if (moved()) throw new Error("the workspace changed"); };
+    const plain = new Uint8Array(await (await api.attachmentBytes(row.id)).arrayBuffer());
+    const sha256 = await digest(plain);
+    if (sha256 !== row.sha256) throw new Error("the file's bytes do not match the server's record of them");
+    const id = crypto.randomUUID();
+    const raw = randomBytes(KEY_BYTES);
+    const body = await encryptFile(raw, plain, aad(account, id));
+    switched();
+    const sealed = await keys.seal(id, { name: row.name, content_type: row.content_type, key: encode(raw), sha256 });
+    switched();
+    // `replaces`: the server leaves the plain copy's bytes out of the quota
+    // check, so a full workspace can still be encrypted.
+    const made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version), replaces: row.id }, body, "application/octet-stream");
+    switched();
+    const [copy] = await this.opened([made], keys);
+    switched();
+    if (!copy || key(copy.name) !== key(row.name!)) {
+      this.unopened.add(row.id);
+      await api.deleteAttachment(made.id).catch(() => {});
+      throw new Error("could not open the uploaded file's details");
+    }
+    return copy;
   }
 
   // A change from the feed.
@@ -265,6 +378,9 @@ export class Attachments {
     for (const id of [...this.byId.keys()]) this.drop(id);
     this.loaded = false;
     this.complete = true;
+    this.plainLeft = 0;
+    this.nameTaken = 0;
+    this.unopened.clear();
     this.loading.clear();
     this.uploads = [];
   }
@@ -383,7 +499,8 @@ export class Attachments {
       if (made.name !== upload.name) this.relink(upload, embedMarkdown(upload.name), embedMarkdown(made.name));
     } catch (e) {
       upload.error = uploadError(e);
-      upload.refused = e instanceof ApiError && e.status === 413;
+      // A full workspace takes it again once files are deleted.
+      upload.refused = e instanceof ApiError && e.status === 413 && !workspaceFull(e);
       this.uploads = [...this.uploads];
     }
     this.changed();
@@ -392,12 +509,13 @@ export class Attachments {
   private async store(upload: Upload): Promise<Attachment> {
     const { file, id } = upload;
     const api = this.host.api();
+    const keys = this.host.keys();
+    const account = this.host.account();
     const type = file.type || "application/octet-stream";
-    if (!(await this.host.keys().encrypted())) {
+    if (!(await keys.encrypted())) {
       const row = await api.uploadAttachment(id, { name: upload.name }, file, type);
       return { id: row.id, name: row.name!, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 };
     }
-    const account = this.host.account();
     if (!account) throw new Error("No workspace is open.");
     // The server cannot see sealed names, so this device keeps them unique.
     const name = freeName(upload.name, (n) => { const a = this.find(n); return a != null && a.id !== id; });
@@ -405,11 +523,11 @@ export class Attachments {
     const plain = new Uint8Array(await file.arrayBuffer());
     const sha256 = await digest(plain);
     const body = await encryptFile(raw, plain, aad(account, id));
-    const sealed = await this.host.keys().seal(id, { name, content_type: type, key: encode(raw), sha256 });
+    const sealed = await keys.seal(id, { name, content_type: type, key: encode(raw), sha256 });
     const row = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
     // A retry after a lost answer gets the row the first try made, sealed
     // with that try's file key.
-    const [made] = await this.opened([row]);
+    const [made] = await this.opened([row], keys);
     if (!made) throw new Error("could not open the uploaded file's details");
     return made;
   }
@@ -483,8 +601,24 @@ export function renameLinks(body: string, notePath: string, placed: Placed) {
   return out + body.slice(at);
 }
 
-// Without the server's address, which the person cannot act on.
+// The workspace's file storage as the server counts its limit, in units of
+// 1024: "1.2 GB", "340 MB".
+export function storageSize(bytes: number) {
+  const MB = 1024 * 1024;
+  const GB = 1024 * MB;
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1).replace(/\.0$/, "")} GB`;
+  if (bytes >= MB) return `${Math.round(bytes / MB)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
+}
+
+// The 413 for a workspace whose files would pass its limit, unlike the
+// per-file one, names `used` and `limit`.
+const workspaceFull = (e: unknown) => e instanceof ApiError && e.status === 413 && typeof e.data?.limit === "number";
+
+// Without the server's address, which the person cannot act on. Shown after
+// "Not uploaded: ".
 function uploadError(e: unknown): string {
   if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) return "Can't reach the server. Try again when you're online.";
+  if (workspaceFull(e)) return `the workspace's files are at their ${storageSize((e as ApiError).data.limit)} limit. Delete attachments to make room.`;
   return e instanceof Error ? e.message : String(e);
 }

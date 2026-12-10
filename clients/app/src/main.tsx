@@ -5,24 +5,33 @@ import { render } from "solid-js/web";
 import { Store } from "./store";
 import { Vault } from "./vault";
 import { inTauri, localFs } from "./platform";
-import { adoptPathRoute, fitViewport, showFlash } from "./web_boot";
+import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { watchAutoEnable } from "./screens/settings/extensions";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
+import { confirm } from "./screens/confirm";
 import { watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 
 watchErrors();
 fitViewport();
 watchKeyboardInset();
-const store = await Store.open(window.localStorage);
-void saveOnClose(store);
+const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount() });
+if (!inTauri()) store.subscribe(() => followAccountPath(store.accountId));
+void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
+  body: "Some changes aren't saved on this device yet.",
+  action: "Quit anyway", cancel: "Keep open", danger: true
+}));
 // The local Markdown mirror follows the store; the settings screen reaches
 // it through the store.
-store.vault = new Vault(store, localFs());
+// A second copy of the desktop app (a dev build beside the installed one)
+// has the first one's folder path; two mirrors of one folder would each
+// apply the other's writes as folder edits. It runs without the folder.
+const firstCopy = !inTauri() || (await import("@tauri-apps/api/core").then(({ invoke }) => invoke<boolean>("first_instance")).catch(() => true)) !== false;
+store.vault = new Vault(store, firstCopy ? localFs() : null);
 store.vault.addEventListener("change", () => store.changed());
 if (store.vault.enabled) store.vault.watch();
 store.subscribe(() => store.vault.schedule());

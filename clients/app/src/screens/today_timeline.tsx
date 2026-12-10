@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
 import { RoutineIcon } from "./routines";
+import { DraftNotice } from "./tasks";
 import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -286,7 +287,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
       <Show when={progress().total}>
         <div class="tl-progress">
           <Progress label="Tasks done today" value={progress().done} max={progress().total} tone="ok" />
-          {progress().done} of {progress().total} done
+          <span>{progress().done} of {progress().total}<span class="tl-done-word"> done</span></span>
         </div>
       </Show>
       <ol class="tl" data-clock={tf()}>
@@ -314,6 +315,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                     <span>Until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
                     <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
                   </div>
+                  <DraftNotice store={props.store} id={r().task.id} />
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r().task.id)}>Start focus</Button>
                     <Button variant="outline" size="sm" data-check onClick={() => finishTask(props.store, r().task.id)}>Done</Button>
@@ -331,6 +333,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                         <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>
                       </button>
                       <Button variant="ghost" size="sm" class="tl-do-now" onClick={() => setPicked(t.id)}>Do now</Button>
+                      <DraftNotice store={props.store} id={t.id} />
                     </div>
                   )}</For>
                 </div></li>
@@ -411,7 +414,8 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
         <li class="tl-row planned"><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
-          <small>{fmtMinutes(r().minutes)}</small></li>
+          <small>{fmtMinutes(r().minutes)}</small>
+          <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
         <li class="tl-row tl-event"><time>{time()}</time><i />
@@ -459,6 +463,7 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
           </form>
         </PopoverContent>
       </Popover>
+      <DraftNotice store={props.store} id={props.task.id} />
     </div>
   );
 }

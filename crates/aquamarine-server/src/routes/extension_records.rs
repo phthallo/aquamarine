@@ -58,7 +58,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-const RECORD: &str = "ExtensionRecord";
+use crate::changes::EXTENSION_RECORD as RECORD;
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_CIPHERTEXT_BYTES: usize = MAX_BYTES * 4 / 3 + 64;
 const MAX_PER_COLLECTION: i64 = 5000;
@@ -218,9 +218,8 @@ pub(crate) fn require_extension_data_scope<C>(
     read: bool,
 ) -> Result<(), ApiError> {
     let session = &ctx.session;
-    if session.full() {
-        return Ok(());
-    }
+    // Before `full()`, so that an extension's token without scopes still
+    // reaches only its own records.
     if session.kind() == "extension" {
         if session.extension_id() == Some(extension_id) {
             return Ok(());
@@ -228,6 +227,9 @@ pub(crate) fn require_extension_data_scope<C>(
         return Err(ApiError::forbidden(
             "an extension's token reaches only its own records and files",
         ));
+    }
+    if session.full() {
+        return Ok(());
     }
     let scope = if read {
         "read:extensions"
@@ -730,9 +732,10 @@ fn seal(records: &Records, id: Uuid, version: i32, payload: &str) -> Result<Stri
     keys.seal(id, version, payload)
 }
 
+/// The `key_version` column's value; 400 for one past `integer`, which no
+/// collection key has, as `sealed_event` answers.
 fn key_version_column(version: i64) -> Result<i32, ApiError> {
-    i32::try_from(version)
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))
+    i32::try_from(version).map_err(|_| params::bad_request())
 }
 
 /// `records.create!(payload:)`, under `id` when one is given: the data
@@ -968,11 +971,18 @@ pub(crate) async fn destroy(
     id: Uuid,
 ) -> Result<(), ApiError> {
     tags::remove_all(conn, RECORD, id).await?;
-    sqlx::query("DELETE FROM extension_records WHERE id = $1")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
-    changes.deleted(RECORD, id);
+    let gone: Option<(String, String)> = sqlx::query_as(
+        "DELETE FROM extension_records WHERE id = $1 RETURNING extension_id, collection",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match gone {
+        Some((extension_id, collection)) => {
+            changes.deleted_extension_record(id, &extension_id, &collection);
+        }
+        None => changes.deleted(RECORD, id),
+    }
     Ok(())
 }
 

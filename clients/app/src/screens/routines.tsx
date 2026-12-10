@@ -60,7 +60,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
         <OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} />
       </header>
       <For each={store().routineList} fallback={
-        <EmptyState title="No routines yet" action={<Button size="sm" onClick={() => routineEditor(props.store)}>New routine</Button>} />
+        <EmptyState title="No routines yet" action={<Button size="sm" variant="outline" onClick={() => routineEditor(props.store)}>New routine</Button>} />
       }>{(r) => (
         <div
           class={`routine-row c-${r.color || "blue"}`}
@@ -380,9 +380,9 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                 <Progress label="Step time used" value={Math.round(timing()!.fill)} max={100} over={timing()!.over} />
                 <div class="controls">
                   <Button size="lg" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "done"))} disabled={busy()}>Done</Button>
-                  <Button variant="outline" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "skipped"))} disabled={busy()}>Skip</Button>
-                  <Button variant="outline" onClick={() => act(() => props.store.api.deferRun(props.id, current().id))} disabled={busy()} title="Move this step to the end">Later</Button>
-                  <Button variant="ghost" onClick={stop} disabled={busy()}>Stop</Button>
+                  <Button size="lg" variant="outline" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "skipped"))} disabled={busy()}>Skip</Button>
+                  <Button size="lg" variant="outline" onClick={() => act(() => props.store.api.deferRun(props.id, current().id))} disabled={busy()} title="Move this step to the end">Later</Button>
+                  <Button size="lg" variant="ghost" onClick={stop} disabled={busy()}>Stop</Button>
                 </div>
                 <div class="steps">
                   <For each={current().steps}>{(s) => (

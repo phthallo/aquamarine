@@ -41,7 +41,7 @@ There is no extended phase for the list: each click is one complete step.
 
 ### While extended
 
-The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body after it in a muted colour (when there is one) and the time since it was made, such as "2 h ago". Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button while unread.
+The list shows unread notifications first, then read ones; inside each group the newest is first. Each row shows the title, the body on the line below in a muted colour (when there is one, cut to two lines) and, under them, the time since it was made, such as "2 h ago". Long words and addresses wrap inside the popover. Unread rows have a stronger title. An empty list shows "No notifications". A row whose link the app has no screen for is plain text, not a button, with its own "Mark read" button (24 px tall) beside the time while unread; its body is shown in full, since nothing else opens it. A `workflow_limited` row (a workflow ran with only a client's or a connected account's access) is also not one button: its title opens the workflow and has the time beside it, its body is shown in full, and while it is unread "Give full access" and "Keep limited" sit on a row of their own under the body, 44 px tall under a coarse pointer. After "Give full access" a note says "<client> has full access to <workflow>". When the server answers either with 404 or 422, the row is marked read and a note says "That workflow or client no longer exists." ([workflows](../workflows.md)).
 
 The heading "Notifications" has a "Mark all read" button, shown only while something is unread.
 
@@ -68,7 +68,7 @@ The row does not become unread again once read; there is no "mark as unread" in 
 - One note at a time; a new note replaces the old one.
 - An action that fails without a message shows "That didn't work. Try again."
 - A write the server refuses shows its message as an error note.
-- Losing the server shows the warning "Can't reach the server. Changes are saved on this device and sync once you're back online." Getting it back shows "Back online." ([sync status](sync-status.md)).
+- Losing the server shows the warning "Can't reach the server. Changes are saved on this device and sync once you're back online." While some changes are held only in memory, it says instead "Can't reach the server. Some changes aren't kept on this device yet. Keep the app open until you're back online." Getting it back shows "Back online." ([sync status](sync-status.md)).
 
 Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
@@ -123,7 +123,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **AI and MCP.** No interaction.
 
-**Notifications and webhooks.** The server creates notifications of one kind: an integration sync error, for every member. The server also accepts the kind "routine_due", but no code creates it (routine reminders were removed). The daily and weekly reports go by email, and each member sets whether they get them ([week report](../today/week-report.md)).
+**Notifications and webhooks.** The server creates notifications for an integration sync error, for every member, and for a member's workflows, such as `workflow_limited` ([workflows](../workflows.md)). The server also accepts the kind "routine_due", but no code creates it (routine reminders were removed). The daily and weekly reports go by email, and each member sets whether they get them ([week report](../today/week-report.md)).
 
 **Preferences.** None.
 

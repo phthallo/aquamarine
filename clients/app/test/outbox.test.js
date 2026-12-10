@@ -8,6 +8,11 @@ import { encryptPages } from "./account_key_fixture";
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const DAY = 24 * 60 * 60 * 1000;
 const signedIn = { server: "https://s", token: "tok", account: "a1" };
+// The outbox this tab keeps for workspace a1 and person u1, under a key that ends with the tab's id.
+const ownOutbox = (store) => {
+  const key = Array.from({ length: store.storage.length }, (_, i) => store.storage.key(i)).find((k) => k.startsWith("outbox:https://s|a1|u1|tab-"));
+  return key ? store.read(key) : null;
+};
 
 afterEach(() => {
   delete globalThis.indexedDB;
@@ -34,7 +39,7 @@ describe("kept outbox", () => {
     server.state.down = true;
     await store.capture("Call mum");
     await store.saveNow();
-    expect(JSON.parse(store.read("outbox:https://s|a1|u1")).outbox.map((e) => e.text)).toEqual(["Call mum"]);
+    expect(JSON.parse(ownOutbox(store)).outbox.map((e) => e.text)).toEqual(["Call mum"]);
 
     server.state.down = false;
     await store.flush();
@@ -47,6 +52,8 @@ describe("kept outbox", () => {
     const storage = memoryStorage(signedIn);
     const first = new Store(storage, { fetch: server.fetch });
     await first.refresh();
+    await first.saveNow();
+    first.stop();
     storage.removeItem("token");
 
     let locked = true;
@@ -154,24 +161,36 @@ describe("kept outbox", () => {
     expect(server.state.requests.filter((r) => r.method === "DELETE")).toEqual([]);
   });
 
-  it("drops outboxes kept after a sign-out or switch once no one has written them for 30 days", async () => {
-    const kept = (savedAt) => JSON.stringify({ saved_at: savedAt, outbox: [{ kind: "capture", id: "local-1", uid: "u", text: "Call mum" }] });
+  it("keeps unsent changes however old while the workspace is still the person's, and drops them once it is not", async () => {
+    const kept = (...texts) => JSON.stringify({ saved_at: Date.now() - 400 * DAY, outbox: texts.map((text, i) => ({ kind: "capture", id: `local-${i}`, uid: "u", text })) });
     const storage = memoryStorage({
       ...signedIn,
-      "outbox:https://s|a1|u1": kept(Date.now() - 40 * DAY),
-      "outbox:https://s|a2|u1": kept(Date.now() - 31 * DAY),
-      "outbox:https://s|a3|u1": kept(Date.now() - 29 * DAY),
-      held_writes: JSON.stringify({ count: 1, key: "https://s|a2|u1", workspace: "Work" })
+      "outbox:https://s|a2|u1": kept("Call mum"),
+      "outbox:https://s|a3|u1": kept("Buy milk", "Pay rent"),
+      "outbox:https://s|a3|u1|capture": JSON.stringify({ saved_at: Date.now() - 400 * DAY, count: 3, sealed: { ciphertext: "x", key_version: 1 } }),
+      "outbox:https://s|a3|u2": kept("Someone else's"),
+      held_writes: JSON.stringify({ count: 2, key: "https://s|a3|u1", workspace: "Old club" })
     });
     const server = fakeServer();
+    server.me.accounts.push({ id: "a2", name: "Work" });
     server.state.down = true;
     const store = Store.load(storage, { fetch: server.fetch });
+    const said = [];
+    store.addEventListener("refused", (e) => said.push(e.detail));
     try {
-      await vi.waitFor(() => expect(storage.getItem("outbox:https://s|a2|u1")).toBeNull());
+      await store.refresh().catch(() => {});
+      // Offline, the membership is not known: everything stays.
       expect(storage.getItem("outbox:https://s|a3|u1")).not.toBeNull();
-      // The open workspace's own writes wait however long it takes.
-      expect(storage.getItem("outbox:https://s|a1|u1")).not.toBeNull();
+      expect(storage.getItem("outbox:https://s|a3|u1|capture")).not.toBeNull();
+      server.state.down = false;
+      await store.refresh();
+      await store.refresh();
+      await vi.waitFor(() => expect(storage.getItem("outbox:https://s|a3|u1")).toBeNull());
+      expect(storage.getItem("outbox:https://s|a3|u1|capture")).toBeNull();
+      expect(storage.getItem("outbox:https://s|a2|u1")).not.toBeNull();
+      expect(storage.getItem("outbox:https://s|a3|u2")).not.toBeNull();
       expect(store.heldWrites).toBe(0);
+      expect(said).toEqual(["5 unsent changes for Old club were dropped because you no longer have access."]);
     } finally {
       store.stop();
     }
@@ -207,7 +226,7 @@ describe("kept outbox", () => {
     release();
     await store.saveNow();
     vi.restoreAllMocks();
-    return { server, store, id, kept: store.read("outbox:https://s|a1|u1") };
+    return { server, store, id, kept: ownOutbox(store) };
   }
 
   it("seals an encrypted edit with its own workspace's keys when the save outlasts a switch, and sends it on the way back", async () => {
@@ -238,7 +257,9 @@ describe("kept outbox", () => {
       ? Promise.resolve(new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 }))
       : server.fetch(url, init);
     const storage = memoryStorage(signedIn);
-    const store = new Store(storage, { fetch: refuse });
+    // A reload of the same tab; jsdom has no Web Locks to tell a closed tab.
+    const session = memoryStorage();
+    const store = new Store(storage, { fetch: refuse, session });
     await store.refresh();
     await encryptPages(server, store, "Lunch with Anna");
     const page = store.createPage("Launch plan", "Secret launch codes");
@@ -254,7 +275,7 @@ describe("kept outbox", () => {
 
     // Still a draft after a restart, and not sent again by itself.
     let posts = 0;
-    const again = new Store(storage, { fetch: (url, init = {}) => { if (init.method === "POST" && new URL(url).pathname.endsWith("/pages")) posts++; return refuse(url, init); } });
+    const again = new Store(storage, { session, fetch: (url, init = {}) => { if (init.method === "POST" && new URL(url).pathname.endsWith("/pages")) posts++; return refuse(url, init); } });
     again.restore();
     await again.loadOutbox();
     await again.refresh();

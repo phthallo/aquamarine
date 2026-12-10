@@ -20,6 +20,10 @@ pub const CASES: &[Case] = &[
         encryption_clears_prompts,
     ),
     case("keys/encryption-refusals", encryption_refusals),
+    case(
+        "keys/member-deleting-account-leaves-keys",
+        member_deletes_account,
+    ),
 ];
 
 const EXTENSION: &str = "aquamarine";
@@ -889,4 +893,134 @@ fn encryption_refusals(env: &Env) -> Outcome {
         422,
         "Lee must set up an account key before this workspace can encrypt",
     )
+}
+
+/// An account key for `identity`, stored as the device would have sent it.
+fn stored_key(env: &Env, identity: Uuid) -> Result<Account, String> {
+    let mut account = new_key(identity, 1);
+    let key = &account.key;
+    let id = env.insert(
+        sqlx::query(
+            "INSERT INTO identity_keys (identity_id, version, encryption_public_key, signing_public_key, \
+             recovery_public_key, self_signature, recovery_check, created_at, updated_at) \
+             VALUES ($1, 1, $2, $3, $4, $5, $6, now(), now()) RETURNING id",
+        )
+        .bind(identity)
+        .bind(key.encryption_public_key.clone())
+        .bind(key.signing_public_key.clone())
+        .bind(key.recovery_public_key.clone())
+        .bind(key.self_signature.clone())
+        .bind(blob()?),
+    )?;
+    account.key.id = id.to_string();
+    Ok(account)
+}
+
+/// A member who wrapped a collection key to the owner, which the owner's
+/// device has not countersigned, cannot leave, be removed or delete their
+/// account without `confirm_unopened_keys`. Confirmed, they delete their
+/// account. The owner keeps the row (its signer gone, as when a member is
+/// removed and the owner's device no longer trusts their key), and the
+/// collection is listed for re-keying, which gives the owner a key their
+/// own device signs.
+fn member_deletes_account(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (lee_identity, lee, lee_email, lee_token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let kim = stored_key(env, ws.identity_id)?;
+    let lee = stored_key(env, lee_identity)?;
+    install(env, ws.account_id, json!({ "pages": 1 }))?;
+    let to_kim = seed_key(
+        env,
+        &key_grant(ws.account_id, &kim.key, &lee, "pages", 1)?,
+        &lee.key,
+    )?;
+    seed_key(
+        env,
+        &key_grant(ws.account_id, &lee.key, &lee, "pages", 1)?,
+        &lee.key,
+    )?;
+
+    // Kim's device has not countersigned the key Lee signed for it, so Lee
+    // leaving, being removed or deleting the account asks first.
+    let unopened = "1 encrypted collection has a key the other members' devices haven't \
+                    opened yet. They open it the next time they use the app.";
+    let asks_first = |resp: Resp| -> Outcome {
+        resp.refused(409, unopened)?;
+        resp.same("/code", json!("unopened_keys"))?;
+        resp.same("/count", json!(1))
+    };
+    asks_first(env.call(
+        "DELETE",
+        "/settings/membership",
+        Some(&lee_token),
+        Some(&ws.account()),
+        Body::None,
+    )?)?;
+    let membership: Uuid = env.scalar(
+        sqlx::query_scalar(
+            "SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id \
+             WHERE m.account_id = $1 AND u.identity_id = $2",
+        )
+        .bind(ws.account_id)
+        .bind(lee_identity),
+    )?;
+    asks_first(ws.delete(&format!("/settings/members/{membership}"))?)?;
+
+    let asked = env.call_out(
+        "POST",
+        "/api/v1/session/code",
+        &[
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "203.0.113.210"),
+        ],
+        Some(json!({ "email_address": lee_email }).to_string().as_bytes()),
+    )?;
+    asked.status(202)?;
+    let pending = asked
+        .at("/pending")
+        .as_str()
+        .ok_or("no pending token")?
+        .to_string();
+    let code = aquamarine_contract::mail::to(&lee_email)?
+        .subject
+        .rsplit(' ')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    asks_first(env.call(
+        "DELETE",
+        "/profile",
+        Some(&lee_token),
+        None,
+        Body::Json(&json!({ "code": code, "pending": pending })),
+    )?)?;
+    // The refusal keeps the code, which the confirmed delete then uses.
+    env.call(
+        "DELETE",
+        "/profile",
+        Some(&lee_token),
+        None,
+        Body::Json(&json!({ "code": code, "pending": pending, "confirm_unopened_keys": true })),
+    )?
+    .status(204)?;
+
+    let signer: Option<Uuid> = env.scalar(
+        sqlx::query_scalar("SELECT signer_id FROM collection_keys WHERE id = $1").bind(to_kim),
+    )?;
+    if signer.is_some() {
+        return Err("the owner's key row still names the deleted member's key".into());
+    }
+    let rekey: Value = env.scalar(
+        sqlx::query_scalar("SELECT collections_to_rekey FROM accounts WHERE id = $1")
+            .bind(ws.account_id),
+    )?;
+    let listed = rekey
+        .as_array()
+        .is_some_and(|l| l.contains(&json!({ "extension_id": EXTENSION, "collection": "pages" })));
+    if !listed {
+        return Err(format!("pages is not listed for re-keying: {rekey}"));
+    }
+    Ok(())
 }

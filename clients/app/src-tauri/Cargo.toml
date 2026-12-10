@@ -38,6 +38,9 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 dbus = "0.9"
 libc = "0.2"
 
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+
 [profile.dev]
 # Fewer codegen units per crate keeps the build within the machine's memory.
 codegen-units = 4

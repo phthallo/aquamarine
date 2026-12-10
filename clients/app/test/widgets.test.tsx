@@ -5,18 +5,25 @@ import { Dynamic } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { widgetByKind } from "../src/screens/widgets";
+import { SCREEN_WIDGET } from "../src/screens/screen_widget";
 import type { Nav } from "../src/screens/shell";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}) {
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer(options).fetch });
+async function mountWidget(kind: string, options: Record<string, unknown>, config: Record<string, unknown> = {}, size: "compact" | "medium" | "full" = "full",
+  before?: (store: Store) => Promise<void>) {
+  const server = fakeServer(options);
+  // A create the server refuses, for a draft made in `before`.
+  const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => (init.method === "POST" && new URL(String(url)).pathname.endsWith("/tasks")
+    ? new Response(JSON.stringify({ error: "Title is too long" }), { status: 422 }) : server.fetch(url, init));
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
   await store.refresh();
+  await before?.(store);
   const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), routine: vi.fn(), page: vi.fn() } as unknown as Nav;
   const head = document.body.appendChild(document.createElement("header"));
   const { container, unmount } = render(() => (
     <Dynamic component={widgetByKind(kind)!.component} store={store} nav={nav} config={{ kind, ...config }}
-      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => head} />
+      view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => size} head={() => head} />
   ));
   await wait();
   return { store, nav, container, head, done: () => { unmount(); store.stop(); } };
@@ -33,6 +40,20 @@ describe("week widgets", () => {
     expect(days.map((d) => d.querySelector(".witems")?.textContent ?? null)).toEqual([null, "Dig", null, null, null, null, null]);
     expect(container.textContent).not.toContain("Week of");
     expect(container.textContent).not.toContain("Nothing planned this week");
+    done();
+  });
+
+  it.each([
+    ["This week", "week", ".witem.wtask"],
+    ["Task list", "tasks", ".simple-tasks .task"]
+  ])("says Not saved on a task row in %s when the server refused the task", async (_name, kind, row) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { container, done } = await mountWidget(kind, { tasks: [] }, {}, "full", async (store) => {
+      await store.createTask({ title: "Dig", status: "planned", due_on: "2026-11-04" }).catch(() => {});
+      await store.flush();
+    });
+    await wait();
+    expect(container.querySelector(row)!.textContent).toContain("Not saved");
     done();
   });
 
@@ -60,6 +81,26 @@ describe("week widgets", () => {
     await wait(50);
     const titles = [...container.querySelector(".wday")!.querySelectorAll(".witem .title")].map((t) => t.textContent);
     expect(titles).toEqual(["Holiday", "Tax", "Lunch", "Dig"]);
+    done();
+  });
+
+  it.each([
+    ["compact", ["Away 1", "Away 2", "+2 more", "Lunch"]],
+    ["full", ["Away 1", "Away 2", "Away 3", "Away 4", "Lunch"]]
+  ] as const)("in a %s tile, shows a day's all-day events as %j", async (size, lines) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const away = (n: number) => ({ id: `a${n}`, title: `Away ${n}`, starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true, tags: [] });
+    const { container, nav, done } = await mountWidget("week", {
+      preferences: { timezone: "UTC", time_format: "24h" },
+      events: [away(1), away(2), away(3), away(4), { id: "e1", title: "Lunch", starts_at: "2026-11-03T12:30:00.000Z", ends_at: "2026-11-03T13:30:00.000Z", all_day: false, tags: [] }]
+    }, {}, size);
+    await wait(50);
+    const day = container.querySelector(".wday")!;
+    expect([...day.querySelectorAll(".witem")].map((li) => li.querySelector(".title")?.textContent ?? li.textContent)).toEqual(lines);
+    const more = day.querySelector<HTMLButtonElement>(".wmore button");
+    if (size === "compact") expect(more!.getAttribute("aria-label")).toBe("2 more events on Tue 3 Nov 2026");
+    more?.click();
+    if (size === "compact") expect(nav.open).toHaveBeenCalledWith("calendar", { filter: { date: "2026-11-03" } });
     done();
   });
 
@@ -189,5 +230,44 @@ describe("projects widget", () => {
     await wait();
     expect(document.querySelector("[role=dialog]")).not.toBeNull();
     done();
+  });
+});
+
+// Today's compact tile is CSS only (container queries); Lists also swaps
+// the view in code, which jsdom can check with the page given a width.
+describe("Lists screen in a pane", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["compact", 220, "list", false],
+    ["compact", 320, "list", false],
+    ["compact", 340, "list", false],
+    ["compact", 340.6, "list", false],
+    ["full", 341, "kanban", true],
+    ["full", 390, "kanban", true]
+  ])("in a %s pane (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker) => {
+    // The page sits inside the pane, less a 12px scrollbar gutter.
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: width - 12, height: 400 }) as DOMRect; queueMicrotask(this.cb); }
+      disconnect() {}
+    });
+    const pane = (el: HTMLDivElement) => { el.getBoundingClientRect = () => ({ width, height: 400 }) as DOMRect; };
+    const server = fakeServer({ preferences: { task_view: "kanban" }, tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), open: vi.fn(), task: vi.fn(), page: vi.fn(), replace: vi.fn(), newTask: vi.fn() } as unknown as Nav;
+    const { container, unmount } = render(() => (
+      <div class="leaf-body" ref={pane}>
+        <Dynamic component={SCREEN_WIDGET.component} store={store} nav={nav} config={{ kind: "screen", route: "tasks" }}
+          view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "compact" as const} head={() => undefined} />
+      </div>
+    ));
+    await wait();
+    expect(container.querySelector(".view")?.className).toBe(`view view-${view}`);
+    expect(!!container.querySelector('[aria-label^="View"]')).toBe(picker);
+    expect(container.textContent).toContain("Dig");
+    unmount();
+    store.stop();
   });
 });

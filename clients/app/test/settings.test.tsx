@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
@@ -14,6 +14,7 @@ import { keysFor } from "../src/collection_keys";
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const leaveButton = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Leave Personal");
 
 async function open(preferences: Record<string, unknown>, tab?: string, options: Record<string, unknown> = {}) {
   const server = fakeServer({ preferences, ...options });
@@ -125,6 +126,205 @@ describe("settings", () => {
     await tick();
     expect(server.state.members.find((m: { id: string }) => m.id === "m2").role).toBe("admin");
     expect(el.querySelector('select[aria-label="Role of Ada"]')).toBeNull();
+  });
+
+  it.each([
+    [1.2 * 1024 ** 3, "1.2 GB of 5 GB used", false],
+    [4.5 * 1024 ** 3, "4.5 GB of 5 GB used", true]
+  ])("shows how much of the workspace's file storage is used (%d bytes), with a bar only above 80%%", async (used, text, bar) => {
+    const { el, rowOf } = await open({}, "members-and-folder", { storage: { used, limit: 5 * 1024 ** 3 } });
+    await tick();
+    expect(rowOf("Files")?.textContent).toBe(`Files${text}`);
+    expect(!!rowOf("Files").querySelector("[role=progressbar]")).toBe(bar);
+    el.remove();
+  });
+
+  describe("leaving the workspace", () => {
+    const owner = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: false, created_at: "2026-11-01T10:00:00Z" };
+    const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: true, created_at: "2026-11-02T10:00:00Z" };
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text)!;
+
+    it("is offered to a member other than the owner, asks first, and leaves", async () => {
+      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
+      await tick();
+      leaveButton(el)!.click();
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.textContent).toContain("Leave Personal?"));
+      dialogButton("Leave").click();
+      await vi.waitFor(() => expect(store.accountId).toBeNull());
+      expect(server.state.requests.filter((r) => r.path === "/settings/membership").map((r) => r.method)).toEqual(["DELETE"]);
+      el.remove();
+    });
+
+    it("is not offered to the owner", async () => {
+      const { el, rowOf } = await open({}, "members-and-folder");
+      await tick();
+      expect(rowOf("Delete this workspace")).toBeDefined();
+      expect(leaveButton(el)).toBeUndefined();
+      el.remove();
+    });
+
+    it("waits until unsent changes have gone, since leaving would drop them", async () => {
+      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
+      await tick();
+      server.state.down = true;
+      await store.capture("Call mum");
+      server.state.down = false;
+      server.state.refuse = 503;
+      leaveButton(el)!.click();
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")).not.toBeNull());
+      dialogButton("Leave").click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("1 change hasn't synced yet. Try again once it has."));
+      expect(server.state.requests.some((r) => r.path === "/settings/membership")).toBe(false);
+      expect(store.accountId).toBe("a1");
+      server.state.refuse = false;
+      store.stop();
+      el.remove();
+    });
+  });
+
+  describe("deleting the account", () => {
+    const dialog = () => document.querySelector<HTMLElement>("[role=dialog]");
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text)!;
+    const typeCode = (value: string) => type(dialog()!.querySelector<HTMLInputElement>("input")!, value);
+    async function codeAsked(options: Record<string, unknown> = {}) {
+      const opened = await open({}, "sign-in-and-devices", options);
+      await tick();
+      opened.button("Delete my account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Delete your account?"));
+      dialogButton("Email me a code").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Code sent to ada@example.com"));
+      return opened;
+    }
+    const deletes = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r) => r.method === "DELETE" && r.path === "/profile").map((r) => r.body);
+
+    it("confirms with the emailed code and its token, then signs this device out", async () => {
+      const { server, store, el } = await codeAsked();
+      expect(server.state.requests.filter((r) => r.path === "/session/code").map((r) => r.body)).toEqual([{ email_address: "ada@example.com" }]);
+      typeCode("WRONG123");
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("That code is not right. Check it and try again."));
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: "WRONG123", pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1" }]);
+      expect(dialog()).toBeNull();
+      el.remove();
+    });
+
+    it("says why it is refused while the person owns a workspace with other members, and stays open", async () => {
+      const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
+      const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
+      const { store, el } = await codeAsked({ members: [ada, bo] });
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("You own Personal, which has other members. Remove them or delete that workspace first."));
+      expect(store.signedIn).toBe(true);
+      dialogButton("Cancel").click();
+      store.stop();
+      el.remove();
+    });
+
+    it("names the published pages that go offline, and takes them offline with the same code on the second press", async () => {
+      const pages = [{ id: "p1", title: "Recipes", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { live: true, path: "/p/recipes" } }];
+      const { server, store, el } = await codeAsked({ pages });
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("1 published page goes offline permanently: https://s/p/recipes."));
+      expect(store.signedIn).toBe(true);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1", confirm_takedown: true }]);
+      el.remove();
+    });
+
+    it("accepts the link from an earlier email when the first code request is refused, and no typed code", async () => {
+      const opened = await open({}, "sign-in-and-devices");
+      const { server, store, el } = opened;
+      await tick();
+      // A code asked for earlier, from the sign-in screen.
+      server.state.codes.push({ email: "ada@example.com", pending: "elsewhere", proof: "proof-earlier", wrong: 0, used: false });
+      server.state.codeRefusal = "many";
+      opened.button("Delete my account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Delete your account?"));
+      dialogButton("Email me a code").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Link from the email"));
+      expect(dialog()?.querySelector("[role=alert]")?.textContent).toBe(CODE_REFUSALS.many);
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Paste the link from the email, not the code."));
+      expect(deletes(server)).toEqual([]);
+      typeCode(`https://other/session/magic_link/${SIGN_IN_CODE}?email=ada%40example.com&proof=proof-earlier`);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("That link is for another server."));
+      expect(deletes(server)).toEqual([]);
+      typeCode(`https://s/session/magic_link/${SIGN_IN_CODE}?email=ada%40example.com&proof=proof-earlier`);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "proof-earlier" }]);
+      el.remove();
+    });
+
+    it("says when other members haven't opened a key yet, moves to Cancel, ignores Enter, and goes ahead with the same code only on Delete anyway", async () => {
+      const { server, store, el } = await codeAsked({ unopenedKeys: 2 });
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(dialog()?.querySelector("p[role=alert]")?.textContent).toBe("2 encrypted collections have a key you shared that other members haven't opened yet. If you go now, they lose access to those collections until someone shares the key again."));
+      expect([...dialog()!.querySelectorAll(".form-actions button")].map((b) => b.textContent)).toEqual(["Cancel", "Send a new code", "Delete anyway"]);
+      expect(dialogButton("Delete anyway").dataset.variant).toBe("danger-quiet");
+      expect(document.activeElement).toBe(dialogButton("Cancel"));
+      dialog()!.querySelector("form")!.requestSubmit();
+      await tick();
+      expect(deletes(server)).toHaveLength(1);
+      dialogButton("Delete anyway").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
+      expect(deletes(server)).toEqual([{ code: SIGN_IN_CODE, pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1", confirm_unopened_keys: true }]);
+      el.remove();
+    });
+  });
+
+  describe("leaving keys other members' devices haven't opened", () => {
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text);
+    const warning = "1 encrypted collection has a key you shared that other members haven't opened yet. If you go now, they lose access to that collection until someone shares the key again.";
+    const owner = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: false, created_at: "2026-11-01T10:00:00Z" };
+    const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: true, created_at: "2026-11-02T10:00:00Z" };
+    const sent = (server: ReturnType<typeof fakeServer>, path: string) => server.state.requests.filter((r) => r.method === "DELETE" && r.path === path).map((r) => r.body);
+    // The first dialog asks; the server's 409 then opens a second with its message.
+    async function answerWarning(choice: string) {
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.textContent).toContain(warning));
+      expect(dialogButton("Cancel")).toBeDefined();
+      dialogButton(choice)!.click();
+    }
+
+    it("asks again with the server's message before leaving, and Cancel keeps the membership", async () => {
+      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo], unopenedKeys: 1 });
+      await tick();
+      leaveButton(el)!.click();
+      await vi.waitFor(() => expect(dialogButton("Leave")).toBeDefined());
+      dialogButton("Leave")!.click();
+      await answerWarning("Cancel");
+      await tick();
+      expect(store.accountId).toBe("a1");
+      leaveButton(el)!.click();
+      await vi.waitFor(() => expect(dialogButton("Leave")).toBeDefined());
+      dialogButton("Leave")!.click();
+      await answerWarning("Leave anyway");
+      await vi.waitFor(() => expect(store.accountId).toBeNull());
+      expect(sent(server, "/settings/membership")).toEqual([{}, {}, { confirm_unopened_keys: true }]);
+      el.remove();
+    });
+
+    it("asks again with the server's message before an admin removes a member", async () => {
+      const ada = { ...owner, you: true };
+      const { server, el } = await open({}, "members-and-folder", { members: [ada, { ...bo, you: false }], unopenedKeys: 1 });
+      await tick();
+      [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Remove")!.click();
+      await vi.waitFor(() => expect(dialogButton("Remove")).toBeDefined());
+      dialogButton("Remove")!.click();
+      await answerWarning("Remove anyway");
+      await vi.waitFor(() => expect(el.textContent).not.toContain("bo@example.com"));
+      expect(sent(server, "/settings/members/m2")).toEqual([{}, { confirm_unopened_keys: true }]);
+      el.remove();
+    });
   });
 
   it("adds a passkey with the server's challenge and sends the credential base64url-encoded", async () => {
@@ -425,12 +625,43 @@ describe("settings lists", () => {
   });
 
   it("puts the old name back in the tag field when a rename is refused", async () => {
-    const { el } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }] });
+    const { el, server } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }] });
     await tick();
+    server.state.refuse = true;
     const field = el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!;
     change(field, { value: "job" });
     await tick(); await tick();
     expect(field.value).toBe("work");
+    expect(document.querySelector("#note button")).toBeNull();
+    el.remove();
+  });
+
+  it("offers Try again when a tag rename or delete met another change, and sends it once more", async () => {
+    const { el, server } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work", "home"] }] });
+    await tick();
+    const noteButton = () => document.querySelector<HTMLButtonElement>("#note button");
+    server.state.deadlocks = 1;
+    change(el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!, { value: "job" });
+    await vi.waitFor(() => expect(document.querySelector("#note")!.textContent).toContain("The tag or a record that uses it changed meanwhile. Try again."));
+    expect(noteButton()!.textContent).toBe("Try again");
+    noteButton()!.click();
+    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #job"]')).not.toBeNull());
+    expect(server.state.tasks[0].tags).toEqual(["job", "home"]);
+
+    server.state.deadlocks = 1;
+    [...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Delete").at(-1)!.click();
+    await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
+    [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Delete")!.click();
+    await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "DELETE")).toBe(true));
+    await tick();
+    expect(noteButton()!.textContent).toBe("Try again");
+    expect(el.querySelector('input[aria-label="Rename #home"]')).not.toBeNull();
+    noteButton()!.click();
+    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #home"]')).toBeNull());
+    expect(server.state.tasks[0].tags).toEqual(["job"]);
+    expect(server.state.requests.filter((r) => r.path.startsWith("/settings/tags/")).map((r) => `${r.method} ${r.path}`)).toEqual([
+      "PATCH /settings/tags/work", "PATCH /settings/tags/work", "DELETE /settings/tags/home", "DELETE /settings/tags/home"
+    ]);
     el.remove();
   });
 

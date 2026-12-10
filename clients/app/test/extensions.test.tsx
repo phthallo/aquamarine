@@ -790,6 +790,92 @@ describe("the aquamarine object", () => {
     expect(store.tasks.get(task.id)?.title).toBe("From probe");
   });
 
+  it("stops once when the server signs its own token out, and Reconnect mints one with the approved scopes", async () => {
+    const { call, host, server, store } = await running("", ["write:tasks"], { description: "Counts words" });
+    const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
+    server.state.signedOut = ["tok-d2"];
+    await Promise.allSettled([call("tasks.create", { title: "Refused" }), call("tasks.create", { title: "Refused too" })].map((p) => p.catch(() => {})));
+    await settle();
+    expect(mints()).toHaveLength(1);
+    expect(host.states()[0]).toMatchObject({ enabled: true, running: false, error: "Its access ended." });
+    expect(host.canReconnect("probe")).toBe(true);
+
+    // In Settings the reason has its own line under the name, and the description goes.
+    // With an update offered too, Reconnect is the row's second, outlined, button.
+    const fetchBefore = host.fetchFn;
+    const newer = { ...MANIFEST, scopes: ["write:tasks"], description: "Counts words", version: "1.1.0" };
+    host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(newer) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/", version: "1.1.0" }]) : ""))) as typeof fetch;
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    try {
+      const warning = await vi.waitFor(() => el.querySelector<HTMLElement>(".row label .row-warning") ?? Promise.reject(new Error("not shown yet")));
+      expect(warning.textContent).toBe("Its access ended.");
+      const row = warning.closest(".row")!;
+      expect(row.querySelector(".hint")!.textContent).not.toContain("Counts words");
+      expect(row.querySelector(".hint")!.textContent).not.toContain("Its access ended.");
+      const buttons = await vi.waitFor(() => {
+        const list = [...row.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent);
+        if (!list.some((b) => b.textContent?.startsWith("Update to"))) throw new Error("no update yet");
+        return list;
+      });
+      expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([["Update to 1.1.0", "default"], ["Reconnect", "outline"]]);
+    } finally {
+      dispose();
+      el.remove();
+      host.fetchFn = fetchBefore;
+    }
+
+    server.state.signedOut = [];
+    await host.reconnect("probe");
+    await settle();
+    expect(mints().map((r: any) => r.body.scopes)).toEqual([["write:tasks"], ["write:tasks"]]);
+    expect(host.states()[0]).toMatchObject({ running: true, error: null });
+    await call("tasks.create", { title: "Again" });
+  });
+
+  it("offers Allow access, not Reconnect, when an update adds scopes after its access ended, and Reconnect never mints them", async () => {
+    const { call, host, server } = await running("", ["write:tasks"]);
+    const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
+    server.state.signedOut = ["tok-d2"];
+    await call("tasks.create", { title: "Refused" }).catch(() => {});
+    await settle();
+    const updated = { ...MANIFEST, version: "1.1.0", scopes: ["write:tasks", "read:notes"] };
+    host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(updated) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/" }]) : ""))) as typeof fetch;
+    await host.install((await host.index())[0]);
+    await settle();
+    expect(host.missingScopes("probe")).toEqual(["read:notes"]);
+    expect(host.canReconnect("probe")).toBe(false);
+    await expect(host.reconnect("probe")).rejects.toThrow();
+    expect(mints()).toHaveLength(1);
+
+    // Allow access is the member's approval of the added scope.
+    server.state.signedOut = [];
+    await host.grantScopes("probe");
+    await settle();
+    expect(mints().map((r: any) => r.body.scopes)).toEqual([["write:tasks"], ["write:tasks", "read:notes"]]);
+    expect(host.states()[0]).toMatchObject({ running: true, error: null });
+  });
+
+  it("never mints a scope an update dropped when it reconnects", async () => {
+    const { call, host, server } = await running("", ["write:tasks", "read:notes"]);
+    const mints = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === "probe");
+    const updated = { ...MANIFEST, version: "1.1.0", scopes: ["write:tasks"] };
+    host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(updated) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/" }]) : ""))) as typeof fetch;
+    await host.install((await host.index())[0]);
+    await settle();
+    // The server signs the extension's token out.
+    server.state.signedOut = mints().map((_: unknown, i: number) => `tok-d${i + 1}`).concat(["tok-d2"]);
+    await call("tasks.create", { title: "Refused" }).catch(() => {});
+    await settle();
+    expect(host.canReconnect("probe")).toBe(true);
+
+    server.state.signedOut = [];
+    await host.reconnect("probe");
+    await settle();
+    expect(mints().at(-1)!.body.scopes).toEqual(["write:tasks"]);
+  });
+
   it("keeps per-extension settings and opens routes only from a command", async () => {
     const code = `
       aquamarine.commands.register({ id: "go", name: "Go", run: () => aquamarine.workspace.open("page/abc") });
@@ -1432,7 +1518,7 @@ describe("end-to-end encrypted note bodies", () => {
     await store.updatePage(id, { body: "Dinner with Bob" });
     await store.flush();
     await store.snapshot();
-    expect(store.read("snapshot")).not.toMatch(/Lunch|Dinner|Diary/);
+    expect(store.read("snapshot:https://s|a1")).not.toMatch(/Lunch|Dinner|Diary/);
 
     // Read back as a relaunch does. jsdom has no IndexedDB, so the device
     // key lives only as long as this store's keys.
@@ -1456,8 +1542,8 @@ describe("end-to-end encrypted note bodies", () => {
     const failing = vi.spyOn(keys, "sealer").mockImplementation(() => ({ ...sealer(), seal: () => Promise.reject(new Error("cannot seal")) }));
     await store.snapshot();
     failing.mockRestore();
-    expect(store.read("snapshot")).toContain(id);
-    expect(store.read("snapshot")).not.toMatch(/Lunch|Diary/);
+    expect(store.read("snapshot:https://s|a1")).toContain(id);
+    expect(store.read("snapshot:https://s|a1")).not.toMatch(/Lunch|Diary/);
 
     store.pages.clear();
     store.restore();
@@ -1469,11 +1555,11 @@ describe("end-to-end encrypted note bodies", () => {
 
   it("seals a copy this device saved before it sealed note text", async () => {
     const { store, id } = await encryptedPage("Lunch with Anna");
-    store.write("snapshot", JSON.stringify({ pages: [{ id, title: "Diary", body: "Lunch with Anna", tags: [], links: [] }], outbox: [] }));
+    store.write("snapshot:https://s|a1", JSON.stringify({ pages: [{ id, title: "Diary", body: "Lunch with Anna", tags: [], links: [] }], outbox: [] }));
     store.restore();
     await store.openSaved();
-    expect(store.read("snapshot")).toContain(id);
-    expect(store.read("snapshot")).not.toMatch(/Lunch|Diary/);
+    expect(store.read("snapshot:https://s|a1")).toContain(id);
+    expect(store.read("snapshot:https://s|a1")).not.toMatch(/Lunch|Diary/);
   });
 });
 

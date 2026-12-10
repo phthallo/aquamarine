@@ -38,7 +38,7 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 
 - The sidebar's side-resizer is hidden.
 - The top bar holds, in order: the menu button ("Open sidebar"), the pane labels (only when there is more than one pane) and the search button ("Search and commands"). Each button is 44 px square. The workspace button is only in the drawer.
-- The "Capture" button is a round floating button at the bottom right. It docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)). It is hidden while a tray is shown, because that tray already has the write box.
+- The "Capture" button is a round floating button at the bottom right. It docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)). It is hidden while a tray is shown, because that tray already has the write box, and while the docked AI panel or an AI card is open, so it does not cover their reply box and links. It is also hidden on Settings, while a dialog or sheet is open, and while a text field or the note editor has focus, so it does not cover a form's last field or button.
 - The notifications bell is in the sidebar header, so in the drawer. The palette entry "Notifications" opens the same popover ([notifications](notifications.md)).
 - The footer (sync status, running focus, Settings) stays at the bottom of the window ([sync status](sync-status.md)).
 - With more than one pane, the top bar shows one label for the main view (named like the active tab) and one label per widget of every pane. The shown pane is underlined. Picking a label shows that pane, and for a widget label also selects that widget in its pane. Pane headers are hidden, so the labels are the only way to switch.

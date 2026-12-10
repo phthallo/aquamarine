@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { adoptPathRoute, flashToasts, showFlash } from "../src/web_boot";
+import { adoptPathRoute, flashToasts, followAccountPath, pathAccount, showFlash } from "../src/web_boot";
+import { Store } from "../src/store";
+import { memoryStorage } from "./fake_server.js";
 
 afterEach(() => {
   history.replaceState(null, "", "/");
@@ -23,6 +27,15 @@ describe("web boot", () => {
     expect(location.pathname + location.hash).toBe("/a1/app");
   });
 
+  it("opens the workspace the address names over the one the tab had, and keeps the address on the tab's workspace", () => {
+    history.replaceState(null, "", "/a2/app");
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a2" }) as never, { session: memoryStorage({ account: "a1" }) as never, account: pathAccount() });
+    expect(store.accountId).toBe("a2");
+    history.replaceState(null, "", "/a2/app?x=1#/today");
+    followAccountPath("a3");
+    expect(location.pathname + location.search + location.hash).toBe("/a3/app?x=1#/today");
+  });
+
   it("reads notice and alert flash as toasts and drops anything else", () => {
     expect(flashToasts([
       { kind: "notice", message: "Slack connected." },
@@ -36,6 +49,36 @@ describe("web boot", () => {
     ]);
     expect(flashToasts({ kind: "notice", message: "Not a list." })).toEqual([]);
     expect(flashToasts(undefined)).toEqual([]);
+  });
+
+  // The server's boot script, run as the page runs it after a sign-in on
+  // this browser that handed over a new token.
+  describe("after a new sign-in", () => {
+    const script = readFileSync(join(process.cwd(), "../../crates/aquamarine-server/src/routes/web_boot.js"), "utf8");
+    const signIn = (person: string) => {
+      localStorage.clear();
+      const before: Record<string, string> = {
+        server: "https://s", token: "old", account: "a1", session_mark: "m",
+        "snapshot:https://s|a1": "{}", "cursor:https://s|a1": "5", "refreshed_at:https://s|a1": "1", "link_index:https://s|a1": "{}",
+        "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}", "outbox:https://s|a1|?|tab-y-1": "{}",
+        held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" })
+      };
+      for (const [k, v] of Object.entries(before)) localStorage.setItem(k, v);
+      new Function(script.replace("__BOOT__", JSON.stringify({ server: "https://s", token: "new", account: "a2", person })))();
+      return Object.fromEntries(Object.keys(localStorage).sort().map((k) => [k, localStorage.getItem(k)]));
+    };
+    const kept = {
+      server: "https://s", token: "new", account: "a2", cursor: "0", needs_profile: "false",
+      "last_person:https://s|a1": "u1", "outbox:https://s|a1|u1|tab-x": "{}"
+    };
+
+    it("keeps the unsent writes, whose they are, and the held-writes notice for the same person", () => {
+      expect(signIn("u1")).toEqual({ ...kept, "outbox:https://s|a1|?|tab-y-1": "{}", held_writes: JSON.stringify({ count: 2, key: "https://s|a1|u1", workspace: "Personal" }) });
+    });
+
+    it("drops the held-writes notice and the writes kept before the person was known for another person, and the old session's mark for anyone", () => {
+      expect(signIn("u2")).toEqual(kept);
+    });
   });
 
   it("shows each flash message in turn, once", () => {

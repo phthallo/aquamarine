@@ -17,6 +17,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   background: var(--bg);
 }
 .unencrypted-note { display: block; margin: 4px 0 0; font-size: var(--text-xs); font-weight: 400; color: var(--warn); }
+/* A settings row's problem, on its own line under the name. */
+.row-warning { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--warn); }
 .gate-art { display: block; width: 100%; height: 100%; min-height: 0; pointer-events: none; }
 .gate-main { display: grid; align-items: safe center; justify-items: center; min-height: 0; padding: 24px; overflow-y: auto; }
 /* First run: a wide dusk band holding a preview of the app (ui/app_preview.tsx)
@@ -91,6 +93,11 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .invite-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
 .folder-path { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .settings .row .row:has(> .folder-path) { min-width: 0; }
+.storage-use { display: grid; gap: 6px; justify-items: end; font-size: var(--text-sm); color: var(--ink-2); }
+.storage-use .meter { width: 160px; max-width: 100%; }
+.folder-notices { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-sm); }
+.folder-notices li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.folder-notices span { flex: 1 1 24ch; }
 .gate .card.wide { width: min(100%, 520px); }
 
 /* Onboarding */
@@ -189,7 +196,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Sticky bars inside a pane paint --pane-bg so they match a theme that
    recolours .leaf-body. */
 .leaf { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
-.leaf-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+/* `pane`: the pane's own width, for queries that must not depend on whether
+   the scroller inside counts its scrollbar gutter (Firefox counts it). */
+.leaf-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; container: pane / inline-size; }
 /* The shared .main rule pads and caps the Rails layout; screens pad themselves here. */
 .workspace .main { flex: 1; overflow-y: auto; min-width: 0; min-height: 0; container-type: size; padding: 0; max-width: none; }
 :is([data-tile="compact"], [data-tile="medium"]) .doc { padding: 32px 20px 0; }
@@ -349,7 +358,14 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 @media (hover: hover) and (pointer: fine) { .this-week .witem.wtask > button:hover { background: var(--state-hover); color: var(--ink); } }
 .this-week .witem .time { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .this-week .witem .time:empty { display: none; }
+.this-week .witem .time.not-saved { color: var(--danger); }
 .this-week .witem .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.this-week .witem.wmore > button { color: var(--ink-3); }
+@media (pointer: coarse) { .this-week .witem.wmore > button { min-height: 44px; } }
+/* A compact tile has no room for the day column: the day sits above its items. */
+.this-week.compact .wday { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.this-week.compact .wday-head { height: 24px; padding: 0 2px; }
+.this-week.compact .witems { padding-top: 0; }
 [data-tile="full"] > .widget-body .this-week { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 [data-tile="full"] > .widget-body .this-week .wday { grid-template-columns: minmax(0, 1fr); gap: 4px; min-height: 64px; align-content: start; }
 [data-tile="full"] > .widget-body .this-week :is(.witem, .witem > button) { flex-direction: column; gap: 0; }
@@ -840,7 +856,14 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .task .title { display: block; color: var(--ink); min-width: 0; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task.done .title { color: var(--ink-3); text-decoration: line-through; }
 .task .meta { font-size: var(--text-xs); color: var(--ink-3); display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.draft-error { font-size: var(--text-xs); color: var(--danger); }
+.draft-error { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; font-size: var(--text-xs); color: var(--danger); cursor: default; }
+.draft-error > span { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.tl-row > .draft-error { grid-column: 3 / -1; }
+:is(.tl-gap-task, .tl-left-row) > .draft-error:last-child { flex: 1 1 100%; min-width: 0; }
+.tl-left-row:has(> .draft-error) { flex-wrap: wrap; }
+/* Try again and Discard get 44px tap areas that reach 12px past their text;
+   the gap keeps those clear of the Now card's buttons below. */
+@media (pointer: coarse) { .tl-now > .draft-error { margin-bottom: 8px; } }
 .draft-notice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--text-sm); color: var(--danger); }
 /* Scrolled to, it clears the sticky word count below it. */
 .upload-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; scroll-margin-bottom: 48px; font-size: var(--text-sm); color: var(--ink-3); }
@@ -938,6 +961,40 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
+   Today and Lists): the day with its arrows, the count done, the Now task
+   with its main action (with none, the first task that fits a gap, with Do
+   now), and the next two rows on one line each. The tray goes, and with it
+   its hold on the capture button (today_tray.tsx). Scoped to .tl-main: the
+   Routine widget reuses .tl rows. `< 341px` matches the code's whole-pixel
+   check for a fractional width such as 340.4px. */
+@container pane (width < 341px) {
+  .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
+  .tl-main > .tl-progress { white-space: nowrap; }
+  .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
+  .tl-done-word { display: none; }
+  .tl-main > .tl::before { display: none; }
+  .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
+  .tl-main > .tl:has(> .now) > .gap, .tl-main > .tl > .gap:not(:has(.tl-gap-task)), .tl-main > .tl > .gap:has(.tl-gap-task) ~ .gap { display: none; }
+  .tl-main > .tl > .gap :is(.tl-meta, .tl-gap-task ~ .tl-gap-task) { display: none; }
+  .tl-main > .tl > .tl-row.gap { grid-template-columns: minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row.gap > time { display: none; }
+  .tl-main > .tl > .gap > .tl-gap { grid-column: 1 / -1; margin-left: 0; }
+  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.gap, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
+  .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
+  .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
+  .tl-main > .tl > .tl-row.now { grid-template-columns: minmax(0, 1fr); }
+  .tl-main > .tl > .tl-row.now > time { display: none; }
+  .tl-main .tl-now { grid-column: 1 / -1; margin-left: 0; padding: 10px 12px; }
+  .tl-main .tl-now-title { font-size: var(--text-base); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
+  .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
+  @media (pointer: coarse) {
+    .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
+    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title, .tl-main > .tl > .gap :is(.tl-pick, .tl-do-now) { min-height: 44px; }
+  }
+}
 .tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
 .tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
@@ -993,10 +1050,21 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 3px 4px; margin: 0 -4px; border-radius: var(--radius); font-size: var(--text-base); }
 @media (hover: hover) and (pointer: fine) { .tray-entry:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } }
 .tray-entry time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-@container not (min-width: 1000px) { .tray-log > .tray-entry:not(:last-child) { display: none; } }
+@container not (min-width: 1000px) { .tray-log > .tray-entry:not(:last-child, .failed) { display: none; } }
 .tray-said { padding: 0; border: 0; background: none; font: inherit; text-align: left; color: var(--ink); line-height: 1.5; cursor: pointer; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .tray-entry.open .tray-said { -webkit-line-clamp: unset; }
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
+/* A failed entry keeps its words on their own line, with the reason and actions below. */
+.tray-entry.failed .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
+/* Narrow, the words keep the whole line: the status and actions go under
+   them, smaller, and an earlier day's date gets its own line above. The
+   entry is the container so its children can query its width. */
+.tray-entry { container: tray-entry / inline-size; }
+@container tray-entry (max-width: 520px) {
+  .tray-entry > .tray-said { grid-column: 2 / -1; }
+  .tray-entry > .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; min-height: 0; font-size: var(--text-xs); }
+  .tray-entry.earlier > time { grid-column: 1 / -1; }
+}
 .tray-saved { position: relative; display: flex; }
 .tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
 .tray-saved:hover .tray-check, .tray-check:focus-visible { background: var(--state-hover); color: var(--ink); }
@@ -1030,7 +1098,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 
 /* Calendar: the week grid itself comes from the Rails stylesheet; here the
    blocks are buttons and an empty slot takes a press or a drag. */
-.week button.block { border: 0; font: inherit; text-align: left; cursor: pointer; }
+.week button.block { border: 0; font-family: inherit; text-align: left; cursor: pointer; }
+.week .block.not-saved { outline: 1px dashed var(--danger); outline-offset: -1px; }
+.week .block.not-saved .t { color: var(--danger); }
 .week .block.selecting { pointer-events: none; background: var(--accent-soft); outline: 1px solid var(--accent); z-index: var(--z-raised); }
 .week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: calc(var(--z-raised) + 1); pointer-events: none; }
 .week .now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
@@ -1150,15 +1220,27 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (prefers-reduced-motion: reduce) { .focus-card .meter-fill { transition: none; } }
 
 /* Notifications */
-.notif { display: flex; align-items: baseline; gap: 12px; width: calc(100% + 16px); padding: 10px 8px; margin: 0 -8px; border: 0; background: none; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-base); text-align: left; cursor: pointer; }
+.notif { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: calc(100% + 16px); overflow-wrap: anywhere; padding: 10px 8px; margin: 0 -8px; border: 0; background: none; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-base); text-align: left; cursor: pointer; }
 /* Before :hover, which takes over the unread background. */
 .notif.unread { background: var(--accent-soft); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .notif:hover { background: var(--state-hover); } }
 .notif.plain { cursor: default; }
 .notif.plain:hover { background: none; }
-.notif .body { flex: 1; min-width: 0; }
 .notif.unread .title { font-weight: 500; }
-.notif .when { margin-left: auto; color: var(--ink-3); font-size: var(--text-xs); white-space: nowrap; }
+.notif .text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink-3); }
+/* A row that opens nothing is the only place its text can be read in full. */
+.notif.plain .text { display: block; overflow: visible; }
+.notif .meta { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--ink-3); font-size: var(--text-xs); }
+/* The title of a row with its own answers is what opens it. */
+.notif button.title { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .notif button.title:hover { text-decoration: underline; text-underline-offset: 2px; } }
+.notif .meta:has(> button) { flex-wrap: wrap; }
+@media (pointer: coarse) { .notif .meta > button { min-height: 44px; } }
+/* A limited run's row: the time beside the title, the answers on a row of their own. */
+.notif.limited .head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.notif.limited .when { flex: none; color: var(--ink-3); font-size: var(--text-xs); }
+.notif-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+@media (pointer: coarse) { .notif-actions > button { min-height: 44px; } }
 
 /* Routine cards */
 .routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); }
@@ -1193,6 +1275,28 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .project-bar .chip.drop-after { box-shadow: 3px 0 0 var(--accent); }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
 :is(.project-bar, .linked-chips) .chip.project .dot { background: var(--c); }
+/* A long project name is cut to the bar's width; the chip's title has it whole. */
+.project-bar .chip.project { max-width: 100%; min-width: 0; }
+.project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
+   Today and Lists): projects are picked in the Filter bar, and each task is
+   its checkbox, title and day. The Lists page is the one with a project bar. */
+@container pane (width < 341px) {
+  .page > .project-bar { display: none; }
+  .page:has(> .project-bar) .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+  /* The day stays beside the title while the title keeps 60% of the row, and wraps under it after. */
+  .page:has(> .project-bar) .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page:has(> .project-bar) .vcard .vmeta { flex: none; margin-top: 0; }
+  .page:has(> .project-bar) .vcard .vbody > .vmeta > :not(.vday), .page:has(> .project-bar) .vcard .vbody > .vextra { display: none; }
+  .page:has(> .project-bar) .vcard .vbody > .draft-error { flex-basis: 100%; }
+  .page:has(> .project-bar) .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
+  /* One line: the header's New task is the action. */
+  .page:has(> .project-bar) > .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
+  @media (pointer: coarse) {
+    .page:has(> .project-bar) > header .actions button { min-width: 44px; }
+  }
+}
 
 /* Tag screen */
 .tag-edit { margin: 0 0 12px; }
@@ -1631,6 +1735,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .meter { --meter-h: 4px; height: var(--meter-h); border-radius: calc(var(--meter-h) / 2); background: var(--surface-2); overflow: hidden; }
 .meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform 300ms var(--ease-out); }
 .meter-fill.ok { background: var(--ok); }
+.meter-fill.warn { background: var(--warn); }
 .meter-fill.over { background: var(--danger); }
 @media (prefers-reduced-motion: reduce) { .meter-fill { transition: none; } }
 .settings .swatches { display: flex; gap: 6px; }
@@ -1656,6 +1761,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row .row { gap: 8px; }
 .settings .check-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .settings .check-list .hint { max-width: 36ch; padding-left: 22px; }
+.settings .check-list .check:has(.sub) { align-items: flex-start; }
+.settings .check-list .check:has(.sub) input { margin-top: 3px; }
+.settings .check-list .check .sub { display: block; color: var(--ink-3); font-size: var(--text-sm); }
 .settings label.check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .settings label.check:has(input:disabled) { color: var(--ink-3); cursor: default; }
 /* Rank: section title, group heading, row label, hint. Groups are set apart
@@ -1664,6 +1772,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .switch-cell { display: inline-flex; align-items: center; flex: none; }
 .settings .group-hint { margin: -2px 0 4px; font-size: var(--text-xs); color: var(--ink-3); }
 .settings .row .hint { max-width: 60ch; }
+.settings .row .hint.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .settings .settings-title { display: flex; align-items: center; gap: 4px; min-height: 32px; }
 .settings .settings-crumb { border: 0; background: none; padding: 2px 6px; margin-left: -6px; border-radius: var(--radius); font: inherit; color: var(--ink-2); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .settings .settings-crumb:hover { background: var(--state-hover); color: var(--ink); } }
@@ -1699,6 +1808,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .palette li .kind { margin-left: auto; font-size: var(--text-xs); color: var(--ink-3); }
 .palette li kbd { margin-left: auto; font: var(--text-xs) var(--font-mono, ui-monospace, monospace); color: var(--ink-3); }
 .palette li kbd + .kind { margin-left: 12px; }
+/* Touch screens hide the shortcut, so the kind takes the right edge again. */
+@media (hover: none) { .palette li kbd + .kind { margin-left: auto; } }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: var(--text-base); }
 /* AI bar: docked under the screen, which stays usable above it. */
 .ai-bar { display: flex; flex-direction: column; min-width: 0; max-height: 45vh; border-top: 1px solid var(--line); background: var(--surface-2); font-size: var(--text-sm); }
@@ -1779,6 +1890,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* The card is narrow: each row stays one line, with its status and buttons lined up on the right. */
 .ai-card .ai-item:not(:has(> .ai-args)) { flex-wrap: nowrap; }
 .ai-card .ai-item .name { flex: 1 1 0; }
+.wait-reason { flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); }
+[data-status]:is(.ai-item, .task):has(> .wait-reason) { flex-wrap: wrap; }
 .ai-kind { flex: none; color: var(--ink-3); }
 .ai-title { min-width: 4ch; max-width: 100%; field-sizing: content; height: 24px; padding: 0 4px; margin-left: -4px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; box-shadow: none; }
 .ai-title:focus { border-color: var(--line); background: var(--bg); }
@@ -1819,6 +1932,9 @@ span.ai-due { cursor: default; line-height: 22px; }
    Mod+J and Tab still reach it. */
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); transition: width 160ms var(--ease-out); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+/* Today's write box is under the pill at this width (set by the tray): the
+   pill goes above its send button. */
+body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); } }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
@@ -1953,9 +2069,38 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-form .field > label.label { font-size: var(--text-sm); }
 .workflows .ai-history-thread { border-bottom: 1px solid var(--line); }
 .ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
+.ai-run-limits { margin: -4px 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
+.ai-run-limits .link { font-size: inherit; }
 .workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
 .workflows .row .row.key-status { justify-content: space-between; }
-.workflows label.check.sub { padding-left: 22px; }
+.workflows :is(label.check, .hint).sub { padding-left: 22px; }
+/* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */
+.wf-blocks, .wf-section { display: flex; flex-direction: column; gap: 6px; }
+.wf-blocks { gap: 14px; align-self: stretch; }
+.wf-section > .label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.wf-list { display: flex; flex-direction: column; }
+.wf-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 44px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.wf-card > .wf-remove { position: absolute; top: 4px; right: 4px; }
+.wf-group { background: var(--bg); padding-right: 12px; }
+.wf-group-head { min-height: 28px; display: flex; align-items: center; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.wf-group .wf-adds { margin-left: -6px; }
+.wf-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px 10px; }
+/* A condition's value (a long tag or folder name) takes half the card, not a third. */
+.wf-fields.wf-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.wf-fields .field { margin: 0; min-width: 0; }
+.wf-card :is(input, select):disabled { opacity: 0.6; cursor: not-allowed; }
+.wf-fields .field > :is(input, select) { width: 100%; }
+.wf-fields .field input[type="number"] { width: 80px; }
+/* "Conditions that must hold" is wider than one column on a phone. */
+.wf-match .field { grid-column: 1 / -1; justify-self: start; min-width: 150px; }
+.wf-unit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.wf-card .checks { justify-content: flex-start; }
+.wf-card .hint { overflow-wrap: anywhere; }
+.wf-join { align-self: flex-start; margin-left: 12px; padding: 2px 0 2px 14px; border-left: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); }
+.wf-adds, .wf-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+.wf-adds { margin-left: -10px; }
+.wf-empty .quiet, .wf-adds .quiet { font-size: var(--text-sm); color: var(--ink-3); }
+.wf-adds .quiet { margin-left: 6px; }
 /* Runs and the menu stay at the end of every row; a long hint wraps beside them. */
 :is([data-tile="medium"], [data-tile="compact"]) .workflows :is(.row:has(> .row), .row:has(> .row) > .row) { flex-wrap: nowrap; }
 .workflows .row:has(> .row) > div:first-child { min-width: 0; }
@@ -2047,7 +2192,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .pick li.add { color: var(--accent-text); }
 
 /* Tags the workspace gave a colour, tinted like project chips */
-.chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
+.chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
 [data-tag] { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
   .chip[data-tag]:hover { filter: brightness(0.94); }
@@ -2258,6 +2403,14 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ext-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
 .ext-toolbar .ext-search { flex: 1 1 220px; margin: 0; }
 .ext-toolbar select { flex: 0 0 auto; width: auto; }
+/* An extension tab in a compact pane drops its page title, as Lists does,
+   since the pane's header names it; its actions stay at the end. The search
+   takes its own row and the filter menus share the one under it. */
+[data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) { margin-bottom: 12px; }
+[data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > h1 { display: none; }
+[data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > .actions { margin-left: auto; }
+[data-tile="compact"] .ext-toolbar .ext-search { flex-basis: 100%; }
+[data-tile="compact"] .ext-toolbar select { flex: 1 1 0; min-width: 0; }
 
 .ext-rows { list-style: none; margin: 0; padding: 0; }
 .ext-rows > li { border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
@@ -2635,6 +2788,12 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 [data-tile="compact"] .page > header:has(.overflow-menu) h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-tile="compact"] .page > header:has(.overflow-menu) .actions { flex: none; flex-wrap: nowrap; }
 [data-tile="compact"] .page > header .sub { display: none; }
+/* Touch buttons are 44px with the icon centred, which already spaces them;
+   the gaps would leave a 360px phone too little room for the title. */
+@media (pointer: coarse) {
+  [data-tile="compact"] .page > header:has(.overflow-menu) :is(.actions, .overflow-menu, .stepper) { gap: 0; }
+  [data-tile="compact"] .page > header .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 0; margin-left: 0; }
+}
 [data-tile-short] .page > header { margin-bottom: 10px; }
 [data-tile-short] .doc .doc-status { display: none; }
 [data-tile-short] .doc .title-input { font-size: var(--text-3xl); margin-bottom: 4px; }
@@ -2648,6 +2807,18 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
    the left; view controls (outlined) on the right, then a divider, quiet
    secondary actions, the More menu and the one filled primary action. */
 :is(.page > header, .ext-html > header) .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); }
+/* At 260px or narrower the pane's tab names the screen, and the actions close up to fit. */
+@container (max-width: 260px) {
+  .page > header:has(.overflow-menu) > h1 { display: none; }
+  .page > header:has(.overflow-menu) > .actions { gap: 2px; margin-left: auto; }
+  .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 2px; padding-left: 4px; }
+  /* Three 44px buttons fill a 170px tile, so the divider goes. */
+  @media (pointer: coarse) {
+    .page > header:has(.overflow-menu) > .actions { gap: 0; }
+    .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 0; padding-left: 0; border-left: 0; }
+    .page > header:has(.overflow-menu) > .actions button { min-width: 44px; }
+  }
+}
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
 .calendar-page > header .today-btn { margin-inline: 2px; }
@@ -2716,12 +2887,15 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
   :root { --above-bnav: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
   .capture-fab { display: inline-flex; align-items: center; justify-content: center; position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: var(--above-bnav); z-index: var(--z-fixed); width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); cursor: pointer; }
   .capture-fab:active { transform: scale(0.96); }
-  /* Today's timeline has its own write box. */
-  body:has(.today-tray) .capture-fab { display: none; }
+  /* Held from JS (ui/body-class.ts) by Today's tray, which has its own write
+     box, by an AI panel or card, by Settings and by dialogs, where the
+     button would cover a reply box or a form's last field. While typing,
+     the keyboard toolbar is there instead. */
+  body:is(.capture-hidden, .typing) .capture-fab { display: none; }
   /* The command box's result line, beside the capture button. */
   .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
   /* Room to scroll the last row above the capture button. */
-  .widget-body.screen > .page { padding-bottom: 88px; }
+  :is(.widget-body.screen, .main) > .page:not(:has(.today-tray)) { padding-bottom: 88px; }
   /* Clear of the capture button, which sits over the right of the last rows. */
   .upload-summary, .doc .doc-status { padding-inline-end: 72px; scroll-margin-bottom: 88px; }
 }

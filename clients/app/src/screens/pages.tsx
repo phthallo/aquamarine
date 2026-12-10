@@ -27,6 +27,7 @@ import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { forgetDecision, noteDecisions } from "../suggest_decisions";
+import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
@@ -163,6 +164,10 @@ function PageEditor(props: PageViewProps) {
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
   const [state, setState] = createSignal("");
+  // The last save was queued before the keys loaded, so the store holds it
+  // only in memory until it is stored sealed or sent.
+  const [held, setHeld] = createSignal(false);
+  const shownState = () => state() === "Saved" && held() && (store().withheld || store().unsaved) ? "Not kept on this device yet" : state();
   const [blocked, setBlocked] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
@@ -172,6 +177,9 @@ function PageEditor(props: PageViewProps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<unknown> | null = null;
   let dirty = false;
+  // The base of a save still waiting on its key check, and the newest save.
+  let checking: { body: string | undefined } | null = null;
+  let run = 0;
   // The body the editor last took from the store or handed to it.
   let shown: string | undefined = page()?.body ?? undefined;
   // The body the unsaved edit started from. A body from elsewhere that
@@ -179,6 +187,10 @@ function PageEditor(props: PageViewProps) {
   let base: { body: string | undefined } | null = null;
   // Whether this editor made the page, so leaving it blank throws it away.
   let created = false;
+  // The workspace this editor opened in. Its draft was queued there as the
+  // workspace was left; written after, it would land in the next one.
+  const generation = props.store.generation;
+  const moved = () => props.store.generation !== generation;
   const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
   const titleText = (t: string | null | undefined) => t?.trim() || "Untitled";
   const typedTitle = () => titleText(title());
@@ -235,7 +247,11 @@ function PageEditor(props: PageViewProps) {
   // first await.
   function save(leaving = false) {
     clearTimeout(timer);
-    if (saving) { dirty = true; return; }
+    if (moved()) return;
+    // Leaving while a save waits on its key check: the check may outlive
+    // the workspace, so this save queues the text now and replaces it.
+    if (saving && !(leaving && checking)) { dirty = true; return; }
+    if (saving) { base = checking; dirty = false; }
     if (!serverId() && blank()) { setState(""); return; }
     const attrs = { title: typedTitle(), body: body() };
     const started = base?.body;
@@ -246,12 +262,21 @@ function PageEditor(props: PageViewProps) {
     if (!page()?.locked && (started === undefined || attrs.body !== started)) changes.body = attrs.body;
     if (serverId() && !Object.keys(changes).length) { setState("Saved"); return; }
     setState("Saving");
+    const mine = ++run;
+    checking = leaving ? null : { body: started };
     saving = (async () => {
       // Refused later, the write would be undone and the typed text lost;
-      // refused here, it stays in the editor.
+      // refused here, it stays in the editor. Text typed before the keys
+      // failed to load is queued all the same: the store holds it in memory,
+      // never plain on this device, warns, and sends it sealed once they
+      // load. Left in the editor, it would go with the next navigation.
       const problem = leaving ? props.store.writeBlockedNow("pages") : await props.store.writeBlocked("pages");
+      if (mine !== run) return;
+      checking = null;
       setBlocked(problem ?? "");
-      if (problem) { base ??= { body: started }; return false; }
+      if (problem && !waitingFor(problem)) { base ??= { body: started }; return false; }
+      setHeld(!!problem);
+      if (moved()) return false;
       return attempt(async () => {
         const id = serverId();
         // Text typed since the save began was typed on the body handed over here.
@@ -271,6 +296,7 @@ function PageEditor(props: PageViewProps) {
         }
       });
     })().then((ok) => {
+      if (mine !== run) return;
       saving = null;
       // `base` is set again by a keystroke that arrived during the save.
       setState(!ok ? "Not saved" : base ? "Editing" : "Saved");
@@ -281,7 +307,7 @@ function PageEditor(props: PageViewProps) {
 
   function discardIfBlank() {
     const id = serverId();
-    if (created && id && blank()) attempt(() => props.store.discardPage(id));
+    if (created && id && blank() && !moved()) attempt(() => props.store.discardPage(id));
   }
 
   function changed() {
@@ -292,7 +318,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function flush() {
-    if (state() === "Editing" || state() === "Not saved") save(true);
+    if (state() === "Editing" || state() === "Not saved" || checking) save(true);
   }
 
   // The first editor mounts after its chunk loads, so a focus asked for
@@ -438,11 +464,11 @@ function PageEditor(props: PageViewProps) {
         { label: "Unpublish page", glyph: Globe, aliases: ["take down"], run: () => unpublish(p) }
       ] : []),
       { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
-      { label: "Duplicate page", glyph: Copy, aliases: ["copy page"], run: duplicate },
+      { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
       { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
       p.archived_at
-        ? { label: "Restore page", glyph: ArchiveRestore, run: () => attempt(() => props.store.restorePage(p.id)) }
-        : { label: "Archive page", glyph: Archive, aliases: ["delete", "trash"], run: archive }
+        ? { label: "Restore note", glyph: ArchiveRestore, aliases: ["restore page", "unarchive"], run: () => attempt(() => props.store.restorePage(p.id)) }
+        : { label: "Archive note", glyph: Archive, aliases: ["delete", "trash", "archive page"], run: archive }
     ];
   }
 
@@ -476,9 +502,17 @@ function PageEditor(props: PageViewProps) {
   });
   // Said before anything is typed, and loads the keys the save as the window
   // closes relies on.
-  if (!page()?.locked) {
-    props.store.writeBlocked("pages").then((problem) => { if (!disposed) setBlocked(problem ?? ""); });
-  }
+  const check = () => {
+    if (!page()?.locked) props.store.writeBlocked("pages").then((problem) => { if (!disposed) setBlocked(problem ?? ""); }, () => {});
+  };
+  check();
+  // Keys that could not load for want of the server: the note stays
+  // read-only until they do.
+  const waitingForKeys = () => waitingFor(blocked());
+  const online = () => { if (waitingForKeys()) check(); };
+  window.addEventListener("online", online);
+  // A server that answered with an error fires no "online"; a sync does.
+  createEffect(on(() => store().syncedAt?.getTime(), online, { defer: true }));
   // Text this device could not save exists only in the editor.
   const warnUnsaved = (e: BeforeUnloadEvent) => {
     if (blocked() && state() !== "Saved" && state() !== "") e.preventDefault();
@@ -498,6 +532,7 @@ function PageEditor(props: PageViewProps) {
   onCleanup(() => {
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("beforeunload", warnUnsaved);
+    window.removeEventListener("online", online);
     props.store.removeEventListener("save-drafts", flush);
     props.store.removeEventListener("editing-note", editing);
     disposed = true;
@@ -517,8 +552,9 @@ function PageEditor(props: PageViewProps) {
         maxlength={200}
         value={title()}
         placeholder="Untitled"
+        aria-label="Title"
         spellcheck={true}
-        readOnly={mode() === "read" || !!page()?.locked}
+        readOnly={mode() === "read" || !!page()?.locked || waitingForKeys()}
         ref={(el) => {
           titleField = el;
           if (!props.id) queueMicrotask(() => el.focus());
@@ -535,7 +571,7 @@ function PageEditor(props: PageViewProps) {
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit(); } }}
       />
       <div class="toolbar">
-        <span class="save-state">{state()}</span>
+        <span class="save-state">{shownState()}</span>
         <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <span class="spacer" />
         <Segmented
@@ -565,7 +601,7 @@ function PageEditor(props: PageViewProps) {
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption.</div>
       </Show>
       <Show when={blocked() && !page()?.locked}>
-        <p class="form-error" role="alert">{blocked()} <a href="#/settings/encryption">Open settings</a></p>
+        <p class="form-error" role="alert">{blocked()}<Show when={!waitingForKeys()}> <a href="#/settings/encryption">Open settings</a></Show></p>
       </Show>
       <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
         {(copy) => (
@@ -586,7 +622,7 @@ function PageEditor(props: PageViewProps) {
       </Show>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
       <Show when={!proposed()}><Show
-        when={mode() !== "read" && !page()?.locked}
+        when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
         }
