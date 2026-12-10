@@ -1827,7 +1827,8 @@ fn import_one_at_a_time(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let other = env.workspace()?;
     let wait_for = |status: u16| -> Result<Resp, String> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        // A slow CI runner has taken over 3 s to start the first import.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
         loop {
             let resp = ws.call("POST", "/settings/import", Body::None)?;
             if resp.status == status || std::time::Instant::now() > deadline {
