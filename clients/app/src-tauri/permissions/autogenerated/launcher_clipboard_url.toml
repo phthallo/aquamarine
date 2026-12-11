@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-launcher-clipboard-url"
+description = "Enables the launcher_clipboard_url command without any pre-configured scope."
+commands.allow = ["launcher_clipboard_url"]
+
+[[permission]]
+identifier = "deny-launcher-clipboard-url"
+description = "Denies the launcher_clipboard_url command without any pre-configured scope."
+commands.deny = ["launcher_clipboard_url"]

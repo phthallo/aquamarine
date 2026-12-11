@@ -13,6 +13,40 @@ pub const HIDDEN_ARG: &str = "--hidden";
 // How long Quit waits for the webview to save before it ends the app anyway.
 const QUIT_WAIT: Duration = Duration::from_secs(5);
 
+const TRAY_ID: &str = "main";
+const TOOLTIP: &str = "Aquamarine";
+const STATUS_MAX: usize = 120;
+
+// The next timed item, as the first line of the tray menu while there is
+// one. Linux trays show no tooltip, so the menu carries it there too.
+struct Status<R: Runtime> {
+    menu: Menu<R>,
+    item: MenuItem<R>,
+    shown: Mutex<bool>,
+}
+
+// The main window sets the next timed item ("Standup in 25m") every
+// minute; an empty text clears it.
+#[tauri::command]
+pub fn tray_status<R: Runtime>(app: AppHandle<R>, text: String) {
+    let text: String = text.trim().chars().take(STATUS_MAX).collect();
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(if text.is_empty() { TOOLTIP.to_string() } else { format!("{TOOLTIP} · {text}") }));
+    }
+    let Some(status) = app.try_state::<Status<R>>() else { return };
+    let Ok(mut shown) = status.shown.lock() else { return };
+    if text.is_empty() {
+        if *shown && status.menu.remove(&status.item).is_ok() {
+            *shown = false;
+        }
+        return;
+    }
+    let _ = status.item.set_text(&text);
+    if !*shown && status.menu.insert(&status.item, 0).is_ok() {
+        *shown = true;
+    }
+}
+
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -88,13 +122,19 @@ fn quit<R: Runtime>(app: &AppHandle<R>) {
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.manage(QuitGate::default());
     let open = MenuItem::with_id(app, "open", "Open Aquamarine", true, None::<&str>)?;
+    let search = MenuItem::with_id(app, "search", "Quick search", true, None::<&str>)?;
+    let write = MenuItem::with_id(app, "write", "Write", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit_item])?;
-    let mut tray = TrayIconBuilder::with_id("main")
-        .tooltip("Aquamarine")
+    let menu = Menu::with_items(app, &[&open, &search, &write, &quit_item])?;
+    let status = MenuItem::with_id(app, "status", "", false, None::<&str>)?;
+    app.manage(Status { menu: menu.clone(), item: status, shown: Mutex::new(false) });
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip(TOOLTIP)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
+            "search" => crate::launcher::show(app, Some("search")),
+            "write" => crate::launcher::show(app, Some("write")),
             "quit" => quit(app),
             _ => {}
         });

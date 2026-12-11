@@ -35,6 +35,7 @@ import { ExtensionSources, Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
+import { LauncherKey } from "./settings/shortcuts";
 import { holdBodyClass } from "~/ui/body-class";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
@@ -144,6 +145,7 @@ function General(props: { store: Store }) {
         </div>
       </Row>
       <StartOnLogin />
+      <LauncherKey />
     </div>
   );
 }

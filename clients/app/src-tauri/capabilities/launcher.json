@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "launcher",
+  "description": "The launcher window, loading the app's own files, may open links in the system browser, hide itself, have the main window open what was picked, read the clipboard only when it holds one web link, show itself and come to the front to ask about unsaved changes, end itself on the tray's Quit once its last changes are saved or hold the Quit while it asks, and ask whether another copy of the app is running. It has no access to files, dialogs or starting on login.",
+  "windows": ["launcher"],
+  "local": true,
+  "permissions": [
+    "core:default",
+    "core:window:allow-destroy",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "opener:allow-open-url",
+    "opener:allow-default-urls",
+    "allow-first-instance",
+    "allow-quit-hold",
+    "allow-launcher-hide",
+    "allow-launcher-open",
+    "allow-launcher-clipboard-url"
+  ]
+}

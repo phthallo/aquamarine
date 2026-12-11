@@ -5,6 +5,7 @@
 // token in the OS keychain, the account and collection keys in this process).
 mod device_key;
 mod keys;
+mod launcher;
 mod memory;
 mod session_token;
 mod tray;
@@ -95,12 +96,15 @@ pub fn run() {
     //   webview's autostart calls fail and the setting is hidden.
     #[cfg(not(debug_assertions))]
     let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| match launcher::second_launch(&args) {
+            launcher::Launch::Launcher => launcher::toggle(app),
+            launcher::Launch::ShowMain => tray::show_main(app),
+        }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::HIDDEN_ARG]),
         ));
-    builder
+    launcher::plugins(builder)
         .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -116,10 +120,14 @@ pub fn run() {
             device_key::init(app.handle());
             keys::init(app.handle());
             tray::init(app.handle())?;
+            launcher::init(app.handle());
             #[cfg(not(debug_assertions))]
             tray::autostart_default(app.handle());
-            // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only.
-            if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
+            // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only,
+            // and a first start from the launcher's key opens only the launcher.
+            if launcher::launched_with_launcher() {
+                launcher::show(app.handle(), None);
+            } else if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
                 tray::show_main(app.handle());
             }
             Ok(())
@@ -162,7 +170,12 @@ pub fn run() {
             keys::keys_forget,
             session_token::session_token_get,
             session_token::session_token_set,
-            tray::quit_hold
+            tray::quit_hold,
+            tray::tray_status,
+            launcher::launcher_hide,
+            launcher::launcher_open,
+            launcher::launcher_clipboard_url,
+            launcher::launcher_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
