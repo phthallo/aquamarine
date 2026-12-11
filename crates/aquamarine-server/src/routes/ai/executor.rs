@@ -913,6 +913,7 @@ async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Val
         "due_on": f.due_on.map(|d| d.format("%Y-%m-%d").to_string()),
         "scheduled_at": f.scheduled_at.map(at_text),
         "duration_minutes": f.duration_minutes,
+        "reminder_minutes": f.reminder_minutes,
         "project_id": f.project_id.map(|p| p.to_string()),
         "page_id": f.page_id.map(|p| p.to_string()),
         "source_anchor": f.source_anchor,
@@ -1352,6 +1353,10 @@ fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
     f.due_on = text("due_on").and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok());
     f.scheduled_at = at("scheduled_at");
     f.duration_minutes = int("duration_minutes");
+    // An undo saved before reminders existed leaves the reminder as it is.
+    if attrs.contains_key("reminder_minutes") {
+        f.reminder_minutes = int("reminder_minutes");
+    }
     f.project_id = id("project_id");
     f.page_id = id("page_id");
     f.source_anchor = text("source_anchor");

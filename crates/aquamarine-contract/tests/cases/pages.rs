@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("pages/create-invalid", create_invalid),
     case("pages/show", show),
     case("pages/update", update),
+    case("pages/versions", versions),
     case("pages/update-frontmatter", update_frontmatter),
     case("pages/links-and-changes", links_and_changes),
     case("pages/duplicate", duplicate),
@@ -212,6 +213,45 @@ fn update(env: &Env) -> Outcome {
     resp.same("/body", json!("Grow beans and peas"))?;
     resp.same("/icon", json!("🌱"))?;
     resp.same("/title", json!("Ideas"))
+}
+
+/// Saves in quick succession keep one version, the text before the first;
+/// encrypting the pages drops the plain versions; a sealed page's version
+/// is answered as the ciphertext it replaced.
+fn versions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let page = format!("/pages/{id}");
+    ws.patch(&page, json!({ "body": "Beans" }))?.status(200)?;
+    ws.patch(&page, json!({ "body": "Beans and peas" }))?
+        .status(200)?;
+    let list = ws.get(&format!("{page}/versions"))?;
+    list.status(200)?;
+    let ids = list.pluck("", "id");
+    if ids.len() != 1 {
+        return Err(format!("one version kept: {}", list.body));
+    }
+    let first = ids[0].as_str().unwrap_or_default();
+    let version = ws.get(&format!("{page}/versions/{first}"))?;
+    version.same("/title", json!("Ideas"))?;
+    version.same("/body", json!("Grow beans"))?;
+    ws.get(&format!("{page}/versions/{}", Uuid::new_v4()))?
+        .status(404)?;
+
+    keys::encrypt_pages(env, &ws)?;
+    ws.get(&format!("{page}/versions"))?.same("", json!([]))?;
+    let note = Uuid::new_v4().to_string();
+    let before = keys::blob()?;
+    let made = json!({ "id": note, "ciphertext": before, "key_version": 1 });
+    ws.post("/pages", made)?.status(201)?;
+    let after = json!({ "ciphertext": keys::blob()?, "key_version": 1 });
+    ws.patch(&format!("/pages/{note}"), after)?.status(200)?;
+    let list = ws.get(&format!("/pages/{note}/versions"))?;
+    let sealed = list.at("/0/id").as_str().unwrap_or_default().to_string();
+    let version = ws.get(&format!("/pages/{note}/versions/{sealed}"))?;
+    version.same("/ciphertext", json!(before))?;
+    version.same("/key_version", json!(1))?;
+    version.same("/body", Value::Null)
 }
 
 fn update_frontmatter(env: &Env) -> Outcome {

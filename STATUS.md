@@ -125,6 +125,21 @@ update.
   can be deleted for good and are searchable. Daily note from a "Daily
   note" template under a "Daily notes" folder, tags that list the notes
   with that tag, heading outline.
+- Added 2026-12-11 on `feat/core-gaps`, not yet merged or deployed:
+  - Note history: the server keeps a note's replaced text at most once per
+    10 minutes (50 per note; sealed notes keep their ciphertext; a re-key
+    drops them all). "History" in the note menu compares and restores
+    (`src/routes/pages/versions.rs`, `src/screens/note_history.tsx`).
+  - Templates: "Use as template" in the note menu, palette and tree, and a
+    "New note from template" picker (`src/screens/templates.tsx`).
+  - Weekly notes titled by ISO week ("2026-W50") in "Weekly notes", from a
+    "Weekly note" template; calendar day heads link to their daily note.
+  - Task reminders: minutes before the scheduled time or 09:00 on the due
+    date; a server job sends a `task_reminder` notification, and the app
+    shows fresh ones as system notifications (`src/reminders.rs`,
+    `src/reminder_alerts.ts`, `tauri-plugin-notification`).
+  - The workspace folder's `.aquamarine/index.json` keeps hashes only, no
+    note text.
 - Graph view (2026-12-04, option B of `docs/rewrite/graph-view.md`): the
   Links widget draws the open note's link graph, with notes that link to
   it on the left and notes it links to on the right, one or two steps out
@@ -311,10 +326,10 @@ Done:
 Planned for this goal (not rechecked since 2026-11-03):
 - Collections (a saved filter with a default view) in the sidebar, like
   Dysperse's labels and collections.
-- Templates for tasks, routines and collections, with page templates in
-  the same gallery.
+- Templates for tasks, routines and collections (note templates are
+  built, see above).
 - Notes: live preview beside the editor (the editor renders in place
-  instead), weekly notes, daily-note marks on the calendar.
+  instead).
 - Dysperse-style look: tinted 12-step palette per accent, 31 accents,
   larger radius, Jost for text.
 
@@ -326,9 +341,8 @@ Out of scope (reason):
 
 ## Not done
 
-- Note templates: the server fills template placeholders and the daily
-  note is made from a "Daily note" template, but the client has no way to
-  make a template or a note from one. Dictation is not built.
+- Dictation is not built.
+- Calendar events have no reminders; only tasks do.
 - Nothing in this update was built or run. The last recorded check of the
   Rust side of the desktop app is `cargo check` on 2026-11-04. It has not
   been launched here, and extensions in the desktop app under the Tauri
@@ -340,8 +354,9 @@ Out of scope (reason):
 - `docs/rewrite/solid-port.md`: every item is ticked. The tick for sending
   unsent writes holds for the sign-in gate's sign-out buttons, and a 401
   keeps the outbox on the device (`ed60b93b`).
-- AI residuals (not rechecked since 2026-11-07): replies are not streamed
-  (the bar polls until the run ends), a proposed create has no id yet so
+- AI residuals: replies stream by polling (the server stores the reply
+  every 250 ms and the bar polls every 300 ms; rechecked 2026-12-11). Not
+  rechecked since 2026-11-07: a proposed create has no id yet so
   one run cannot chain edits onto it, a remote tool the user allowed runs
   without asking, so injected text can still send data out through it, and
   local models work only when the server can reach them.

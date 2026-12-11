@@ -16,8 +16,9 @@
 //   <vault>/.aquamarine/sections.json sidebar sections and the paths in each
 //   <vault>/.aquamarine/index.json    which file holds which page, the hash
 //                                     of what was written to it, and the
-//                                     body it was written from, in plain
-//                                     text; which task each list line is
+//                                     hash of the body it was written from
+//                                     (never note text); which task each
+//                                     list line is
 //   <vault>/.aquamarine/adopted/      task lists that were in the folder
 //                                     before it joined the workspace or
 //                                     its index was lost
@@ -53,20 +54,23 @@ const FROM_FOLDER_UNASKED = 5;
 const MISSING_UNASKED = 5;
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
-  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
+  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion", "reminder_minutes"
 ] as const satisfies readonly (keyof Task)[];
 
 // `title` and `parent` are what the page had when its file was written; a
-// file stays at its path until one of them changes. `body` is the page body
-// the file was last written from or read as: the base a folder edit is sent
-// on, so a change made elsewhere since then is kept as a conflict copy.
-// `plain`: the file holds `body` as read, with no frontmatter but the id
+// file stays at its path until one of them changes. `base` is the hash of
+// the page body the file was last written from or read as. That body is the
+// base a folder edit is sent on, so a change made elsewhere since then is
+// kept as a conflict copy; its text stays in memory (`Vault.bases`), never
+// in the folder, which sync tools copy. `body`: that text, as indexes
+// written before `base` held it; it is moved to memory on read.
+// `plain`: the file holds the base as read, with no frontmatter but the id
 // added by the mirror.
 // `hash` "": pull matched the file to its note by its `aquamarine-id` line
 // alone, as after the index was lost, and has not compared them yet.
 // `held`: one of too many such files that differ from their notes, left as
 // they are until the person imports them.
-interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; body?: string; plain?: boolean; held?: boolean }
+interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; base?: string; body?: string; plain?: boolean; held?: boolean }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
 interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
@@ -326,6 +330,10 @@ export class Vault extends EventTarget {
   // Files that would become new notes, past FROM_FOLDER_UNASKED: the paths
   // the person asked to import.
   private importNew: Set<string> | null = null;
+  // Each note's IndexEntry.base text, by page id. Lost when the app quits:
+  // a file edited after that, whose note changed elsewhere meanwhile, is
+  // kept as a note of its own (see baseOf).
+  private bases = new Map<string, string>();
   // Notes with no file, past MISSING_UNASKED: the ids this session told the
   // person about, and those they asked to archive.
   private toldMissing = "";
@@ -438,6 +446,7 @@ export class Vault extends EventTarget {
     // An action pressed for another folder or workspace.
     this.importDiffering = null;
     this.importNew = null;
+    this.bases.clear();
     this.archiveMissing = null;
     this.removeGone = null;
     this.toldMissing = "";
@@ -600,6 +609,12 @@ export class Vault extends EventTarget {
     }
     if (!index || index.account !== account) index = { pages: {}, account };
     index.pages ||= {};
+    for (const [id, e] of Object.entries(index.pages)) {
+      if (e.body == null) continue;
+      e.base ??= hash(e.body);
+      if (!this.bases.has(id)) this.bases.set(id, e.body);
+      delete e.body;
+    }
     this.held = { root, account, index, text, written: new Map() };
     this.alert(index);
     return this.held;
@@ -614,7 +629,24 @@ export class Vault extends EventTarget {
       if (real === id) continue;
       delete index.pages[id];
       index.pages[real] = entry;
+      const base = this.bases.get(id);
+      if (base != null) { this.bases.delete(id); this.bases.set(real, base); }
     }
+  }
+
+  // The body a note's file was last written from or read as. The store's
+  // body stands in when its hash matches, as after a restart before the
+  // note changed elsewhere; null when neither is known.
+  private baseOf(id: string, e: IndexEntry, page: Page | undefined) {
+    if (!e.base) return null;
+    const kept = this.bases.get(id);
+    if (kept != null && hash(kept) === e.base) return kept;
+    return page?.body != null && hash(page.body) === e.base ? page.body : null;
+  }
+
+  private setBase(id: string, e: IndexEntry, body: string) {
+    e.base = hash(body);
+    this.bases.set(id, body);
   }
 
   private async writeIndex(held: Held) {
@@ -778,6 +810,7 @@ export class Vault extends EventTarget {
       if (old && (old.hash === "" || page.body == null || (old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)))) kept.set(page.id, old.path);
     }
     const next: Record<string, IndexEntry> = {};
+    const nextBases = new Map<string, string>();
     const removals: IndexEntry[] = [];
     // Until the workspace has synced, a page missing from the store may
     // only not be loaded yet; its file stays. So does the file of a note
@@ -831,10 +864,11 @@ export class Vault extends EventTarget {
       if (old && old.path !== path) removals.push(old);
       // A file read back as the page's body, as an adopted note is, gets
       // only the id, not the rest of the frontmatter pageMarkdown adds.
-      const plain = old?.path === path && !!old.plain && old.body === page.body;
+      const plain = old?.path === path && !!old.plain && old.base === hash(page.body);
       const text = withId(plain ? page.body : pageMarkdown(page), page.id);
       if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, page, text, old: old?.path === path ? old : null });
-      next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, body: page.body, ...(plain ? { plain } : {}) };
+      next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, base: hash(page.body), ...(plain ? { plain } : {}) };
+      nextBases.set(page.id, page.body);
     }
     // The watcher reports a folder edit only after it settles, so a file
     // about to be replaced or removed is read first; one edited since it was
@@ -873,9 +907,11 @@ export class Vault extends EventTarget {
       }
       await this.put(path, text, old);
       index.pages[id] = next[id];
+      this.bases.set(id, nextBases.get(id)!);
     }
     if (store.stale(generation)) return false;
     index.pages = next;
+    for (const [id, body] of nextBases) this.bases.set(id, body);
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
     await this.put(`${META}/sections.json`, sections);
     index.sections = hash(sections);
@@ -1393,7 +1429,8 @@ export class Vault extends EventTarget {
       // An `id` line an earlier version wrote names a note that is gone.
       const body = stripId(text, legacyId(text));
       const page = store.createPage(titleFromPath(rel), body, parent);
-      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, body, plain: true };
+      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, plain: true };
+      this.setBase(page.id, index.pages[page.id], body);
     }
     // Files matched to their notes by id alone, as when the index was lost:
     // nothing tells an edit from an older copy (a backup, a clone), so such
@@ -1408,7 +1445,8 @@ export class Vault extends EventTarget {
       if (e.hash !== "" || !onDisk.has(e.path) || page?.body == null) continue;
       const text = texts.get(e.path)!;
       if (sameText(text, page)) {
-        Object.assign(e, { hash: hash(text), body: page.body, plain: normal(stripId(text, id)) === normal(page.body) });
+        Object.assign(e, { hash: hash(text), plain: normal(stripId(text, id)) === normal(page.body) });
+        this.setBase(id, e, page.body);
         delete e.held;
       } else {
         differing.push([e, page, text]);
@@ -1435,33 +1473,57 @@ export class Vault extends EventTarget {
       if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(body))) {
         store.createPage(title, body, page.parent_id ?? null);
       }
-      Object.assign(e, { hash: hash(text), body: page.body, plain: false });
+      Object.assign(e, { hash: hash(text), plain: false });
+      this.setBase(page.id, e, page.body!);
       delete e.held;
       fromFolder++;
     }
     for (const [id, e] of Object.entries(index.pages)) {
-      const page = store.pages.get(id);
+      let page = store.pages.get(id);
       if (!onDisk.has(e.path) || !page || e.hash === "") continue;
       const text = texts.get(e.path)!;
       if (unchanged(text, e)) continue;
       this.stopIfSwitched();
       const body = stripId(text, id);
+      let base = this.baseOf(id, e, page);
+      // The note's text, as after a restart, may stand in for the base. A
+      // note whose text can't be fetched or opened here (keys locked) gets
+      // no file written over either.
+      if (base == null && e.base && (page.locked || page.body == null)) {
+        const full = page.locked ? null : await this.withBody(page);
+        if (full?.body == null) continue;
+        page = full;
+        base = this.baseOf(id, e, page);
+      }
       // A file that differs only by its id line, or by the frontmatter the
       // mirror made for it, has no edit to send.
-      if (e.body != null && [e.body, pageMarkdown({ ...page, body: e.body })].some((was) => normal(was) === normal(body))) {
+      if (base != null ? [base, pageMarkdown({ ...page, body: base })].some((was) => normal(was) === normal(body)) : e.base === hash(body)) {
         e.hash = hash(text);
+        continue;
+      }
+      // The note changed elsewhere since the file was written, and the text
+      // it was written from went with the last session: an edit can't be
+      // told from an older copy, so it is kept as a note of its own and the
+      // note's text replaces the file.
+      if (base == null && e.base) {
+        const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
+        const kept = fileBody(text, id);
+        if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(kept))) store.createPage(title, kept, page.parent_id ?? null);
+        e.hash = hash(text);
+        fromFolder++;
         continue;
       }
       // The edit still goes on the note; what it held is kept as a note of
       // its own.
-      const before = page.body ?? e.body;
+      const before = page.body ?? base;
       if (before != null && cutOff(before, body)) {
         const copy = `${page.title || "Untitled"}${EARLIER_VERSION}`;
         store.createPage(copy, before);
         note(`${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".`, "warning");
       }
-      await store.updatePage(id, { body }, { base: e.body ?? page.body });
-      Object.assign(e, { hash: hash(text), body, plain: true });
+      await store.updatePage(id, { body }, { base: base ?? page.body });
+      Object.assign(e, { hash: hash(text), plain: true });
+      this.setBase(id, e, body);
     }
     if (fromFolder) {
       note(`${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".`, "warning");
@@ -1496,7 +1558,7 @@ export class Vault extends EventTarget {
       const entry = index.pages[id];
       if (dirOf(entry.path) === dirOf(rel) || titleFromPath(entry.path) !== titleFromPath(rel)) return;
       const page = this.store.pages.get(id);
-      const body = entry.body ?? page?.body;
+      const body = this.baseOf(id, entry, page) ?? page?.body;
       if (body == null) return;
       const share = sharedLines(page ? pageMarkdown({ ...page, body }) : body, stripId(text));
       if (share >= bestShare) { best = at; bestShare = share; }

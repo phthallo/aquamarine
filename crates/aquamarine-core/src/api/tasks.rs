@@ -17,6 +17,9 @@ pub struct Task {
     /// The next occurrence counts from the completion day, not the due date.
     #[serde(default)]
     pub repeat_from_completion: bool,
+    /// Minutes before the task's time that a reminder is sent.
+    #[serde(default)]
+    pub reminder_minutes: Option<i64>,
     pub board_column: i64,
     pub location: Option<String>,
     pub category: Option<String>,

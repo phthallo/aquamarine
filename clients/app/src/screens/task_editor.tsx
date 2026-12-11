@@ -12,13 +12,14 @@ import { ConvertItems } from "./convert_menu";
 import { fmtMinutes } from "../format";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
+import { Bell, CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
 import { fromInput, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
+import { askToNotify } from "../platform";
 
 export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
 export const REPEATS =[["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
@@ -90,6 +91,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [pageId, setPageId] = createSignal(task.page_id || "");
   const [recurrence, setRecurrence] = createSignal(task.recurrence || "");
   const [fromCompletion, setFromCompletion] = createSignal(!!task.repeat_from_completion);
+  const [reminder, setReminder] = createSignal(task.reminder_minutes != null ? String(task.reminder_minutes) : "");
   const [tags, setTags] = createSignal((task.tags || []).join(", "));
   const [category, setCategory] = createSignal(task.category || "");
   const [location, setLocation] = createSignal(task.location || "");
@@ -183,6 +185,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       page_id: pageId() || null,
       recurrence: recurrence() || null,
       repeat_from_completion: !!recurrence() && fromCompletion(),
+      reminder_minutes: reminder() ? Number(reminder()) : null,
       tags: splitTags(tags()),
       category: category().trim(),
       location: location().trim(),
@@ -340,6 +343,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     subtasks: () => shownSubtasks().length + pending().length > 0 || !!subtaskNote(),
     tags: () => splitTags(tags()).length > 0,
     recurrence: () => !!recurrence(),
+    reminder: () => !!reminder(),
     page_id: () => !!pageId(),
     record_refs: () => refs().length > 0,
     location: () => !!location().trim(),
@@ -472,6 +476,24 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               </select>
             </div>
           </EditorRow>
+          <Show when={shows("reminder")}>
+            <EditorRow icon={<Bell />}>
+              <Field id="task-reminder" label="Reminder">
+                <select id="task-reminder" value={reminder()} onInput={(e) => {
+                  typed("reminder", setReminder)(e.currentTarget.value);
+                  if (e.currentTarget.value) void askToNotify().catch(() => false);
+                }}>
+                  <option value="">No reminder</option>
+                  <For each={[...new Set([...REMINDERS, ...(reminder() ? [Number(reminder())] : [])])].sort((a, b) => a - b)}>
+                    {(m) => <option value={String(m)}>{reminderLabel(m, !!scheduled())}</option>}
+                  </For>
+                </select>
+              </Field>
+              <Show when={reminder() && !scheduled() && !dueOn()}>
+                <p class="hint">Set a scheduled time or a due date for the reminder.</p>
+              </Show>
+            </EditorRow>
+          </Show>
           <EditorRow icon={<Folder />}>
             <Field id="task-project_id" label="Project">
               <select id="task-project_id" value={projectId()} onInput={edit("project_id", setProjectId)}>
@@ -544,7 +566,16 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   );
 }
 
-type Extra = "subtasks" | "tags" | "recurrence" | "page_id" | "record_refs" | "location" | "category";
+type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "page_id" | "record_refs" | "location" | "category";
+
+// Minutes before the task's time; 1440 and up read as days.
+const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880];
+
+export function reminderLabel(minutes: number, scheduled: boolean) {
+  if (minutes === 0) return scheduled ? "At the time" : "At 09:00 on the due date";
+  const before = minutes % 1440 === 0 ? `${minutes / 1440} ${minutes === 1440 ? "day" : "days"}` : fmtMinutes(minutes);
+  return scheduled ? `${before} before` : `${before} before 09:00`;
+}
 
 // The Add row, in the order people reach for them; `focus` is the control
 // that takes focus once the field shows.
@@ -552,6 +583,7 @@ const EXTRAS: { key: Extra; label: string; icon: typeof Plus; focus: string }[] 
   { key: "subtasks", label: "Subtasks", icon: ListChecks, focus: "task-subtask" },
   { key: "tags", label: "Tags", icon: Tag, focus: "task-tags" },
   { key: "recurrence", label: "Repeat", icon: Repeat, focus: "task-recurrence" },
+  { key: "reminder", label: "Reminder", icon: Bell, focus: "task-reminder" },
   { key: "page_id", label: "Linked note", icon: FileText, focus: "task-page_id" },
   { key: "record_refs", label: "Links", icon: Link2, focus: "task-record_refs" },
   { key: "location", label: "Location", icon: MapPin, focus: "task-location" },

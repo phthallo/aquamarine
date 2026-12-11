@@ -1,0 +1,20 @@
+import { describe, it, expect } from "vitest";
+import { dueAlerts } from "../src/reminder_alerts";
+
+const now = Date.parse("2026-12-11T09:00:00Z");
+const reminder = (over: Record<string, unknown> = {}) => ({
+  id: "n1", kind: "task_reminder", title: "Call", body: "Starts at 20:00", path: null, read_at: null,
+  created_at: "2026-12-11T08:59:00Z", ...over
+});
+
+describe("dueAlerts", () => {
+  it.each([
+    ["a fresh unread reminder", reminder(), [], ["n1"]],
+    ["one already shown on this device", reminder(), ["n1"], []],
+    ["one already read", reminder({ read_at: "2026-12-11T08:59:30Z" }), [], []],
+    ["one from before the device came back online", reminder({ created_at: "2026-12-11T08:40:00Z" }), [], []],
+    ["another kind of notification", reminder({ kind: "sync_error" }), [], []]
+  ])("%s", (_, n, shown, expected) => {
+    expect(dueAlerts([n], new Set(shown as string[]), now).map((a) => a.id)).toEqual(expected);
+  });
+});

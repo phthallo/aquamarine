@@ -174,6 +174,20 @@ export function addCycle(ymd: string, { every, unit }: { every: number; unit: Cy
   return new Date(Date.UTC(y, m - 1 + months, Math.min(d, last))).toISOString().slice(0, 10);
 }
 
+// The weekly note's title for the week starting `start`, as "2026-W50": the
+// ISO week of the Monday among its seven days, so a week starting on Sunday
+// has the number of the ISO week it mostly overlaps.
+export function weekTitle(start: string): string {
+  const [y, m, d] = start.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1, d));
+  const monday = new Date(first.getTime() + ((8 - first.getUTCDay()) % 7) * 86400000);
+  // The ISO year is the year of the week's Thursday.
+  const thursday = new Date(monday.getTime() + 3 * 86400000);
+  const year = thursday.getUTCFullYear();
+  const week = Math.floor((thursday.getTime() - Date.UTC(year, 0, 1)) / (7 * 86400000)) + 1;
+  return `${year}-W${String(week).padStart(2, "0")}`;
+}
+
 // First day of the week holding `ymd`, by the workspace's week start.
 export function weekStart(ymd: string, startsOnSunday: boolean): string {
   const [y, m, d] = ymd.split("-").map(Number);

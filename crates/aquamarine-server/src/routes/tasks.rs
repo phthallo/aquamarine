@@ -52,13 +52,16 @@ const RECURRENCES: &[&str] = &["daily", "weekdays", "weekly", "monthly"];
 const DONE_COLUMN: i64 = 3;
 /// `Api::V1::CalendarController::MAX_DAYS`.
 pub(crate) const MAX_DAYS: u64 = 31;
+/// A reminder is sent at most a week before the task's time.
+pub(crate) const MAX_REMINDER_MINUTES: i64 = 7 * 24 * 60;
 /// `RecordRefs::LIMIT`.
 pub(crate) const REF_LIMIT: usize = 20;
 
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
-    source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id";
+    source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
+    reminder_minutes, reminder_user_id, reminded_at";
 
 /// Who made a task, when not the person in the app. The kind is kept in
 /// `tasks.created_by_kind`, so that whether a workflow made a task never
@@ -163,6 +166,13 @@ pub(crate) struct Fields {
     pub(crate) created_by: Option<Creator>,
     /// The extension whose own token made the task. Set once, on create.
     pub(crate) extension_id: Option<String>,
+    /// Minutes before the task's time (its scheduled time, or
+    /// `reminders::DUE_HOUR` on its due date) that a reminder is sent.
+    pub(crate) reminder_minutes: Option<i64>,
+    /// The member the reminder goes to; every member when none.
+    pub(crate) reminder_user_id: Option<Uuid>,
+    /// When the reminder for the task's current time was sent.
+    pub(crate) reminded_at: Option<NaiveDateTime>,
 }
 
 impl Default for Fields {
@@ -193,6 +203,9 @@ impl Default for Fields {
             source_anchor: None,
             created_by: None,
             extension_id: None,
+            reminder_minutes: None,
+            reminder_user_id: None,
+            reminded_at: None,
         }
     }
 }
@@ -244,6 +257,9 @@ impl Stored {
                     row.try_get::<Option<&str>, _>("created_by_kind")?,
                 ),
                 extension_id: row.try_get("extension_id")?,
+                reminder_minutes: int("reminder_minutes")?,
+                reminder_user_id: row.try_get("reminder_user_id")?,
+                reminded_at: row.try_get("reminded_at")?,
             },
             resizing_for_focus: false,
         })
@@ -293,6 +309,7 @@ impl Stored {
             scheduled_at: at(f.scheduled_at),
             recurrence: f.recurrence.clone(),
             repeat_from_completion: f.repeat_from_completion,
+            reminder_minutes: f.reminder_minutes,
             board_column: f.board_column.unwrap_or(0),
             location: f.location.clone(),
             category: f.category.clone(),
@@ -353,6 +370,13 @@ impl Stored {
         {
             errors.push("Board column is not included in the list".to_string());
         }
+        if f.reminder_minutes
+            .is_some_and(|m| !(0..=MAX_REMINDER_MINUTES).contains(&m))
+        {
+            errors.push(format!(
+                "Reminder minutes must be in 0..{MAX_REMINDER_MINUTES}"
+            ));
+        }
         if f.source_anchor.as_deref().is_some_and(|a| !valid_anchor(a)) {
             errors.push("Source anchor must be a time as HH:MM or HH:MM:SS".to_string());
         }
@@ -387,6 +411,25 @@ impl Stored {
         });
         if resized && !self.resizing_for_focus {
             self.f.duration_before_focus = None;
+        }
+        // A reminder is sent once for each time the task is set to.
+        if before.is_some_and(|b| {
+            (b.scheduled_at, b.due_on, b.reminder_minutes)
+                != (self.f.scheduled_at, self.f.due_on, self.f.reminder_minutes)
+        }) {
+            self.f.reminded_at = None;
+        }
+        if self.f.reminder_minutes.is_none() {
+            self.f.reminder_user_id = None;
+        }
+    }
+
+    /// Sends the task's reminder to `user`, who set or changed it.
+    pub(crate) fn remind(&mut self, user: Uuid, before: Option<&Fields>) {
+        if self.f.reminder_minutes.is_some()
+            && before.is_none_or(|b| b.reminder_minutes != self.f.reminder_minutes)
+        {
+            self.f.reminder_user_id = Some(user);
         }
     }
 
@@ -464,6 +507,7 @@ impl Stored {
         if let Some(on) = p.repeat_from_completion.sent() {
             f.repeat_from_completion = on.unwrap_or(false);
         }
+        p.reminder_minutes.set(&mut f.reminder_minutes);
         p.board_column.set(&mut f.board_column);
         p.location.set(&mut f.location);
         p.category.set(&mut f.category);
@@ -494,6 +538,7 @@ struct TaskPatch {
     scheduled_at: Patch<String>,
     recurrence: Patch<String>,
     repeat_from_completion: Patch<bool>,
+    reminder_minutes: Patch<i64>,
     board_column: Patch<i64>,
     location: Patch<String>,
     category: Patch<String>,
@@ -609,8 +654,9 @@ pub(crate) async fn insert(
         "INSERT INTO tasks (id, account_id, project_id, parent_id, page_id, title, notes, status, priority, \
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
-         created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind, extension_id) \
-         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28) \
+         created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind, \
+         extension_id, reminder_minutes, reminder_user_id) \
+         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -641,6 +687,8 @@ pub(crate) async fn insert(
     .bind((!task.id.is_nil()).then_some(task.id))
     .bind(f.created_by.as_ref().map(Creator::kind))
     .bind(&f.extension_id)
+    .bind(int4(f.reminder_minutes))
+    .bind(f.reminder_user_id)
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
@@ -747,7 +795,8 @@ pub(crate) async fn save(
          status = $7, priority = $8, duration_minutes = $9, due_on = $10, scheduled_at = $11, \
          recurrence = $12, position = $13, board_column = $14, completed_at = $15, paused_at = $16, \
          location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
-         source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24 \
+         source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24, \
+         reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -774,6 +823,9 @@ pub(crate) async fn save(
     .bind(time::now())
     .bind(f.repeat_from_completion)
     .bind(f.repeat_day)
+    .bind(int4(f.reminder_minutes))
+    .bind(f.reminder_user_id)
+    .bind(f.reminded_at)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -922,6 +974,8 @@ async fn spawn_next_occurrence(
         repeat_day,
         due_on: Some(next),
         scheduled_at,
+        reminder_minutes: f.reminder_minutes,
+        reminder_user_id: f.reminder_user_id,
         ..Fields::default()
     };
     let next_task = insert(conn, changes, ws, next_task, Some(names)).await?;
@@ -1239,6 +1293,7 @@ async fn create(
         task.id = id;
     }
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
+    task.remind(ctx.user.id, None);
     task.f.created_by = ctx
         .session
         .agent_name("API client")
@@ -1265,6 +1320,7 @@ async fn update(
     let before = find(&mut tx, &ws, &id).await?;
     let mut task = before.clone();
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
+    task.remind(ctx.user.id, Some(&before.f));
     let task = save(&mut tx, &mut changes, &ws, &before, task, tag_names).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;

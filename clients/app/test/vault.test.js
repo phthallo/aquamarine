@@ -1463,7 +1463,7 @@ describe("vault", () => {
     const { server, store, fs, vault: first } = await setup();
     await first.run();
     const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
-    delete index.pages.p1.body;
+    delete index.pages.p1.base;
     fs.files.set("/v/.aquamarine/index.json", JSON.stringify(index));
     fs.files.set("/v/Trip.md", fs.files.get("/v/Trip.md").replace("# Plan", "# Plan\nBook the hotel"));
     const vault = new Vault(store, fs);
@@ -1471,6 +1471,49 @@ describe("vault", () => {
     await store.flush();
     expect(server.state.pages.find((p) => p.id === "p1").body).toContain("Book the hotel");
     expect(server.state.pages.map((p) => p.title)).not.toContain("Trip (from folder)");
+  });
+
+  // The folder is copied by sync tools, so its index must not be a second
+  // copy of every note, also not when an earlier version wrote one.
+  it("keeps no note text in the folder's index", async () => {
+    const { store, fs, vault: first } = await setup();
+    await first.run();
+    const index = JSON.parse(fs.files.get("/v/.aquamarine/index.json"));
+    index.pages.p2.body = pages[1].body;
+    delete index.pages.p2.base;
+    fs.files.set("/v/.aquamarine/index.json", JSON.stringify(index));
+    await new Vault(store, fs).run();
+    const text = fs.files.get("/v/.aquamarine/index.json");
+    expect(text).not.toContain("socks");
+    expect(text).not.toContain("# Plan");
+  });
+
+  // After a restart the text a file was written from is gone, so an edit to
+  // a note that changed elsewhere meanwhile can't be merged: neither text is lost.
+  it("keeps a folder edit as a note of its own when the note changed elsewhere before a restart", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    Object.assign(server.state.pages.find((p) => p.id === "p2"), { body: "- boots\n", updated_at: "2026-11-05T10:00:00Z" });
+    await store.refresh();
+    fs.files.set("/v/Trip/Packing.md", "---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n- hat\n");
+    const vault = new Vault(store, fs);
+    await vault.run();
+    await store.flush();
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe("- boots\n");
+    expect(server.state.pages.find((p) => p.title === "Packing (from folder)")?.body).toContain("- hat\n");
+    expect(fs.files.get("/v/Trip/Packing.md")).toContain("- boots\n");
+  });
+
+  it("makes no copy of a folder edit after a restart while its note is locked on this device", async () => {
+    const { server, store, fs, vault: first } = await setup();
+    await first.run();
+    // As a sealed note restored from the snapshot before its keys load.
+    store.pages.set("p2", { ...store.pages.get("p2"), title: "Packing", body: undefined, locked: true });
+    fs.files.set("/v/Trip/Packing.md", "---\naquamarine-id: p2\ntags: [list]\n---\n- socks\n- hat\n");
+    await new Vault(store, fs).run();
+    await store.flush();
+    expect(server.state.pages.map((p) => p.title)).not.toContain("Packing (from folder)");
+    expect(server.state.pages.find((p) => p.id === "p2").body).toBe(pages[1].body);
   });
 
   it("makes one copy of a differing file when the run that made it stopped before the folder's index was written", async () => {

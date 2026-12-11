@@ -2,7 +2,7 @@ import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./a
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
-import { addDays } from "./calendar";
+import { addDays, weekTitle } from "./calendar";
 import { dayOf, validTimezone } from "./zone";
 import { CORE, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
@@ -54,6 +54,9 @@ export function taskBlock(task: Task): { start: number; end: number } | null {
 // template; a note made offline follows the same layout.
 const DAILY_FOLDER = "Daily notes";
 const DAILY_TEMPLATE = "Daily note";
+// Weekly notes are made only here, the same way.
+const WEEKLY_FOLDER = "Weekly notes";
+const WEEKLY_TEMPLATE = "Weekly note";
 
 interface Storage {
   getItem(key: string): string | null;
@@ -2866,6 +2869,19 @@ export class Store extends EventTarget {
 
   // A copy made on the server, with template placeholders filled in. The
   // server cannot read an encrypted page, so this device copies it.
+  pageVersions(id: string) { return this.api.pageVersions(id); }
+
+  // A version's title and body, opened on this device when it was sealed.
+  async pageVersion(id: string, versionId: string): Promise<{ title: string; body: string }> {
+    const v = await this.api.pageVersion(id, versionId);
+    if (v.ciphertext == null) return { title: v.title ?? "", body: v.body ?? "" };
+    const opened = await keysFor(this).open({
+      id, extension_id: CORE, collection: "pages", created_at: "", updated_at: "", ciphertext: v.ciphertext, key_version: v.key_version!
+    }).then((row) => row.data ?? null, () => null);
+    if (!opened) throw new ApiError(403, NO_PAGE_KEY);
+    return { title: String(opened.title ?? ""), body: String(opened.body ?? "") };
+  }
+
   async duplicatePage(id: string) {
     if (await this.encryptsPages()) {
       const page = await this.loadPage(id);
@@ -2971,19 +2987,44 @@ export class Store extends EventTarget {
     return named.find((p) => !p.archived_at) ?? (named.length ? "archived" : null);
   }
 
+  // The weekly note of the week starting `start`, titled as `weekTitle`
+  // gives, made in "Weekly notes" from the "Weekly note" template when this
+  // device has none. As `dailyPageFor`, an encrypted workspace makes one
+  // only once every note's title is readable here.
+  async weeklyPageFor(start: string, generation = this._generation): Promise<Page> {
+    const title = weekTitle(start);
+    if (await this.encryptsPages()) {
+      this.current(generation);
+      if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+      await this.titlesOpen(title, generation);
+    }
+    this.current(generation);
+    const known = this.dailyNoteOf(title);
+    if (known === "archived") throw new Error(`The note for ${title} is archived.`);
+    if (known) return known;
+    // Offline, a template whose body never reached this device starts the note blank.
+    const template = this.pageList.find((p) => p.template && p.title === WEEKLY_TEMPLATE);
+    if (template && template.body == null && !template.locked) await this.loadPage(template.id).catch(() => {});
+    this.current(generation);
+    const again = this.dailyNoteOf(title);
+    if (again && again !== "archived") return again;
+    const folder = this.topFolder(WEEKLY_FOLDER) || this.createPage(WEEKLY_FOLDER, "", null, "folder");
+    return this.createPage(title, this.templateBody(WEEKLY_TEMPLATE, title, start), folder.id);
+  }
+
   // A template whose body was never fetched to this device starts the note blank.
   private makeDailyPage(date: string) {
-    const folder = this.dailyFolder() || this.createPage(DAILY_FOLDER, "", null, "folder");
-    return this.createPage(date, this.dailyBody(date), folder.id);
+    const folder = this.topFolder(DAILY_FOLDER) || this.createPage(DAILY_FOLDER, "", null, "folder");
+    return this.createPage(date, this.templateBody(DAILY_TEMPLATE, date, date), folder.id);
   }
 
-  private dailyFolder() {
-    return [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === DAILY_FOLDER);
+  private topFolder(title: string) {
+    return [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === title);
   }
 
-  private dailyBody(date: string) {
-    const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
-    return template?.body ? renderTemplate(template.body, date, date) : "";
+  private templateBody(name: string, title: string, date: string) {
+    const template = this.pageList.find((p) => p.template && p.title === name);
+    return template?.body ? renderTemplate(template.body, title, date) : "";
   }
 
   // An agent's write in SEALED_NOTE_WRITES in a workspace whose notes are
@@ -3090,14 +3131,14 @@ export class Store extends EventTarget {
   // `text`. The server makes it with the accept, so the folder it goes in
   // must be on the server first.
   private async sealedDailyNote(date: string, text: string): Promise<SealedNote> {
-    let folder = this.dailyFolder();
+    let folder = this.topFolder(DAILY_FOLDER);
     if (folder && this.unsent(folder.id)) throw new ApiError(0, UNSENT_NOTE);
     if (!folder) {
       folder = await this.api.createPage(DAILY_FOLDER, "", null, "folder");
       this.pages.set(folder.id, folder);
       this.changed();
     }
-    const note = await this.api.sealing!.note(crypto.randomUUID(), date, appended(this.dailyBody(date), text), []);
+    const note = await this.api.sealing!.note(crypto.randomUUID(), date, appended(this.templateBody(DAILY_TEMPLATE, date, date), text), []);
     return { ...note, created: true, parent_id: folder.id };
   }
 
@@ -3632,6 +3673,8 @@ export class Store extends EventTarget {
     for (const list of tree.values()) list.sort(byTreeOrder);
     return tree;
   }
+  // Notes marked as templates, by title.
+  get templates() { return this.pageList.filter((p) => p.template).sort((a, b) => (a.title || "").localeCompare(b.title || "")); }
   get archivedPages() { return [...this.pages.values()].filter((p) => p.archived_at).sort(byRecent); }
   project(id: string | null | undefined) { return id == null ? null : this.projects.get(id) || null; }
   get projectList() { return [...this.projects.values()].filter((p) => !p.archived_at).sort(byPosition); }

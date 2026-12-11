@@ -10,6 +10,7 @@ import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { watchAutoEnable } from "./screens/settings/extensions";
 import { watchDeviceWorkflows } from "./device_workflows";
+import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
@@ -21,8 +22,8 @@ watchErrors();
 fitViewport();
 watchKeyboardInset();
 // The desktop app's launcher window runs the same files with a store of
-// its own, and no workspace folder, extensions or device workflows: those
-// run once, in the main window.
+// its own, and no workspace folder, extensions, device workflows or task
+// reminders: those run once, in the main window.
 const launcher = inTauri() && (await import("@tauri-apps/api/window")).getCurrentWindow().label === "launcher";
 const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount(), ownOutbox: launcher });
 if (launcher) await bootLauncher(store);
@@ -69,6 +70,7 @@ async function bootApp(store: Store) {
   const extensions = new ExtensionHost(store, { fs: localFs() });
   watchAutoEnable(extensions);
   watchDeviceWorkflows(store);
+  watchReminders(store);
   if (store.signedIn && store.hasWorkspace) extensions.load();
   watchTrayStatus(store);
 

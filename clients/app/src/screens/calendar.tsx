@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
+import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -24,7 +24,7 @@ import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -32,7 +32,7 @@ import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize, WIDE_WIDTH, type TileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
-import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
+import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
@@ -152,6 +152,15 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
     return { from, to: addDays(from, 6) };
   });
   const today = () => data()?.today || dayIn(new Date(), zone());
+
+  // Daily notes on this device by title, for the mark on each day's head.
+  const notes = createMemo(() => {
+    const byTitle = new Map<string, Page>();
+    for (const p of store().pageList) if (!p.template && p.title) byTitle.set(p.title, p);
+    return byTitle;
+  });
+  const shownWeek = () => weekStart(range().from, startsOnSunday());
+  const openWeekly = () => attempt(async () => props.nav.page((await props.store.weeklyPageFor(shownWeek())).id));
 
   // A memo, so other store changes (such as going offline) don't refetch.
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
@@ -522,6 +531,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
           <OverflowMenu actions={[
             { label: "Autoplan", icon: CalendarClock, collapse: secondary(), title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
             { label: "Focus", icon: Timer, collapse: secondary(), title: "Focus on the task scheduled now", run: focusNow },
+            { label: "Weekly note", icon: CalendarRange, collapse: "full", title: `Open the note for ${weekTitle(shownWeek())}`, run: openWeekly },
             { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
           ]} />
@@ -591,6 +601,11 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
             <For each={dates()}>{(date) => (
               <div class={`head${date === today() ? " today" : ""}`}>
                 {fmtWeekday(localDate(date))}<small>{Number(date.slice(8))}</small>
+                <Show when={notes().get(date)}>{(p) => (
+                  <button type="button" class="day-note" aria-label={`Daily note for ${fmtFullDate(localDate(date))}`} title="Open the daily note" onClick={() => props.nav.page(p().id)}>
+                    <NotebookPen size={11} aria-hidden="true" />
+                  </button>
+                )}</Show>
               </div>
             )}</For>
             <Show when={hasAllDay()}>

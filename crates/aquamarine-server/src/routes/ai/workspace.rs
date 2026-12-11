@@ -113,6 +113,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "due_on": { "type": "string", "description": "YYYY-MM-DD. The day the task is for; set it whenever the user names one (\"tomorrow\", \"on Friday\"). A task without it shows on Today." },
         "scheduled_at": { "type": "string", "description": "ISO 8601 time" },
         "duration_minutes": { "type": "integer" },
+        "reminder_minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": tasks::MAX_REMINDER_MINUTES, "description": "Send a reminder this many minutes before the task's scheduled time, or before 09:00 on its due date; null removes it" },
         "project_id": id,
         "page_id": id,
         "source_anchor": { "type": "string", "description": "HH:MM or HH:MM:SS stamp of the journal entry in page_id the task came from" },
@@ -767,7 +768,11 @@ fn cast(mut attrs: Map<String, Value>) -> Params {
     for (key, value) in &mut attrs {
         *value = match key.as_str() {
             _ if value.is_array() || value.is_object() => continue,
-            "priority" | "duration_minutes" | "position" => json!(params::integer(value)),
+            // Null removes the reminder.
+            "reminder_minutes" if value.is_null() => continue,
+            "priority" | "duration_minutes" | "position" | "reminder_minutes" => {
+                json!(params::integer(value))
+            }
             "all_day" => json!(params::boolean(value)),
             _ => json!(params::string(value)),
         };
@@ -1543,6 +1548,7 @@ fn task_params(args: &Map<String, Value>) -> Params {
         "due_on",
         "scheduled_at",
         "duration_minutes",
+        "reminder_minutes",
         "source_anchor",
     ] {
         if let Some(value) = args.get(key) {

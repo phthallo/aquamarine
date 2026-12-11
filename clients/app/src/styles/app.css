@@ -753,6 +753,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .tree-row[aria-current="page"] .glyph { color: var(--accent-text); }
 .tree-row .glyph { width: 16px; display: inline-flex; justify-content: center; flex: none; color: var(--ink-3); font-size: var(--text-xs); }
 .tree-row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-row .tree-note { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 .tree-row .count { font-size: var(--text-2xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .tree-row.note { padding-left: calc(24px + var(--depth, 0) * 14px); }
 .page-tree .chevron { flex: none; color: var(--ink-3); transition: transform 150ms var(--ease-out); }
@@ -2047,6 +2048,20 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .ai-change.applied { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0; margin: 0; visibility: hidden; }
 :is(.task, .vcard):is(:hover, :focus-within) .ai-change.applied { visibility: visible; }
 .ai-field { min-width: 0; overflow-wrap: anywhere; }
+.template-list { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
+.template-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--radius); text-align: left; }
+.template-list button:focus-visible { background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) { .template-list button:hover { background: var(--surface-2); } }
+/* A note's earlier versions: the list beside the selected one, compared with the note now. */
+.note-history-panes { display: grid; grid-template-columns: minmax(130px, 180px) minmax(0, 1fr); gap: 12px; min-height: 0; }
+.note-history-list { margin: 0; padding: 0; list-style: none; max-height: 60vh; overflow-y: auto; }
+.note-history-list button { width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--radius); text-align: left; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.note-history-list button[aria-current="true"] { background: var(--surface-2); color: var(--ink); }
+.note-history-preview { min-width: 0; max-height: 60vh; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.note-history-title { margin: 0 0 8px; font-size: var(--text-sm); }
+.note-history-diff { font-size: var(--text-sm); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (hover: hover) and (pointer: fine) { .note-history-list button:hover { background: var(--surface-2); } }
+@media (max-width: 600px) { .note-history-panes { grid-template-columns: 1fr; } .note-history-list { display: flex; gap: 4px; overflow-x: auto; max-height: none; } .note-history-list button { white-space: nowrap; } }
 :is(.ai-field, .ai-diff) del { color: var(--danger); text-decoration: line-through; background: color-mix(in srgb, var(--danger) 10%, transparent); }
 :is(.ai-field, .ai-diff) ins { color: inherit; text-decoration: none; background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .ai-proposal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; margin: 4px 0 6px; padding: 4px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); font-size: var(--text-sm); }
@@ -2790,6 +2805,11 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 .calendar-page .week-wrap { flex: 1; min-height: 120px; overflow: hidden auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .calendar-page .week { border: 0; border-radius: 0; overflow: visible; }
 .calendar-page .week > .head { position: sticky; top: 0; z-index: var(--z-sticky); }
+/* A day with a daily note: a small link in the head's corner, quiet until pointed at. */
+:where(.week .head) { position: relative; }
+.week .head .day-note { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; background: none; border-radius: var(--radius); color: var(--ink-3); }
+.week .head .day-note:focus-visible { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .week .head .day-note:hover { color: var(--ink); background: var(--surface-2); } }
 /* Fit day: the grid takes exactly the scroll area's height. */
 .calendar-page .week-wrap { display: flex; flex-direction: column; }
 .calendar-page .week { flex: none; }
