@@ -11,7 +11,8 @@ import { TAG_COLORS } from "./tags";
 import { MoreMenu, Row, SettingsList, useLoad } from "./row";
 
 const NAME_LIMIT = 100;
-// Kept on the device once the notice was read, so it is said once.
+// Kept on the device per workspace once the notice was read, so it is said
+// once in each.
 const NOTICE_SEEN = "aquamarine.calendar-feed-notice";
 
 function hint(f: CalendarFeed) {
@@ -24,14 +25,16 @@ function hint(f: CalendarFeed) {
 // Feed events are fetched by the server, so in an encrypted calendar they
 // stay readable to it. Said once, before the first feed is added there.
 async function noticeAccepted(store: Store) {
-  if (localStorage.getItem(NOTICE_SEEN)) return true;
-  const encrypted = await store.api.sealing?.encrypts("calendar_events").catch(() => false);
+  const seen = `${NOTICE_SEEN}:${store.accountId ?? ""}`;
+  if (localStorage.getItem(seen)) return true;
+  // Unknown counts as encrypted, as in convert.ts.
+  const encrypted = await store.api.sealing?.encrypts("calendar_events").catch(() => true);
   if (!encrypted) return true;
   const ok = await confirm("Add a calendar feed?", {
     body: "Feed events aren't end-to-end encrypted: the server fetches them.",
     action: "Add"
   });
-  if (ok) localStorage.setItem(NOTICE_SEEN, "1");
+  if (ok) localStorage.setItem(seen, "1");
   return ok;
 }
 

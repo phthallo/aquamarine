@@ -26,7 +26,7 @@ The user copies a timetable's "Subscribe" link, opens Settings → Integrations,
 ### Becoming extended
 
 - **Add** waits for the server, which fetches the link once before it answers (up to 15 seconds).
-- In an end-to-end encrypted workspace, the first "Add" on this device first asks "Add a calendar feed?" with "Feed events aren't end-to-end encrypted: the server fetches them." Cancel adds nothing; "Add" goes on and the question is not asked again on this device.
+- In an end-to-end encrypted workspace, or one whose encryption this device can't check yet, the first "Add" on this device first asks "Add a calendar feed?" with "Feed events aren't end-to-end encrypted: the server fetches them." Cancel adds nothing; "Add" goes on and the question is not asked again on this device for that workspace.
 
 ### While extended
 
