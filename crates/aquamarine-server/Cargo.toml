@@ -13,7 +13,7 @@ workspace = true
 aquamarine-core = { path = "../aquamarine-core", features = ["agent"] }
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 bcrypt = { version = "0.19", default-features = false, features = ["std"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
