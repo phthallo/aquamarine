@@ -28,6 +28,7 @@ A line that only states an amount (`$4.50`, `2 h`, `350 kcal`) shows nothing, si
 
 - a bare number, a date or a time (`42`, `2026-12-11`, `11/20`, `2-4pm`, `9-10:30`, `fri 3pm`, `next friday`). Day and time phrases are left to the date underlines;
 - two numbers of three digits or more joined by `-` without spaces (`555-1234`, `1990-2000`), and numbers with a leading zero (`0412 345 678`), which are phone numbers, years or codes;
+- a range of an amount, written with a dash and no spaces (`2-3 cups`, `$5-10`, `20–25 min`). `10-4` with no unit is still 6, and `5km-3km` still 2 km;
 - a version (`1.2.3`), an unknown unit (`5 parsecs`), units of two kinds (`5 km in kg`), a plain number converted to a unit (`5 in cm`);
 - division by zero;
 - a currency without a rate, and any currency conversion before the device has rates;

@@ -28,6 +28,7 @@ describe("calculator lines", () => {
     ["2^10", "1,024"],
     ["-2^2", "-4"],
     ["10 / 4", "2.5"],
+    ["10-4", "6"],
     ["7 ÷ 2", "3.5"],
     ["1/3", "0.333333"],
     ["250 + 15%", "287.5"],
@@ -66,6 +67,11 @@ describe("calculator lines", () => {
     ["8 oz in ml", "236.59 ml"],
     ["8 fl oz in ml", "236.59 ml"],
     ["1 lb + 4 oz", "1.25 lb"],
+    ["5km-3km", "2 km"],
+    ["5 km - 3 km", "2 km"],
+    ["€10 - €4", "€6.00"],
+    ["€100-10%", "€90.00"],
+    ["50-10%", "45"],
     ["500 kj in kcal", "119.5 kcal"]
   ])("%s gives %s", (line, answer) => {
     expect(shown(line)).toBe(answer);
@@ -135,7 +141,15 @@ describe("calculator lines", () => {
     ["a masked span", "2 + ￼"],
     ["a sum already answered", "2 + 2 = 4"],
     ["a date past year 9999", "today + 9999 years"],
-    ["a date before year 1000", "today - 2100 years"]
+    ["a date before year 1000", "today - 2100 years"],
+    ["a range of cups", "2-3 cups"],
+    ["a range in a list", "- 2-3 tbsp"],
+    ["a range of minutes", "5-10 min"],
+    ["a range with an en dash", "20–25 min"],
+    ["a range of decimals", "1.5-2 kg"],
+    ["a range of prices", "€5-10"],
+    ["a range of prices on both ends", "€5-€10"],
+    ["a range of a currency code", "10-20 EUR"]
   ])("%s: %s", (_name, line) => {
     expect(shown(line)).toBeNull();
   });

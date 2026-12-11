@@ -67,11 +67,15 @@ const CONVERT = new Set(["in", "to", "as", "into"]);
 // to be weight or fluid.
 interface Q { n: number; unit: Unit | null; cur: string | null; pct?: boolean; oz?: boolean }
 
+// `range`: a dash between two numbers with no space around it ("2-3",
+// "20–25", "$5-$10"), which may be a range rather than a subtraction.
 type Token =
   | { t: "num"; n: number }
-  | { t: "op"; op: string }
+  | { t: "op"; op: string; range?: boolean }
   | { t: "word"; w: string }
   | { t: "cur"; code: string };
+
+const measured = (q: Q) => !!(q.unit || q.cur || q.oz);
 
 class Fail extends Error {}
 const fail = (): never => { throw new Fail(); };
@@ -100,8 +104,14 @@ function tokenize(text: string, locale: NumberLocale): Token[] {
       out.push({ t: "num", n });
       continue;
     }
-    if ("+-*/^()%".includes(c)) { out.push({ t: "op", op: c }); i++; continue; }
-    if (c === "−" || c === "–") { out.push({ t: "op", op: "-" }); i++; continue; }
+    if (c === "-" || c === "–") {
+      const range = /\d/.test(text[i - 1] ?? "") && /[\d.$€£¥₹₩₪₱฿]/.test(text[i + 1] ?? "");
+      out.push({ t: "op", op: "-", ...(range ? { range } : {}) });
+      i++;
+      continue;
+    }
+    if ("+*/^()%".includes(c)) { out.push({ t: "op", op: c }); i++; continue; }
+    if (c === "−") { out.push({ t: "op", op: "-" }); i++; continue; }
     if (c === "×") { out.push({ t: "op", op: "*" }); i++; continue; }
     if (c === "÷") { out.push({ t: "op", op: "/" }); i++; continue; }
     if (c === "$") { out.push({ t: "cur", code: DOLLAR[locale.region] ?? "USD" }); i++; continue; }
@@ -176,10 +186,14 @@ class Parser {
   private expr(): Q {
     let q = this.term();
     while (this.isOp("+") || this.isOp("-")) {
-      const sign = (this.peek() as { op: string }).op === "+" ? 1 : -1;
+      const op = this.peek() as { op: string; range?: boolean };
       this.i++;
       this.operators++;
-      q = this.add(q, this.term(), sign);
+      const b = this.term();
+      // "2-3 cups", "$5-10", "20-25 min": a range of an amount, not a sum.
+      // "€100-10%" is a discount.
+      if (op.range && !b.pct && (measured(q) || measured(b))) fail();
+      q = this.add(q, b, op.op === "+" ? 1 : -1);
     }
     return q;
   }
@@ -300,7 +314,6 @@ class Parser {
   private mul(a: Q, b: Q): Q {
     if (a.pct) a = { n: a.n / 100, unit: null, cur: null };
     if (b.pct) b = { n: b.n / 100, unit: null, cur: null };
-    const measured = (q: Q) => !!(q.unit || q.cur || q.oz);
     if (measured(a) && measured(b)) fail();
     const m = measured(a) ? a : b;
     return { n: a.n * b.n, unit: m.unit, cur: m.cur, ...(m.oz ? { oz: true } : {}) };
@@ -310,7 +323,6 @@ class Parser {
     if (b.n === 0) fail();
     if (a.pct || b.pct) fail();
     [a, b] = this.settle(a, b);
-    const measured = (q: Q) => !!(q.unit || q.cur || q.oz);
     if (!measured(b)) return { ...a, n: a.n / b.n };
     if (!measured(a)) fail();
     if (a.cur && b.cur) return { n: a.n / this.money(b.n, b.cur, a.cur), unit: null, cur: null };
