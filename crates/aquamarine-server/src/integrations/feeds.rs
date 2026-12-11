@@ -26,9 +26,16 @@ const DAYS_BACK: u64 = 14;
 const DAYS_AHEAD: u64 = 180;
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_OCCURRENCES: usize = 5000;
+/// Occurrences worked out per fetch, over all events, before the rest of
+/// the file is left out: a file of many events that each repeat every
+/// minute would otherwise take minutes and gigabytes.
+const MAX_EXPANDED: usize = 100_000;
 const MAX_REDIRECTS: usize = 5;
 /// The longest title an event may have.
 const TITLE_LIMIT: usize = 300;
+/// Every occurrence holds its own copy of these.
+const DESCRIPTION_LIMIT: usize = 10_000;
+const LOCATION_LIMIT: usize = 1_000;
 /// Failures in a row after which a feed shows its error and is checked
 /// hourly instead of every 15 minutes.
 pub(crate) const FAILURES_SHOWN: i32 = 3;
@@ -358,6 +365,7 @@ struct VEvent {
 impl VEvent {
     fn read(&mut self, line: &Line) {
         let text = || Some(unescape(&line.value)).filter(|t| !t.trim().is_empty());
+        let cut = |limit: usize| text().map(|t| t.chars().take(limit).collect::<String>());
         let list = |line: &Line| -> Vec<Stamp> {
             line.value
                 .split(',')
@@ -367,9 +375,9 @@ impl VEvent {
         match line.name.as_str() {
             "UID" => self.uid = Some(line.value.trim().to_string()),
             "SUMMARY" => self.summary = text(),
-            "DESCRIPTION" => self.description = text(),
-            "LOCATION" => self.location = text(),
-            "X-GOOGLE-CONFERENCE" => self.conference = text(),
+            "DESCRIPTION" => self.description = cut(DESCRIPTION_LIMIT),
+            "LOCATION" => self.location = cut(LOCATION_LIMIT),
+            "X-GOOGLE-CONFERENCE" => self.conference = cut(LOCATION_LIMIT),
             "DTSTART" => self.start = stamp(line, &line.value),
             "DTEND" => self.end = stamp(line, &line.value),
             "DURATION" => self.duration = duration(&line.value),
@@ -422,12 +430,13 @@ impl Zones {
 }
 
 /// The occurrence starts of `event` in `zone`, before skipped dates,
-/// overlapping `after..before`.
+/// overlapping `after..before`; at most `limit` from its rule.
 fn starts(
     event: &VEvent,
     start: DateTime<Tz>,
     (after, before): (DateTime<Tz>, DateTime<Tz>),
     zones: Zones,
+    limit: usize,
 ) -> Vec<DateTime<Tz>> {
     let zone = start.timezone();
     let in_window = |at: &DateTime<Tz>| *at >= after && *at <= before;
@@ -442,7 +451,7 @@ fn starts(
             let found = set
                 .after(rr(after))
                 .before(rr(before))
-                .all(u16::try_from(MAX_OCCURRENCES).unwrap_or(u16::MAX));
+                .all(u16::try_from(limit.min(MAX_OCCURRENCES)).unwrap_or(u16::MAX));
             out.extend(found.dates.iter().map(|at| at.with_timezone(&zone)));
         }
         // An UNTIL before the start: the start alone.
@@ -523,9 +532,20 @@ fn expand(
         .collect();
     let mut out: Vec<Occurrence> = Vec::new();
     let mut seen = HashSet::new();
+    let mut made = 0;
     for event in events {
         if event.cancelled {
             continue;
+        }
+        if made >= MAX_EXPANDED {
+            break;
+        }
+        // Only the earliest MAX_OCCURRENCES are kept, so the rest go as
+        // the list grows.
+        if out.len() >= 2 * MAX_OCCURRENCES {
+            out.sort_by(|a, b| (a.starts_at, &a.key).cmp(&(b.starts_at, &b.key)));
+            out.truncate(MAX_OCCURRENCES);
+            seen = out.iter().map(|o| o.key.clone()).collect();
         }
         let Some(start) = event.start else {
             continue;
@@ -572,8 +592,9 @@ fn expand(
         let occurrences = if event.recurrence_id.is_some() {
             vec![first]
         } else {
-            starts(event, first, window, zones)
+            starts(event, first, window, zones, MAX_EXPANDED - made)
         };
+        made += occurrences.len();
         for at in occurrences {
             let original = match event.recurrence_id {
                 Some(id) => utc(zones.instant(id)),
@@ -1303,6 +1324,34 @@ mod tests {
             seen[181],
             row("Pills", "2027-05-31T21:00", "2027-05-31T21:15", false)
         );
+    }
+
+    #[test]
+    fn a_file_of_many_events_repeating_every_minute_is_worked_out_only_so_far() {
+        let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n");
+        let long = "a".repeat(DESCRIPTION_LIMIT * 2);
+        for i in 0..30 {
+            let description = if i == 0 { long.as_str() } else { "short" };
+            text.push_str(&format!(
+                "BEGIN:VEVENT\r\nUID:spam-{i}\r\nDTSTART:20261201T000000Z\r\nDTEND:20261201T000100Z\r\n\
+                 RRULE:FREQ=MINUTELY\r\nSUMMARY:Spam\r\nDESCRIPTION:{description}\r\nEND:VEVENT\r\n"
+            ));
+        }
+        // After the budget is spent: left out, though it starts first.
+        text.push_str(
+            "BEGIN:VEVENT\r\nUID:late\r\nDTSTART:20261130T235000Z\r\nDTEND:20261201T000500Z\r\n\
+             SUMMARY:Late\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        );
+        let calendar = parse(&text, window(), SYDNEY).unwrap();
+        assert_eq!(calendar.occurrences.len(), MAX_OCCURRENCES);
+        assert!(calendar.occurrences.iter().all(|o| o.title == "Spam"));
+        let longest = calendar
+            .occurrences
+            .iter()
+            .filter_map(|o| o.description.as_ref())
+            .map(|d| d.chars().count())
+            .max();
+        assert_eq!(longest, Some(DESCRIPTION_LIMIT));
     }
 
     #[test]
