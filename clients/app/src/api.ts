@@ -391,6 +391,8 @@ export class Api {
     return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
   }
   deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
+  // The ECB's daily rates per euro, for the calculator in notes.
+  rates() { return this.get<{ base: string; date: string | null; rates: Record<string, number> }>("/rates"); }
   aiComments(pageId: string) { return this.get<NoteComment[]>(`/pages/${pageId}/ai_comments`); }
   // The device picks the id, which a sealed answer's ciphertext is bound to.
   // `sealed`: the data went with the pages key.

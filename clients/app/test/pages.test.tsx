@@ -407,6 +407,40 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("works out a sum at the end of its line in both editors, and Tab writes in the answer offered after =", async () => {
+    const { screen, el } = await open([{ id: "p1", title: "Sums", body: "25*18+120\n\nfive apples cost 3\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    // jsdom does no layout; the source editor measures its lines.
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const answers = (host: string) => [...el.querySelectorAll(`${host} .line-value`)].map((s) => s.textContent);
+    const ghost = () => el.querySelector(".source-host .line-value-ghost")?.textContent ?? null;
+    await showMode(screen, "Edit");
+    await vi.waitFor(() => expect(answers(".rich-host")).toEqual(["= 570"]));
+
+    await showMode(screen, "Source");
+    const view = source(el);
+    view.focus();
+    const press = (key: string) => {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      view.contentDOM.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "5 km in mi =" }, selection: { anchor: 12 } });
+    await vi.waitFor(() => expect(ghost()).toBe(" 3.11 mi"));
+    expect(press("Tab")).toBe(true);
+    expect(view.state.doc.toString()).toBe("5 km in mi = 3.11 mi");
+    expect(ghost()).toBeNull();
+
+    view.dispatch({ changes: { from: view.state.doc.length, insert: "\n2*3 =" }, selection: { anchor: view.state.doc.length + 6 } });
+    await vi.waitFor(() => expect(ghost()).toBe(" 6"));
+    press("Escape");
+    await vi.waitFor(() => expect(ghost()).toBeNull());
+    // Turned down, Tab is the editor's own again.
+    press("Tab");
+    expect(view.state.doc.toString()).not.toContain("= 6");
+    screen.dispose!();
+  });
+
   it("stores a dismissal on the server, and a note opened elsewhere leaves that suggestion out", async () => {
     const pages = [
       { id: "p8", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },

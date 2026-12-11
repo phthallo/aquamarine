@@ -30,7 +30,40 @@ pub const CASES: &[Case] = &[
     case("workspace/changes-scoped-and-deleted", changes_scoped),
     case("workspace/daily-report-once", daily_report_once),
     case("workspace/daily-plan-retried", daily_plan_retried),
+    case("workspace/currency-rates", currency_rates),
 ];
+
+/// The ECB's rates per euro. Whether the server reached the ECB is not up
+/// to the test, so it checks the shape: a day with rates, or neither.
+fn currency_rates(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let shown = ws.get("/rates")?;
+    shown.status(200)?;
+    shown.same("/base", json!("EUR"))?;
+    let rates = shown
+        .at("/rates")
+        .as_object()
+        .ok_or("rates is not an object")?;
+    match shown.at("/date").as_str() {
+        Some(day) => {
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|e| e.to_string())?;
+            if rates.get("EUR") != Some(&json!(1.0)) {
+                return Err("a day's rates leave out EUR at 1".into());
+            }
+        }
+        None if rates.is_empty() => {}
+        None => return Err("rates without the day they were set".into()),
+    }
+    let token = ws.scoped(&["read:notes", "read:workspace"])?;
+    env.call(
+        "GET",
+        "/rates",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(403)
+}
 
 /// Preferences whose shape the clients own.
 const CLIENT_PREFERENCES: &[&str] = &[

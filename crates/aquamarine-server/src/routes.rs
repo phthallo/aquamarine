@@ -42,6 +42,7 @@ pub mod pages;
 pub mod projects;
 pub mod published;
 pub mod publishing_domains;
+pub mod rates;
 mod records;
 pub mod routines;
 pub(crate) mod sealed;

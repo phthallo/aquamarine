@@ -219,6 +219,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - notes/publishing.md: publishing, settings, unpublishing, the "Changes not published" state.
 - notes/custom-domains.md: adding and checking a publishing domain.
 - notes/import-and-export.md: importing an Obsidian vault or zip; exporting the workspace.
+- notes/sums.md: the calculator in note lines and the answer after "=".
 
 ### Search and AI
 

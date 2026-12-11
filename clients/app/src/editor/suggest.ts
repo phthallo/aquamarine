@@ -1,10 +1,11 @@
 import { Plugin, PluginKey, type EditorState as RichState } from "prosemirror-state";
 import { Decoration as RichDecoration, DecorationSet as RichDecorations, type EditorView as RichView } from "prosemirror-view";
 import type { Node } from "prosemirror-model";
-import { StateEffect, StateField, type Range } from "@codemirror/state";
+import { Prec, StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
 import { MASK, dateSpans, isTodo, partText, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
+import { ghostElement, ghostKey, NO_VALUES, placeValues, valueElement, valueId, type Ghost, type PlacedValue, type ValueFrame, type ValueHooks } from "./line_values";
 
 // Underlines and the plan label of suggestions while writing, for the rich
 // editor (ProseMirror) and the source editor (CodeMirror). Both only add
@@ -26,6 +27,18 @@ export interface SuggestHooks {
   onLine?: (key: string) => void;
   // A plan item about the underline `key` was clicked.
   onPlan?: (key: string, anchor: DOMRect) => void;
+  // Answers of calculation lines; shown whether or not underlines are on.
+  values?: ValueHooks;
+}
+
+// The answer offered at the caret, and the line whose answer was turned
+// down, for one editor.
+interface ValueState { frame: ValueFrame; dismissed: string | null }
+
+function valueFrame(hooks: SuggestHooks, vs: ValueState, blocks: Block[], caret: number | null) {
+  vs.frame = hooks.values ? placeValues(blocks, caret, hooks.values, vs.dismissed) : NO_VALUES;
+  if (vs.frame.ghostLine !== vs.dismissed) vs.dismissed = null;
+  return vs.frame;
 }
 
 const EMPTY: Result = { visible: [], plan: null };
@@ -182,11 +195,19 @@ export const richSuggestKey = new PluginKey<RichDecorations>("suggest");
 
 const unchecked = { spellcheck: "false" };
 
-function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean) {
+function richValues(frame: ValueFrame) {
+  const decos = frame.values.filter((v) => v.label).map((v) => RichDecoration.widget(v.at, () => valueElement(v), { side: 2, key: `value ${valueId(v)}`, ignoreSelection: true }));
+  const g = frame.ghost;
+  if (g) decos.push(RichDecoration.widget(g.at, () => ghostElement(g), { side: 1, key: `ghost ${g.insert}`, ignoreSelection: true }));
+  return decos;
+}
+
+function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean, vs: ValueState) {
   const blocks = richBlocks(state.doc);
-  const days = dateSpans(blocks).map((d) => RichDecoration.inline(d.from, d.to, unchecked));
-  if (!hooks.on()) { hooks.onResult(EMPTY); return RichDecorations.create(state.doc, days); }
   const sel = state.selection;
+  const caret = hooks.focused() && sel.empty ? sel.head : null;
+  const days = [...dateSpans(blocks).map((d) => RichDecoration.inline(d.from, d.to, unchecked)), ...richValues(valueFrame(hooks, vs, blocks, caret))];
+  if (!hooks.on()) { hooks.onResult(EMPTY); return RichDecorations.create(state.doc, days); }
   const result = resultFor(hooks, { blocks, caret: hooks.focused() ? sel.head : null, changed });
   hooks.onResult(result);
   const decos = [...days, ...result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key, spellcheck: "false" }))];
@@ -202,18 +223,34 @@ export function refreshRichSuggestions(view: RichView) {
 // Recomputed on each edit and caret move, and by refreshRichSuggestions
 // after focus or the known names change.
 export function richSuggestions(hooks: SuggestHooks) {
+  const vs: ValueState = { frame: NO_VALUES, dismissed: null };
   return new Plugin<RichDecorations>({
     key: richSuggestKey,
     state: {
-      init: (_config, state) => richDecorations(state, hooks, false),
+      init: (_config, state) => richDecorations(state, hooks, false, vs),
       apply(tr, old, _before, state) {
         if (hooks.composing()) return old.map(tr.mapping, tr.doc);
-        if (tr.docChanged || tr.selectionSet || tr.getMeta(richSuggestKey)) return richDecorations(state, hooks, tr.docChanged);
+        if (tr.docChanged || tr.selectionSet || tr.getMeta(richSuggestKey)) return richDecorations(state, hooks, tr.docChanged, vs);
         return old.map(tr.mapping, tr.doc);
       }
     },
     props: {
       decorations: (state) => richSuggestKey.getState(state),
+      handleKeyDown(view, event) {
+        const ghost = vs.frame.ghost;
+        if (!ghost || view.composing || event.isComposing) return false;
+        const action = ghostKey(event);
+        if (action === "insert") {
+          event.preventDefault();
+          view.dispatch(view.state.tr.insertText(ghost.insert, ghost.at).scrollIntoView());
+          return true;
+        }
+        if (action === "dismiss") {
+          vs.dismissed = ghost.key;
+          if (event.key === "Escape") refreshRichSuggestions(view);
+        }
+        return false;
+      },
       handleDOMEvents: {
         click: (_view, event) => { picked(event, hooks); return false; },
         focus: (view) => { queueMicrotask(() => refreshRichSuggestions(view)); return false; },
@@ -230,6 +267,26 @@ class PillsWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+class ValueWidget extends WidgetType {
+  constructor(readonly value: PlacedValue) { super(); }
+  eq(other: ValueWidget) { return valueId(other.value) === valueId(this.value); }
+  toDOM() { return valueElement(this.value); }
+  ignoreEvent() { return true; }
+}
+
+class GhostWidget extends WidgetType {
+  constructor(readonly ghost: Ghost) { super(); }
+  eq(other: GhostWidget) { return other.ghost.insert === this.ghost.insert; }
+  toDOM() { return ghostElement(this.ghost); }
+  ignoreEvent() { return true; }
+}
+
+function sourceValues(frame: ValueFrame): Range<Decoration>[] {
+  const ranges = frame.values.filter((v) => v.label).map((v) => Decoration.widget({ widget: new ValueWidget(v), side: 2 }).range(v.at));
+  if (frame.ghost) ranges.push(Decoration.widget({ widget: new GhostWidget(frame.ghost), side: 1 }).range(frame.ghost.at));
+  return ranges;
+}
+
 const refreshSource = StateEffect.define<null>();
 
 export function refreshSourceSuggestions(view: EditorView) {
@@ -238,9 +295,11 @@ export function refreshSourceSuggestions(view: EditorView) {
 
 // The source editor's version; dispatch `refreshSource` to recompute it.
 export function sourceSuggestions(hooks: SuggestHooks) {
-  const compute = (doc: string, head: number, changed: boolean): DecorationSet => {
+  const vs: ValueState = { frame: NO_VALUES, dismissed: null };
+  const compute = (doc: string, head: number, empty: boolean, changed: boolean): DecorationSet => {
     const blocks = sourceBlocks(doc);
-    const days = dateSpans(blocks).map((d) => Decoration.mark({ attributes: unchecked }).range(d.from, d.to));
+    const caret = hooks.focused() && empty ? head : null;
+    const days = [...dateSpans(blocks).map((d) => Decoration.mark({ attributes: unchecked }).range(d.from, d.to)), ...sourceValues(valueFrame(hooks, vs, blocks, caret))];
     if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.set(days, true); }
     const result = resultFor(hooks, { blocks, caret: hooks.focused() ? head : null, changed });
     hooks.onResult(result);
@@ -250,11 +309,12 @@ export function sourceSuggestions(hooks: SuggestHooks) {
     return Decoration.set(ranges, true);
   };
   const field = StateField.define<DecorationSet>({
-    create: (state) => compute(state.doc.toString(), state.selection.main.head, false),
+    create: (state) => compute(state.doc.toString(), state.selection.main.head, state.selection.main.empty, false),
     update(value, tr) {
       const refresh = tr.effects.some((e) => e.is(refreshSource));
       if (hooks.composing() || !(tr.docChanged || tr.selection || refresh)) return value.map(tr.changes);
-      return compute(tr.state.doc.toString(), tr.state.selection.main.head, tr.docChanged);
+      const sel = tr.state.selection.main;
+      return compute(tr.state.doc.toString(), sel.head, sel.empty, tr.docChanged);
     },
     provide: (f) => EditorView.decorations.from(f)
   });
@@ -263,5 +323,23 @@ export function sourceSuggestions(hooks: SuggestHooks) {
     focus: (_e, view) => { queueMicrotask(() => refreshSourceSuggestions(view)); return false; },
     blur: (_e, view) => { queueMicrotask(() => refreshSourceSuggestions(view)); return false; }
   });
-  return [field, events];
+  // Ahead of the editor's own Tab, which indents.
+  const keys = Prec.highest(EditorView.domEventHandlers({
+    keydown: (event, view) => {
+      const ghost = vs.frame.ghost;
+      if (!ghost || view.composing || event.isComposing) return false;
+      const action = ghostKey(event);
+      if (action === "insert") {
+        event.preventDefault();
+        view.dispatch({ changes: { from: ghost.at, insert: ghost.insert }, selection: { anchor: ghost.at + ghost.insert.length }, scrollIntoView: true });
+        return true;
+      }
+      if (action === "dismiss") {
+        vs.dismissed = ghost.key;
+        if (event.key === "Escape") refreshSourceSuggestions(view);
+      }
+      return false;
+    }
+  }));
+  return [field, events, keys];
 }

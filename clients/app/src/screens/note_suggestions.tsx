@@ -25,6 +25,9 @@ import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
+import { deviceLocale, type Rates } from "../line_values/calc";
+import { currencyRates, wantRates } from "../line_values/rates";
+import { sumsOn } from "../line_values/setting";
 import { CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import type { Component } from "solid-js";
@@ -99,6 +102,8 @@ export interface SuggestSource {
   anyway: Accessor<boolean>;
   // What the AI is told about the note.
   hint: () => AiSuggestionRequest["note"] | null;
+  // GET /rates, for currencies in calculation lines.
+  fetchRates?: () => Promise<Rates>;
 }
 
 // How the editor puts a link where the match was, and reads its line.
@@ -355,6 +360,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     accepted,
     context,
     anyway,
+    fetchRates: () => store.api.rates(),
     hint() {
       const note = page.note?.();
       if (!note) return null;
@@ -580,6 +586,8 @@ const shownValue = (v: string | undefined) => (v ? v.replace("T", " ") : BLANK);
 
 // The underlines' tracker and menu for one editor. The editor installs
 // `hooks` in its plugin and hands keys to `key` before its own.
+const NUMBER_LOCALE = deviceLocale();
+
 export function noteSuggestions(source: () => SuggestSource | null, edit: SuggestEdit) {
   const vocab = createMemo(() => {
     const s = source();
@@ -753,6 +761,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   const anyOn = () => { const s = source(); return !!s && (s.on() || s.ai().on); };
   createEffect(on(vocab, () => edit.refresh(), { defer: true }));
+  createEffect(on([sumsOn, currencyRates], () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.dismissed().size, () => edit.refresh(), { defer: true }));
@@ -1323,6 +1332,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     focused: edit.focused,
     composing: edit.composing,
     layer,
+    values: {
+      on: () => !!source() && sumsOn(),
+      options: () => ({ today: isoDate(new Date()), rates: currencyRates(), locale: NUMBER_LOCALE, order: source()?.dateOrder() ?? null }),
+      wantRates: () => { const fetch = source()?.fetchRates; if (fetch) wantRates(fetch); }
+    },
     onResult(result) {
       latest = result;
       const o = open();

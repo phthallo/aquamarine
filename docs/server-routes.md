@@ -2342,6 +2342,17 @@ What a runner reaches:
 
 `runner/runs-a-device-workflow` runs the `aquamarine-runner` binary from the contract test's target directory, or `CONTRACT_RUNNER_BIN`, so build it first (`cargo build -p aquamarine-runner`). It uses port 3975 for its stand-in provider.
 
+### Unit 29: Currency rates (new in Rust)
+
+Case: `workspace/currency-rates`. The calculator in notes converts
+currencies with the European Central Bank's daily reference rates. The
+server fetches `eurofxref-daily.xml` (or `AQUAMARINE_ECB_RATES_URL`) at most
+every 6 hours and keeps it in memory. After a failed fetch it keeps the last
+rates and tries again 15 minutes later. The device sends no note text.
+Unit tests in `routes/rates.rs` read the ECB file.
+
+- [x] GET /api/v1/rates (`{ base: "EUR", date, rates }`: units of each currency per euro, `EUR` at 1, on `date`; `date` null and `rates` empty when the ECB was never reached; scoped tokens get 403)
+
 ## Not yet covered by contract cases
 
 ### Crypto
