@@ -82,14 +82,19 @@ export function valueText(v: Estimate, locale: NumberLocale) {
   return isCurrency(v.unit) ? formatMoney(v.number, v.unit, locale) : `${formatNumber(v.number, locale, 1)} ${v.unit}`;
 }
 
-// "Remember this value": the same line in any note gets the value without
-// asking the model, on this device only.
-const REMEMBERED = "aquamarine.remembered-values";
+// "Remember this value": the same line in any note of the workspace that
+// tracks the same thing gets the value without asking the model, on this
+// device only. The key holds the line's words, so nothing is kept in a
+// workspace whose notes are end-to-end encrypted.
+const REMEMBERED = "aquamarine.remembered-line-values";
+// The earlier store, kept for every workspace and spec alike.
+const OLD_REMEMBERED = "aquamarine.remembered-values";
 const REMEMBER_LIMIT = 500;
 const [remembered, setRemembered] = createSignal(loadRemembered());
 
 function loadRemembered(): Record<string, Estimate> {
   try {
+    localStorage.removeItem(OLD_REMEMBERED);
     const raw = JSON.parse(localStorage.getItem(REMEMBERED) ?? "{}");
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   } catch {
@@ -97,18 +102,41 @@ function loadRemembered(): Record<string, Estimate> {
   }
 }
 
-const rememberKey = (text: string) => plainLine(text).toLowerCase().replace(/\s+/g, " ");
+// Where a remembered value applies. `sealed`: the workspace's notes are
+// encrypted, or that is not known yet.
+export interface RememberScope { account: string; spec: ValuesSpec; sealed: boolean }
 
-export function rememberedValue(text: string): Estimate | null {
-  const v = remembered()[rememberKey(text)];
+const rememberKey = (scope: RememberScope, text: string) =>
+  JSON.stringify([scope.account, scope.spec.preset, scope.spec.prompt ?? "", plainLine(text).toLowerCase().replace(/\s+/g, " ")]);
+
+export function rememberedValue(scope: RememberScope, text: string): Estimate | null {
+  if (scope.sealed) return null;
+  const v = remembered()[rememberKey(scope, text)];
   return v && Number.isFinite(v.number) && typeof v.unit === "string" && v.unit ? v : null;
 }
 
-export function rememberValue(text: string, value: Estimate) {
-  const entries = Object.entries({ ...remembered(), [rememberKey(text)]: value }).slice(-REMEMBER_LIMIT);
-  const next = Object.fromEntries(entries);
+// Drops a workspace's values once its notes are found to be encrypted:
+// they were kept while it was not.
+export function forgetRemembered(account: string) {
+  const next = Object.fromEntries(Object.entries(remembered()).filter(([key]) => {
+    try { return JSON.parse(key)[0] !== account; } catch { return false; }
+  }));
+  if (Object.keys(next).length === Object.keys(remembered()).length) return;
   setRemembered(next);
   try { localStorage.setItem(REMEMBERED, JSON.stringify(next)); } catch { /* kept for this session */ }
+}
+
+// False where nothing may be kept.
+export function rememberValue(scope: RememberScope, text: string, value: Estimate) {
+  if (scope.sealed) return false;
+  const key = rememberKey(scope, text);
+  // Moved to the end, so the oldest are dropped first.
+  const rest = { ...remembered() };
+  delete rest[key];
+  const next = Object.fromEntries(Object.entries({ ...rest, [key]: value }).slice(-REMEMBER_LIMIT));
+  setRemembered(next);
+  try { localStorage.setItem(REMEMBERED, JSON.stringify(next)); } catch { /* kept for this session */ }
+  return true;
 }
 
 const PAUSE_MS = 2000;

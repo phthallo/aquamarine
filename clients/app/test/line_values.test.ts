@@ -230,6 +230,45 @@ describe("currency rates", () => {
   });
 });
 
+describe("remembered values", () => {
+  const CALORIES = { preset: "calories", prompt: null, goal: null };
+  const PROTEIN = { preset: "protein", prompt: null, goal: null };
+  const plain = { account: "a1", spec: CALORIES, sealed: false };
+  const fresh = async () => {
+    vi.resetModules();
+    return import("../src/line_values/ai_values");
+  };
+
+  it("keeps a value for the same line in the same workspace and spec only", async () => {
+    localStorage.clear();
+    const { rememberValue, rememberedValue } = await fresh();
+    expect(rememberValue(plain, "- 2 eggs", { number: 140, unit: "kcal" })).toBe(true);
+    expect(rememberedValue(plain, "2  Eggs")).toEqual({ number: 140, unit: "kcal" });
+    expect(rememberedValue({ ...plain, spec: { ...CALORIES, goal: "2000 kcal" } }, "2 eggs")).toEqual({ number: 140, unit: "kcal" });
+    expect(rememberedValue({ ...plain, spec: PROTEIN }, "2 eggs")).toBeNull();
+    expect(rememberedValue({ ...plain, account: "a2" }, "2 eggs")).toBeNull();
+  });
+
+  it("keeps no line text where notes are encrypted", async () => {
+    localStorage.clear();
+    localStorage.setItem("aquamarine.remembered-values", JSON.stringify({ "secret plan": { number: 1, unit: "h" } }));
+    const { rememberValue, rememberedValue } = await fresh();
+    expect(rememberValue({ ...plain, sealed: true }, "secret lunch", { number: 900, unit: "kcal" })).toBe(false);
+    expect(rememberedValue({ ...plain, sealed: true }, "secret lunch")).toBeNull();
+    expect(Object.values({ ...localStorage }).join("\n")).not.toMatch(/secret/);
+  });
+
+  it("drops a workspace's values once its notes turn out to be encrypted", async () => {
+    localStorage.clear();
+    const { forgetRemembered, rememberValue, rememberedValue } = await fresh();
+    rememberValue(plain, "secret lunch", { number: 900, unit: "kcal" });
+    rememberValue({ ...plain, account: "a2" }, "toast", { number: 80, unit: "kcal" });
+    forgetRemembered("a1");
+    expect(Object.values({ ...localStorage }).join("\n")).not.toMatch(/secret/);
+    expect(rememberedValue({ ...plain, account: "a2" }, "toast")).toEqual({ number: 80, unit: "kcal" });
+  });
+});
+
 // `values:` in the frontmatter, as written by hand or in Obsidian.
 describe("values setting", () => {
   it.each([

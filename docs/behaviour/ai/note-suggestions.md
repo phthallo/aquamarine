@@ -198,7 +198,7 @@ A note can ask the AI for one value per line, such as the calories of each food 
 - Clicking it opens a card with the line, the number in an editable box with its unit beside it, "Confirm" and "Not this". "More options" holds "Insert as text" and "Remember this value". The box takes a sum too (`2*90`).
 - "Confirm" keeps the value, or the number typed over it, for the line; it then shows without the "~" and counts in totals. "Not this" hides the line's value. Both are kept on the server with the note's other suggestion decisions, sealed in an encrypted workspace, so every device shows the same. A line keeps one decision, changed in place when it is decided again. Changing the line's words or the lines it sits under makes it a new line.
 - "Insert as text" writes ` — 450 kcal` at the end of the line and counts it without showing the value twice.
-- "Remember this value" keeps the value for these words on this device, so the same line in any note gets it without asking the model, and confirms it.
+- "Remember this value" keeps the value for these words on this device, so the same line in any note of the workspace that tracks the same thing (calories, a custom prompt) gets it without asking the model, and confirms it. It is not offered in a workspace whose notes are end-to-end encrypted, since it would keep the words in plain storage.
 - Turned-down values are listed in "Suggestion history" with "Show again". Confirmed values are not listed, and line values never count toward the per-kind counts that decide autonomy.
 - The model gets a fixed prompt for values and the note's request in the user message. It never adds up: totals are worked out on the device (see [Sums in notes](../notes/sums.md)).
 

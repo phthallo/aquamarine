@@ -27,7 +27,7 @@ import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
 import type { AiLines, AiLineValue } from "../editor/line_values";
 import { calculate, deviceLocale, formatNumber, type Rates } from "../line_values/calc";
-import { lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
+import { forgetRemembered, lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type RememberScope, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
 import { currencyRates, wantRates } from "../line_values/rates";
 import { sumsOn } from "../line_values/setting";
 import { Calculator, CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
@@ -113,6 +113,8 @@ export interface SuggestSource {
   // decided on it by key, and keeping a decision.
   values?: {
     spec: () => ValuesSpec | null;
+    // The workspace remembered values are kept for.
+    account: () => string;
     decided: () => Map<string, DecidedValue>;
     decide: (key: string, decision: "confirmed" | "typed" | "dismissed", text: string, value: (Estimate & { written?: boolean }) | null) => void;
   };
@@ -233,7 +235,10 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     setAutonomy(autonomyIn(store, page.pageId()));
     void Promise.all([suggestionsOn(store), aiSuggestionsOn(store), notesSealed(store)]).then(([local, model, isSealed]) => {
       if (current !== asked) return;
-      if (isSealed) forgetAnswers(store.accountId ?? "");
+      if (isSealed) {
+        forgetAnswers(store.accountId ?? "");
+        forgetRemembered(store.accountId ?? "");
+      }
       setEnabled(local);
       setAi(model);
       setSealed(isSealed);
@@ -320,6 +325,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     request: (body) => store.api.aiSuggestions(body),
     values: {
       spec: () => readValuesSpec(properties(page.note?.().body ?? "").values),
+      account: () => store.accountId ?? "",
       decided() {
         const id = page.pageId();
         return id ? decidedValues(noteDecisions(store, id)()) : new Map();
@@ -667,6 +673,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   onCleanup(() => estimates.stop());
   // The values placed in the last frame by key, for their card.
   let valuesShown = new Map<string, ValueShown>();
+  const rememberScope = (spec: ValuesSpec): RememberScope => ({ account: source()?.values?.account() ?? "", spec, sealed: source()?.ai().sealed ?? true });
   const aiLines: AiLines = {
     values(blocks, skip, typing) {
       const out = new Map<number, AiLineValue>();
@@ -678,13 +685,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         return out;
       }
       const decided = s.values.decided();
+      const scope = rememberScope(spec);
       const ask: ValueLine[] = [];
       for (const line of valueLines(blocks)) {
         if (!line || skip.has(line.block)) continue;
         const d = decided.get(line.key);
         if (d?.decision === "dismissed") continue;
         let value: AiLineValue | null = null;
-        const kept = d && d.number != null && d.unit ? { number: d.number, unit: d.unit } : rememberedValue(line.text);
+        const kept = d && d.number != null && d.unit ? { number: d.number, unit: d.unit } : rememberedValue(scope, line.text);
         if (kept) value = { key: line.key, ...kept, confirmed: true, written: d?.written };
         else {
           const guess = estimates.value(spec, line);
@@ -1883,17 +1891,25 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       source()?.values?.decide(lineKey(line.context, text), "typed", text, { ...n, written: true });
       edit.refresh();
     };
+    // Not offered where notes are encrypted: the line's words would be kept
+    // in plain storage.
+    const rememberIn = () => {
+      const spec = source()?.values?.spec();
+      const scope = spec ? rememberScope(spec) : null;
+      return scope && !scope.sealed ? scope : null;
+    };
     const remember = () => {
       const n = number();
-      if (!n) return;
-      rememberValue(c().line.text, n);
+      const scope = rememberIn();
+      if (!n || !scope) return;
+      rememberValue(scope, c().line.text, n);
       decide("confirmed", n);
     };
     return (
       <SuggestCard label="Value" icon={Calculator} head={<SuggestText title={c().line.text}>{plainLine(c().line.text)}</SuggestText>}
         primary={{ label: "Confirm", run: confirm, disabled: !number() }}
         dismiss={{ label: "Not this", run: () => decide("dismissed", null) }}
-        more={[{ label: "Insert as text", run: insert, disabled: !number() }, { label: "Remember this value", run: remember, disabled: !number() }]}
+        more={[{ label: "Insert as text", run: insert, disabled: !number() }, ...(rememberIn() ? [{ label: "Remember this value", run: remember, disabled: !number() }] : [])]}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") { e.preventDefault(); close(); }
