@@ -8,10 +8,19 @@
 .site-bar { max-width: 1120px; margin: 0 auto; padding: 10px 24px; display: flex; align-items: center; gap: 20px; }
 .site-wordmark { font-family: "Geist Mono", ui-monospace, monospace; font-weight: 600; font-size: 16px; letter-spacing: -0.02em; text-transform: lowercase; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
 .site-wordmark:hover { text-decoration: none; }
-.site-nav { display: flex; gap: 16px; }
+.site-nav { display: flex; align-items: center; gap: 16px; }
 .site-nav a { color: var(--ink-2); }
 .site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--ink); text-decoration: none; }
 .site-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+/* The phone menu's own items; on wider screens the Download button and the
+   footer's theme picker stand in for them. */
+.site-nav :is(.site-nav-download, .site-menu-theme), .site-menu-btn { display: none; }
+body.site:has(> .dl) .site-download { display: none; }
+.site-menu-btn { align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; color: var(--ink); background: transparent; border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
+.site-menu-btn svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.site-menu-btn .site-menu-close, .site-menu-btn[aria-expanded="true"] .site-menu-open { display: none; }
+.site-menu-btn[aria-expanded="true"] .site-menu-close { display: inline; }
+.site-menu-btn:focus-visible, .site-nav a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Theme picker (built by clients/app/src/site.ts) */
 .theme-picker { display: flex; gap: 4px; }
@@ -44,6 +53,8 @@
 .site-foot nav a:hover { color: var(--ink); }
 .site-foot-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 24px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); }
 .site-foot-bottom p { margin: 0; }
+.site-foot-bottom .theme-picker { margin-left: auto; }
+.site-foot .dropdown-list { top: auto; bottom: calc(100% + 4px); transform-origin: bottom right; }
 .site-foot-version { font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--ink-2); overflow-wrap: anywhere; }
 a.site-foot-version:hover { color: var(--ink); border-color: var(--line-strong); text-decoration: none; }
 .site-foot a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -155,21 +166,30 @@ ol.docs-list { list-style: decimal; }
   .site-foot-inner { padding: 0 16px; }
 }
 
-/* Below this the wordmark, nav, theme picker and sign-in button no longer fit
-   on one line, so the theme picker takes a second row of its own. A wrapped
-   header is too tall to stay sticky. */
-@media (max-width: 600px) {
+/* Phones: the wordmark, Sign in and a menu button holding the nav links and
+   the theme picker (public.js opens it). Without JavaScript the links wrap
+   onto a second row, which is too tall to stay sticky. */
+@media (max-width: 640px) {
   .site-header { position: static; }
-  .site-bar { flex-wrap: wrap; row-gap: 8px; }
-  .site-actions { display: contents; }
-  .site-actions > .btn { margin-left: auto; }
-  .theme-picker { order: 1; flex-basis: 100%; gap: 8px; }
-  .theme-picker .dropdown { flex: 1; min-width: 0; }
-  .dropdown-trigger { width: 100%; justify-content: space-between; }
+  .site-bar { flex-wrap: wrap; row-gap: 4px; }
+  .site-nav { order: 1; flex-basis: 100%; flex-wrap: wrap; gap: 0 16px; }
+  .site-nav .site-nav-download { display: inline-flex; }
+  .site-download, .site-foot-theme { display: none; }
+
+  :root.js .site-header { position: sticky; }
+  :root.js .site-bar { flex-wrap: nowrap; }
+  :root.js .site-menu-btn { display: inline-flex; }
+  :root.js .site-nav { display: none; }
+  :root.js .site-header.is-open .site-nav { display: flex; flex-direction: column; align-items: stretch; gap: 0; position: absolute; top: 100%; left: 0; right: 0; padding: 4px 16px 16px; background: var(--bg); border-bottom: 1px solid var(--line); box-shadow: 0 12px 24px -16px rgb(0 0 0 / 0.3); }
+  :root.js .site-nav a { display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line); }
+  :root.js .site-menu-theme { display: flex; gap: 8px; padding-top: 12px; }
+  .site-menu-theme .dropdown { flex: 1; min-width: 0; }
+  .site-menu-theme .dropdown-trigger { width: 100%; justify-content: space-between; }
 }
 
 @media (pointer: coarse) {
-  .site-actions .btn, .dropdown-trigger { min-height: 44px; }
+  .site-actions :is(.btn, .btn-primary), .dropdown-trigger { min-height: 44px; }
+  .site-menu-btn { width: 44px; height: 44px; }
   .site-nav a { display: inline-flex; align-items: center; min-height: 44px; }
   .site-foot nav a { display: inline-flex; align-items: center; min-height: 36px; }
   .dropdown-list li { min-height: 44px; }

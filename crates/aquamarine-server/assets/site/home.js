@@ -83,13 +83,14 @@ const el = (tag, className, text) => {
 }
 const toggle = (b) => b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"))
 
-// The sign-in prompt that replaces a demo control once the free changes are used.
+// The prompt that replaces a demo control once the free changes are used,
+// with a copy of the hero's download button.
 let changes = 0
 function signUpPrompt() {
   const box = el("div", "home-signup")
-  box.append(el("p", "", "Sign in to keep going with your own notes, tasks and calendar."))
-  const bars = document.querySelector(".home-hero .home-bars")
-  if (bars) box.append(bars.cloneNode(true))
+  box.append(el("p", "", "Get Aquamarine to keep going with your own notes, tasks and calendar."))
+  const cta = document.querySelector(".home-hero .home-cta")
+  if (cta) box.append(cta.cloneNode(true))
   return box
 }
 // Runs `change` if the visitor has changes left; otherwise puts the prompt

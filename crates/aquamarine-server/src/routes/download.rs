@@ -101,6 +101,11 @@ async fn latest() -> Option<Release> {
     release
 }
 
+/// The tag of the latest release, for the home page.
+pub async fn latest_version() -> Option<String> {
+    latest().await.map(|r| r.tag)
+}
+
 /// `AQUAMARINE_GITHUB_API_URL` replaces `https://api.github.com`, for
 /// checking the page with GitHub out of reach.
 fn latest_url() -> String {

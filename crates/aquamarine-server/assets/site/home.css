@@ -44,8 +44,11 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home a:focus-visible, .home button:focus-visible, .home input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .home button { font: inherit; color: inherit; cursor: pointer; }
 
-/* Large bar buttons: the main action filled, the other on the surface. */
-.home-bars { display: grid; gap: 12px; align-content: start; }
+/* The download button and the line under it. */
+.home-cta { display: grid; gap: 10px; justify-items: start; align-content: start; }
+.home-cta .home-bar { min-width: min(100%, 320px); }
+.home-cta-meta { font-size: 15px; color: var(--ink-3); }
+.home-cta-meta a { color: var(--ink-2); }
 .home-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 64px; padding: 0 24px; border-radius: 8px;
@@ -178,7 +181,8 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-trow button[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
 .home-trow button[aria-pressed="true"] + div > span { text-decoration: line-through; color: var(--ink-3); }
 .home-signup { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--ink); font: 15px/1.45 var(--font); }
-.home-signup .home-bars { gap: 8px; }
+.home-signup .home-cta { gap: 8px; }
+.home-signup .home-cta-meta { font-size: 13px; }
 .home-signup .home-bar { min-height: 48px; padding: 0 16px; font-size: 17px; }
 .is-added.home-trow { background: var(--accent-soft); border-radius: 6px; }
 .home-ev.is-added:not(.is-task) { background: var(--accent-soft); color: var(--ink); }
@@ -256,8 +260,6 @@ body.site:has(> .home) {
 .home-ch.is-alt { background: #ede6da; }
 /* The closing band: navy into the sunset, cream text and buttons. */
 .home-ch.is-close { background: #0a1633; border-top: 0; --ink: #f6efe6; --ink-2: #d9d5e0; --ink-3: #b9b7c8; --line: rgb(255 255 255 / 0.18); --accent: #f6efe6; --accent-ink: #0a1633; color: var(--ink); }
-.is-close .home-bar:not(.home-bar-primary) { background: transparent; border-color: rgb(255 255 255 / 0.4); }
-@media (hover: hover) { .is-close .home-bar:not(.home-bar-primary):hover { background: rgb(255 255 255 / 0.08); } }
 .home-band { background: #8294a8; }
 .home-spread { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(32px, 5vw, 72px); align-items: center; }
 .home-spread-text { display: grid; gap: 18px; align-content: start; }
@@ -417,5 +419,6 @@ body.site:has(> .home) {
   .home-sheet-body, .home-app-ext .recipe-body { grid-template-columns: minmax(0, 1fr); }
   .home-plist { display: none; }
   .home-bar { font-size: 19px; }
+  .home-cta { justify-items: stretch; }
   .home-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
