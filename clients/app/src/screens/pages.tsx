@@ -48,6 +48,8 @@ import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
 import { canLink, renameLinks } from "../wikilink_rename";
 import { matchTitles } from "../editor/note_titles";
 import { openGraph } from "./link_graph_widget";
+import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
+import { ConvertItems } from "./convert_menu";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
@@ -432,6 +434,14 @@ function PageEditor(props: PageViewProps) {
     if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
   }
 
+  // From the text as typed, saved first.
+  async function convertTo(to: RecordKind, mode: ConvertMode) {
+    flush();
+    const page = props.store.pages.get(serverId()!);
+    if (!page || page.locked) return;
+    if (await convertRecord(props.store, { kind: "note", page: { ...page, title: title() }, body: body() }, to, mode) && mode === "convert") props.nav.go("pages");
+  }
+
   // Pages with a link to this one, by its title or an alias.
   const backlinks = createMemo(() => {
     const p = store().pages.get(serverId()!) as Page | undefined;
@@ -592,7 +602,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onConvert={p().locked ? undefined : convertTo} /></Show>
             </span>
           )}
         </Show>
@@ -676,7 +686,7 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
-function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void }) {
+function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void; onConvert?: (to: RecordKind, mode: ConvertMode) => void }) {
   const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
   const anyway = () => (suggestionSaves(), suggestAnyway(props.store, props.pageId));
   // Read when the menu opens, not on every keystroke. The model's reading,
@@ -698,6 +708,7 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
+        <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>

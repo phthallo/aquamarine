@@ -346,7 +346,42 @@ describe("task editor", () => {
     document.querySelector<HTMLButtonElement>("#note button")!.click();
     await vi.waitFor(() => expect(store.tasks.get("t1")?.title).toBe("Pack"));
   });
+
+  it("converts to an event from the menu and opens it; Undo closes the event's sheet, whose Save then writes nothing, and brings back the task", async () => {
+    const tasks = [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: ["trip"], due_on: "2026-11-05" }];
+    const { dialog, store, server, closed } = await open({ id: "t1" }, { tasks });
+    await pickMenu(q<HTMLButtonElement>(dialog, "[aria-label='More actions']"), ["Convert to", "Event"]);
+    expect(await closed).toBe(true);
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".event-editor") ?? Promise.reject(new Error("no event sheet")));
+    expect(q(sheet, "#event-title").value).toBe("Pack");
+    expect(store.tasks.has("t1")).toBe(false);
+    expect(document.getElementById("note")!.textContent).toContain("Converted to event");
+
+    type(q(sheet, "#event-title"), "Pack bags");
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(store.tasks.get("t1")?.title).toBe("Pack"));
+    await vi.waitFor(() => expect(document.querySelector(".event-editor")).toBeNull());
+    submit(sheet);
+    await wait(10);
+    await store.flush();
+    expect(request(server, "POST", "/calendar_events").body).toMatchObject({ title: "Pack", all_day: true, tags: ["trip"] });
+    const writes = server.state.requests.filter((r: Request) => ["PATCH", "DELETE"].includes(r.method)).map((r: Request) => `${r.method} ${r.path}`);
+    expect(writes).toEqual([expect.stringMatching(/^DELETE \/calendar_events\//)]);
+    store.stop();
+  });
 });
+
+// Opens the menu under `trigger` and picks each label in turn, opening
+// submenus on the way.
+async function pickMenu(trigger: HTMLElement, path: string[]) {
+  trigger.focus();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  for (const [i, label] of path.entries()) {
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === label) ?? Promise.reject(new Error(`no ${label}`)));
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: i < path.length - 1 ? "ArrowRight" : "Enter", bubbles: true }));
+  }
+}
 
 describe("event editor", () => {
   it("creates the event when opened over a time range, as a drag on the calendar does", async () => {
