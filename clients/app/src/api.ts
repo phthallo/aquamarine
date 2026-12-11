@@ -396,7 +396,14 @@ export class Api {
     const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.wrapped(row.id, data)) } : row;
     return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
   }
+  async updateSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "decision" | "data">) {
+    const { data, decision } = row;
+    const body = this.sealing && (await this.sealing.encrypts("pages")) ? { decision, ...(await this.sealing.wrapped(row.id, data)) } : { decision, data };
+    return this.patch<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions/${row.id}`, body);
+  }
   deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
+  // The ECB's daily rates per euro, for the calculator in notes.
+  rates() { return this.get<{ base: string; date: string | null; rates: Record<string, number> }>("/rates"); }
   aiComments(pageId: string) { return this.get<NoteComment[]>(`/pages/${pageId}/ai_comments`); }
   // The device picks the id, which a sealed answer's ciphertext is bound to.
   // `sealed`: the data went with the pages key.

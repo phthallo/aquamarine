@@ -49,8 +49,20 @@ pub fn router() -> Router<AppState> {
 
 /// The collection a sealed decision is sealed under.
 const SEALED: &str = "pages";
-const KINDS: &[&str] = &["link", "task", "event", "note", "person", "check"];
-const DECISIONS: &[&str] = &["accepted", "dismissed", "auto", "kept", "undone"];
+const KINDS: &[&str] = &["link", "task", "event", "note", "person", "check", "value"];
+const DECISIONS: &[&str] = &[
+    "accepted",
+    "dismissed",
+    "auto",
+    "kept",
+    "undone",
+    "confirmed",
+    "typed",
+];
+/// A line's value is kept as long as the note has the line, so value rows
+/// have their own, larger cap and never push out other decisions.
+const VALUE: &str = "value";
+const VALUE_LIMIT: i64 = 2000;
 /// What counts as taken or skipped; `auto` is later followed by `kept` or
 /// `undone`, so it counts as neither.
 const ACCEPTED: &[&str] = &["accepted", "kept"];
@@ -214,13 +226,19 @@ async fn index(
     let mut conn = state.pool.acquire().await?;
     let owner = owner(&mut conn, ctx.account.id, ctx.user.id, &page).await?;
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM suggestion_decisions \
-         WHERE account_id = $1 AND user_id = $2 AND page_id = $3 \
-         ORDER BY created_at DESC, id DESC LIMIT {LIMIT}"
+        "(SELECT {COLUMNS} FROM suggestion_decisions \
+          WHERE account_id = $1 AND user_id = $2 AND page_id = $3 AND kind <> $4 \
+          ORDER BY created_at DESC, id DESC LIMIT {LIMIT}) \
+         UNION ALL \
+         (SELECT {COLUMNS} FROM suggestion_decisions \
+          WHERE account_id = $1 AND user_id = $2 AND page_id = $3 AND kind = $4 \
+          ORDER BY created_at DESC, id DESC LIMIT {VALUE_LIMIT}) \
+         ORDER BY created_at DESC, id DESC"
     ))
     .bind(owner.account)
     .bind(owner.user)
     .bind(owner.page)
+    .bind(VALUE)
     .fetch_all(&mut *conn)
     .await?;
     let out = rows
@@ -288,14 +306,20 @@ async fn create(
     .await?
     .ok_or_else(|| params::invalid(&["Id has already been taken".into()]))?;
     let saved = Decision::from_row(&row)?;
+    let (same, keep) = if kind == VALUE {
+        ("=", VALUE_LIMIT)
+    } else {
+        ("<>", LIMIT)
+    };
     sqlx::query(&format!(
         "DELETE FROM suggestion_decisions WHERE id IN (SELECT id FROM suggestion_decisions \
-         WHERE account_id = $1 AND user_id = $2 AND page_id = $3 \
-         ORDER BY created_at DESC, id DESC OFFSET {LIMIT})"
+         WHERE account_id = $1 AND user_id = $2 AND page_id = $3 AND kind {same} $4 \
+         ORDER BY created_at DESC, id DESC OFFSET {keep})"
     ))
     .bind(owner.account)
     .bind(owner.user)
     .bind(owner.page)
+    .bind(VALUE)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -373,12 +397,13 @@ async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Respo
     let rows = sqlx::query(
         "SELECT kind, count(*) FILTER (WHERE decision = ANY($3)) AS accepted, \
          count(*) FILTER (WHERE decision = ANY($4)) AS skipped FROM suggestion_decisions \
-         WHERE account_id = $1 AND user_id = $2 GROUP BY kind ORDER BY kind",
+         WHERE account_id = $1 AND user_id = $2 AND kind <> $5 GROUP BY kind ORDER BY kind",
     )
     .bind(ctx.account.id)
     .bind(ctx.user.id)
     .bind(ACCEPTED)
     .bind(SKIPPED)
+    .bind(VALUE)
     .fetch_all(&mut *conn)
     .await?;
     let mut out = Map::new();

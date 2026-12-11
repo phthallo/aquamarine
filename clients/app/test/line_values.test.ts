@@ -1,0 +1,206 @@
+import { describe, it, expect } from "vitest";
+import { calculate, deviceLocale, type CalcOptions, type Rates } from "../src/line_values/calc";
+import { placeValues } from "../src/editor/line_values";
+import { sourceBlocks } from "../src/suggestions";
+import { readValuesSpec, writeValuesSpec } from "../src/line_values/ai_values";
+import { properties, setProperties } from "../src/markdown";
+
+// Tuesday 3 Nov 2026, as in date_phrases.test.ts.
+const TUESDAY = "2026-11-03";
+const RATES: Rates = { date: "2026-11-02", rates: { EUR: 1, USD: 1.1, AUD: 1.65, GBP: 0.85 } };
+const EN = deviceLocale("en-US");
+const DE = deviceLocale("de-DE");
+const AU = deviceLocale("en-AU");
+const opts = (extra: Partial<CalcOptions> = {}): CalcOptions => ({ today: TUESDAY, rates: RATES, locale: EN, ...extra });
+const shown = (line: string, extra?: Partial<CalcOptions>) => {
+  const c = calculate(line, opts(extra));
+  return c && c.value.shown ? c.value.text : null;
+};
+
+describe("calculator lines", () => {
+  // Each row is one way people write a sum; the answer is what shows.
+  it.each([
+    ["25*18+120", "570"],
+    ["25 * 18 + 120", "570"],
+    ["25 x 18 + 120", "570"],
+    ["25×18+120", "570"],
+    ["(2 + 3) * 4", "20"],
+    ["2^10", "1,024"],
+    ["-2^2", "-4"],
+    ["10 / 4", "2.5"],
+    ["7 ÷ 2", "3.5"],
+    ["1/3", "0.333333"],
+    ["250 + 15%", "287.5"],
+    ["250 + 15 %", "287.5"],
+    ["250 - 10%", "225"],
+    ["15% of 200", "30"],
+    ["200 * 15%", "30"],
+    ["1,250 + 1,000", "2,250"],
+    ["2,5 * 2", "5"],
+    ["0.5 + .25", "0.75"],
+    ["5k / 4", "1,250"],
+    ["- 25*4", "100"],
+    ["* 12 * 3", "36"],
+    ["1. 6*7", "42"],
+    ["- [ ] 6*7", "42"],
+    ["> 6*7", "42"],
+    ["100000000 * 100000000", "1e+16"],
+    ["123456789 * 987654321", "1.219326e+17"]
+  ])("%s gives %s", (line, answer) => {
+    expect(shown(line)).toBe(answer);
+  });
+
+  it.each([
+    ["5 km in mi", "3.11 mi"],
+    ["5km to miles", "3.11 mi"],
+    ["5 KM as mi", "3.11 mi"],
+    ["3 cups in ml", "709.76 ml"],
+    ["70 kg in lb", "154.32 lb"],
+    ["20 C in F", "68 °F"],
+    ["20°C to °F", "68 °F"],
+    ["98.6 F in C", "37 °C"],
+    ["12 in in cm", "30.48 cm"],
+    ["2 h + 30 min", "2.5 h"],
+    ["90 min in h", "1.5 h"],
+    ["8 oz in g", "226.8 g"],
+    ["8 oz in ml", "236.59 ml"],
+    ["8 fl oz in ml", "236.59 ml"],
+    ["1 lb + 4 oz", "1.25 lb"],
+    ["500 kj in kcal", "119.5 kcal"]
+  ])("%s gives %s", (line, answer) => {
+    expect(shown(line)).toBe(answer);
+  });
+
+  it.each([
+    ["120 EUR in AUD", "A$198.00"],
+    ["120 eur to aud", "A$198.00"],
+    ["€120 in USD", "$132.00"],
+    ["$10 + $5", "$15.00"],
+    ["£17 + 3 EUR", "£19.55"],
+    ["100 USD / 4", "$25.00"]
+  ])("%s gives %s", (line, answer) => {
+    expect(shown(line)).toBe(answer);
+  });
+
+  it("reads separators and $ the way the device writes them", () => {
+    expect(shown("1.250 + 1.000", { locale: DE })).toBe("2.250");
+    expect(shown("2,5 * 2", { locale: DE })).toBe("5");
+    expect(shown("3 cups in ml", { locale: AU })).toBe("750 ml");
+    expect(shown("$10 in EUR", { locale: AU })).toMatch(/^EUR\s6\.06$/);
+  });
+
+  it.each([
+    ["today + 10 days", "Fri 13 Nov"],
+    ["today+10d", "Fri 13 Nov"],
+    ["fri + 3 weeks", "Fri 27 Nov"],
+    ["tomorrow - 2 days", "Mon 2 Nov"],
+    ["today + 60 days", "Sat 2 Jan 2027"],
+    ["dec 25 - today", "52 days"]
+  ])("%s gives %s", (line, answer) => {
+    expect(shown(line)).toBe(answer);
+  });
+
+  // Lines that are not one calculation: nothing shows.
+  it.each([
+    ["a bare number", "42"],
+    ["a sentence with a number", "buy 3 apples"],
+    ["a sentence with a sum in it", "we spent 25 + 18 on lunch"],
+    ["an ISO date", "2026-12-11"],
+    ["a numeric date", "11/20"],
+    ["a time range", "2-4pm"],
+    ["a time range without pm", "9-10:30"],
+    ["a day and time", "fri 3pm"],
+    ["a day alone", "next friday"],
+    ["a phone number", "0412 345 678"],
+    ["a phone number with a dash", "555-1234"],
+    ["a range of years", "1990-2000"],
+    ["a version", "1.2.3"],
+    ["an unknown unit", "5 parsecs in mi"],
+    ["units of two kinds", "5 km in kg"],
+    ["a plain number to a unit", "5 in cm"],
+    ["an ounce with nothing to say which", "8 oz * 2"],
+    ["division by zero", "5 / 0"],
+    ["a currency without a rate", "5 XYZ in EUR"],
+    ["inline code", "`2 + 2`"],
+    ["a link", "[2+2](https://example.com)"],
+    ["a wikilink", "[[2+2]]"],
+    ["a table row", "| 2 + 2 | 4 |"],
+    ["a heading", "## 2 + 2"],
+    ["a masked span", "2 + ￼"],
+    ["a sum already answered", "2 + 2 = 4"],
+    ["months, which need the repeat rules", "today + 2 months"]
+  ])("%s: %s", (_name, line) => {
+    expect(shown(line)).toBeNull();
+  });
+
+  it("works out currencies only with rates", () => {
+    expect(shown("120 EUR in AUD", { rates: null })).toBeNull();
+    expect(shown("$10 + $5", { rates: null })).toBe("$15.00");
+  });
+
+  it("offers the answer after a trailing =, and only for a sum", () => {
+    expect(calculate("25*18 =", opts())).toMatchObject({ ghost: true, value: { text: "450" } });
+    expect(calculate("5 km in mi=", opts())).toMatchObject({ ghost: true, value: { text: "3.11 mi" } });
+    expect(calculate("$4.50 =", opts())).toBeNull();
+    expect(calculate("25*18", opts())).toMatchObject({ ghost: false });
+  });
+
+  it("keeps an amount on its own for totals without showing an answer", () => {
+    expect(calculate("- $4.50", opts())?.value).toMatchObject({ number: 4.5, unit: "USD", shown: false });
+    expect(calculate("2 h", opts())?.value).toMatchObject({ number: 2, unit: "h", shown: false });
+    expect(calculate("350 kcal", opts())?.value).toMatchObject({ number: 350, unit: "kcal", shown: false });
+  });
+});
+
+// The totals of a note as the editors place them: each section's header
+// line with its total, and the note's row.
+function totals(doc: string) {
+  const frame = placeValues(sourceBlocks(doc), null, { on: () => true, options: () => opts(), wantRates: () => {} }, null);
+  const line = (at: number) => doc.slice(doc.lastIndexOf("\n", at - 1) + 1, at).trim();
+  return { sections: frame.totals.map((t) => [line(t.at), t.text]), note: frame.note?.text ?? null };
+}
+
+describe("totals", () => {
+  it.each([
+    ["plus and minus amounts under a label", "Expenses:\n- $12.50\n- -$2.50\n- 3 * $4\n", [["Expenses:", "$22.00"]], null],
+    ["units kept apart", "## Monday\n- 2 h\n- 1.5 h\n- 350 kcal\n- 675 kcal\n", [["## Monday", "3.5 h · 1,025 kcal"]], null],
+    ["a blank line ends a label's section", "Food:\n- $5\n- $7\n\n- $100\n", [["Food:", "$12.00"]], "$112.00"],
+    ["a nested bullet ending in : starts its own section", "- Trip:\n  - $200\n  - $50\n- $10\n", [["- Trip:", "$250.00"]], "$260.00"],
+    ["labels under a heading", "# Budget\nRent:\n- $1000\n- $50\nOther:\n- $5\n- $5\n", [["Rent:", "$1,050.00"], ["Other:", "$10.00"]], "$1,060.00"],
+    ["one value says nothing a total would", "Lunch:\n- $12\n\nDinner:\n- $20\n- $5\n", [["Dinner:", "$25.00"]], "$37.00"],
+    ["days are not added up", "Dates:\n- today + 1 day\n- today + 2 days\n", [], null],
+    ["sentences with amounts are not values", "Shopping:\n- milk $2\n- bread $4\n", [], null],
+    ["euros and dollars kept apart", "Trip:\n- €20\n- €5\n- $10\n- $3\n", [["Trip:", "€25.00 · $13.00"]], null],
+    ["plain numbers total in their section only", "6*7\n\nScores:\n- 3+4\n- 2*5\n\n2 h\n", [["Scores:", "17"]], null],
+    ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h · 30 min"]], "6 h · 30 min"]
+  ])("%s", (_name, doc, sections, note) => {
+    expect(totals(doc)).toEqual({ sections, note });
+  });
+});
+
+// `values:` in the frontmatter, as written by hand or in Obsidian.
+describe("values setting", () => {
+  it.each([
+    ["values: calories", { preset: "calories", prompt: null, goal: null }],
+    ["values: Time log", { preset: "time_log", prompt: null, goal: null }],
+    ["values: time-log", { preset: "time_log", prompt: null, goal: null }],
+    ["values: 'calories; goal: 2000 kcal'", { preset: "calories", prompt: null, goal: "2000 kcal" }],
+    ["values: \"custom: caffeine in mg\"", { preset: "custom", prompt: "caffeine in mg", goal: null }],
+    ["values: \"Custom: steps; Goal: 10000 a day\"", { preset: "custom", prompt: "steps", goal: "10000 a day" }],
+    ["values: weather", null],
+    ["values: \"custom: \"", null],
+    ["values:", null],
+    ["tags: food", null]
+  ])("%s", (line, spec) => {
+    expect(readValuesSpec(properties(`---\n${line}\n---\nLunch\n`).values)).toEqual(spec);
+  });
+
+  it.each([
+    { preset: "calories", prompt: null, goal: null },
+    { preset: "protein", prompt: null, goal: "150 g" },
+    { preset: "custom", prompt: "caffeine: mg, from \"coffee\"", goal: "400 mg # a day" }
+  ])("writes $preset so it reads back the same", (spec) => {
+    const body = setProperties("Lunch\n", { values: writeValuesSpec(spec) });
+    expect(readValuesSpec(properties(body).values)).toEqual(spec);
+  });
+});

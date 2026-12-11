@@ -609,6 +609,12 @@ export function fakeServer(options = {}) {
       state.decisions = state.decisions.filter((d) => d.id !== decision[2]);
       return json(null, 204);
     }
+    if (decision && method === "PATCH") {
+      const row = state.decisions.find((d) => d.id === decision[2]);
+      if (!row) return json({ error: "not found" }, 404);
+      Object.assign(row, body);
+      return json(row);
+    }
     if (path === "/suggestion_decisions/counts") return json({});
     const comments = path.match(/^\/pages\/([^/]+)\/ai_comments$/);
     if (comments && method === "GET") return json((state.comments ?? []).filter((c) => c.page_id === comments[1]));

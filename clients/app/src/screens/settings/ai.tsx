@@ -15,6 +15,7 @@ import { ManagersOnly, PrefRow } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
+import { saveSums, sumsOn } from "../../line_values/setting";
 
 const LAYOUT_HINT: Record<AiLayout, string> = {
   anchored: "Answers float beside what they changed. Set per device.",
@@ -92,6 +93,8 @@ export function AiSettingsPanel(props: { store: Store }) {
           <h2>While writing</h2>
           <p class="group-hint">Set per device.</p>
           <WritingSuggestions store={props.store} />
+          <SwitchRow label="Work out sums" checked={sumsOn()} onChange={saveSums}
+            title="Shows the answer after a line like 25*18+120, 5 km in mi or today + 10 days. Works without AI." />
           <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
           <MistakeChecks store={props.store} enabled={s().ai_enabled} />
         </div>

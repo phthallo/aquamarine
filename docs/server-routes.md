@@ -731,6 +731,17 @@ reads as one "About this note" line. Each suggestion may carry `owner`, how
 likely it is the writer's own plan, and the answer carries `note_kind`, the
 model's label for the note or null.
 
+A request with `values: {preset, prompt, goal}` only estimates each
+paragraph's value of what the note tracks and answers `values: [{paragraph_id,
+number, unit, estimate}]` with empty suggestions. The preset is one of
+`budget`, `calories`, `protein`, `time_log`, `estimates`, `prices` or
+`custom`, which needs a prompt (at most 200 characters, one line); the goal
+is at most 100. The answers are kept in memory under keys of their own, and
+the request counts toward the same rate limit. Line values are kept in
+`suggestion_decisions` as kind `value` with decision `confirmed`, `typed` or
+`dismissed`; they have their own cap of 2,000 rows per person and page and
+are left out of the counts.
+
 `ai/suggestions-from-a-local-model` points an Anthropic kind provider at a
 listener on 127.0.0.1:3993 and checks both stages, the cache and the blanks;
 `ai/suggestion-refusals` covers AI off, no provider, the limits, scoped
@@ -2349,6 +2360,17 @@ What a runner reaches:
 - `GET /ai/actions?auto_apply=1`, and `POST /ai/actions/:id/apply` with `sealed` or `POST /ai/actions/:id/reject` for a proposed action that waits for a device to seal it. Anything else on `/ai/actions` answers 403 "a runner decides only the note writes that wait for a device". The runner seals these note writes as the app does, with the text helpers in `aquamarine_core::note_write`. It does not make the "Daily notes" folder: a write to a missing day's note waits until the folder exists.
 
 `runner/runs-a-device-workflow` runs the `aquamarine-runner` binary from the contract test's target directory, or `CONTRACT_RUNNER_BIN`, so build it first (`cargo build -p aquamarine-runner`). It uses port 3975 for its stand-in provider.
+
+### Unit 29: Currency rates (new in Rust)
+
+Case: `workspace/currency-rates`. The calculator in notes converts
+currencies with the European Central Bank's daily reference rates. The
+server fetches `eurofxref-daily.xml` (or `AQUAMARINE_ECB_RATES_URL`) at most
+every 6 hours and keeps it in memory. After a failed fetch it keeps the last
+rates and tries again 15 minutes later. The device sends no note text.
+Unit tests in `routes/rates.rs` read the ECB file.
+
+- [x] GET /api/v1/rates (`{ base: "EUR", date, rates }`: units of each currency per euro, `EUR` at 1, on `date`; `date` null and `rates` empty when the ECB was never reached; scoped tokens get 403)
 
 ## Not yet covered by contract cases
 
