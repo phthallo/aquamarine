@@ -24,6 +24,10 @@ allow = [
   "GPL-3.0-only",
   "0BSD",
   "Apache-2.0",
+  # target-lexicon, a build dependency of the desktop shell's GTK crates.
+  "Apache-2.0 WITH LLVM-exception",
+  # notify, through tauri-plugin-fs in the desktop shell.
+  "CC0-1.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "BSL-1.0",
