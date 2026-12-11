@@ -52,6 +52,33 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
   })
 })
 
+// The phone header's menu button (site.css shows it at 640px and below).
+// Escape and a click outside close the menu.
+document.querySelectorAll(".site-menu-btn").forEach((button) => {
+  const header = button.closest(".site-header")
+  const isOpen = () => header.classList.contains("is-open")
+  const set = (open) => {
+    header.classList.toggle("is-open", open)
+    button.setAttribute("aria-expanded", String(open))
+  }
+  const close = (refocus) => {
+    if (!isOpen()) return
+    set(false)
+    if (refocus) button.focus()
+  }
+  button.addEventListener("click", () => (isOpen() ? close(false) : set(true)))
+  // A theme dropdown inside the menu handles its own Escape first.
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented) close(true)
+  })
+  document.addEventListener("pointerdown", (event) => {
+    if (!header.contains(event.target)) close(header.contains(document.activeElement))
+  })
+  matchMedia("(max-width: 640px)").addEventListener("change", (event) => {
+    if (!event.matches) close(false)
+  })
+})
+
 // Passkey sign-in: POST for the WebAuthn options, navigator.credentials.get,
 // POST the assertion, follow the redirect the server answers with.
 document.querySelectorAll("[data-passkey]").forEach((root) => {
