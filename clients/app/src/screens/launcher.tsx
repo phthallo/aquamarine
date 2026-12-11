@@ -11,6 +11,8 @@ import { Button } from "../ui/button";
 import { PaletteSearch, type Icon, type PaletteItem } from "./palette";
 import { DayTray } from "./today_tray";
 import { NAV } from "./shell";
+import { confirm } from "./confirm";
+import { TASKS_PLAIN } from "../convert";
 import type { LauncherNav, LauncherTarget } from "./launcher_target";
 
 // The launcher is a second window of the desktop app (src-tauri/src/launcher.rs)
@@ -32,6 +34,20 @@ export interface LauncherBridge {
 
 // How long "Saved · Open" shows before the launcher hides.
 export const SAVED_MS = 3000;
+
+// Kept per workspace once the person chose to save a link as a plain task
+// where notes are encrypted, so it is asked once in each.
+const LINK_NOTICE = "aquamarine.launcher-link-notice";
+
+async function plainTaskAccepted(store: Store) {
+  const seen = `${LINK_NOTICE}:${store.accountId ?? ""}`;
+  if (localStorage.getItem(seen)) return true;
+  // Unknown counts as encrypted, as in convert.ts.
+  if (!(await store.api.sealing?.encrypts("pages").catch(() => true))) return true;
+  const ok = await confirm("Save link as a task?", { body: TASKS_PLAIN, action: "Save anyway" });
+  if (ok) localStorage.setItem(seen, "1");
+  return ok;
+}
 
 // The tab a new launcher window opens on, from its address.
 export const launcherTab = (hash: string): LauncherTab => (hash.startsWith("#/launcher/write") ? "write" : "search");
@@ -127,6 +143,7 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
     });
   }
   async function saveLink(url: string) {
+    if (!(await plainTaskAccepted(props.store))) return;
     setClip(null);
     const task = await props.store.createTask({ title: url });
     done({ task: task.id });

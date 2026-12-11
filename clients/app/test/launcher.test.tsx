@@ -8,6 +8,7 @@ import { runLauncherTarget } from "../src/screens/launcher_target";
 import { trayStatus } from "../src/tray_status";
 import { accelerator } from "../src/screens/settings/shortcuts";
 import type { CalendarEvent, Task } from "../src/types";
+import type { Sealing } from "../src/sealing";
 
 afterEach(() => {
   cleanup();
@@ -120,6 +121,32 @@ describe("launcher window", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Save link from clipboard/ }));
     await vi.waitFor(() => expect(store.openTasks.map((t: Task) => t.title)).toContain("https://example.com/article"));
     expect(screen.queryByRole("button", { name: /Save link from clipboard/ })).toBeNull();
+    store.stop();
+  });
+
+  it("asks once in an encrypted workspace before saving a copied link as a plain task", async () => {
+    const { store, show } = await boot({ tab: "write", clipboard: "https://example.com/article" });
+    store.api.sealing = { encrypts: async () => true, open: async (json: unknown) => json } as unknown as Sealing;
+    const titles = () => store.openTasks.filter((t: Task) => t.title === "https://example.com/article").length;
+    const save = async () => fireEvent.click(await screen.findByRole("button", { name: /Save link from clipboard/ }));
+
+    await save();
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Tasks aren't end-to-end encrypted.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(titles()).toBe(0);
+
+    // Cancelled, the link is still offered.
+    await save();
+    dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save anyway" }));
+    await vi.waitFor(() => expect(titles()).toBe(1));
+
+    show("write");
+    await save();
+    await vi.waitFor(() => expect(titles()).toBe(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
     store.stop();
   });
 

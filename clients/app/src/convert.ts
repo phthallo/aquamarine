@@ -238,6 +238,8 @@ export function convertible(store: Store, e: CalendarEvent) {
 
 export type ConvertMode = "convert" | "copy";
 
+export const TASKS_PLAIN = "Tasks aren't end-to-end encrypted.";
+
 // Makes the new record from `from` and, for a convert, removes the original
 // once the new one is made: a task's delete is held until the toast goes, an
 // event is deleted and made again on Undo, a note is archived. One Undo
@@ -261,7 +263,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
   const asks = [...warn];
   // Unknown counts as encrypted: the warning is cheaper than plain text sent unasked.
   if (to === "task" && from.kind !== "task" && (await store.api.sealing?.encrypts(from.kind === "note" ? "pages" : "calendar_events").catch(() => true))) {
-    asks.unshift("Tasks aren't end-to-end encrypted.");
+    asks.unshift(TASKS_PLAIN);
   }
   if (from.kind === "note" && mode === "convert") {
     const n = store.backlinksOf(from.page).length;
