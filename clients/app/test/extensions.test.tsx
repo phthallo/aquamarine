@@ -2393,6 +2393,17 @@ describe("note references", () => {
     expect(server.state.events.map((e: CalendarEvent) => e.id)).toEqual(["mine"]);
   });
 
+  it("deletes a task the extension made, and says so when the server refuses another", async () => {
+    const { server, store, call } = await running("", ["read:tasks", "write:tasks"]);
+    server.state.tasks.push({ id: uuid(90), title: "Buy stakes", status: "inbox", position: 2, tags: [] });
+    const made = await call("tasks.create", { title: "Cancel or keep Netflix?" }) as { id: string };
+
+    await expect(call("tasks.delete", uuid(90))).rejects.toThrow(/Probe has no task/);
+    await call("tasks.delete", made.id);
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Buy milk", "Buy stakes"]);
+    expect(store.tasks.has(made.id)).toBe(false);
+  });
+
   // The server's rule parser decides what a calendar can repeat by; the host
   // lets through what it would draw and refuses the rest before the request.
   it.each([

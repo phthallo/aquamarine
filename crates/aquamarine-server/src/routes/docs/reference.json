@@ -386,7 +386,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Deletes a task."
+          "description": "Deletes a task with its subtasks. An extension's own token deletes only the tasks it made, which answer its `extension_id`; any other answers 404."
         }
       ]
     },

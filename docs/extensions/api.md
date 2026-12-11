@@ -87,6 +87,7 @@ server refuses the same writes to a plain collection.
 | `tasks.update(id, attrs)` | `write:tasks` | Task | Changes a task on the server. |
 | `tasks.complete(id)` | `write:tasks` | Task | Marks a task done. |
 | `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done task. |
+| `tasks.delete(id)` | `write:tasks` |  | Deletes a task the extension made, with its subtasks. The server refuses any other task, and the call fails with "<extension> has no task". |
 
 ### `aquamarine.calendar`
 
