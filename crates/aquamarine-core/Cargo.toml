@@ -17,7 +17,7 @@ agent = ["dep:chrono", "dep:chrono-tz"]
 chrono = { version = "0.4.45", default-features = false, features = ["std"], optional = true }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"], optional = true }
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 # Without default features: no syntect (native regex) and no command line.
 comrak = { version = "=0.59.0", default-features = false }
 hkdf = "0.12.4"

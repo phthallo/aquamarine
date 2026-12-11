@@ -117,7 +117,7 @@ name = "aquamarine-contract"
 version = "0.1.0"
 dependencies = [
  "aquamarine-core",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "getrandom 0.2.17",
  "hmac 0.12.1",
@@ -136,7 +136,7 @@ name = "aquamarine-core"
 version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "comrak",
@@ -172,7 +172,7 @@ dependencies = [
  "aes-gcm 0.10.3",
  "aquamarine-core",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bcrypt",
  "chrono",
  "chrono-tz",
