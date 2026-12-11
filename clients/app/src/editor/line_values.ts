@@ -11,7 +11,8 @@ export interface ValueHooks {
   // "Work out sums".
   on: () => boolean;
   options: () => CalcOptions;
-  // A line names a currency and no rates are kept yet.
+  // A line names a currency: rates are fetched when none are kept or the
+  // kept ones are old.
   wantRates: () => void;
   // The AI values of a note that asks for them, null otherwise.
   ai?: () => AiLines | null;
@@ -77,14 +78,13 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
   const values: PlacedValue[] = [];
   let ghost: Ghost | null = null;
   let ghostLine: string | null = null;
+  let currency = false;
   blocks.forEach((block, i) => {
     if (!sums || block.heading != null) return;
     const text = block.text;
+    currency ||= mentionsCurrency(text);
     const calc = cached(text, opts);
-    if (!calc) {
-      if (!opts.rates && mentionsCurrency(text)) hooks.wantRates();
-      return;
-    }
+    if (!calc) return;
     const end = block.from + text.length;
     const title = calc.value.kind === "currency" && opts.rates?.date ? `Rates from ${opts.rates.date}` : undefined;
     const typedTo = block.from + text.trimEnd().length;
@@ -101,6 +101,8 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
     const label = calc.value.shown ? (calc.ghost ? calc.value.text : `= ${calc.value.text}`) : null;
     values.push({ at: end, block: i, value: calc.value, label, title });
   });
+  // Kept rates are fetched again once old; wantRates asks at most so often.
+  if (currency) hooks.wantRates();
   const locale = opts.locale ?? deviceLocale();
   if (ai) {
     const typing = caret == null ? null : blocks.findIndex((b) => caret >= b.from && caret <= b.from + b.text.length);

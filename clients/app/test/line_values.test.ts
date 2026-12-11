@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { calculate, deviceLocale, type CalcOptions, type Rates } from "../src/line_values/calc";
 import { placeValues } from "../src/editor/line_values";
 import { sourceBlocks } from "../src/suggestions";
@@ -200,6 +200,33 @@ describe("totals", () => {
     ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h · 30 min"]], "6 h · 30 min"]
   ])("%s", (_name, doc, sections, note) => {
     expect(totals(doc)).toEqual({ sections, note });
+  });
+});
+
+describe("currency rates", () => {
+  const HOUR = 3600_000;
+  // GET /rates calls while a note of `doc` is drawn, with rates fetched
+  // `age` ago kept on the device (none when null).
+  async function fetches(doc: string, age: number | null) {
+    vi.resetModules();
+    localStorage.clear();
+    if (age != null) localStorage.setItem("aquamarine.currency-rates", JSON.stringify({ ...RATES, at: Date.now() - age }));
+    const { currencyRates, wantRates } = await import("../src/line_values/rates");
+    const { placeValues: place } = await import("../src/editor/line_values");
+    let calls = 0;
+    const fetch = async () => { calls++; return RATES; };
+    place(sourceBlocks(doc), null, { on: () => true, options: () => opts({ rates: currencyRates() }), wantRates: () => wantRates(fetch) }, null);
+    return calls;
+  }
+  it.each([
+    ["rates 7 hours old, a conversion", "100 USD in EUR", 7 * HOUR, 1],
+    ["rates 7 hours old, an amount", "- $4.50", 7 * HOUR, 1],
+    ["rates 7 hours old, a sentence naming a currency", "lunch was 20 eur", 7 * HOUR, 1],
+    ["no rates kept", "100 USD in EUR", null, 1],
+    ["fresh rates", "100 USD in EUR", HOUR, 0],
+    ["no currency in the note", "2 h + 30 min\nlunch", 7 * HOUR, 0]
+  ])("%s", async (_name, doc, age, want) => {
+    expect(await fetches(doc, age)).toBe(want);
   });
 });
 
