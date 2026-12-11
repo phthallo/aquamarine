@@ -96,7 +96,12 @@ async fn latest() -> Option<Release> {
     {
         return release.clone();
     }
-    let release = fetch().await;
+    // When GitHub can't answer, the last release known stays up rather than
+    // the page switching to "no release" until the next check.
+    let release = match fetch().await {
+        Some(release) => release,
+        None => cached.as_ref().and_then(|(_, r)| r.clone()),
+    };
     *cached = Some((Instant::now(), release.clone()));
     release
 }
@@ -118,8 +123,9 @@ fn latest_url() -> String {
     )
 }
 
-/// The page waits on this, so the timeouts are short.
-async fn fetch() -> Option<Release> {
+/// The page waits on this, so the timeouts are short. `None` means GitHub
+/// gave no answer; `Some(None)` that there is no release.
+async fn fetch() -> Option<Option<Release>> {
     let url = latest_url();
     let answer = tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -133,14 +139,19 @@ async fn fetch() -> Option<Release> {
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "aquamarine-server")
             .call()?;
-        if !response.status().is_success() {
+        let status = response.status();
+        if status == 404 {
+            return Ok(Some(None));
+        }
+        if !status.is_success() {
             return Ok(None);
         }
-        response.body_mut().read_to_string().map(Some)
+        response.body_mut().read_to_string().map(|t| Some(Some(t)))
     })
     .await;
     match answer {
-        Ok(Ok(Some(text))) => parse(&text),
+        Ok(Ok(Some(Some(text)))) => Some(parse(&text)),
+        Ok(Ok(Some(None))) => Some(None),
         Ok(Ok(None)) => None,
         Ok(Err(error)) => {
             tracing::warn!(%error, "fetching the latest release");
@@ -372,7 +383,8 @@ mod tests {
         assert!(!page.contains("<table"));
         assert!(!page.contains("dl-also"));
         assert!(!page.contains("{"));
-        assert_eq!(page.matches("No desktop release yet.").count(), 4);
+        assert_eq!(page.matches("No desktop release yet.").count(), 3);
+        assert!(page.contains("No phone app yet."));
         assert_eq!(
             page.matches(r#"<a class="btn-primary big" href="/session/new">Open in browser</a>"#)
                 .count(),

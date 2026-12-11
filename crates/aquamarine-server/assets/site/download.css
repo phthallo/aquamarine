@@ -29,6 +29,8 @@
 .dl-phone-only { display: none; }
 .dl:has([data-os="mobile"]:not([hidden])) .dl-phone-only { display: inline; }
 .dl:has([data-os="mobile"]:not([hidden])) .dl-desktop-only { display: none; }
+/* On macOS and Windows the main button already opens the web app. */
+.dl:has([data-os="macos"]:not([hidden]), [data-os="windows"]:not([hidden])) .dl-web-row { display: none; }
 
 @media (max-width: 800px) {
   .dl { padding-top: 32px; }
