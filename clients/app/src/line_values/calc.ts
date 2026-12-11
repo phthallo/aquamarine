@@ -461,6 +461,13 @@ export function calculate(text: string, opts: CalcOptions): Calculation | null {
   const body = text.replace(LINE_MARKER, "").trim();
   const ghost = /=\s*$/.test(body);
   const expr = body.replace(/=\s*$/, "").trim();
+  // Answered ("25*18+120 = 570", as Tab writes it): shows nothing, but its
+  // sum still counts in totals.
+  const answered = expr.match(/^([^=]+)=[^=]+$/);
+  if (answered) {
+    const sum = calculate(answered[1], opts);
+    return sum?.value.shown ? { value: { ...sum.value, shown: false }, ghost: false } : null;
+  }
   if (!expr || expr.includes("=") || expr.length > 200 || JOINED.test(expr)) return null;
   const phrases = datePhrases(expr, opts.today, opts.order ?? null);
   if (phrases.length) {

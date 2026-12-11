@@ -33,7 +33,7 @@ A line that only states an amount (`$4.50`, `2 h`, `350 kcal`) shows nothing, si
 - division by zero;
 - a currency without a rate, and any currency conversion before the device has rates;
 - inline code, a code block, a link or wikilink, a table row and a heading;
-- a line already answered (`2 + 2 = 4`).
+- a line already answered (`2 + 2 = 4`), which still counts in totals, so writing an answer in with Tab leaves them as they were.
 
 ## The answer after "="
 

@@ -197,6 +197,8 @@ describe("totals", () => {
     ["sentences with amounts are not values", "Shopping:\n- milk $2\n- bread $4\n", [], null],
     ["euros and dollars kept apart", "Trip:\n- €20\n- €5\n- $10\n- $3\n", [["Trip:", "€25.00 · $13.00"]], null],
     ["plain numbers total in their section only", "6*7\n\nScores:\n- 3+4\n- 2*5\n\n2 h\n", [["Scores:", "17"]], null],
+    ["a sum answered with Tab still counts", "Scores:\n- 3+4 = 7\n- 2*5\n", [["Scores:", "17"]], null],
+    ["an answered conversion counts in its unit", "Run:\n- 5 km in mi = 3.11 mi\n- 2 mi\n", [["Run:", "5.11 mi"]], null],
     ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h · 30 min"]], "6 h · 30 min"]
   ])("%s", (_name, doc, sections, note) => {
     expect(totals(doc)).toEqual({ sections, note });
