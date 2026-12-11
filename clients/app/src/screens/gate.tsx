@@ -14,7 +14,7 @@ import { attempt, errorText } from "../notify";
 import { confirmLeave } from "./confirm";
 import { openExternal } from "../platform";
 
-// Screens before the workspace: server address, sign-in, first-run profile
+// Screens before the workspace: server choice, sign-in, first-run profile
 // and workspace choice.
 
 interface DeviceCode {
@@ -90,14 +90,30 @@ const host = (server: string | null) => {
   }
 };
 
+// The hosted server release builds offer first. Without one the screen asks
+// for an address only.
+function hostedServer() {
+  const address = (import.meta.env.VITE_DEFAULT_SERVER ?? "").trim().replace(/\/+$/, "");
+  return serverAddress(address) ? address : null;
+}
+
 export function Setup(props: { store: Store }) {
-  const [url, setUrl] = createSignal("https://");
+  const hosted = hostedServer();
+  const last = props.store.lastServer;
+  const [choice, setChoice] = createSignal<"hosted" | "own">(hosted && (!last || last === hosted) ? "hosted" : "own");
+  const [url, setUrl] = createSignal(last && last !== hosted ? last : "https://");
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const own = () => !hosted || choice() === "own";
+
+  function choose(next: "hosted" | "own") {
+    setError("");
+    setChoice(next);
+  }
 
   async function save() {
     if (busy()) return;
-    const address = url().trim();
+    const address = own() ? url().trim() : hosted!;
     if (!serverAddress(address)) {
       setError("Enter the address of your Aquamarine server, starting with https://");
       return;
@@ -113,18 +129,40 @@ export function Setup(props: { store: Store }) {
     }
   }
 
+  const option = (value: "hosted" | "own", label: string, detail: string) => (
+    <label class="scope-option">
+      <input type="radio" name="server-choice" value={value} checked={choice() === value} onChange={() => choose(value)}
+        ref={(el) => { if (choice() === value && value === "hosted") focusOnMount(el); }} />
+      <span class="stack">
+        <span>{label}</span>
+        <span class="muted">{detail}</span>
+      </span>
+    </label>
+  );
+
   return (
     <Gate>
       <SetupSteps at={0} />
-      <h1><Logo size={24} />Connect to your server</h1>
+      <h1 id="setup-title"><Logo size={24} />{hosted ? "Where are your notes?" : "Connect to your server"}</h1>
       <div class="brand">Aquamarine</div>
-      <TextField class="field" value={url()} onChange={setUrl} validationState={error() ? "invalid" : "valid"}>
-        <TextFieldLabel>Server</TextFieldLabel>
-        <TextFieldInput type="url" spellcheck={false} autocomplete="off" ref={focusOnMount} onKeyDown={onEnter(save)} />
-        <TextFieldErrorMessage>{error()}</TextFieldErrorMessage>
-        <Show when={!error() && unencrypted(url().trim())}><p class="unencrypted-note">{UNENCRYPTED}</p></Show>
-      </TextField>
-      <Button onClick={save} disabled={busy()}>Continue</Button>
+      <div class="stack">
+        <Show when={hosted}>
+          <fieldset class="scope-choice" aria-labelledby="setup-title" onKeyDown={onEnter(save)}>
+            {option("hosted", host(hosted), "The hosted server. Sign in with GitHub or email.")}
+            {option("own", "My own server", "The address you host Aquamarine at.")}
+          </fieldset>
+          <Show when={!own() && error()}><p class="error" role="alert">{error()}</p></Show>
+        </Show>
+        <Show when={own()}>
+          <TextField class="field" value={url()} onChange={setUrl} validationState={error() ? "invalid" : "valid"}>
+            <TextFieldLabel>Server</TextFieldLabel>
+            <TextFieldInput type="url" spellcheck={false} autocomplete="off" ref={focusOnMount} onKeyDown={onEnter(save)} />
+            <TextFieldErrorMessage>{error()}</TextFieldErrorMessage>
+            <Show when={!error() && unencrypted(url().trim())}><p class="unencrypted-note">{UNENCRYPTED}</p></Show>
+          </TextField>
+        </Show>
+        <div class="row gate-actions"><Button onClick={save} disabled={busy()}>Continue</Button></div>
+      </div>
     </Gate>
   );
 }
