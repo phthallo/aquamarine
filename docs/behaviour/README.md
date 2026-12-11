@@ -191,6 +191,10 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - calendar/calendar-events.md: creating, editing and deleting events. An event made in Aquamarine can be dragged to another time or day, and resized by dragging its bottom edge.
 - calendar/feeds.md: subscribing to read-only calendars by ICS or webcal link.
 
+### Records
+
+- records/convert.md: converting or copying a task, event or note as one of the other kinds, what carries over, repeating events and Undo.
+
 ### Today
 
 - today/today-dashboard.md: the Today cards and arranging them.

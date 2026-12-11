@@ -6,7 +6,9 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, deleteNote, finishTask } from "../notify";
+import { attempt, deleteNote, finishTask, note } from "../notify";
+import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
+import { ConvertItems } from "./convert_menu";
 import { fmtMinutes } from "../format";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
@@ -35,6 +37,9 @@ export interface TaskEditorOptions {
   parseTitle?: boolean;
   // Called with the new task's id once one is made.
   onCreated?: (kind: "task" | "event", id: string) => void;
+  // Aborted when the task is gone, as on Undo of the convert that made it:
+  // the sheet closes and a Save from it writes nothing.
+  signal?: AbortSignal;
 }
 
 // Drops a task the server refused to make, held like a delete so the note
@@ -46,14 +51,15 @@ export function discardDraft(store: Store, id: string) {
 // Edits one task, or makes one from `patch` (the fields a view gave it from
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
-export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated }: TaskEditorOptions = {}): Promise<true | null> {
+export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
   return openDialog<true | null>((close) => {
+    signal?.addEventListener("abort", () => close(null), { once: true });
     const guard = unsavedGuard(() => close(null));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
+            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} />
           </Show>
         </DialogContent>
       </Dialog>
@@ -64,7 +70,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
 // While the title is typed the server parses it with the capture rules and
 // fills the fields the person has not set by hand; the title is saved
 // without the parsed fragments.
-function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: (kind: "task", id: string) => void; onClose: (result: true | null) => void }) {
+function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: (kind: "task", id: string) => void; signal?: AbortSignal; onClose: (result: true | null) => void }) {
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
@@ -204,6 +210,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   }
 
   async function save() {
+    if (props.signal?.aborted) return false;
     if (!title().trim()) {
       titleInput.focus();
       return false;
@@ -305,6 +312,19 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   function remove() {
     props.onClose(true);
     deleteNote(`Deleted ${existing!.title || "task"}`, props.store.holdDelete("task", id!));
+  }
+  // Saves first so edits made in the sheet carry over. Subtasks that
+  // couldn't be loaded would be deleted with the task and not carried over.
+  async function convertTo(to: RecordKind, mode: ConvertMode) {
+    if (!(await save())) return;
+    const task = props.store.tasks.get(id!);
+    if (!task) return;
+    const list = await props.store.loadSubtasks(id!).catch(() => null);
+    if (!list && (task.subtasks_total ?? 0) > 0) {
+      note("This task's subtasks couldn't be loaded. Try again once the server can be reached.", "error");
+      return;
+    }
+    await convertRecord(props.store, { kind: "task", task, subtasks: list ?? [] }, to, mode);
   }
   // The sheet has no Nav; the shell follows the hash.
   async function focus() {
@@ -511,6 +531,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={!done}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
               <Show when={!done && existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
               <Show when={!done}><DropdownMenuSeparator /></Show>
+              <ConvertItems from="task" convert onPick={convertTo} />
+              <DropdownMenuSeparator />
               <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

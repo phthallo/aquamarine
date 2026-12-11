@@ -1056,6 +1056,43 @@ describe("duplicate", () => {
   });
 });
 
+describe("convert", () => {
+  it("converts a note to a task after saying which notes lose their link, and Undo brings the note back without the task", async () => {
+    const pages = [
+      { id: "p1", title: "Trip", body: "---\ndate: 2026-11-05\n---\nPack bags\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Kit", body: "See [[Trip]]\n", links: ["Trip"], updated_at: "2026-11-01T10:00:00Z" }
+    ];
+    const server = fakeServer({ pages });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const go = vi.fn();
+    const screen = pageScreen(store, { ...nav, go } as unknown as Nav, "p1");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen.el.querySelector("[aria-label='Note options']")).not.toBeNull());
+    q(screen.el, "[aria-label='Note options']").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+    for (const [i, label] of ["Convert to", "Task"].entries()) {
+      const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === label) ?? Promise.reject(new Error(`no ${label}`)));
+      item.focus();
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: i ? "Enter" : "ArrowRight", bubbles: true }));
+    }
+    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("1 note links to it and will lose the link."));
+    [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Convert anyway")!.click();
+
+    await vi.waitFor(() => expect(q(document.body, ".task-editor #task-title").value).toBe("Trip"));
+    expect(q(document.body, ".task-editor #task-notes").value).toBe("Pack bags");
+    expect(q(document.body, ".task-editor #task-date").value).toBe("2026-11-05");
+    expect(store.pages.get("p1")?.archived_at).toBeTruthy();
+    expect(go).toHaveBeenCalledWith("pages");
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(store.pages.get("p1")?.archived_at).toBeFalsy());
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Trip");
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
+    screen.dispose!();
+    store.stop();
+  });
+});
+
 describe("a workflow's write to an encrypted note that is open", () => {
   it("waits while the editor has unsaved text, and once applied the next edit saves over it without a conflict copy", async () => {
     const server = fakeServer();

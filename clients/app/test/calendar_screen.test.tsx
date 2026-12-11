@@ -163,6 +163,84 @@ describe("event sheet delete", () => {
   });
 });
 
+describe("event sheet convert", () => {
+  const menuItems = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].map((m) => m.textContent?.trim());
+  async function pickMenu(path: string[]) {
+    const trigger = document.querySelector<HTMLElement>(".event-editor [aria-label='More actions']")!;
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    for (const [i, label] of path.entries()) {
+      const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === label) ?? Promise.reject(new Error(`no ${label}`)));
+      item.focus();
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: i < path.length - 1 ? "ArrowRight" : "Enter", bubbles: true }));
+    }
+  }
+
+  it("converts an event to a note dated on its day, and Undo makes the event again and drops the note", async () => {
+    const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", description: "Agenda", tags: ["work"] };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    await pickMenu(["Convert to", "Note"]);
+    expect(await closed).toBe(true);
+    await vi.waitFor(() => expect(location.hash).toMatch(/^#\/page\//));
+    const made = [...store.pages.values()].find((p) => p.title === "Standup")!;
+    expect(made.body).toBe(`---\ntags: [work]\ndate: 2026-11-03\n---\nAgenda\n`);
+    expect(document.getElementById("note")!.textContent).toContain("Converted to note");
+    await store.flush();
+    expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" && r.path === "/calendar_events/e1")).toBe(true);
+
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")).toBe(true));
+    const remade = server.state.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")!.body as Record<string, unknown>;
+    expect(remade).toMatchObject({ title: "Standup", starts_at: event.starts_at, description: "Agenda" });
+    const note = store.pages.get(store.serverId(made.id));
+    expect(!note || !!note.archived_at).toBe(true);
+    location.hash = "";
+    store.stop();
+  });
+
+  it("offers only Copy for an event from a connected calendar, including as an event made here", async () => {
+    const event = { id: "e2", title: "Dentist", starts_at: at(3, 13), ends_at: at(3, 14), all_day: false, source: "google", task_id: null };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    await pickMenu(["Copy as"]);
+    await vi.waitFor(() => expect(menuItems()).toEqual(["Copy as", "Task", "Event", "Note"]));
+    const copyAsEvent = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Event")!;
+    copyAsEvent.focus();
+    copyAsEvent.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(await closed).toBe(true);
+    // The copy opens in a sheet whose fields can be edited.
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".event-editor #event-title")?.disabled).toBe(false));
+    await store.flush();
+    const made = server.state.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/calendar_events")!.body as Record<string, unknown>;
+    expect(made).toMatchObject({ title: "Dentist", starts_at: event.starts_at, ends_at: event.ends_at });
+    expect([made.source ?? "aquamarine", made.extension_id, made.task_id]).toEqual(["aquamarine", undefined, undefined]);
+    expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" || r.path === "/calendar_events/e2")).toBe(false);
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".event-editor")).toBeNull());
+    store.stop();
+  });
+
+  it("offers Copy as Task and Note, not Event, for an event made here", async () => {
+    const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    void eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    await pickMenu(["Copy as"]);
+    await vi.waitFor(() => expect(menuItems()).toEqual(["Convert to", "Copy as", "Task", "Note"]));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    store.stop();
+  });
+});
+
 describe("repeating events", () => {
   // A class every Tuesday and Thursday from 3 November, and the one of
   // Thursday 5 November moved to the Friday.

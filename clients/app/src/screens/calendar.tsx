@@ -16,7 +16,7 @@ import { attempt, undoNote } from "../notify";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
-import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, seriesEnd, seriesStart, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
+import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
@@ -24,7 +24,7 @@ import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Globe, Link2, MapPin, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -37,6 +37,8 @@ import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTim
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
+import { convertRecord, convertible, eventCopy, type ConvertMode, type RecordKind } from "../convert";
+import { ConvertItems } from "./convert_menu";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -742,6 +744,9 @@ export interface EventEditorOptions {
   locations?: string[];
   // The zone the calendar is shown in: a new event's zone.
   zone?: string;
+  // Aborted when the event is gone, as on Undo of the convert that made it:
+  // the sheet closes and a Save from it writes nothing.
+  signal?: AbortSignal;
 }
 
 // Which occurrences of a repeating event a change applies to.
@@ -781,6 +786,7 @@ const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: s
 // event was saved or deleted, false when the dialog was dismissed.
 export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
   const result = await openDialog<boolean | { patch: Partial<Task>; parseTitle: boolean }>((close) => {
+    options.signal?.addEventListener("abort", () => close(false), { once: true });
     const guard = unsavedGuard(() => close(false));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
@@ -933,6 +939,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
 
   async function save() {
     if (readOnly) return false;
+    if (props.options.signal?.aborted) return false;
     if (!external) {
       if (!title().trim()) { titleInput.focus(); return false; }
       if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
@@ -979,10 +986,6 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     let changed: CalendarEvent[] = [];
     // An event whose text this device does not have cannot be made again.
     const readable = (e: CalendarEvent) => !e.locked && !!e.title;
-    const remade =(e: CalendarEvent): Partial<CalendarEvent> => {
-      const { title, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date } = e;
-      return { title, starts_at: seriesStart(e), ends_at: seriesEnd(e), timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date };
-    };
     if (wasRepeating) {
       // Deleting every event also deletes the ones changed on their own
       // (the server does it), unless they are kept as plain events first.
@@ -1009,7 +1012,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         props.onClose(true);
         undoNote(scope === "one" ? "Deleted this event" : "Deleted this and following events", () => {
           props.store.updateEvent(event.id, before);
-          for (const one of later.filter(readable)) props.store.createEvent(remade(one));
+          for (const one of later.filter(readable)) props.store.createEvent(eventCopy(one));
         });
         return;
       }
@@ -1019,9 +1022,25 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     props.onClose(true);
     if (!remakeable) return;
     undoNote(`Deleted ${event.title || "event"}`, () => {
-      const id = props.store.createEvent(remade(event));
-      for (const one of changed.filter(readable)) props.store.createEvent({ ...remade(one), series_id: id });
+      const id = props.store.createEvent(eventCopy(event));
+      for (const one of changed.filter(readable)) props.store.createEvent({ ...eventCopy(one), series_id: id });
     });
+  }
+
+  // Saves edits made in the sheet first so they carry over, except on a
+  // repeating event, whose save asks which events it is for. A convert of
+  // all of a repeating event takes the events changed on their own with
+  // it, so Undo can make them again as Delete's does.
+  const shown = () => JSON.stringify([attrs(), ruleText()]);
+  const openedAs = existing ? shown() : "";
+  async function convertTo(to: RecordKind, mode: ConvertMode) {
+    const event = existing!;
+    const edited = shown() !== openedAs;
+    if (wasRepeating || !edited) props.onClose(true);
+    else if (!(await save())) return;
+    const saved = wasRepeating || !edited ? event : { ...event, ...(external ? attrs() : withRule(attrs(), repeat())) };
+    const changed = wasRepeating && mode === "convert" ? await changedOccurrences(props.store, event.id) : [];
+    await convertRecord(props.store, { kind: "event", event: saved, changed }, to, mode);
   }
 
   // The same title and time, as a scheduled task instead.
@@ -1150,6 +1169,14 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </Show>
       <div class="form-actions">
         <Show when={existing && !external}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
+        <Show when={existing && !existing.locked}>
+          <DropdownMenu>
+            <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
         <span class="muted end" role="status">{status()}</span>
         <Show when={!readOnly} fallback={<Button type="button" variant="outline" onClick={() => props.onClose(false)}>Close</Button>}>
           <Button type="submit">Save</Button>
