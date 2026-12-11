@@ -88,6 +88,8 @@ function read(from: Original, ctx: ConvertContext, out: Notes): Fields {
     const t = from.task;
     const checklist = from.subtasks.map((s) => `- [${s.status === "done" ? "x" : " "}] ${s.title}`).join("\n");
     const start = t.scheduled_at ? new Date(t.scheduled_at) : null;
+    // Only tasks send reminders.
+    if (t.reminder_minutes != null) out.dropped.push("The reminder wasn't kept");
     return {
       from: "task", title: t.title, text: joined([t.notes, checklist]), tags: t.tags || [], refs: t.record_refs || [],
       location: t.location || null, category: t.category || null,
