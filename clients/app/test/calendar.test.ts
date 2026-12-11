@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { lanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, addDays } from "../src/calendar";
+import { lanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, addDays, addCycle } from "../src/calendar";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 4, h, m);
 const timed = (item: string, start: Date, end: Date) => ({ item, start, end });
@@ -110,5 +110,21 @@ describe("calendar placement", () => {
     expect(weekStart("2026-11-01", true)).toBe("2026-11-01");
     expect(weekStart("2026-11-02", false)).toBe("2026-11-02");
     expect(addDays("2026-11-30", 7)).toBe("2026-12-07");
+  });
+
+  // Month ends as recurrence.rs steps them (its "month_end" case: Jan 31
+  // repeats on Feb 28 and Mar 31).
+  it.each([
+    ["2026-11-30", 3, "day", "2026-12-03"],
+    ["2026-12-29", 2, "week", "2027-01-12"],
+    ["2026-01-31", 1, "month", "2026-02-28"],
+    ["2026-01-31", 2, "month", "2026-03-31"],
+    ["2028-01-31", 1, "month", "2028-02-29"],
+    ["2026-08-31", 3, "month", "2026-11-30"],
+    ["2026-11-15", 3, "month", "2027-02-15"],
+    ["2028-02-29", 1, "year", "2029-02-28"],
+    ["2026-03-10", 2, "year", "2028-03-10"]
+  ] as const)("adds a cycle: %s + %i %s is %s", (from, every, unit, expected) => {
+    expect(addCycle(from, { every, unit })).toBe(expected);
   });
 });
