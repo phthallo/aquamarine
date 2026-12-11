@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { CODE_REFUSALS, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { App } from "../src/app";
 import { About } from "../src/screens/settings/about";
+import { UNREACHABLE } from "../src/api";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -38,6 +39,57 @@ describe("a plain http server address", () => {
     const store = new Store(memoryStorage({ server: "http://192.168.1.5:3000", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
     const { container } = render(() => <About store={store} />);
     expect(container.textContent).toContain(warning);
+    store.stop();
+  });
+});
+
+describe("the server choice in a build with a hosted server", () => {
+  const hosted = "https://hosted.example";
+  beforeEach(() => { vi.stubEnv("VITE_DEFAULT_SERVER", `${hosted}/`); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  const option = (root: HTMLElement, label: string) =>
+    [...root.querySelectorAll<HTMLInputElement>("input[name=server-choice]")].find((i) => i.closest("label")?.textContent?.startsWith(label))!;
+  const press = (root: HTMLElement, label: string) => fireEvent.click([...root.querySelectorAll("button")].find((b) => b.textContent === label)!);
+
+  it("starts on the hosted server, with no address to type, and connects to it", async () => {
+    const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
+    const { container } = render(() => <App store={store} />);
+    expect(container.querySelector(".gate-main h1")?.textContent).toBe("Where are your notes?");
+    expect(option(container, "hosted.example").checked).toBe(true);
+    expect(field(container, "Server")).toBeUndefined();
+    press(container, "Continue");
+    await wait();
+    expect(store.server).toBe(hosted);
+    store.stop();
+  });
+
+  it("keeps my own server chosen and says why under the field when it can't be reached", async () => {
+    const server = fakeServer();
+    const fetch: typeof globalThis.fetch = (url, init) => String(url).startsWith("https://down.example") ? Promise.reject(new TypeError("Failed to fetch")) : server.fetch(url, init);
+    const store = new Store(memoryStorage({}), { fetch });
+    const { container } = render(() => <App store={store} />);
+    fireEvent.click(option(container, "My own server"));
+    await wait();
+    const input = field(container, "Server");
+    expect(document.activeElement).toBe(input);
+    fireEvent.input(input, { target: { value: "https://down.example" } });
+    press(container, "Continue");
+    await wait();
+    expect(store.connected).toBe(false);
+    expect(option(container, "My own server").checked).toBe(true);
+    expect(input.closest(".field")?.textContent).toContain(UNREACHABLE);
+    store.stop();
+  });
+
+  it("opens on my own server and its address after Change server", async () => {
+    const store = new Store(memoryStorage({ server: "https://own.example", signin_github: "true", signin_email: "true" }), { fetch: fakeServer().fetch });
+    const { container } = render(() => <App store={store} />);
+    await wait();
+    press(container, "Change server");
+    await wait();
+    expect(option(container, "My own server").checked).toBe(true);
+    expect(field(container, "Server").value).toBe("https://own.example");
     store.stop();
   });
 });
