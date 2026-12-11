@@ -34,6 +34,9 @@ export interface Task {
   recurrence?: string | null;
   // The next occurrence counts from the completion day, not the due date.
   repeat_from_completion?: boolean;
+  // Minutes before the scheduled time, or before 09:00 on the due date,
+  // that the server sends a reminder.
+  reminder_minutes?: number | null;
   completed_at?: string | null;
   paused_at?: string | null;
   created_at?: string;
@@ -217,6 +220,22 @@ export interface PublishingDomain {
   verified_at: string | null;
   records: { type: string; name: string; value: string }[];
   publications: { title: string; path: string; live: boolean }[];
+}
+
+// Earlier text of a note, as `GET /pages/:id/versions` lists it.
+export interface PageVersion {
+  id: string;
+  // When the note last held this text.
+  saved_at: string;
+}
+
+// One version; a sealed one comes as its ciphertext, for the device to open.
+export interface PageVersionText extends PageVersion {
+  page_id: string;
+  title?: string;
+  body?: string;
+  ciphertext?: string;
+  key_version?: number;
 }
 
 export interface Page {

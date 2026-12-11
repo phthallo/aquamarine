@@ -621,6 +621,12 @@ async fn update(
         .bind(super::ai::actions::SEALED_PAGE_UNDO)
         .execute(&mut *tx)
         .await?;
+        // Earlier text of a page is plain, or sealed under the key this
+        // move drops.
+        sqlx::query("DELETE FROM page_versions WHERE account_id = $1")
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
         rewrite_attached(&mut tx, account, version_column, &params).await?;
         rewrite_attachments(&mut tx, account, version_column, &params).await?;
     }

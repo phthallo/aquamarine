@@ -328,6 +328,7 @@ async fn export_json_value(
         ("due_on", Date),
         ("scheduled_at", At),
         ("recurrence", Text),
+        ("reminder_minutes", Int),
         ("completed_at", At),
         ("created_at", At),
     ];

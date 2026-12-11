@@ -355,7 +355,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links). An optional `id` (a UUID the client picks) makes retries safe: a repeat answers the task it made with 200, an `id` another workspace holds is refused with 409, and the `id` of a task deleted in the last 90 days answers 410."
+          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `reminder_minutes` (0 to 10080: a notification this many minutes before `scheduled_at`, or before 09:00 on `due_on` in the workspace's time zone; null removes it), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links). An optional `id` (a UUID the client picks) makes retries safe: a repeat answers the task it made with 200, an `id` another workspace holds is refused with 409, and the `id` of a task deleted in the last 90 days answers 410."
         },
         {
           "verbs": [
@@ -528,6 +528,26 @@
             "write:notes"
           ],
           "description": "Copies a page with its template placeholders filled in."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages/:id/versions",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "Earlier versions of a page, newest first, as `id` and `saved_at` (when the page last held that text). A save that changes the title or body keeps the text it replaces, at most once per 10 minutes; a page keeps its newest 50."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages/:id/versions/:version_id",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "One version's `title` and `body`; for a sealed page, the `ciphertext` and `key_version` it had, unless the request's keys open it."
         },
         {
           "verbs": [
@@ -2522,6 +2542,12 @@
           "description": null
         },
         {
+          "name": "reminder_minutes",
+          "type": "integer 0–10080",
+          "required": false,
+          "description": "Send a reminder this many minutes before the task's scheduled time, or before 09:00 on its due date; null removes it"
+        },
+        {
           "name": "project_id",
           "type": "string",
           "required": false,
@@ -2605,6 +2631,12 @@
           "type": "integer",
           "required": false,
           "description": null
+        },
+        {
+          "name": "reminder_minutes",
+          "type": "integer 0–10080",
+          "required": false,
+          "description": "Send a reminder this many minutes before the task's scheduled time, or before 09:00 on its due date; null removes it"
         },
         {
           "name": "project_id",

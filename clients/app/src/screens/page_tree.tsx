@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, For, Show } from "solid-js";
-import { ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
+import { ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
+import { setTemplate } from "./templates";
 import { useStore } from "../solid";
 import { isNote, type Store } from "../store";
 import type { Page } from "../types";
@@ -129,6 +130,7 @@ export function PageTree(props: TreeProps) {
     return (
       <Show when={renaming() === p.page.id} fallback={<>
         <span class="title">{p.page.title || "Untitled"}</span>
+        <Show when={p.page.template}><span class="tree-note">template</span></Show>
         <Show when={store().draftError(p.page.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
       </>}>
         <input
@@ -241,7 +243,10 @@ export function PageTree(props: TreeProps) {
           <ContextMenuItem onSelect={() => attempt(() => props.store.favoritePage(p.page.id))}>
             <Star size={14} />{p.page.favorite ? "Remove from favorites" : "Add to favorites"}
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => duplicate(p.page)}><Copy size={14} />Duplicate</ContextMenuItem>
+          <ContextMenuItem onSelect={() => duplicate(p.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => setTemplate(props.store, p.page.id, !p.page.template)}>
+            <LayoutTemplate size={14} />{p.page.template ? "Stop using as template" : "Use as template"}
+          </ContextMenuItem>
         </Show>
         <Show when={destinations(p.page).length}>
           <ContextMenuSub overlap gutter={4}>

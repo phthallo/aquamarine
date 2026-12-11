@@ -326,4 +326,34 @@ describe("the all-day row", () => {
     expect(titles(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Away ${n}`));
     store.stop();
   });
+
+  it("marks the days that have a daily note and opens the note from the mark", async () => {
+    const note = (id: string, title: string, extra = {}) => ({ id, title, body: "", tags: [], links: [], updated_at: "2026-11-03T10:00:00Z", ...extra });
+    const server = fakeServer({ pages: [note("p1", "2026-11-03"), note("p2", "2026-11-04", { template: true }), note("p3", "2026-11-05", { archived_at: "2026-11-03T11:00:00Z" })] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { page: vi.fn() } as unknown as Nav;
+    screen = calendarScreen(store, nav);
+    document.body.append(screen.el);
+    await wait();
+    const marks = [...screen.el.querySelectorAll<HTMLButtonElement>(".week .head .day-note")];
+    expect(marks.map((b) => b.getAttribute("aria-label"))).toEqual([expect.stringContaining("3")]);
+    marks[0].click();
+    expect(nav.page).toHaveBeenCalledWith("p1");
+    store.stop();
+  });
+});
+
+describe("weekly notes", () => {
+  it("makes the week's note once, in Weekly notes, from the Weekly note template", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Weekly note", body: "# Week of {{date}}", template: true, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const made = await store.weeklyPageFor("2026-11-02");
+    expect(made.title).toBe("2026-W45");
+    expect(made.body).toBe("# Week of 2026-11-02");
+    expect(store.pages.get(made.parent_id!)?.title).toBe("Weekly notes");
+    expect((await store.weeklyPageFor("2026-11-02")).id).toBe(made.id);
+    store.stop();
+  });
 });

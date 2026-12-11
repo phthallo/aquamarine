@@ -1,6 +1,6 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -33,6 +33,8 @@ import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields"
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
 import { confirm } from "./confirm";
+import { openNoteHistory } from "./note_history";
+import { newFromTemplate, setTemplate } from "./templates";
 import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } from "./publish";
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
@@ -73,6 +75,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
           { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
             { label: "New note", icon: FilePlus, run: () => props.nav.newPage() },
+            { label: "New note from template", icon: LayoutTemplate, run: () => newFromTemplate(props.store, props.nav) },
             { label: "New folder", icon: FolderPlus, run: () => tree?.create("folder") },
             { label: "New section", icon: Rows3, run: () => tree?.create("section") }
           ] }
@@ -321,6 +324,14 @@ function PageEditor(props: PageViewProps) {
     if (state() === "Editing" || state() === "Not saved" || checking) save(true);
   }
 
+  // An unsaved edit is saved first, so a restored version is not then
+  // overwritten by it.
+  async function history(id: string) {
+    flush();
+    await saving;
+    openNoteHistory(props.store, id);
+  }
+
   // The first editor mounts after its chunk loads, so a focus asked for
   // before then waits for the editor's ref.
   let focusPending = false;
@@ -466,6 +477,10 @@ function PageEditor(props: PageViewProps) {
       { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
       { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
       { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
+      { label: "Note history", glyph: History, aliases: ["versions", "revisions", "restore version"], run: () => history(p.id) },
+      p.template
+        ? { label: "Stop using as template", glyph: LayoutTemplate, run: () => setTemplate(props.store, p.id, false) }
+        : { label: "Use as template", glyph: LayoutTemplate, aliases: ["make template", "save as template"], run: () => setTemplate(props.store, p.id, true) },
       p.archived_at
         ? { label: "Restore note", glyph: ArchiveRestore, aliases: ["restore page", "unarchive"], run: () => attempt(() => props.store.restorePage(p.id)) }
         : { label: "Archive note", glyph: Archive, aliases: ["delete", "trash", "archive page"], run: archive }
@@ -573,6 +588,7 @@ function PageEditor(props: PageViewProps) {
       <div class="toolbar">
         <span class="save-state">{shownState()}</span>
         <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
+        <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         <span class="spacer" />
         <Segmented
           class="mode"
@@ -592,7 +608,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} /></Show>
             </span>
           )}
         </Show>
@@ -676,7 +692,7 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
-function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void }) {
+function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void }) {
   const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
   const anyway = () => (suggestionSaves(), suggestAnyway(props.store, props.pageId));
   // Read when the menu opens, not on every keystroke. The model's reading,
@@ -698,6 +714,8 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
+        <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
+        <DropdownMenuCheckboxItem checked={!!props.store.pages.get(props.pageId)?.template} onChange={(on: boolean) => setTemplate(props.store, props.pageId, on)}>Use as template</DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>

@@ -25,6 +25,7 @@
     "source_anchor": null,
     "created_by": null, "created_by_kind": null, "subtasks_done": 0, "subtasks_total": 0,
     "repeat_from_completion": false,
+    "reminder_minutes": null,
     "completed_at": null,
     "paused_at": "2026-11-12T00:00:00.000Z",
     "position": 0,
