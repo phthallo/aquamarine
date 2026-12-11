@@ -496,10 +496,12 @@ fn calendar_range(env: &Env) -> Outcome {
 
 const FEED_PORT: u16 = 3941;
 
-/// Serves `/school.ics` (a weekly class from tomorrow, three times) and
-/// `/page.html` (a sign-in page) on a loopback port until `stop`.
+/// Serves `/school.ics` (a weekly class from tomorrow, three times, with an
+/// ETag it answers 304 to) and `/page.html` (a sign-in page) on a loopback
+/// port until `stop`; every request fails with 503 while `down`.
 fn serve_feed(
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    down: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
@@ -529,15 +531,23 @@ fn serve_feed(
                     Ok(n) => data.extend_from_slice(&buf[..n]),
                 }
             }
-            let head = String::from_utf8_lossy(&data);
-            let (kind, body) = if head.starts_with("GET /school.ics") {
-                ("text/calendar", ics.as_str())
+            let head = String::from_utf8_lossy(&data).to_ascii_lowercase();
+            let (status, kind, body) = if down.load(Ordering::Relaxed) {
+                ("503 Service Unavailable", "text/plain", "")
+            } else if !head.starts_with("get /school.ics") {
+                (
+                    "200 OK",
+                    "text/html",
+                    "<!doctype html><title>Sign in</title>",
+                )
+            } else if head.contains("if-none-match: \"v1\"") {
+                ("304 Not Modified", "text/calendar", "")
             } else {
-                ("text/html", "<!doctype html><title>Sign in</title>")
+                ("200 OK", "text/calendar", ics.as_str())
             };
             let _ = stream.write_all(
                 format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 )
                 .as_bytes(),
@@ -553,14 +563,17 @@ fn feeds(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let stop = Arc::new(AtomicBool::new(false));
-    let server = serve_feed(stop.clone())?;
-    let result = feed_checks(env);
+    let down = Arc::new(AtomicBool::new(false));
+    let server = serve_feed(stop.clone(), down.clone())?;
+    let result = feed_checks(env, &down);
     stop.store(true, Ordering::Relaxed);
     let _ = server.join();
     result
 }
 
-fn feed_checks(env: &Env) -> Outcome {
+fn feed_checks(env: &Env, down: &std::sync::atomic::AtomicBool) -> Outcome {
+    use std::sync::atomic::Ordering;
+
     let ws = env.workspace()?;
     let url = format!("http://127.0.0.1:{FEED_PORT}/school.ics?token=secret");
     let added = ws.post("/calendar_feeds", json!({ "url": url }))?;
@@ -639,6 +652,25 @@ fn feed_checks(env: &Env) -> Outcome {
         &format!("/calendar_feeds/{feed}"),
         json!({ "visible": true }),
     )?;
+    ws.get(&range)?
+        .same("/days/0/events/0/title", json!("Maths"))?;
+
+    // Shown again while the calendar is down: the next fetch must not send
+    // the old ETag, or its 304 would leave the feed with no events.
+    ws.patch(
+        &format!("/calendar_feeds/{feed}"),
+        json!({ "visible": false }),
+    )?;
+    down.store(true, Ordering::Relaxed);
+    ws.patch(
+        &format!("/calendar_feeds/{feed}"),
+        json!({ "visible": true }),
+    )?
+    .same("/visible", json!(true))?;
+    ws.get(&range)?.same("/days/0/events", json!([]))?;
+    down.store(false, Ordering::Relaxed);
+    ws.post(&format!("/calendar_feeds/{feed}/refresh"), json!({}))?
+        .status(200)?;
     ws.get(&range)?
         .same("/days/0/events/0/title", json!("Maths"))?;
 

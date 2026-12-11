@@ -873,7 +873,8 @@ pub(crate) async fn replace_rows(
     Ok(gone + written > 0)
 }
 
-/// Drops a hidden feed's rows; showing it again fetches them.
+/// Drops a hidden feed's rows; showing it again fetches them. The
+/// validators go with them, as a 304 would leave the feed with no rows.
 pub(crate) async fn clear_rows(
     conn: &mut PgConnection,
     account: Uuid,
@@ -884,6 +885,14 @@ pub(crate) async fn clear_rows(
         .bind(feed)
         .execute(&mut *conn)
         .await?;
+    sqlx::query(
+        "UPDATE calendar_feeds SET etag = NULL, last_modified = NULL, synced_at = NULL \
+         WHERE account_id = $1 AND id = $2",
+    )
+    .bind(account)
+    .bind(feed)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
