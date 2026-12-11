@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { lanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, addDays } from "../src/calendar";
+import { lanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, weekTitle, addDays } from "../src/calendar";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 4, h, m);
 const timed = (item: string, start: Date, end: Date) => ({ item, start, end });
@@ -110,5 +110,16 @@ describe("calendar placement", () => {
     expect(weekStart("2026-11-01", true)).toBe("2026-11-01");
     expect(weekStart("2026-11-02", false)).toBe("2026-11-02");
     expect(addDays("2026-11-30", 7)).toBe("2026-12-07");
+  });
+
+  it.each([
+    ["a Monday-start week", "2026-12-07", "2026-W50"],
+    ["the same week starting on Sunday", "2026-12-06", "2026-W50"],
+    ["a 53rd week", "2026-12-28", "2026-W53"],
+    ["a week in December that belongs to the next year", "2024-12-30", "2025-W01"],
+    ["a Sunday-start week across new year", "2020-12-27", "2020-W53"],
+    ["a Saturday-start week", "2027-01-02", "2027-W01"]
+  ])("titles the weekly note of %s", (_, start, title) => {
+    expect(weekTitle(start)).toBe(title);
   });
 });

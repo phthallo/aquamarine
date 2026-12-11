@@ -128,6 +128,16 @@ After any of these the user is on the daily note, or on the screen they were on 
 - **Placeholder dates.** Both `{{date}}` and `{{title}}` become the note's date in a daily note, since its title is the date.
 - **Two clicks in a row, or two devices at once,** get the same note: the server takes a lock for the workspace before it looks for today's note, so the second request waits and finds the first one's note. Two devices that each make the note while offline, or in an encrypted workspace, still make two.
 
+## Weekly notes
+
+"Weekly note" in the palette (this week) and in the calendar's "More actions" menu (the week on screen) opens the week's note, and makes it when this device has none.
+
+- **Title.** The ISO week, as "2026-W50": the ISO week of the Monday among the week's seven days, so a week that starts on Sunday or Saturday by the week start setting gets the number of the ISO week it mostly overlaps. Any active note by that title, in any folder, is the weekly note; a template is not.
+- **Where and from what.** A new weekly note goes in a top-level "Weekly notes" folder, made when missing, and starts from the template titled "Weekly note" if there is one, with `{{date}}` as the week's first day and `{{title}}` as the week's title. When the template's body is not on this device yet it is loaded first; offline it cannot be, and the note starts blank.
+- **Made on this device.** Unlike today's daily note, the server never makes a weekly note. Two devices offline in the same week can make two.
+- **Encrypted workspaces** follow the daily note's rules: no key, no note; a note whose title this device cannot read yet stops a new one being made ("The note for 2026-W50 isn't on this device yet.").
+- **Archived.** When the only note by that title is archived, the action says "The note for 2026-W50 is archived." and makes nothing.
+
 ## Open questions and verification
 
 - **Not confirmed.** What the screen shows when the user navigates away before the answer; whether a template note in a section matches; the effect of two "Daily note" templates.

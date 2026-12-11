@@ -23,7 +23,8 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, Keyboard, LayoutTemplate } from "lucide-solid";
+import { Bug, CalendarRange, Keyboard, LayoutTemplate } from "lucide-solid";
+import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
@@ -516,6 +517,10 @@ export function Shell(props: { store: Store }) {
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
+      { label: "Weekly note", kind: "Do", glyph: CalendarRange, aliases: ["this week's note", "week note"], run: () => attempt(async () => {
+        const start = weekStart(s.today?.date || isoDate(new Date()), s.pref("week_start") === "sunday");
+        nav.page((await s.weeklyPageFor(start)).id);
+      }) },
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: desktop("Mod+T"), run: () => ws.openTab(s.pref("start_page") || "today") },
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
       focus

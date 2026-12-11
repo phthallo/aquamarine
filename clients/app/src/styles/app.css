@@ -2778,6 +2778,11 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 .calendar-page .week-wrap { flex: 1; min-height: 120px; overflow: hidden auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .calendar-page .week { border: 0; border-radius: 0; overflow: visible; }
 .calendar-page .week > .head { position: sticky; top: 0; z-index: var(--z-sticky); }
+/* A day with a daily note: a small link in the head's corner, quiet until pointed at. */
+:where(.week .head) { position: relative; }
+.week .head .day-note { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; background: none; border-radius: var(--radius); color: var(--ink-3); }
+.week .head .day-note:focus-visible { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .week .head .day-note:hover { color: var(--ink); background: var(--surface-2); } }
 /* Fit day: the grid takes exactly the scroll area's height. */
 .calendar-page .week-wrap { display: flex; flex-direction: column; }
 .calendar-page .week { flex: none; }
