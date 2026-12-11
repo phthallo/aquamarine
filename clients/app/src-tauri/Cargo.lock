@@ -87,7 +87,7 @@ name = "aquamarine"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
- "base64 0.22.1",
+ "base64 0.23.1",
  "dbus",
  "hkdf 0.12.4",
  "hmac 0.12.1",
