@@ -47,6 +47,42 @@ function localDay(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+// Dates and renewal events go by the workspace's zone, so devices in other
+// zones plan the same events and don't keep rewriting each other's.
+function zoneParts(at, zone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric"
+  }).formatToParts(at);
+  return Object.fromEntries(parts.map((p) => [p.type, Number(p.value)]));
+}
+
+function dayIn(date, zone) {
+  if (!zone) return localDay(date);
+  const p = zoneParts(date, zone);
+  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+// The start of `ymd` in `zone`.
+function midnightIn(ymd, zone) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!zone) return new Date(y, m - 1, d);
+  const wall = Date.UTC(y, m - 1, d);
+  const offset = (at) => {
+    const p = zoneParts(new Date(at), zone);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - at;
+  };
+  return new Date(wall - offset(wall - offset(wall)));
+}
+
+async function workspaceZone() {
+  const zone = (await aquamarine.workspace.info().catch(() => null))?.timezone;
+  try {
+    return zone && new Intl.DateTimeFormat("en-US", { timeZone: zone }) ? zone : null;
+  } catch {
+    return null;
+  }
+}
+
 function addDays(ymd, by) {
   const [y, m, d] = ymd.split("-").map(Number);
   return localDay(new Date(y, m - 1, d + by));
@@ -199,11 +235,10 @@ function planFor(data, today) {
   };
 }
 
-function eventAttrs(wanted) {
-  const [y, m, d] = wanted.day.split("-").map(Number);
+function eventAttrs(wanted, zone) {
   return {
     title: wanted.title, all_day: true, recurrence: wanted.recurrence,
-    starts_at: new Date(y, m - 1, d).toISOString(), ends_at: new Date(y, m - 1, d + 1).toISOString()
+    starts_at: midnightIn(wanted.day, zone).toISOString(), ends_at: midnightIn(addDays(wanted.day, 1), zone).toISOString()
   };
 }
 
@@ -224,9 +259,9 @@ async function removeReminder(id) {
 }
 
 // Keeps one event per record, as wanted.
-async function syncEvent(record, wanted, events) {
+async function syncEvent(record, wanted, events, zone) {
   const mine = events.filter((e) => e.record_id === record.id);
-  const attrs = wanted && eventAttrs(wanted);
+  const attrs = wanted && eventAttrs(wanted, zone);
   const keep = attrs ? mine[0] : null;
   for (const e of mine) if (e !== keep) await aquamarine.calendar.delete(e.id);
   if (attrs && !keep) await aquamarine.calendar.create({ ...attrs, record_id: record.id });
@@ -261,7 +296,8 @@ function changes(data, patch) {
 }
 
 async function reconcileAll() {
-  const today = localDay(new Date());
+  const zone = await workspaceZone();
+  const today = dayIn(new Date(), zone);
   const records = await aquamarine.records.list(SUBS, { limit: LIST_LIMIT });
   const events = await aquamarine.calendar.list();
   let failed = false;
@@ -269,7 +305,7 @@ async function reconcileAll() {
     const plan = record.data && planFor(record.data, today);
     if (!plan) continue;
     const patch = { anchor: plan.anchor, next_renewal: plan.next };
-    await syncEvent(record, plan.event, events).catch(() => { failed = true; });
+    await syncEvent(record, plan.event, events, zone).catch(() => { failed = true; });
     await syncReminder(record.data, plan.reminder).then((fields) => Object.assign(patch, fields), () => { failed = true; });
     const changed = changes(record.data, patch);
     if (Object.keys(changed).length) {

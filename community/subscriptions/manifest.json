@@ -5,7 +5,7 @@
   "minAppVersion": "0.1.0",
   "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
   "author": "Aquamarine",
-  "scopes": ["read:tasks", "write:tasks", "read:calendar", "write:calendar"],
+  "scopes": ["read:tasks", "write:tasks", "read:calendar", "write:calendar", "read:workspace"],
   "main": "main.js",
   "collections": {
     "subscriptions": {

@@ -26,8 +26,8 @@ function communityFetch(url: string) {
   }
 }
 
-async function subscriptions() {
-  const server = fakeServer();
+async function subscriptions(preferences: Record<string, unknown> = {}) {
+  const server = fakeServer({ preferences });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
@@ -113,6 +113,18 @@ describe("subscriptions extension", () => {
     expect(s.data(id).next_renewal).toBe("2026-03-31");
     expect(s.openTasks()).toEqual([expect.objectContaining({ id: first[0].id, due_on: "2026-03-28" })]);
     expect(s.events()).toHaveLength(1);
+  });
+
+  it("puts the renewal at midnight in the workspace's zone, so devices in other zones plan the same event", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    // UTC+14: no device running the tests is in it.
+    const s = await subscriptions({ timezone: "Pacific/Kiritimati" });
+    const id = s.add({ name: "Rent", amount: 100, currency: "USD", cycle: "monthly", next_renewal: "2026-03-20", remind_days: 0 });
+    await s.list();
+    expect(s.events()).toEqual([expect.objectContaining({ record_id: id })]);
+    const [event] = s.events();
+    expect([Date.parse(event.starts_at), Date.parse(event.ends_at)]).toEqual([Date.parse("2026-03-19T10:00:00Z"), Date.parse("2026-03-20T10:00:00Z")]);
   });
 
   it("keeps a reminder the person retitled when its due date moves", async () => {
