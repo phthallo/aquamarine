@@ -4,7 +4,6 @@ import { Circle, CircleCheck, FileText, Folder, Repeat, Search, type LucideProps
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
-import { taskSheet } from "./tasks";
 
 export type Icon = Component<LucideProps>;
 
@@ -78,9 +77,23 @@ const LOCAL_ENOUGH = 4;
 const DEBOUNCE = 250;
 const SHOWN = 20;
 
+export type PaletteNav = Pick<Nav, "go" | "page" | "task" | "routine" | "open">;
+
 // Keyboard-first search over the app's actions and the records it can open.
 // The last row hands the query to the full search screen.
 export function Palette(props: { store: Store; nav: Nav; commands: () => PaletteItem[]; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
+      <DialogContent variant="launcher" class="palette">
+        <DialogTitle class="sr-only">Search and commands</DialogTitle>
+        <PaletteSearch {...props} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// The palette's field and results, which the launcher window shows without the dialog.
+export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: () => PaletteItem[]; onClose: () => void }) {
   const s = props.store;
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
@@ -109,7 +122,7 @@ export function Palette(props: { store: Store; nav: Nav; commands: () => Palette
         if (mine !== generation) return;
         setRemote([
           ...r.pages.map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
-          ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? CircleCheck : Circle, run: () => taskSheet(s, t.id) })),
+          ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(t.id) })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) }))
         ]);
@@ -143,33 +156,30 @@ export function Palette(props: { store: Store; nav: Nav; commands: () => Palette
     else if (e.key === "Enter") { e.preventDefault(); pick(selected()); }
   }
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent variant="launcher" class="palette">
-        <DialogTitle class="sr-only">Search and commands</DialogTitle>
-        <input
-          type="search"
-          placeholder="Search or run a command"
-          aria-label="Search or run a command"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="palette-list"
-          aria-autocomplete="list"
-          aria-activedescendant={items().length ? `palette-opt-${selected()}` : undefined}
-          value={query()}
-          onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }}
-          onKeyDown={keydown}
-          ref={(el) => queueMicrotask(() => el.focus())}
-        />
-        <ul id="palette-list" role="listbox" aria-label="Results">
-          <For each={items()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(item, idx) => (
-            <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
-              <Glyph of={item.glyph} />{item.label}
-              <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
-              <span class="kind">{item.kind}</span>
-            </li>
-          )}</For>
-        </ul>
-      </DialogContent>
-    </Dialog>
+    <>
+      <input
+        type="search"
+        placeholder="Search or run a command"
+        aria-label="Search or run a command"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="palette-list"
+        aria-autocomplete="list"
+        aria-activedescendant={items().length ? `palette-opt-${selected()}` : undefined}
+        value={query()}
+        onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }}
+        onKeyDown={keydown}
+        ref={(el) => queueMicrotask(() => el.focus())}
+      />
+      <ul id="palette-list" role="listbox" aria-label="Results">
+        <For each={items()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(item, idx) => (
+          <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
+            <Glyph of={item.glyph} />{item.label}
+            <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
+            <span class="kind">{item.kind}</span>
+          </li>
+        )}</For>
+      </ul>
+    </>
   );
 }

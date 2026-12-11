@@ -151,6 +151,9 @@ export interface StoreOptions {
   session?: Storage;
   // The workspace the page was opened for, ahead of the one this tab had.
   account?: string | null;
+  // A window beside the desktop app's main one (the launcher): it takes
+  // over no outbox but its own, as a second copy of the app does.
+  ownOutbox?: boolean;
 }
 
 // Text kept in the snapshot sealed with the workspace's key for pages or
@@ -865,7 +868,7 @@ export class Store extends EventTarget {
     const store = new Store(storage, { session: typeof sessionStorage === "undefined" ? undefined : sessionStorage, ...options });
     // Two copies of the app are separate processes, whose Web Locks don't
     // see each other's.
-    if (inTauri() && (await keychain<boolean>("first_instance").catch(() => true)) === false) {
+    if (options?.ownOutbox || (inTauri() && (await keychain<boolean>("first_instance").catch(() => true)) === false)) {
       store._tabKept = false;
       store._secondCopy = true;
       store._tab = store.newTab();

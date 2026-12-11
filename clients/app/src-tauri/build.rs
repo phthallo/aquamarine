@@ -34,6 +34,11 @@ const COMMANDS: &[&str] = &[
     "session_token_get",
     "session_token_set",
     "quit_hold",
+    "tray_status",
+    "launcher_hide",
+    "launcher_open",
+    "launcher_clipboard_url",
+    "launcher_key",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<String>) {

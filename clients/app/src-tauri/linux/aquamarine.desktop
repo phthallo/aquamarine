@@ -9,3 +9,8 @@ Icon={{icon}}
 Name=Aquamarine
 Terminal=false
 Type=Application
+Actions=quick-search;
+
+[Desktop Action quick-search]
+Name=Quick search
+Exec={{exec}} --launcher

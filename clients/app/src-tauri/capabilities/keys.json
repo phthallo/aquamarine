@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "keys",
-  "description": "Only the main window, loading the app's own files, may use the device key, the account key and the session token.",
-  "windows": ["main"],
+  "description": "Only the main window and the launcher, both loading the app's own files, may use the device key, the account key and the session token.",
+  "windows": ["main", "launcher"],
   "local": true,
   "permissions": [
     "allow-device-key-public",

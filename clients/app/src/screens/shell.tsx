@@ -43,6 +43,7 @@ import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { BottomNav, trackHeight } from "./bottom_nav";
 import { trackTyping } from "../ui/body-class";
+import { followLauncher } from "./launcher_target";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
@@ -228,6 +229,7 @@ export function Shell(props: { store: Store }) {
     open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra)),
     ai: () => openAi()
   };
+  followLauncher(nav);
   // Launched without a route: the saved active tab decides what opens.
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash });
 

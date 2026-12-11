@@ -30,6 +30,10 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function DayTray(props: {
   store: Store; nav: Pick<Nav, "go" | "task" | "page">; date: string; offset: number;
   route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
+  // After the box's words are handed to the note, with what settles once
+  // they are written and any AI reply to them has ended (the launcher
+  // closes then).
+  onSent?: (settled: Promise<unknown>) => void;
 }) {
   const store = useStore(props.store);
   const daily = () => store().dailyNoteOf(props.date);
@@ -151,8 +155,8 @@ export function DayTray(props: {
     }
   }
   function send(text: string) {
-    if (isToday()) void props.store.captureChat.send(text);
-    else void writeTo(text);
+    const settled = isToday() ? props.store.captureChat.send(text) : writeTo(text);
+    props.onSent?.(settled);
   }
   const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id));
 
