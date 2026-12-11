@@ -1456,6 +1456,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @container (min-width: 1000px) {
   .doc .line-value { float: right; margin-left: 16px; }
 }
+/* A line's value from the AI; an estimate until confirmed. */
+.doc .line-value-ai { cursor: pointer; }
+.doc .line-value-ai[data-estimate] { font-style: italic; }
+@media (hover: hover) and (pointer: fine) { .doc .line-value-ai:hover { color: var(--accent-text); } }
+.sg-value { display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
+.sg-value-input { width: 8em; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
 /* A section's total; clicking it lists the lines it adds up. */
 .doc .line-total { position: relative; }
 .doc .line-total-button { padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; cursor: pointer; }

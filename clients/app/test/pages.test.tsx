@@ -450,6 +450,60 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("estimates a value per line for a note that asks for them, and counts a value only once it is confirmed", async () => {
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const server = fakeServer({ pages: [{ id: "p1", title: "Food", body: "---\nvalues: calories\n---\nLunch:\n- eggs\n- toast\n- $4.50\n", updated_at: "2026-11-01T10:00:00Z" }] });
+    server.me.user.ai_enabled = true;
+    const asked: AiSuggestionRequest[] = [];
+    const KCAL: Record<string, number> = { eggs: 150, toast: 80 };
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      asked.push(body);
+      const values = body.paragraphs.flatMap((p) => {
+        const n = KCAL[p.text.replace(/^- /, "")];
+        return n ? [{ paragraph_id: p.id, number: n, unit: "kcal", estimate: true }] : [];
+      });
+      return new Response(JSON.stringify({ suggestions: [], values }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await showMode(screen, "Edit");
+    const labels = () => [...screen.el.querySelectorAll(".rich-host .line-value-ai")].map((s) => s.textContent);
+    const total = () => screen.el.querySelector(".rich-host .line-total-button")?.textContent ?? null;
+    // Lines already in the note are asked about; the amount is the note's own.
+    await vi.waitFor(() => expect(labels()).toEqual(["~150 kcal", "~80 kcal"]), { timeout: 4000 });
+    expect(asked).toHaveLength(1);
+    expect(asked[0].values).toEqual({ preset: "calories", prompt: null, goal: null });
+    expect(asked[0].paragraphs.map((p) => [p.text, p.context])).toEqual([["eggs", "Lunch:"], ["toast", "Lunch:"]]);
+    // Estimates are not added up; the amount on its own line is.
+    expect(total()).toBeNull();
+
+    q<HTMLElement>(screen.el, ".rich-host .line-value-ai").click();
+    choose("Confirm");
+    await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1));
+    expect(server.state.decisions[0]).toMatchObject({ page_id: "p1", kind: "value", decision: "confirmed", data: { text: "eggs", number: 150, unit: "kcal" } });
+    await vi.waitFor(() => expect(labels()).toEqual(["150 kcal", "~80 kcal"]));
+
+    // A value typed over is kept as typed, in the same row as before.
+    q<HTMLElement>(screen.el, ".rich-host .line-value-ai").click();
+    type(q(panel(), ".sg-value-input"), "2*90");
+    choose("Confirm");
+    await vi.waitFor(() => expect(labels()).toEqual(["180 kcal", "~80 kcal"]));
+    await vi.waitFor(() => expect(server.state.decisions[0]).toMatchObject({ decision: "typed", data: { number: 180, unit: "kcal" } }));
+    expect(server.state.decisions).toHaveLength(1);
+
+    screen.el.querySelectorAll<HTMLElement>(".rich-host .line-value-ai")[1].click();
+    choose("Confirm");
+    await vi.waitFor(() => expect(total()).toBe("260 kcal · $4.50"));
+    // Asked once: answers and decisions are kept.
+    expect(asked).toHaveLength(1);
+    screen.dispose!();
+  });
+
   it("stores a dismissal on the server, and a note opened elsewhere leaves that suggestion out", async () => {
     const pages = [
       { id: "p8", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },

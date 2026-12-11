@@ -31,6 +31,7 @@ pub mod settings;
 mod stream;
 pub mod suggestions;
 mod toolbox;
+mod values;
 mod web_fetch;
 pub mod web_search;
 mod workspace;

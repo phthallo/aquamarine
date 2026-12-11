@@ -188,6 +188,20 @@ Under a line ending in ":" (or a heading) with several to-dos, such as "next wee
 
 For a task or event made from an AI suggestion, the device remembers the words and what the record held. Words that became a link are no longer read by the AI, so this applies only where the words stayed text. If the words are edited later and the AI proposes different fields, the underline gets a dot ("outdated"). Its menu shows "Update task" or "Update event" with each change as "field: old → new", or "Keep as is". A field the user changed by hand on the record is never overwritten. In an encrypted workspace this memory is kept only until the app reloads.
 
+## Values
+
+A note can ask the AI for one value per line, such as the calories of each food or the cost of each purchase. Turn it on in the note's ⋯ → "Suggestions in this note" → "Values on each line", which offers Off, Budget, Calories, Protein, Time log, Estimates, Prices and "Custom…". "Custom…" asks what to estimate in one line ("caffeine in mg") and an optional goal ("400 mg a day"); with a preset on, "Set a goal…" adds the goal. The choice is kept in the note's frontmatter as `values: calories`, `values: "calories; goal: 2000 kcal"` or `values: "custom: caffeine in mg"`, so it reaches the workspace folder and Obsidian keeps it. With AI off, the item reads "Values on each line need AI" and opens Settings > Behaviour.
+
+- Every line gets a value except headings, lines ending in ":" with lines under them, lines of one character, and lines that already have one from the calculator (a sum, or an amount like `$4.50`). Lines already in the note are asked about too, since turning values on is the request.
+- Lines go to the model in groups of up to 8, two seconds after typing stops, never the line with the caret. Each line goes with the lines it sits under, as for suggestions. An answered line is not sent again in the same session.
+- A value shows at the end of its line in italics with a "~", for example `~450 kcal`. It is an estimate and does not count in totals.
+- Clicking it opens a card with the line, the number in an editable box with its unit beside it, "Confirm" and "Not this". "More options" holds "Insert as text" and "Remember this value". The box takes a sum too (`2*90`).
+- "Confirm" keeps the value, or the number typed over it, for the line; it then shows without the "~" and counts in totals. "Not this" hides the line's value. Both are kept on the server with the note's other suggestion decisions, sealed in an encrypted workspace, so every device shows the same. A line keeps one decision, changed in place when it is decided again. Changing the line's words or the lines it sits under makes it a new line.
+- "Insert as text" writes ` — 450 kcal` at the end of the line and counts it without showing the value twice.
+- "Remember this value" keeps the value for these words on this device, so the same line in any note gets it without asking the model, and confirms it.
+- Turned-down values are listed in "Suggestion history" with "Show again". Confirmed values are not listed, and line values never count toward the per-kind counts that decide autonomy.
+- The model gets a fixed prompt for values and the note's request in the user message. It never adds up: totals are worked out on the device (see [Sums in notes](../notes/sums.md)).
+
 ## Refusals
 
 | Situation | Answer | Editor |
@@ -195,6 +209,7 @@ For a task or event made from an AI suggestion, the device remembers the words a
 | AI is off | 403 "Turn on Use AI in Settings > Behaviour first." | AI layer off until the note is opened again, no message |
 | No provider | 422 "Add an AI provider in Settings > Models and tools first." | Same as 403 |
 | More than 8 paragraphs, one over 2,000 characters, a context over 300 characters, an `anchor_date` that is not a date, a note title over 200 characters, or more than 20 tags or a tag over 60 characters | 422 | Same as 403 |
+| A values request with an unknown preset, a custom one without a prompt, a prompt over 200 characters or a goal over 100, or either on more than one line | 422 | Values pause for 30 seconds |
 | More than 20 candidates, or one without an id, a known kind or a title, or a "record" without a collection | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |
 | Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." | Same as 403 |
 | Over 30 model requests a minute | 429 | Checking pauses for a minute, "checking paused" |
@@ -203,6 +218,7 @@ For a task or event made from an AI suggestion, the device remembers the words a
 ## Open questions and verification
 
 - Not confirmed: the screen after a refusal other than the pauses above, and whether "Point out mistakes" shares the 30-request limit with suggestions.
-- Kept tests: `clients/app/test/suggestions.test.ts` (finding suggestions, when an underline shows, the lines above a paragraph, messy notes, the plan label). `clients/app/test/suggest_ai.test.ts` (the policy, titles, "same as", updating an accepted record, and `AiSuggester`, including "checks a paragraph for mistakes once, after the caret leaves it or the writer pauses"). Contract cases in `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/suggestions-from-a-local-model`, `ai/suggestion-refusals`, `ai/suggestions-labelled-by-decision-model`, `ai/suggestions-without-decision-model`, `ai/suggestions-labelled-by-clef-without-key`, `ai/decision-model-refusals`, `ai/decision-model-test`, `ai/suggestion-references` and `ai/suggestions-in-prose`; and in `pages.rs`, `pages/suggestion-decisions` and `pages/suggestion-decisions-sealed`. No kept test covers the margin layout or the "Ask about this…" comments from the screen.
+- Kept tests: `clients/app/test/suggestions.test.ts` (finding suggestions, when an underline shows, the lines above a paragraph, messy notes, the plan label). `clients/app/test/suggest_ai.test.ts` (the policy, titles, "same as", updating an accepted record, and `AiSuggester`, including "checks a paragraph for mistakes once, after the caret leaves it or the writer pauses"). Contract cases in `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/suggestions-from-a-local-model`, `ai/suggestion-refusals`, `ai/suggestions-labelled-by-decision-model`, `ai/suggestions-without-decision-model`, `ai/suggestions-labelled-by-clef-without-key`, `ai/decision-model-refusals`, `ai/decision-model-test`, `ai/suggestion-references` and `ai/suggestions-in-prose`; and in `pages.rs`, `pages/suggestion-decisions` and `pages/suggestion-decisions-sealed`. No kept test covers the margin layout or the "Ask about this…" comments from the screen. Values: the "estimates a value per line" case in `clients/app/test/pages.test.tsx`, the "values setting" table in `clients/app/test/line_values.test.ts`, the unit tests in `crates/aquamarine-server/src/routes/ai/values.rs`, and the value row in `pages/suggestion-decisions`.
+- Not done: the Markdown export does not append confirmed values yet (the server writes the zip and does not read line values).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

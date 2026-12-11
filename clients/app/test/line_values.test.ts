@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { calculate, deviceLocale, type CalcOptions, type Rates } from "../src/line_values/calc";
 import { placeValues } from "../src/editor/line_values";
 import { sourceBlocks } from "../src/suggestions";
+import { readValuesSpec, writeValuesSpec } from "../src/line_values/ai_values";
+import { properties, setProperties } from "../src/markdown";
 
 // Tuesday 3 Nov 2026, as in date_phrases.test.ts.
 const TUESDAY = "2026-11-03";
@@ -173,5 +175,32 @@ describe("totals", () => {
     ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h · 30 min"]], "6 h · 30 min"]
   ])("%s", (_name, doc, sections, note) => {
     expect(totals(doc)).toEqual({ sections, note });
+  });
+});
+
+// `values:` in the frontmatter, as written by hand or in Obsidian.
+describe("values setting", () => {
+  it.each([
+    ["values: calories", { preset: "calories", prompt: null, goal: null }],
+    ["values: Time log", { preset: "time_log", prompt: null, goal: null }],
+    ["values: time-log", { preset: "time_log", prompt: null, goal: null }],
+    ["values: 'calories; goal: 2000 kcal'", { preset: "calories", prompt: null, goal: "2000 kcal" }],
+    ["values: \"custom: caffeine in mg\"", { preset: "custom", prompt: "caffeine in mg", goal: null }],
+    ["values: \"Custom: steps; Goal: 10000 a day\"", { preset: "custom", prompt: "steps", goal: "10000 a day" }],
+    ["values: weather", null],
+    ["values: \"custom: \"", null],
+    ["values:", null],
+    ["tags: food", null]
+  ])("%s", (line, spec) => {
+    expect(readValuesSpec(properties(`---\n${line}\n---\nLunch\n`).values)).toEqual(spec);
+  });
+
+  it.each([
+    { preset: "calories", prompt: null, goal: null },
+    { preset: "protein", prompt: null, goal: "150 g" },
+    { preset: "custom", prompt: "caffeine: mg, from \"coffee\"", goal: "400 mg # a day" }
+  ])("writes $preset so it reads back the same", (spec) => {
+    const body = setProperties("Lunch\n", { values: writeValuesSpec(spec) });
+    expect(readValuesSpec(properties(body).values)).toEqual(spec);
   });
 });

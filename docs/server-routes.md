@@ -723,6 +723,17 @@ reads as one "About this note" line. Each suggestion may carry `owner`, how
 likely it is the writer's own plan, and the answer carries `note_kind`, the
 model's label for the note or null.
 
+A request with `values: {preset, prompt, goal}` only estimates each
+paragraph's value of what the note tracks and answers `values: [{paragraph_id,
+number, unit, estimate}]` with empty suggestions. The preset is one of
+`budget`, `calories`, `protein`, `time_log`, `estimates`, `prices` or
+`custom`, which needs a prompt (at most 200 characters, one line); the goal
+is at most 100. The answers are kept in memory under keys of their own, and
+the request counts toward the same rate limit. Line values are kept in
+`suggestion_decisions` as kind `value` with decision `confirmed`, `typed` or
+`dismissed`; they have their own cap of 2,000 rows per person and page and
+are left out of the counts.
+
 `ai/suggestions-from-a-local-model` points an Anthropic kind provider at a
 listener on 127.0.0.1:3993 and checks both stages, the cache and the blanks;
 `ai/suggestion-refusals` covers AI off, no provider, the limits, scoped

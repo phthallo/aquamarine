@@ -1120,6 +1120,12 @@ fn suggestion_decisions(env: &Env) -> Outcome {
         &path,
         json!({ "kind": "link", "decision": "accepted", "data": { "title": "Garden" } }),
     )?;
+    // A line's value: listed with the rest, never counted.
+    ws.create(
+        &path,
+        json!({ "kind": "value", "decision": "confirmed",
+                "data": { "key": "value:1a2b", "number": 450, "unit": "kcal" } }),
+    )?;
     ws.post(
         &path,
         json!({ "kind": "chart", "decision": "accepted", "data": {} }),
@@ -1137,10 +1143,18 @@ fn suggestion_decisions(env: &Env) -> Outcome {
     let listed = ws.get(&path)?;
     listed.status(200)?;
     let kinds = listed.pluck("", "kind");
-    if kinds != [json!("link"), json!("task"), json!("task"), json!("task")] {
+    if kinds
+        != [
+            json!("value"),
+            json!("link"),
+            json!("task"),
+            json!("task"),
+            json!("task"),
+        ]
+    {
         return Err(format!("listed kinds, newest first: {kinds:?}"));
     }
-    listed.same("/3/id", json!(dismissed))?;
+    listed.same("/4/id", json!(dismissed))?;
 
     let kept = ws.patch(&format!("{path}/{chosen}"), json!({ "decision": "kept" }))?;
     kept.status(200)?;
@@ -1159,7 +1173,7 @@ fn suggestion_decisions(env: &Env) -> Outcome {
 
     ws.delete(&format!("{path}/{dismissed}"))?.status(204)?;
     let ids = ws.get(&path)?.pluck("", "id");
-    if ids.contains(&json!(dismissed)) || ids.len() != 3 {
+    if ids.contains(&json!(dismissed)) || ids.len() != 4 {
         return Err(format!("after the delete the page lists {ids:?}"));
     }
     ws.get("/suggestion_decisions/counts")?

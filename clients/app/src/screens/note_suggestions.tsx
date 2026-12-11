@@ -11,12 +11,12 @@ import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
-import { dismissedKeys, noteDecisions, recordDecision } from "../suggest_decisions";
+import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { note as notify } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
 import { todoLines } from "../todo_lines";
-import { derivedFields } from "../markdown";
+import { derivedFields, properties } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
 import { answerStore, forgetAnswers, type AnswerStore } from "../ai_answers";
@@ -25,15 +25,20 @@ import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
-import { deviceLocale, type Rates } from "../line_values/calc";
+import type { AiLines, AiLineValue } from "../editor/line_values";
+import { calculate, deviceLocale, formatNumber, type Rates } from "../line_values/calc";
+import { lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
 import { currencyRates, wantRates } from "../line_values/rates";
 import { sumsOn } from "../line_values/setting";
-import { CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
+import { Calculator, CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import type { Component } from "solid-js";
 
 // The margin key of a kept answer.
 const ANSWER = "answer|";
+// The open key of a line value's card.
+const VALUE = "value|";
+interface ValueShown { line: ValueLine; block: Block; value: AiLineValue }
 const QUOTE_SHOWN = 160;
 const ICONS: Record<string, Component<LucideProps>> = { check: SpellCheck, answer: MessageCircle, task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
 const iconFor = (kind: string) => ICONS[kind] ?? Link2;
@@ -104,6 +109,13 @@ export interface SuggestSource {
   hint: () => AiSuggestionRequest["note"] | null;
   // GET /rates, for currencies in calculation lines.
   fetchRates?: () => Promise<Rates>;
+  // Values per line: what the note's frontmatter asks for, the values
+  // decided on it by key, and keeping a decision.
+  values?: {
+    spec: () => ValuesSpec | null;
+    decided: () => Map<string, DecidedValue>;
+    decide: (key: string, decision: "confirmed" | "typed" | "dismissed", text: string, value: (Estimate & { written?: boolean }) | null) => void;
+  };
 }
 
 // How the editor puts a link where the match was, and reads its line.
@@ -306,6 +318,17 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       else if (ref.kind === "tag") nav.go(`tag/${encodeURIComponent(ref.name)}`);
     },
     request: (body) => store.api.aiSuggestions(body),
+    values: {
+      spec: () => readValuesSpec(properties(page.note?.().body ?? "").values),
+      decided() {
+        const id = page.pageId();
+        return id ? decidedValues(noteDecisions(store, id)()) : new Map();
+      },
+      decide(key, decision, text, value) {
+        const id = page.pageId();
+        if (id) recordDecision(store, id, "value", decision, { key, text: text.slice(0, 500), ...(value ? { number: value.number, unit: value.unit, ...(value.written ? { written: true } : {}) } : {}) });
+      }
+    },
     answers: () => (ai().on && !ai().sealed ? answerStore(store.accountId ?? "") : null),
     // The day and time were read on the device, so the title, which may be
     // from an encrypted note, is not sent to be parsed.
@@ -631,6 +654,59 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   });
   onCleanup(() => ai.dispose());
 
+  // Values per line, for a note whose frontmatter asks for them.
+  const estimates = new ValueSuggester({
+    request: (body) => source()!.request(body),
+    allowed: () => {
+      const model = source()?.ai();
+      return model?.on ? { allowSealed: model.sealed } : null;
+    },
+    pageId: () => source()?.pageId() ?? null,
+    changed: () => edit.refresh()
+  });
+  onCleanup(() => estimates.stop());
+  // The values placed in the last frame by key, for their card.
+  let valuesShown = new Map<string, ValueShown>();
+  const aiLines: AiLines = {
+    values(blocks, skip, typing) {
+      const out = new Map<number, AiLineValue>();
+      valuesShown = new Map();
+      const s = source();
+      const spec = s?.values?.spec();
+      if (!s?.values || !spec || !s.ai().on) {
+        estimates.stop();
+        return out;
+      }
+      const decided = s.values.decided();
+      const ask: ValueLine[] = [];
+      for (const line of valueLines(blocks)) {
+        if (!line || skip.has(line.block)) continue;
+        const d = decided.get(line.key);
+        if (d?.decision === "dismissed") continue;
+        let value: AiLineValue | null = null;
+        const kept = d && d.number != null && d.unit ? { number: d.number, unit: d.unit } : rememberedValue(line.text);
+        if (kept) value = { key: line.key, ...kept, confirmed: true, written: d?.written };
+        else {
+          const guess = estimates.value(spec, line);
+          if (guess) value = { key: line.key, ...guess, confirmed: false };
+          else if (guess === undefined) ask.push(line);
+        }
+        if (!value) continue;
+        out.set(line.block, value);
+        valuesShown.set(line.key, { line, block: blocks[line.block], value });
+      }
+      estimates.want(spec, ask, typing);
+      return out;
+    },
+    open(key) {
+      const shown = valuesShown.get(key);
+      if (!shown) return;
+      setCard(null);
+      setBatch(null);
+      setOpen({ key: VALUE + key, ...placeAt(edit.anchor(shown.block.from + shown.block.text.length)) });
+    }
+  };
+
   let latest: Result = { visible: [], plan: null };
   // The tracker's matches before the settings filter them, and the blocks
   // they are in.
@@ -762,6 +838,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const anyOn = () => { const s = source(); return !!s && (s.on() || s.ai().on); };
   createEffect(on(vocab, () => edit.refresh(), { defer: true }));
   createEffect(on([sumsOn, currencyRates], () => edit.refresh(), { defer: true }));
+  // The note's values setting, or decisions loaded from the server.
+  const valuesSpec = createMemo(() => JSON.stringify(source()?.values?.spec() ?? null));
+  createEffect(on([valuesSpec, () => source()?.values?.decided()], () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.dismissed().size, () => edit.refresh(), { defer: true }));
@@ -1335,14 +1414,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     values: {
       on: () => !!source() && sumsOn(),
       options: () => ({ today: isoDate(new Date()), rates: currencyRates(), locale: NUMBER_LOCALE, order: source()?.dateOrder() ?? null }),
-      wantRates: () => { const fetch = source()?.fetchRates; if (fetch) wantRates(fetch); }
+      wantRates: () => { const fetch = source()?.fetchRates; if (fetch) wantRates(fetch); },
+      ai: () => aiLines
     },
     onResult(result) {
       latest = result;
       const o = open();
       // The card holds what it needs, so an answer that replaces its
       // underline leaves it open.
-      if (o && !card() && !o.key.startsWith(ANSWER) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
+      if (o && !card() && !o.key.startsWith(ANSWER) && !o.key.startsWith(VALUE) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
       measureSoon();
     },
     // A day or an AI task or event opens its card at once, or the grouped
@@ -1764,6 +1844,70 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     );
   };
 
+  const valueOpen = () => {
+    const key = open()?.key;
+    return key?.startsWith(VALUE) ? valuesShown.get(key.slice(VALUE.length)) ?? null : null;
+  };
+
+  // A line's value: the number to confirm or change, in the value's unit.
+  const valueView = (c: Accessor<ValueShown>) => {
+    const v = () => c().value;
+    const [typed, setTyped] = createSignal(formatNumber(v().number, NUMBER_LOCALE, 2));
+    // A sum works too ("2*150"); a unit typed with it is kept.
+    const number = (): Estimate | null => {
+      // A number alone is no calculation, so it goes in as one.
+      const calc = calculate(`(${typed()}) * 1`, { today: isoDate(new Date()), rates: null, locale: NUMBER_LOCALE });
+      if (!calc || calc.value.kind === "date") return null;
+      return { number: calc.value.number, unit: calc.value.kind === "currency" || !calc.value.unit ? v().unit : calc.value.unit };
+    };
+    const decide = (decision: "confirmed" | "typed" | "dismissed", value: (Estimate & { written?: boolean }) | null, key = c().line.key, text = c().line.text) => {
+      close();
+      source()?.values?.decide(key, decision, text, value);
+      edit.refresh();
+    };
+    const confirm = () => {
+      const n = number();
+      if (n) decide(n.number === v().number && n.unit === v().unit ? "confirmed" : "typed", n);
+    };
+    // Writes " — 450 kcal" at the end of the line; the new line's value is
+    // then counted without showing it twice.
+    const insert = () => {
+      const n = number();
+      if (!n) return;
+      const { block, line } = c();
+      const end = block.from + block.text.trimEnd().length;
+      const words = ` — ${valueText(n, NUMBER_LOCALE)}`;
+      close();
+      edit.link(end, end, { kind: "text", markdown: words });
+      const text = line.text + words;
+      source()?.values?.decide(lineKey(line.context, text), "typed", text, { ...n, written: true });
+      edit.refresh();
+    };
+    const remember = () => {
+      const n = number();
+      if (!n) return;
+      rememberValue(c().line.text, n);
+      decide("confirmed", n);
+    };
+    return (
+      <SuggestCard label="Value" icon={Calculator} head={<SuggestText title={c().line.text}>{plainLine(c().line.text)}</SuggestText>}
+        primary={{ label: "Confirm", run: confirm, disabled: !number() }}
+        dismiss={{ label: "Not this", run: () => decide("dismissed", null) }}
+        more={[{ label: "Insert as text", run: insert, disabled: !number() }, { label: "Remember this value", run: remember, disabled: !number() }]}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") { e.preventDefault(); close(); }
+          if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") { e.preventDefault(); confirm(); }
+        }}>
+        <label class="sg-value">
+          <input class="sg-value-input" aria-label={`Value in ${v().unit}`} inputMode="decimal" value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
+          <span>{v().unit}</span>
+        </label>
+        <Show when={!v().confirmed}><SuggestNote>Estimated by AI. Only confirmed values count in totals.</SuggestNote></Show>
+      </SuggestCard>
+    );
+  };
+
   // The menu of a match with several ways to act: one way is the primary
   // button, more are listed.
   const menuView = () => {
@@ -1868,7 +2012,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
       onFocusOut={(e) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); }}
       ref={(el) => { menuEl = el; place(el, o()); }}>
-      <Show when={checkOpen()} fallback={<Show when={answerOpen()} fallback={<Show when={batch()} fallback={<Show when={card()} fallback={menuView()}>{cardView}</Show>}>{batchView}</Show>}>{answerView}</Show>}>{checkView}</Show>
+      <Show when={valueOpen()} fallback={<Show when={checkOpen()} fallback={<Show when={answerOpen()} fallback={<Show when={batch()} fallback={<Show when={card()} fallback={menuView()}>{cardView}</Show>}>{batchView}</Show>}>{answerView}</Show>}>{checkView}</Show>}>{valueView}</Show>
     </div>
   );
 
@@ -1882,7 +2026,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
                 onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
             )}</For>
           </div>
-          <Show when={open()?.dock && (checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => (
+          <Show when={open()?.dock && (valueOpen() || checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => (
             <>
               <Show when={connector(o())}>{(line) => <div class="sg-connector" aria-hidden="true" style={{ top: `${line().top}px`, left: `${line().left}px`, width: `${line().width}px` }} />}</Show>
               {panel(o)}
@@ -1890,7 +2034,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
           )}</Show>
         </Portal>
       )}</Show>
-      <Show when={open() && !open()!.dock && (checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>
+      <Show when={open() && !open()!.dock && (valueOpen() || checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>
         {(o) => <Portal>{panel(o)}</Portal>}
       </Show>
     </>

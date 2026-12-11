@@ -1,6 +1,7 @@
 import { plainLine, type Block } from "../suggestions";
 import { calculate, deviceLocale, mentionsCurrency, type CalcOptions, type Calculation, type LineValue } from "../line_values/calc";
 import { noteTotals } from "../line_values/totals";
+import { isCurrency, valueText } from "../line_values/ai_values";
 
 // Answers at the end of calculation lines, and the answer offered after a
 // trailing "=", for both editors (see suggest.ts, which draws them). They
@@ -12,11 +13,26 @@ export interface ValueHooks {
   options: () => CalcOptions;
   // A line names a currency and no rates are kept yet.
   wantRates: () => void;
+  // The AI values of a note that asks for them, null otherwise.
+  ai?: () => AiLines | null;
+}
+
+// A line's value from the model or the person, for a line with no sum.
+// `written`: the line already says it, so it only counts in totals.
+export interface AiLineValue { key: string; number: number; unit: string; confirmed: boolean; written?: boolean }
+
+export interface AiLines {
+  // The values of the lines not in `skip`, by block; asks the model about
+  // lines it has not answered yet. `caret` is the line being typed.
+  values: (blocks: Block[], skip: Set<number>, caret: number | null) => Map<number, AiLineValue>;
+  // Opens the value's card; called from its label.
+  open: (key: string) => void;
 }
 
 // A line's value: `label` is what shows at the line's end, null for an
-// amount that only counts in totals.
-export interface PlacedValue { at: number; block: number; value: LineValue; label: string | null; title?: string }
+// amount that only counts in totals. `ai` marks a value from the model,
+// which counts in totals only once confirmed.
+export interface PlacedValue { at: number; block: number; value: LineValue; label: string | null; title?: string; ai?: { key: string; confirmed: boolean; open: () => void } }
 
 // The answer offered at the caret; Tab writes `insert` there.
 export interface Ghost { at: number; text: string; insert: string; key: string }
@@ -54,13 +70,15 @@ function cached(text: string, opts: CalcOptions) {
 // turned down; it is offered again once the line is no longer a sum
 // ending in "=".
 export function placeValues(blocks: Block[], caret: number | null, hooks: ValueHooks, dismissed: string | null): ValueFrame {
-  if (!hooks.on()) return NO_VALUES;
+  const sums = hooks.on();
+  const ai = hooks.ai?.() ?? null;
+  if (!sums && !ai) return NO_VALUES;
   const opts = hooks.options();
   const values: PlacedValue[] = [];
   let ghost: Ghost | null = null;
   let ghostLine: string | null = null;
   blocks.forEach((block, i) => {
-    if (block.heading != null) return;
+    if (!sums || block.heading != null) return;
     const text = block.text;
     const calc = cached(text, opts);
     if (!calc) {
@@ -84,7 +102,22 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
     values.push({ at: end, block: i, value: calc.value, label, title });
   });
   const locale = opts.locale ?? deviceLocale();
-  const found = noteTotals(blocks, values.map((v) => ({ block: v.block, value: v.value })), locale);
+  if (ai) {
+    const typing = caret == null ? null : blocks.findIndex((b) => caret >= b.from && caret <= b.from + b.text.length);
+    for (const [i, v] of ai.values(blocks, new Set(values.map((p) => p.block)), typing != null && typing >= 0 ? typing : null)) {
+      const text = valueText(v, locale);
+      const value: LineValue = { number: v.number, unit: v.unit, text, kind: isCurrency(v.unit) ? "currency" : "quantity", shown: true };
+      values.push({
+        at: blocks[i].from + blocks[i].text.length, block: i, value,
+        label: v.written ? null : v.confirmed ? text : `~${text}`,
+        title: v.confirmed ? "Your value. Click to change it" : "Estimated by AI. Click to confirm or change it",
+        ai: { key: v.key, confirmed: v.confirmed, open: () => ai.open(v.key) }
+      });
+    }
+    values.sort((a, b) => a.at - b.at);
+  }
+  const counted = values.filter((v) => !v.ai || v.ai.confirmed);
+  const found = noteTotals(blocks, counted.map((v) => ({ block: v.block, value: v.value })), locale);
   const totals = found.sections.map((s) => {
     const header = blocks[s.header];
     return {
@@ -145,6 +178,14 @@ export function valueElement(v: PlacedValue) {
   el.contentEditable = "false";
   el.textContent = v.label ?? "";
   if (v.title) el.title = v.title;
+  const ai = v.ai;
+  if (ai) {
+    el.classList.add("line-value-ai");
+    if (!ai.confirmed) el.dataset.estimate = "";
+    el.setAttribute("role", "button");
+    el.addEventListener("mousedown", (e) => e.preventDefault());
+    el.addEventListener("click", (e) => { e.preventDefault(); ai.open(); });
+  }
   return el;
 }
 
@@ -158,7 +199,7 @@ export function ghostElement(g: Ghost) {
   return el;
 }
 
-export const valueId = (v: PlacedValue) => `${v.label}|${v.title ?? ""}`;
+export const valueId = (v: PlacedValue) => `${v.label}|${v.title ?? ""}|${v.ai?.key ?? ""}`;
 
 // What a key does while an answer is offered: Tab writes it in, a key
 // that types or moves turns it down. Modifier keys alone change nothing.

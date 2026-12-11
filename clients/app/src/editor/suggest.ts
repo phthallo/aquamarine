@@ -196,7 +196,7 @@ export const richSuggestKey = new PluginKey<RichDecorations>("suggest");
 const unchecked = { spellcheck: "false" };
 
 function richValues(frame: ValueFrame) {
-  const decos = frame.values.filter((v) => v.label).map((v) => RichDecoration.widget(v.at, () => valueElement(v), { side: 2, key: `value ${valueId(v)}`, ignoreSelection: true }));
+  const decos = frame.values.filter((v) => v.label).map((v) => RichDecoration.widget(v.at, () => valueElement(v), { side: 2, key: `value ${valueId(v)}`, ignoreSelection: true, stopEvent: () => !!v.ai }));
   const g = frame.ghost;
   if (g) decos.push(RichDecoration.widget(g.at, () => ghostElement(g), { side: 1, key: `ghost ${g.insert}`, ignoreSelection: true }));
   for (const t of frame.totals) decos.push(RichDecoration.widget(t.at, () => totalElement(t), { side: 3, key: `total ${totalId(t)}`, ignoreSelection: true, stopEvent: () => true }));

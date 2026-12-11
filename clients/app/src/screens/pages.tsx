@@ -22,7 +22,9 @@ import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
 import { aiNoteKind, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
-import { noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
+import { aiSuggestionsOn, noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
+import { PRESETS, readValuesSpec, writeValuesSpec, type ValuesSpec } from "../line_values/ai_values";
+import { askValuesSpec } from "../line_values/values_dialog";
 import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -592,7 +594,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} /></Show>
             </span>
           )}
         </Show>
@@ -676,7 +678,19 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
-function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void }) {
+function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onProperties: (patch: Record<string, string | null>) => void }) {
+  // Values per line live in the frontmatter, so they reach the workspace
+  // folder and Obsidian keeps them.
+  const spec = () => readValuesSpec(properties(props.body).values);
+  const saveSpec = (next: ValuesSpec | null) => props.onProperties({ values: writeValuesSpec(next) });
+  const [aiOn, setAiOn] = createSignal(false);
+  void aiSuggestionsOn(props.store).then((r) => setAiOn(r.on), () => {});
+  const pickValues = async (id: string) => {
+    if (id === "off") return saveSpec(null);
+    if (id !== "custom") return saveSpec({ preset: id, prompt: null, goal: spec()?.goal ?? null });
+    const next = await askValuesSpec(spec(), false);
+    if (next) saveSpec(next);
+  };
   const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
   const anyway = () => (suggestionSaves(), suggestAnyway(props.store, props.pageId));
   // Read when the menu opens, not on every keystroke. The model's reading,
@@ -692,7 +706,8 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
   };
   // The newest decisions this device can read.
   const decisions = noteDecisions(props.store, props.pageId);
-  const history = () => decisions().filter((d) => d.data?.text).slice(0, 12);
+  // A line's value shows on the line; only one turned down is listed.
+  const history = () => decisions().filter((d) => d.data?.text && (d.kind !== "value" || d.decision === "dismissed")).slice(0, 12);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
@@ -712,6 +727,26 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
               <DropdownMenuCheckboxItem checked={anyway()} onChange={(on: boolean) => saveSuggestAnyway(props.store, props.pageId, on)}>Suggest anyway</DropdownMenuCheckboxItem>
             </>
           )}</Show>
+          <Show when={aiOn()} fallback={<DropdownMenuItem onSelect={() => props.nav.go("settings/behaviour")}>Values on each line need AI</DropdownMenuItem>}>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>Values on each line</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup value={spec()?.preset ?? "off"} onChange={(v: string) => void pickValues(v)}>
+                  <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+                  <For each={PRESETS}>{(p) => <DropdownMenuRadioItem value={p.id}>{p.label}</DropdownMenuRadioItem>}</For>
+                  <DropdownMenuRadioItem value="custom">Custom…</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <Show when={spec()}>{(s) => (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => void askValuesSpec(s(), true).then((next) => next && saveSpec(next))}>
+                      {s().goal ? `Goal: ${s().goal}` : "Set a goal…"}
+                    </DropdownMenuItem>
+                  </>
+                )}</Show>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </Show>
         </DropdownMenuGroup>
         <Show when={history().length}>
           <DropdownMenuSeparator />
@@ -737,7 +772,7 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
   );
 }
 
-const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismissed: "Dismissed", auto: "Added automatically", kept: "Kept", undone: "Undone" };
+const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismissed: "Dismissed", auto: "Added automatically", kept: "Kept", undone: "Undone", confirmed: "Value confirmed", typed: "Value changed" };
 
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
