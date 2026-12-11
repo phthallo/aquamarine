@@ -266,6 +266,9 @@ export function fakeServer(options = {}) {
     if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, state.refuse === true ? 422 : state.refuse);
     if (state.unauthorized || (state.accountDeleted && path !== "/server")) return json({ error: "Sign in again" }, 401);
     if (state.signedOut.includes(init.headers?.Authorization?.replace(/^Bearer /, ""))) return json({ error: "unauthenticated" }, 401);
+    // The extension whose own token, minted at /settings/devices, made the request.
+    const bearer = init.headers?.Authorization?.replace(/^Bearer /, "");
+    const tokenExtension = state.devices.find((d) => d.kind === "extension" && `tok-${d.id}` === bearer)?.extension_id ?? null;
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
     if (path === "/session/code" && method === "POST") {
@@ -1187,7 +1190,8 @@ export function fakeServer(options = {}) {
       const known = repeat(state.tasks, body);
       if (known) return json(known);
       // A task made with the person's own token names no maker.
-      const task = { id: `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body };
+      // An extension's task gets a UUID, as the host refuses any other id.
+      const task = { id: tokenExtension ? crypto.randomUUID() : `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body, ...(tokenExtension ? { extension_id: tokenExtension } : {}) };
       state.tasks.push(task);
       return json(task, 201);
     }
@@ -1198,6 +1202,7 @@ export function fakeServer(options = {}) {
       if (method === "GET") return json({ ...task, subtasks: state.tasks.filter((t) => t.parent_id === task.id) });
       if (method === "PATCH") return json(Object.assign(task, body));
       if (method === "DELETE") {
+        if (tokenExtension && task.extension_id !== tokenExtension) return json({ error: "not found" }, 404);
         state.tasks = state.tasks.filter((t) => t.id !== task.id && t.parent_id !== task.id);
         return json(null, 204);
       }

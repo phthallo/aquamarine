@@ -34,6 +34,7 @@ import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
 import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
+import { parseRule } from "../recurrence";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -158,7 +159,7 @@ type Handler = (this: any, ext: Running, args: unknown[]) => unknown;
 const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.methods.map((m) => [m.name, m.scope]));
 // Methods that send text to a store the server keeps in the clear. Deletes
 // carry no text; records check their own collection on the server.
-const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && m.name !== "calendar.delete").map((m) => m.name));
+const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && !m.name.endsWith(".delete")).map((m) => m.name));
 
 const str = (value: unknown, what: string) => {
   if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
@@ -1383,6 +1384,16 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
   async "tasks.reopen"(ext, [taskId]) { return this.adoptTask(await ext.api.reopenTask(id(taskId))); },
+  // Through the extension's own token, which the server lets delete only the
+  // tasks that token made.
+  async "tasks.delete"(ext, [taskId]) {
+    const wanted = id(taskId);
+    await ext.api.deleteTask(wanted).catch((e) => {
+      throw e instanceof ApiError && e.status === 404 ? new Error(`${ext.manifest.name} has no task ${JSON.stringify(wanted)}`) : e;
+    });
+    this.store.tasks.delete(wanted);
+    this.store.changed();
+  },
   // Calendar events go through the app's own session, which seals their
   // text when the workspace encrypts its calendar; the host keeps each
   // extension to its own events.
@@ -1584,7 +1595,9 @@ function tagOption(options: unknown): { tags?: string[] } {
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];
 function eventAttrs(attrs: unknown) {
   const a = pick(attrs, EVENT_FIELDS, "event") as Partial<CalendarEvent>;
-  if (a.recurrence != null && a.recurrence !== "yearly") throw new Error("recurrence must be \"yearly\" or null");
+  if (a.recurrence != null && (typeof a.recurrence !== "string" || !parseRule(a.recurrence))) {
+    throw new Error("recurrence must be \"daily\", \"weekly\", \"monthly\", \"yearly\", an RRULE the calendar reads, or null");
+  }
   if (a.record_id != null) id(a.record_id);
   return a;
 }
