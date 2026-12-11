@@ -23,7 +23,8 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, Keyboard } from "lucide-solid";
+import { Bug, Keyboard, LayoutTemplate } from "lucide-solid";
+import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
@@ -510,6 +511,7 @@ export function Shell(props: { store: Store }) {
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], run: () => nav.newPage() },
+      { label: "New note from template", kind: "Do", glyph: LayoutTemplate, aliases: ["template"], run: () => newFromTemplate(s, nav) },
       { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },

@@ -1,6 +1,6 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isNote, type Store } from "../store";
@@ -34,6 +34,7 @@ import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
 import { confirm } from "./confirm";
 import { openNoteHistory } from "./note_history";
+import { newFromTemplate, setTemplate } from "./templates";
 import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } from "./publish";
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
@@ -74,6 +75,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
           { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
             { label: "New note", icon: FilePlus, run: () => props.nav.newPage() },
+            { label: "New note from template", icon: LayoutTemplate, run: () => newFromTemplate(props.store, props.nav) },
             { label: "New folder", icon: FolderPlus, run: () => tree?.create("folder") },
             { label: "New section", icon: Rows3, run: () => tree?.create("section") }
           ] }
@@ -476,6 +478,9 @@ function PageEditor(props: PageViewProps) {
       { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
       { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
       { label: "Note history", glyph: History, aliases: ["versions", "revisions", "restore version"], run: () => history(p.id) },
+      p.template
+        ? { label: "Stop using as template", glyph: LayoutTemplate, run: () => setTemplate(props.store, p.id, false) }
+        : { label: "Use as template", glyph: LayoutTemplate, aliases: ["make template", "save as template"], run: () => setTemplate(props.store, p.id, true) },
       p.archived_at
         ? { label: "Restore note", glyph: ArchiveRestore, aliases: ["restore page", "unarchive"], run: () => attempt(() => props.store.restorePage(p.id)) }
         : { label: "Archive note", glyph: Archive, aliases: ["delete", "trash", "archive page"], run: archive }
@@ -583,6 +588,7 @@ function PageEditor(props: PageViewProps) {
       <div class="toolbar">
         <span class="save-state">{shownState()}</span>
         <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
+        <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         <span class="spacer" />
         <Segmented
           class="mode"
@@ -709,6 +715,7 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
+        <DropdownMenuCheckboxItem checked={!!props.store.pages.get(props.pageId)?.template} onChange={(on: boolean) => setTemplate(props.store, props.pageId, on)}>Use as template</DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>

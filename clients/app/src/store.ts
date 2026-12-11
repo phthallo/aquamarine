@@ -3642,6 +3642,8 @@ export class Store extends EventTarget {
     for (const list of tree.values()) list.sort(byTreeOrder);
     return tree;
   }
+  // Notes marked as templates, by title.
+  get templates() { return this.pageList.filter((p) => p.template).sort((a, b) => (a.title || "").localeCompare(b.title || "")); }
   get archivedPages() { return [...this.pages.values()].filter((p) => p.archived_at).sort(byRecent); }
   project(id: string | null | undefined) { return id == null ? null : this.projects.get(id) || null; }
   get projectList() { return [...this.projects.values()].filter((p) => !p.archived_at).sort(byPosition); }

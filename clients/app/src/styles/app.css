@@ -753,6 +753,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .tree-row[aria-current="page"] .glyph { color: var(--accent-text); }
 .tree-row .glyph { width: 16px; display: inline-flex; justify-content: center; flex: none; color: var(--ink-3); font-size: var(--text-xs); }
 .tree-row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-row .tree-note { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 .tree-row .count { font-size: var(--text-2xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .tree-row.note { padding-left: calc(24px + var(--depth, 0) * 14px); }
 .page-tree .chevron { flex: none; color: var(--ink-3); transition: transform 150ms var(--ease-out); }
@@ -2020,6 +2021,10 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .ai-change.applied { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0; margin: 0; visibility: hidden; }
 :is(.task, .vcard):is(:hover, :focus-within) .ai-change.applied { visibility: visible; }
 .ai-field { min-width: 0; overflow-wrap: anywhere; }
+.template-list { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
+.template-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--radius); text-align: left; }
+.template-list button:focus-visible { background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) { .template-list button:hover { background: var(--surface-2); } }
 /* A note's earlier versions: the list beside the selected one, compared with the note now. */
 .note-history-panes { display: grid; grid-template-columns: minmax(130px, 180px) minmax(0, 1fr); gap: 12px; min-height: 0; }
 .note-history-list { margin: 0; padding: 0; list-style: none; max-height: 60vh; overflow-y: auto; }

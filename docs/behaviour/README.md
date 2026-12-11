@@ -209,8 +209,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - notes/move-a-page.md: moving by drag and by "Move to"; the nesting rules.
 - notes/delete-and-restore-a-page.md: delete (archive), the Archived list, restore.
 - notes/page-actions.md: icon, favorite, duplicate, open in new tab.
-- notes/note-history.md: earlier versions of a note, comparing and restoring.
-- notes/page-editor.md: read, edit and source modes; autosave; save states; leaving a page.
+- notes/note-history.md: earlier versions of a note, comparing and restoring.- notes/page-editor.md: read, edit and source modes; autosave; save states; leaving a page.
 - notes/page-properties.md: frontmatter fields shown above the editor.
 - notes/links-and-backlinks.md: wikilinks, aliases, backlinks, missing pages.
 - notes/references-and-mentions.md: references to tasks, people and extension records inside a note.

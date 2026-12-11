@@ -2,9 +2,9 @@
 
 ## Summary
 
-A template is a note whose body is copied into new notes, with the text `{{date}}` replaced by a date and `{{title}}` replaced by a title. The app has no screen that makes a note into a template or back. The "template" mark can be set only through the API, and the only template the app makes itself is the "Weekly review" note that the optional starter content adds during onboarding. A template looks like an ordinary note everywhere in the app: it is in the page tree, opens in the page editor, is found by search and links, and nothing marks it as a template.
+A template is a note whose body is copied into new notes, with the text `{{date}}` replaced by a date and `{{title}}` replaced by a title. Any note becomes a template with "Use as template": a checkbox in the note's … menu, a palette command while the note is open, and an item in its context menu in the page tree. The same places offer "Stop using as template" (the checkbox unticked) to turn it back. The only template the app makes itself is the "Weekly review" note that the optional starter content adds during onboarding. A template is otherwise an ordinary note: it is in the page tree, opens in the page editor and is found by search and links. The page tree shows "template" after its title, and the editor's status line shows "Template" after "Edited …".
 
-Templates are used in two ways. The user duplicates a template, which makes a new note with the placeholders filled in. And the first note of each day, the daily note, is started from the template titled "Daily note" if one exists ([daily note](daily-note.md)).
+Templates are used in two ways. The user makes a new note from a template ("New note from template", or duplicating the template), which fills in the placeholders. And the first note of each day, the daily note, is started from the template titled "Daily note" if one exists ([daily note](daily-note.md)).
 
 Duplicating belongs to [page actions](page-actions.md); this document covers what it does to a template and the placeholders.
 
@@ -25,7 +25,13 @@ stateDiagram-v2
 
 ### Starting
 
-A template is used by choosing "Duplicate" on its row in the page tree (right click, the context menu), or "Duplicate note" in the palette while the template is open. Both work on any note, template or not. Folders and sections have no "Duplicate" item.
+A template is used in three ways:
+
+- "New note from template", in the Notes screen's New note menu and in the palette, opens a picker that lists the active templates by title, with each one's icon, and says that `{{date}}` and `{{title}}` are filled in. Picking one duplicates it; the copy stays at the top level. With no templates, the picker says "No templates yet" and how to make one. Cancel, Escape or a click outside closes it with nothing made.
+- On a template's row in the page tree the context menu item reads "New note from template" in place of "Duplicate".
+- "Duplicate note" in the palette while the template is open.
+
+"Duplicate" works on any note, template or not. Folders and sections have no "Duplicate" item.
 
 ### Ending at once
 
@@ -120,14 +126,13 @@ After any of these the user is on the same screen as before, with either no copy
 - **Two templates named "Daily note".** The server uses the first one it finds by title. Which one is not confirmed.
 - **A template renamed.** Renaming "Daily note" stops it being used for new daily notes; see [rename a page](rename-a-page.md#edge-cases).
 - **Placeholders inside code.** In a template they are replaced in code fences and inline code too.
-- **No way to undo the mark.** The app shows no way to see which notes are templates. A note someone marked through the API shows no difference.
+- **The mark is a page save.** "Use as template" goes through the outbox like any edit, so it works offline and syncs later. Task, project and routine templates do not exist.
 - **Duplicating a template produces a normal note**, so it can be duplicated again without a mark.
 - **Offline daily note with a template that was never opened.** The body of a template not yet fetched to this device is empty, so the daily note starts blank.
 
 ## Open questions and verification
 
-- **Product call.** No screen sets or clears the template mark and nothing shows it. Whether the Rust client should offer "Make template" and "New from template" is for the owner. [STATUS.md](../../../STATUS.md) lists it as planned.
 - **Not confirmed.** Whether AI or MCP can set the mark; what the screen shows if the user navigates away while a duplicate is pending; which "Daily note" template wins if there are several.
-- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/duplicate-template` and `pages/duplicate` (a note that is not a template keeps its placeholders); `clients/app/test/pages.test.tsx` "fills placeholders only when copying an encrypted template, with the workspace's date, and sends the copy sealed". The daily note's use of a template is covered in [daily note](daily-note.md). No kept test covers duplicating from the tree or palette, or the refusal for a locked note.
+- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/duplicate-template` and `pages/duplicate` (a note that is not a template keeps its placeholders); `clients/app/test/pages.test.tsx` "fills placeholders only when copying an encrypted template, with the workspace's date, and sends the copy sealed". The daily note's use of a template is covered in [daily note](daily-note.md). `clients/app/test/templates.test.tsx` covers the picker: active templates only, by title, and the empty state. No kept test covers duplicating from the tree or palette, or the refusal for a locked note.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
