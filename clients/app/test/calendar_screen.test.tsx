@@ -227,6 +227,23 @@ describe("event sheet convert", () => {
     store.stop();
   });
 
+  it("offers only Copy for a feed's read-only event", async () => {
+    const event = {
+      id: "f1", title: "Maths", starts_at: at(3, 9), ends_at: at(3, 10), all_day: false, source: "feed",
+      feed: { id: "feed1", name: "School", colour: "rose" }, read_only: true
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer({ events: [event] }).fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    await pickMenu(["Copy as"]);
+    await vi.waitFor(() => expect(menuItems()).toEqual(["Copy as", "Task", "Event", "Note"]));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    [...document.querySelectorAll<HTMLButtonElement>(".event-editor button")].find((b) => b.textContent?.trim() === "Close")!.click();
+    expect(await closed).toBe(false);
+    store.stop();
+  });
+
   it("offers Copy as Task and Note, not Event, for an event made here", async () => {
     const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" };
     const server = fakeServer({ events: [event] });
