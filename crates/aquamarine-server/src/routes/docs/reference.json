@@ -939,7 +939,7 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Changes an event. Takes the same fields as create, except `extension_id`. An extension's own token changes only its own events."
+          "description": "Changes an event. Takes the same fields as create, except `extension_id`. An extension's own token changes only its own events. An event from a calendar feed (`read_only: true`) answers 403."
         },
         {
           "verbs": [
@@ -949,7 +949,63 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Deletes an event. An extension's own token deletes only its own events."
+          "description": "Deletes an event. An extension's own token deletes only its own events. An event from a calendar feed (`read_only: true`) answers 403."
+        }
+      ]
+    },
+    {
+      "title": "Calendar feeds",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/calendar_feeds",
+          "scope": [
+            "read:calendar"
+          ],
+          "description": "The calendars the workspace subscribes to by ICS or webcal link, oldest first: name, host (never the link), colour, `visible`, `synced_at`, `checked_at`, and `error` once three fetches in a row have failed."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/calendar_feeds",
+          "scope": [
+            "write:calendar"
+          ],
+          "description": "Subscribes to the calendar at `url` (`https://` or `webcal://`). The server fetches it at once and answers 422 when it is not a calendar file, cannot be reached, or is already added. Its events, from 14 days back to 180 days ahead, are read-only and refreshed every 15 minutes. Managers only."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/calendar_feeds/:id",
+          "scope": [
+            "write:calendar"
+          ],
+          "description": "Changes a feed's `name`, `colour` (a tag colour) or `visible`. A hidden feed keeps no events; showing it fetches them again. Managers only."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/calendar_feeds/:id",
+          "scope": [
+            "write:calendar"
+          ],
+          "description": "Unsubscribes, removing the feed's events. Managers only."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/calendar_feeds/:id/refresh",
+          "scope": [
+            "write:calendar"
+          ],
+          "description": "Fetches the feed now; answers 422 with the reason when that fails. Managers only."
         }
       ]
     },
@@ -2711,7 +2767,7 @@
     {
       "name": "events_list",
       "scope": "read:calendar",
-      "description": "List calendar events overlapping a range of days, 14 days from today by default.",
+      "description": "List calendar events overlapping a range of days, 14 days from today by default. Events from a calendar feed carry read_only: true and their feed, and cannot be changed or deleted.",
       "arguments": [
         {
           "name": "from",

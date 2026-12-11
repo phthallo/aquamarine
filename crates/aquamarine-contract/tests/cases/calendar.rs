@@ -19,6 +19,7 @@ pub const CASES: &[Case] = &[
     case("calendar/events-extension-token", extension_token),
     case("calendar/show", calendar_show),
     case("calendar/show-range", calendar_range),
+    case("calendar/feeds", feeds),
 ];
 
 /// A record link; events only check its form, so no record is made.
@@ -491,4 +492,162 @@ fn calendar_range(env: &Env) -> Outcome {
 
     ws.get("/calendar?from=yesterday")?
         .refused(400, "dates must be YYYY-MM-DD")
+}
+
+const FEED_PORT: u16 = 3941;
+
+/// Serves `/school.ics` (a weekly class from tomorrow, three times) and
+/// `/page.html` (a sign-in page) on a loopback port until `stop`.
+fn serve_feed(
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
+
+    let start = (today() + chrono::Days::new(1)).format("%Y%m%d");
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//School//EN\r\nX-WR-CALNAME:School\r\n\
+         BEGIN:VEVENT\r\nUID:maths@school\r\nDTSTART:{start}T090000Z\r\nDTEND:{start}T100000Z\r\n\
+         RRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Maths\r\nLOCATION:Room 4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let listener = std::net::TcpListener::bind(("127.0.0.1", FEED_PORT))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{FEED_PORT}: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut data = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !data.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => data.extend_from_slice(&buf[..n]),
+                }
+            }
+            let head = String::from_utf8_lossy(&data);
+            let (kind, body) = if head.starts_with("GET /school.ics") {
+                ("text/calendar", ics.as_str())
+            } else {
+                ("text/html", "<!doctype html><title>Sign in</title>")
+            };
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    }))
+}
+
+/// A subscribed calendar: its events show read-only on the calendar, its
+/// link is never sent back, and hiding or removing it takes them away.
+fn feeds(env: &Env) -> Outcome {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let server = serve_feed(stop.clone())?;
+    let result = feed_checks(env);
+    stop.store(true, Ordering::Relaxed);
+    let _ = server.join();
+    result
+}
+
+fn feed_checks(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let url = format!("http://127.0.0.1:{FEED_PORT}/school.ics?token=secret");
+    let added = ws.post("/calendar_feeds", json!({ "url": url }))?;
+    added.status(201)?;
+    added.same("/name", json!("School"))?;
+    added.same("/host", json!("127.0.0.1"))?;
+    added.same("/visible", json!(true))?;
+    if added.body.to_string().contains("secret") {
+        return Err(format!("the feed answer carries its link: {}", added.body));
+    }
+    let feed = aquamarine_contract::id_of(&added.body)?;
+    ws.get("/calendar_feeds")?.same("/0/id", json!(feed))?;
+
+    ws.post("/calendar_feeds", json!({ "url": url }))?
+        .refused(422, "That calendar is already added.")?;
+    ws.post(
+        "/calendar_feeds",
+        json!({ "url": format!("http://127.0.0.1:{FEED_PORT}/page.html") }),
+    )?
+    .refused(422, "That link isn't a calendar file.")?;
+    ws.post(
+        "/calendar_feeds",
+        json!({ "url": "ftp://example.com/a.ics" }),
+    )?
+    .refused(
+        422,
+        "Paste a calendar link that starts with https:// or webcal://.",
+    )?;
+
+    let from = today() + chrono::Days::new(1);
+    let to = from + chrono::Days::new(14);
+    let range = format!("/calendar?from={from}&to={to}");
+    let days = ws.get(&range)?;
+    let events: Vec<serde_json::Value> = days
+        .at("/days")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|d| d["events"].as_array().cloned().unwrap_or_default())
+        .collect();
+    if events.len() != 3 {
+        return Err(format!("expected 3 occurrences of Maths, got {events:?}"));
+    }
+    let first = &events[0];
+    if first["title"] != json!("Maths")
+        || first["read_only"] != json!(true)
+        || first["feed"] != json!({ "id": feed, "name": "School", "colour": added.at("/colour") })
+        || first["starts_at"] != json!(format!("{from}T09:00:00.000Z"))
+    {
+        return Err(format!("feed event: {first}"));
+    }
+
+    let event = format!("/calendar_events/{}", first["id"].as_str().unwrap_or(""));
+    ws.patch(&event, json!({ "title": "Skip" }))?
+        .refused(403, "Read-only: from a calendar feed")?;
+    ws.delete(&event)?
+        .refused(403, "Read-only: from a calendar feed")?;
+
+    ws.patch(
+        &format!("/calendar_feeds/{feed}"),
+        json!({ "colour": "rose", "name": "Classes" }),
+    )?
+    .same("/colour", json!("rose"))?;
+    ws.get(&range)?
+        .same("/days/0/events/0/feed/name", json!("Classes"))?;
+
+    ws.patch(
+        &format!("/calendar_feeds/{feed}"),
+        json!({ "visible": false }),
+    )?
+    .same("/visible", json!(false))?;
+    ws.get(&range)?.same("/days/0/events", json!([]))?;
+    ws.post(&format!("/calendar_feeds/{feed}/refresh"), json!({}))?
+        .refused(422, "Show the calendar to refresh it.")?;
+    ws.patch(
+        &format!("/calendar_feeds/{feed}"),
+        json!({ "visible": true }),
+    )?;
+    ws.get(&range)?
+        .same("/days/0/events/0/title", json!("Maths"))?;
+
+    let other = env.workspace()?;
+    other
+        .delete(&format!("/calendar_feeds/{feed}"))?
+        .refused(404, "not found")?;
+
+    ws.delete(&format!("/calendar_feeds/{feed}"))?.status(204)?;
+    ws.get(&range)?.same("/days/0/events", json!([]))?;
+    ws.get("/calendar_feeds")?.same("", json!([]))
 }

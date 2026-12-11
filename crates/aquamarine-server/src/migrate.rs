@@ -289,6 +289,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261209160000_add_interactive_to_sessions.sql"),
     ),
     (
+        "20261211130000",
+        include_str!("../migrations/20261211130000_create_calendar_feeds.sql"),
+    ),
+    (
         "20261211170000",
         include_str!("../migrations/20261211170000_add_extension_id_to_tasks.sql"),
     ),

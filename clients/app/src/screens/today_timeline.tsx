@@ -418,9 +418,9 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
-        <li class="tl-row tl-event"><time>{time()}</time><i />
+        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
-          <small>event</small></li>
+          <small>{r().event.feed?.name ?? "event"}</small></li>
       )}</Match>
     </Switch>
   );

@@ -84,6 +84,35 @@ describe("calendar screen", () => {
     expect(patches.map((r: { body: unknown }) => r.body)).toEqual([{ ends_at: new Date(Date.parse(at(3, 10)) + 15 * 60000).toISOString() }]);
     expect(document.querySelector("[role=dialog]")).toBeNull();
   });
+
+  it("draws a feed's event in the feed's colour and opens it read-only, with Close and no Save, Delete or extra fields", async () => {
+    const event = {
+      id: "f1", title: "Maths", starts_at: at(3, 9), ends_at: at(3, 10), all_day: false, source: "feed",
+      feed: { id: "feed1", name: "School", colour: "rose" }, read_only: true
+    };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    const block = screen.el.querySelector<HTMLElement>('.block[data-ref="event:f1"]')!;
+    expect(block.classList.contains("c-rose")).toBe(true);
+    expect(block.querySelector(".resize")).toBeNull();
+
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    const sheet = document.querySelector(".event-editor")!;
+    expect(sheet.textContent).toContain("From School. Read-only");
+    const labels = [...sheet.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    expect(labels).toContain("Close");
+    expect(labels.some((l) => l === "Save" || l?.includes("Delete") || l?.includes("Tags"))).toBe(false);
+    [...sheet.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Close")!.click();
+    expect(await closed).toBe(false);
+    expect(server.state.requests.some((r: { method: string }) => r.method !== "GET")).toBe(false);
+    store.stop();
+  });
 });
 
 describe("calendar reload error", () => {

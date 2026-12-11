@@ -1010,6 +1010,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row.done > i { background: var(--ok); border-color: var(--ok); }
 .tl-row.done .tl-title { color: var(--ink-3); text-decoration: line-through; }
 .tl-row.tl-event > i { background: var(--ink-3); }
+.tl-row.tl-event.from-feed > i { background: var(--c); border-color: var(--c); }
 .tl-row.now { align-items: start; padding: 8px 0; }
 .tl-row.now time { padding-top: 12px; color: var(--accent-text); }
 .tl-row.now > i { top: 14px; border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
@@ -1108,6 +1109,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .week .allday button.block { width: 100%; }
 .week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .week .block.tagged:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg)); } }
+.block .feed-mark { display: inline; margin-right: 3px; vertical-align: -1px; opacity: 0.7; }
 /* Too short for two lines or too narrow for title and time: the title alone,
    the time stays in the block's title and label. */
 .week .block.short { display: flex; align-items: center; padding-block: 0; line-height: 1.2; }

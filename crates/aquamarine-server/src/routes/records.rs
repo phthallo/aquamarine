@@ -204,7 +204,7 @@ pub(crate) struct Event {
 
 pub(crate) const EVENT_COLUMNS: &str = "id, title, starts_at, ends_at, all_day, location, meeting_url, \
     description, source, task_id, extension_id, record_id, recurrence, updated_at, record_refs, ciphertext, key_version, \
-    timezone, excluded_dates, series_id, original_date";
+    timezone, excluded_dates, series_id, original_date, feed_id";
 
 impl Event {
     pub(crate) fn from(row: PgRow) -> Result<Self, sqlx::Error> {
@@ -226,9 +226,22 @@ pub(crate) async fn events(
         .map(|e| e.row.try_get("id"))
         .collect::<Result<Vec<Uuid>, _>>()?;
     let names = crate::tags::names(conn, "CalendarEvent", &ids).await?;
+    let mut feed_ids = events
+        .iter()
+        .map(|e| e.row.try_get::<Option<Uuid>, _>("feed_id"))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    feed_ids.sort_unstable();
+    feed_ids.dedup();
+    let feeds = crate::integrations::feeds::labels(conn, &feed_ids).await?;
     let mut out = Vec::with_capacity(events.len());
     for (event, id) in events.iter().zip(&ids) {
         let row = &event.row;
+        let feed = row
+            .try_get::<Option<Uuid>, _>("feed_id")?
+            .and_then(|id| feeds.get(&id));
         let refs: String = row.try_get("record_refs")?;
         let ciphertext: Option<String> = row.try_get("ciphertext")?;
         let recurrence: Option<String> = row.try_get("recurrence")?;
@@ -270,6 +283,11 @@ pub(crate) async fn events(
                 Some(_) => json!(time::json(row.try_get(column)?, zone)),
                 None => Value::Null,
             };
+        }
+        // Only on a feed's events: the API fixtures fix every other event's keys.
+        if let Some(feed) = feed {
+            value["feed"] = feed.clone();
+            value["read_only"] = json!(true);
         }
         if sealed(&ciphertext) {
             for field in [

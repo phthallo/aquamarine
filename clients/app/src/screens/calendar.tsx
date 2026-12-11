@@ -23,6 +23,7 @@ import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
+import { CalendarFeeds } from "./settings/calendar_feeds";
 import { CalendarClock, CalendarCog, ChevronDown, ChevronRight, Clock, Globe, Link2, MapPin, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
@@ -52,6 +53,13 @@ function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
   return color ? ` tagged c-${color}` : "";
 }
 const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.kind === "task" ? item.task.tags : undefined);
+// An event from a calendar feed takes the feed's colour.
+function eventClass(event: CalendarEvent, colors: Record<string, string>) {
+  return event.feed ? ` tagged c-${event.feed.colour} from-feed` : tagClass(event.tags, colors);
+}
+const blockClass = (item: Item, colors: Record<string, string>) =>
+  item.kind === "event" ? eventClass(item.event, colors) : tagClass(blockTags(item), colors);
+const feedTitle = (event: CalendarEvent) => (event.feed ? ` (from ${event.feed.name})` : "");
 function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
   return (tags || []).find((t) => colors[t]) || tags?.[0];
 }
@@ -536,6 +544,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
         <DialogContent>
           <DialogTitle>Calendars</DialogTitle>
           <CalendarSources store={props.store} onSynced={reload} onLeave={() => setSourcesOpen(false)} />
+          <Show when={store().manager}><CalendarFeeds store={props.store} onChange={reload} /></Show>
         </DialogContent>
       </Dialog>
       <Show when={plan()}>{(p) => (
@@ -597,7 +606,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>{event.title}</button>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title + feedTitle(event)} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                    <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
+                  </button>
                 )}</For>
                 <For each={list.proposals}>{(p) => (
                   <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}`} {...marks(p.action)}>
@@ -678,19 +689,22 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
                   <button
                     type="button"
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
-                      + tagClass(blockTags(block.item), store().tagColors)
+                      + blockClass(block.item, store().tagColors)
                       + (isShort(block, hourHeight()) ? " short" : "")
                       + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")
                       + (notSaved(block.item) ? " not-saved" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={style(block)}
-                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
+                    title={`${block.item.kind === "event" ? block.item.event.title + feedTitle(block.item.event) : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
                       : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
                   >
-                    <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
+                    <span class="n">
+                      <Show when={block.item.kind === "event" && block.item.event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>
+                      {block.item.kind === "event" ? block.item.event.title : block.item.task.title}
+                    </span>
                     <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>
                     <Show when={block.item.kind === "event" && movable(block.item.event) && block.item.event}>{(event) => (
                       <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event(), date)} onclick={(e) => e.stopPropagation()} />
@@ -770,7 +784,7 @@ export async function eventEditor(store: Store, options: EventEditorOptions): Pr
     const guard = unsavedGuard(() => close(false));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="event-editor sheet max-w-xl" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="event-editor sheet max-w-xl" sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched}>
           <EventEditor store={store} options={options} onClose={close} onTask={(patch, parseTitle) => close({ patch, parseTitle })} />
         </DialogContent>
       </Dialog>
@@ -786,6 +800,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // An event from a connected calendar keeps that calendar's details; only
   // its tags and linked records, which live here, can change.
   const external = existing != null && props.store.plainEvent(existing);
+  // A calendar feed's event can't be changed at all, tags and links included:
+  // the next fetch would put it back.
+  const readOnly = existing?.read_only === true;
   const generation = props.store.generation;
   const moved = () => props.store.generation !== generation;
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
@@ -915,6 +932,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   }
 
   async function save() {
+    if (readOnly) return false;
     if (!external) {
       if (!title().trim()) { titleInput.focus(); return false; }
       if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
@@ -1035,7 +1053,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (set.length) setOpened((list) => [...list, ...set]);
   });
   const shows = (key: EventExtra) => opened().includes(key) || has[key]();
-  const offered = () => EVENT_EXTRAS.filter((x) => !external || x.key === "record_refs" || x.key === "tags");
+  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => !external || x.key === "record_refs" || x.key === "tags"));
   function reveal(extra: (typeof EVENT_EXTRAS)[number]) {
     setOpened((list) => [...list, extra.key]);
     document.getElementById(extra.focus)?.focus();
@@ -1050,7 +1068,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     >
       <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
       <Show when={external}>
-        <p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>
+        <Show when={readOnly} fallback={<p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>}>
+          <p class="muted">From {existing!.feed?.name || "a calendar feed"}. Read-only: it changes only in that calendar.</p>
+        </Show>
       </Show>
       <fieldset class="plain" disabled={external}>
       <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
@@ -1131,7 +1151,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <div class="form-actions">
         <Show when={existing && !external}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
         <span class="muted end" role="status">{status()}</span>
-        <Button type="submit">Save</Button>
+        <Show when={!readOnly} fallback={<Button type="button" variant="outline" onClick={() => props.onClose(false)}>Close</Button>}>
+          <Button type="submit">Save</Button>
+        </Show>
       </div>
     </form>
   );

@@ -31,6 +31,8 @@ object_store = { version = "0.14.2", default-features = false, features = ["aws-
 regex = "1.13.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rmcp = { version = "3.10.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+# Expands the repeat rules of calendar feeds (RRULE, EXDATE, COUNT, BYSETPOS).
+rrule = "0.14.0"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = "1"
 serde_cbor_2 = "0.13.0"

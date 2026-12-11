@@ -117,6 +117,24 @@ export interface CalendarEvent {
   // IANA zone the times were entered in; null on imported events.
   timezone?: string | null;
   updated_at?: string;
+  // Only on an event from a calendar feed (source "feed"), which can't be changed here.
+  feed?: { id: string; name: string; colour: string };
+  read_only?: boolean;
+}
+
+// A calendar subscribed to by ICS or webcal link. The link itself is never
+// sent back, only its host.
+export interface CalendarFeed {
+  id: string;
+  name: string;
+  host: string;
+  colour: string;
+  visible: boolean;
+  synced_at: string | null;
+  checked_at: string | null;
+  // Set once three fetches in a row have failed.
+  error: string | null;
+  created_at: string;
 }
 
 // One day of the calendar endpoint: events, tasks scheduled that day and

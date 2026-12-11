@@ -24,6 +24,7 @@ use crate::routes::integrations::oauth;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, jobs, outbound, params, preferences, time};
 
+pub(crate) mod feeds;
 mod google;
 mod slack;
 mod todoist;
@@ -665,7 +666,7 @@ pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
 }
 
 /// `Integrations::SyncAllJob#perform`: the polling fallback for each
-/// connection whose sync interval has passed.
+/// connection whose sync interval has passed, and the calendar feeds due.
 pub(crate) async fn sync_all(pool: &PgPool) -> Result<(), Failure> {
     let rows = sqlx::query(
         "SELECT connections.id, connections.last_synced_at, accounts.preferences \
@@ -686,7 +687,7 @@ pub(crate) async fn sync_all(pool: &PgPool) -> Result<(), Failure> {
         }
         queue::enqueue_now(pool, Job::new(jobs::SYNC, json!({ "connection_id": id }))).await?;
     }
-    Ok(())
+    feeds::queue_due(pool).await
 }
 
 /// `Integrations::ProcessInboundEventJob#perform`, with `inbound_event_id`

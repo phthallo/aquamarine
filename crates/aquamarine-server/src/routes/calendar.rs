@@ -66,7 +66,10 @@ const EXCLUDED_LIMIT: usize = 500;
 const COLUMNS: &str = "id, task_id, title, starts_at, ends_at, all_day, location, meeting_url, \
                        source, updated_at, ciphertext, key_version, extension_id, record_id, \
                        recurrence, record_refs, timezone, description, excluded_dates, \
-                       series_id, original_date";
+                       series_id, original_date, feed_id";
+
+/// What a write to an event from a calendar feed is refused with.
+pub(crate) const FEED_READ_ONLY: &str = "Read-only: from a calendar feed";
 
 /// A calendar event row. Columns a request may leave unstorable are
 /// options, so validation (or the database) can refuse them.
@@ -104,6 +107,8 @@ struct Event {
     /// The IANA zone the event's times were entered in; null on events
     /// imported from another calendar.
     timezone: Option<String>,
+    /// The calendar feed an occurrence with source `feed` came from.
+    feed_id: Option<Uuid>,
     /// The sealed fields' columns of an event the request opened, whose
     /// fields then hold the opened text.
     stored: Option<Text>,
@@ -144,6 +149,7 @@ impl Event {
             series_times: None,
             record_refs: row.try_get("record_refs")?,
             timezone: row.try_get("timezone")?,
+            feed_id: row.try_get("feed_id")?,
             stored: None,
         })
     }
@@ -173,8 +179,18 @@ impl Event {
             series_times: None,
             record_refs: String::new(),
             timezone: None,
+            feed_id: None,
             stored: None,
         }
+    }
+
+    /// Refuses a write to an event from a calendar feed: the next fetch
+    /// would put it back.
+    fn writable(&self) -> Result<(), ApiError> {
+        if self.source == "feed" {
+            return Err(ApiError::forbidden(FEED_READ_ONLY));
+        }
+        Ok(())
     }
 
     fn sealed(&self) -> bool {
@@ -251,7 +267,8 @@ impl Event {
         refs
     }
 
-    fn json(&self, zone: Tz, tags: Vec<String>) -> Value {
+    /// `feed`: the name and colour of the feed the event came from.
+    fn json(&self, zone: Tz, tags: Vec<String>, feed: Option<&Value>) -> Value {
         let at = |t: Option<NaiveDateTime>| t.map(|t| time::json(t, zone));
         let mut out = json!({
             "id": self.id.to_string(),
@@ -287,6 +304,11 @@ impl Event {
         };
         out["series_starts_at"] = json!(at(starts));
         out["series_ends_at"] = json!(at(ends));
+        // Only on a feed's events: the API fixtures fix every other event's keys.
+        if let Some(feed) = feed {
+            out["feed"] = feed.clone();
+            out["read_only"] = json!(true);
+        }
         // A sealed field the request cannot open is null, never blank.
         if !self.readable() {
             let presence = |s: Option<&str>| s.filter(|s| !params::blank(s)).map(str::to_string);
@@ -756,9 +778,19 @@ async fn serialize_all(
 ) -> Result<Vec<Value>, sqlx::Error> {
     let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
     let names = tags::names(conn, "CalendarEvent", &ids).await?;
+    let mut feed_ids: Vec<Uuid> = events.iter().filter_map(|e| e.feed_id).collect();
+    feed_ids.sort_unstable();
+    feed_ids.dedup();
+    let feeds = crate::integrations::feeds::labels(conn, &feed_ids).await?;
     Ok(events
         .iter()
-        .map(|e| e.json(zone, names.get(&e.id).cloned().unwrap_or_default()))
+        .map(|e| {
+            e.json(
+                zone,
+                names.get(&e.id).cloned().unwrap_or_default(),
+                e.feed_id.and_then(|id| feeds.get(&id)),
+            )
+        })
         .collect())
 }
 
@@ -995,6 +1027,7 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
     let mut before = find(&mut tx, &ctx, &id).await?;
+    before.writable()?;
     before.open(keys.as_ref());
     let mut event = before.clone();
     let tag_names = event.assign(&params, ctx.zone)?;
@@ -1031,6 +1064,7 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
     let event = find(&mut tx, &ctx, &id).await?;
+    event.writable()?;
     let mut changes = Changes::new(ctx.account.id);
     delete(&mut tx, &mut changes, ctx.account.id, event.id).await?;
     let events = changes.save(&mut tx).await?;
@@ -1095,6 +1129,7 @@ pub(crate) async fn update_event(
     keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
     let mut before = find_in(conn, account, id).await?;
+    before.writable()?;
     before.open(keys);
     let mut event = before.clone();
     let tag_names = event.assign(params, zone)?;
@@ -1123,6 +1158,7 @@ pub(crate) async fn destroy_event(
     keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
     let mut event = find_in(conn, account, id).await?;
+    event.writable()?;
     event.open(keys);
     let body = serialize(conn, &event, zone).await?;
     delete(conn, changes, account, event.id).await?;

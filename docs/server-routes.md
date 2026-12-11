@@ -397,7 +397,7 @@ Cases: `calendar/show`, `calendar/events-index-by-extension`,
 `calendar/events-index-needs-a-filter`, `calendar/events-create`,
 `calendar/events-update-and-show`, `calendar/events-destroy`,
 `calendar/events-refused-writes`, `calendar/events-extension-token`,
-`calendar/show-range`, `focus/show-and-index`, `focus/create-update-finish`,
+`calendar/show-range`, `calendar/feeds`, `focus/show-and-index`, `focus/create-update-finish`,
 `focus/one-running-and-clamped`, `focus/block-under-way`,
 `focus/offline-times`, `focus/notifications`, `focus/finished-webhook`.
 Calendar event writes record changes and enqueue `Integrations::PushJob`
@@ -418,6 +418,14 @@ nothing, although Rails' `event_name` would match them too.
 - [x] POST /api/v1/calendar_events
 - [x] PATCH /api/v1/calendar_events/:id
 - [x] DELETE /api/v1/calendar_events/:id
+- [x] GET /api/v1/calendar_feeds (new in Rust, as are the four below:
+  ICS and webcal subscriptions, fetched by `CalendarFeedSyncJob` every 15
+  minutes; their events are `source = 'feed'` and every write to one
+  answers 403)
+- [x] POST /api/v1/calendar_feeds
+- [x] PATCH /api/v1/calendar_feeds/:id
+- [x] DELETE /api/v1/calendar_feeds/:id
+- [x] POST /api/v1/calendar_feeds/:id/refresh
 - [x] GET /api/v1/focus_sessions
 - [x] GET /api/v1/focus_sessions/:id
 - [x] POST /api/v1/focus_sessions

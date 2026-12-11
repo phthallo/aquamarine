@@ -349,7 +349,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "events_list",
             "read:calendar",
-            "List calendar events overlapping a range of days, 14 days from today by default.",
+            "List calendar events overlapping a range of days, 14 days from today by default. Events from a calendar feed carry read_only: true and their feed, and cannot be changed or deleted.",
             json!({
                 "from": { "type": "string", "description": "YYYY-MM-DD" },
                 "to": { "type": "string", "description": "YYYY-MM-DD, inclusive" },
