@@ -141,7 +141,7 @@ dependencies = [
  "chrono-tz",
  "comrak",
  "getrandom 0.4.3",
- "hkdf 0.12.4",
+ "hkdf 0.13.0",
  "p256",
  "proptest",
  "serde",
