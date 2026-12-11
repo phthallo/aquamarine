@@ -2,6 +2,7 @@
 // a dismissed one stays dismissed on every device. One list per note, read
 // once per session and added to as decisions are made.
 import { createSignal, type Accessor, type Setter } from "solid-js";
+import { ApiError } from "./api";
 import { isLocal, type Store } from "./store";
 import type { PolicyKind } from "./suggest_policy";
 import type { SuggestionDecision, SuggestionVerdict } from "./types";
@@ -54,7 +55,13 @@ export function recordDecision(store: Store, pageId: string, kind: PolicyKind | 
   // A note not yet saved has no server id to file it under.
   const id = store.serverId(pageId);
   if (isLocal(id)) return;
-  const saved = kept ? store.api.updateSuggestionDecision(id, row) : store.api.createSuggestionDecision(id, row);
+  // A kept row whose first save failed is not on the server yet.
+  const saved = kept
+    ? store.api.updateSuggestionDecision(id, row).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return store.api.createSuggestionDecision(id, row);
+      throw e;
+    })
+    : store.api.createSuggestionDecision(id, row);
   void saved.catch(() => { /* kept for this session */ });
 }
 

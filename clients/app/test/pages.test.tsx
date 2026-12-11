@@ -457,7 +457,12 @@ describe("page", () => {
     server.me.user.ai_enabled = true;
     const asked: AiSuggestionRequest[] = [];
     const KCAL: Record<string, number> = { eggs: 150, toast: 80 };
+    let dropNextDecision = false;
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (dropNextDecision && init.method === "POST" && String(url).endsWith("/suggestion_decisions")) {
+        dropNextDecision = false;
+        return new Response(JSON.stringify({ error: "unavailable" }), { status: 503, headers: { "Content-Type": "application/json" } });
+      }
       if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
       const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
       asked.push(body);
@@ -496,11 +501,21 @@ describe("page", () => {
     await vi.waitFor(() => expect(server.state.decisions[0]).toMatchObject({ decision: "typed", data: { number: 180, unit: "kcal" } }));
     expect(server.state.decisions).toHaveLength(1);
 
+    // This one's first save fails; the next change saves it.
+    dropNextDecision = true;
     screen.el.querySelectorAll<HTMLElement>(".rich-host .line-value-ai")[1].click();
     choose("Confirm");
     await vi.waitFor(() => expect(total()).toBe("260 kcal · $4.50"));
     // Asked once: answers and decisions are kept.
     expect(asked).toHaveLength(1);
+    expect(server.state.decisions).toHaveLength(1);
+    screen.el.querySelectorAll<HTMLElement>(".rich-host .line-value-ai")[1].click();
+    type(q(panel(), ".sg-value-input"), "100");
+    choose("Confirm");
+    await vi.waitFor(() => expect(server.state.decisions).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ text: "eggs" }) }),
+      expect.objectContaining({ decision: "typed", data: expect.objectContaining({ text: "toast", number: 100 }) })
+    ]));
     screen.dispose!();
   });
 
