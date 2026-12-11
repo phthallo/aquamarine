@@ -307,7 +307,11 @@ class Parser {
       return { n: a.n + sign * (b.cur ? this.money(b.n, b.cur, cur) : b.n), unit: null, cur };
     }
     if (a.oz || b.oz) return { n: a.n + sign * b.n, unit: null, cur: null, oz: true };
-    if (a.unit && b.unit) return { n: a.n + sign * (convert(b.n, b.unit, a.unit) ?? fail()), unit: a.unit, cur: null };
+    if (a.unit && b.unit) {
+      // 20 °C + 5 °F is neither 25 °C nor 5 °C: one scale's zero is not another's.
+      if (a.unit.dim === "temperature" && a.unit.label !== b.unit.label) fail();
+      return { n: a.n + sign * (convert(b.n, b.unit, a.unit) ?? fail()), unit: a.unit, cur: null };
+    }
     return { n: a.n + sign * b.n, unit: a.unit ?? b.unit, cur: null };
   }
 

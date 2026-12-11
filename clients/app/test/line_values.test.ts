@@ -72,6 +72,7 @@ describe("calculator lines", () => {
     ["€10 - €4", "€6.00"],
     ["€100-10%", "€90.00"],
     ["50-10%", "45"],
+    ["20 C + 5 C", "25 °C"],
     ["500 kj in kcal", "119.5 kcal"]
   ])("%s gives %s", (line, answer) => {
     expect(shown(line)).toBe(answer);
@@ -149,7 +150,10 @@ describe("calculator lines", () => {
     ["a range of decimals", "1.5-2 kg"],
     ["a range of prices", "€5-10"],
     ["a range of prices on both ends", "€5-€10"],
-    ["a range of a currency code", "10-20 EUR"]
+    ["a range of a currency code", "10-20 EUR"],
+    ["temperatures on two scales added", "20 C + 5 F"],
+    ["temperatures on two scales taken away", "68 F - 20 C"],
+    ["temperatures in kelvin and celsius", "300 kelvin - 20 C"]
   ])("%s: %s", (_name, line) => {
     expect(shown(line)).toBeNull();
   });
