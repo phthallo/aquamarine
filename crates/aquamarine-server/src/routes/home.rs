@@ -119,6 +119,7 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <script nonce="{nonce}">
 //<![CDATA[
+document.documentElement.classList.add("js");
 try {{
   var s = JSON.parse(localStorage.getItem("aquamarine.site-theme") || "null");
   if (s && s.theme) {{
@@ -142,12 +143,16 @@ try {{
     <header class="site-header">
       <div class="site-bar">
         <a class="site-wordmark" href="/">{logo}Aquamarine</a>
-        <nav class="site-nav" aria-label="Site">
+        <nav class="site-nav" id="site-menu" aria-label="Site">
           <a{current} href="/docs">Docs</a>
+          <a class="site-nav-download" href="/download">Download</a>
+          <a href="{REPO}">GitHub</a>
+          <div class="theme-picker site-menu-theme" data-theme-picker></div>
         </nav>
         <div class="site-actions">
-          <div class="theme-picker" data-theme-picker></div>
           {action}
+          <a class="btn-primary small site-download" href="/download">Download</a>
+          <button type="button" class="site-menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="site-menu">{MENU_ICON}</button>
         </div>
       </div>
     </header>
@@ -230,6 +235,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
         <div class="site-foot-bottom">
           {chip}
           <p>Product names and logos are trademarks of their owners.</p>
+          <div class="theme-picker site-foot-theme" data-theme-picker></div>
         </div>
       </div>
     </footer>"#,
@@ -237,7 +243,14 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
     )
 }
 
+/// Three lines while the phone menu is closed, a cross while it is open.
+const MENU_ICON: &str = r#"<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path class="site-menu-open" d="M3 6h14M3 10h14M3 14h14"/><path class="site-menu-close" d="M5 5l10 10M15 5 5 15"/></svg>"#;
+
 const ARROW: &str = r#"<svg class="home-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h8M4.5 2.5 8 6l-3.5 3.5"/></svg>"#;
+
+/// The AppImage's fixed name in every release; download.rs links the same
+/// file.
+const APPIMAGE: &str = "Aquamarine_x86_64.AppImage";
 
 fn icon(name: &str, width: u32) -> String {
     format!(r#"<img alt="" width="{width}" height="16" src="/assets/home/icons/{name}.svg" />"#)
@@ -302,7 +315,8 @@ async fn show(mut b: Browser) -> Response {
 <script src="/assets/dusk.js" defer="defer" nonce="{nonce}"></script>
 <script src="/assets/download.js" defer="defer" nonce="{nonce}"></script>"#
     );
-    let body = page(&b.base_url(), b.signed_in.is_some());
+    let release = super::download::latest_version().await;
+    let body = page(&b.base_url(), b.signed_in.is_some(), release.as_deref());
     site_response(
         &mut b,
         &nonce,
@@ -318,26 +332,42 @@ async fn show(mut b: Browser) -> Response {
     )
 }
 
-/// The home page's `<main>`.
-fn page(base_url: &str, signed_in: bool) -> String {
-    let (main_label, main_path) = if signed_in {
+/// The download button and the line under it, in the hero and the closing
+/// band. It names Linux, the only system with a build; download.js offers
+/// the web app on other systems. With no release it offers the web app to
+/// everyone, and download.js leaves it alone.
+fn download_cta(release: Option<&str>, signed_in: bool) -> String {
+    let (web_label, web_path) = if signed_in {
         ("Open app", "/accounts")
     } else {
-        ("Sign in", "/session/new")
+        ("Open in browser", "/session/new")
     };
-    let bars = format!(
-        r#"<div class="home-bars">
-          <a class="home-bar home-bar-primary" href="{main_path}">{main_label}{ARROW}</a>
-          <a class="home-bar" href="/download"><span data-download-label>Download</span>{ARROW}</a>
-          <a class="home-bar" href="/docs/self-hosting">Host your own{ARROW}</a>
+    match release {
+        Some(tag) => format!(
+            r#"<div class="home-cta" data-download-cta data-appimage="{REPO}/releases/latest/download/{APPIMAGE}" data-web-label="{web_label}" data-web-href="{web_path}">
+          <a class="home-bar home-bar-primary" href="/download" data-download-bar><span data-download-label>Download for Linux</span>{ARROW}</a>
+          <p class="home-cta-meta"><span data-download-meta>Version {version} · 64-bit</span><span data-download-other> · <a href="/download">Other platforms</a></span></p>
+        </div>"#,
+            version = esc(tag.trim_start_matches('v'))
+        ),
+        None => format!(
+            r#"<div class="home-cta">
+          <a class="home-bar home-bar-primary" href="{web_path}">{web_label}{ARROW}</a>
+          <p class="home-cta-meta">No desktop release yet</p>
         </div>"#
-    );
+        ),
+    }
+}
+
+/// The home page's `<main>`. `release` is the latest release's tag.
+fn page(base_url: &str, signed_in: bool, release: Option<&str>) -> String {
+    let cta = download_cta(release, signed_in);
     let mut body = embedded_str!("src/routes/home/page.html")
         .trim_end()
         .to_string();
     // Fragments go in last, so the plain placeholders never match their text.
     for (placeholder, value) in [
-        ("{bars}", bars),
+        ("{cta}", cta),
         ("{small_logo}", logo(14)),
         ("{docker}", icon("docker", 22)),
         ("{postgres}", icon("postgres", 16)),
@@ -419,7 +449,7 @@ mod tests {
 
     #[test]
     fn home_connects_agents_to_the_requests_own_server() {
-        let body = page("http://notes.example.com:8080", false);
+        let body = page("http://notes.example.com:8080", false, None);
         let url = "http://notes.example.com:8080/mcp";
         assert!(body.contains(&format!("<pre><code>{url}</code></pre>")));
         assert!(body.contains(&format!(
@@ -450,9 +480,26 @@ mod tests {
             serde_json::json!({ "name": "aquamarine", "type": "http", "url": url })
         );
 
-        let hostile = page(r#"http://a"><b>"#, false);
+        let hostile = page(r#"http://a"><b>"#, false, None);
         assert!(!hostile.contains(r#"a"><b>"#));
         assert!(hostile.contains("<pre><code>http://a&quot;&gt;&lt;b&gt;/mcp</code></pre>"));
+    }
+
+    #[test]
+    fn with_no_release_the_download_button_opens_the_web_app() {
+        let base = "http://notes.example.com";
+        let none = page(base, false, None);
+        assert!(!none.contains("releases/latest/download"));
+        assert_eq!(none.matches("No desktop release yet").count(), 2);
+        assert!(none.contains(r#"href="/session/new">Open in browser"#));
+        assert!(page(base, true, None).contains(r#"href="/accounts">Open app"#));
+
+        let released = page(base, false, Some("v0.2.0"));
+        assert_eq!(released.matches("Version 0.2.0 · 64-bit").count(), 2);
+        assert!(released.contains(
+            r#"data-appimage="https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_x86_64.AppImage""#
+        ));
+        assert!(!released.contains("No desktop release yet"));
     }
 
     #[test]

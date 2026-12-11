@@ -87,6 +87,8 @@ jobs:
         working-directory: clients/app
         env:
           AQUAMARINE_GIT_SHA: ${{ github.sha }}
+          # The first screen offers it; the web build is left without it.
+          VITE_DEFAULT_SERVER: https://is.underwhelm.ing
         run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm tauri build --ci --bundles deb,rpm,appimage
 
       # The Linux productName has a space in it, so the bundles are renamed.

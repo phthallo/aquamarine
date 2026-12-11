@@ -673,6 +673,7 @@ export class Store extends EventTarget {
   }
 
   get server() { return this.read("server"); }
+  get lastServer() { return this.read("last_server"); }
   get token() { return this._keychainToken !== undefined ? this._keychainToken : this._token; }
   get accountId() { return this._account; }
   get cursor() { return this._cursor; }
@@ -1171,7 +1172,9 @@ export class Store extends EventTarget {
     this.changed();
   }
 
+  // The server screen opens on the address left here.
   clearServer() {
+    if (this.server) this.write("last_server", this.server);
     for (const key of ["server", "signin_github", "signin_email"]) this.write(key, null);
     this._api = null;
     this.changed();

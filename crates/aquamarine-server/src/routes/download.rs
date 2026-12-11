@@ -1,8 +1,8 @@
 //! `GET /download`: the desktop app, the browser extension and the server
 //! files of the latest GitHub release. Every link uses the release's fixed
-//! file names under `releases/latest/download/`, so the page works the same
-//! when GitHub can't be reached or nothing is published yet; the API adds
-//! only the version, the date and the sizes.
+//! file names under `releases/latest/download/`; the API adds only the
+//! version, the date and the sizes. With no release known, the page offers
+//! the web app and no files, since those links would all be 404s.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -96,9 +96,19 @@ async fn latest() -> Option<Release> {
     {
         return release.clone();
     }
-    let release = fetch().await;
+    // When GitHub can't answer, the last release known stays up rather than
+    // the page switching to "no release" until the next check.
+    let release = match fetch().await {
+        Some(release) => release,
+        None => cached.as_ref().and_then(|(_, r)| r.clone()),
+    };
     *cached = Some((Instant::now(), release.clone()));
     release
+}
+
+/// The tag of the latest release, for the home page.
+pub async fn latest_version() -> Option<String> {
+    latest().await.map(|r| r.tag)
 }
 
 /// `AQUAMARINE_GITHUB_API_URL` replaces `https://api.github.com`, for
@@ -113,8 +123,9 @@ fn latest_url() -> String {
     )
 }
 
-/// The page waits on this, so the timeouts are short.
-async fn fetch() -> Option<Release> {
+/// The page waits on this, so the timeouts are short. `None` means GitHub
+/// gave no answer; `Some(None)` that there is no release.
+async fn fetch() -> Option<Option<Release>> {
     let url = latest_url();
     let answer = tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -128,14 +139,19 @@ async fn fetch() -> Option<Release> {
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "aquamarine-server")
             .call()?;
-        if !response.status().is_success() {
+        let status = response.status();
+        if status == 404 {
+            return Ok(Some(None));
+        }
+        if !status.is_success() {
             return Ok(None);
         }
-        response.body_mut().read_to_string().map(Some)
+        response.body_mut().read_to_string().map(|t| Some(Some(t)))
     })
     .await;
     match answer {
-        Ok(Ok(Some(text))) => parse(&text),
+        Ok(Ok(Some(Some(text)))) => Some(parse(&text)),
+        Ok(Ok(Some(None))) => Some(None),
         Ok(Ok(None)) => None,
         Ok(Err(error)) => {
             tracing::warn!(%error, "fetching the latest release");
@@ -207,75 +223,84 @@ fn size(bytes: u64) -> String {
     }
 }
 
+/// What every system's block shows while no release is published.
+const NO_RELEASE: &str = r#"        <p class="dl-meta">No desktop release yet.</p>
+        <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a></div>
+        <p class="dl-note"><a href="{repo}/releases">Watch releases on GitHub</a> · <a href="/docs/self-hosting">Host your own</a></p>"#;
+
+/// Keeps the text between each `<!-- release -->` and `<!-- /release -->`
+/// pair when `keep` is set, and drops it otherwise.
+fn release_parts(html: &str, keep: bool) -> String {
+    const OPEN: &str = "<!-- release -->\n";
+    const CLOSE: &str = "<!-- /release -->\n";
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find(OPEN) {
+        let inner = &rest[start + OPEN.len()..];
+        let end = inner
+            .find(CLOSE)
+            .expect("unclosed release part in download.html");
+        out.push_str(&rest[..start]);
+        if keep {
+            out.push_str(&inner[..end]);
+        }
+        rest = &inner[end + CLOSE.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn render(release: Option<&Release>, signed_in: bool) -> String {
-    let meta = match release {
-        Some(r) => {
-            let version = esc(r.tag.trim_start_matches('v'));
-            let date = r
-                .published
-                .map(|d| format!(", released {}", d.format("%-d %B %Y")))
-                .unwrap_or_default();
-            format!(
-                r#"Version {version}{date} · <a href="{REPO}/releases/tag/{}">What's new</a>"#,
-                esc(&r.tag)
-            )
-        }
-        None => format!(r#"<a href="{REPO}/releases">Release notes</a>"#),
-    };
-    let sizes = release.map(|r| &r.sizes);
-    let size_cell = |file: Option<&str>| match sizes {
-        Some(sizes) => {
-            let text = file
-                .and_then(|f| sizes.get(f))
-                .map(|&b| size(b))
-                .unwrap_or_default();
-            format!(r#"<td class="dl-size">{text}</td>"#)
-        }
-        None => String::new(),
-    };
-    let row = |system: &str, file: Option<&str>| match file {
-        Some(file) => format!(
-            r#"
-          <tr><td>{system}</td><td><a class="dl-file" href="{}">{file}</a></td>{}</tr>"#,
-            link(file),
-            size_cell(Some(file))
-        ),
-        None => format!(
-            r#"
-          <tr class="dl-off"><td>{system}</td><td>Not built yet</td>{}</tr>"#,
-            size_cell(None)
-        ),
-    };
-    let desktop_rows: String = DESKTOP.iter().map(|&(s, f)| row(s, f)).collect();
-    let server_rows: String = SERVER.iter().map(|&(s, f)| row(s, Some(f))).collect();
-    let size_head = if sizes.is_some() {
-        r#"<th scope="col" class="dl-size">Size</th>"#
-    } else {
-        ""
-    };
     let (web_label, web_path) = if signed_in {
         ("Open app", "/accounts")
     } else {
-        ("Sign in", "/session/new")
+        ("Open in browser", "/session/new")
     };
-    let mut body = embedded_str!("src/routes/download.html")
-        .trim_end()
-        .to_string();
-    // The release's text goes in last, so no placeholder can match it.
-    for (placeholder, value) in [
-        ("{appimage}", link(APPIMAGE)),
-        ("{deb}", link(DEB)),
-        ("{rpm}", link(RPM)),
-        ("{extension}", link(EXTENSION)),
-        ("{repo}", REPO.to_string()),
-        ("{web_label}", web_label.to_string()),
-        ("{web_path}", web_path.to_string()),
-        ("{size_head}", size_head.to_string()),
-        ("{desktop_rows}", desktop_rows),
-        ("{server_rows}", server_rows),
-        ("{meta}", meta),
-    ] {
-        body = body.replace(placeholder, &value);
+    let template = embedded_str!("src/routes/download.html");
+    let mut body = release_parts(template.trim_end(), release.is_some())
+        .replace(
+            "{no_release}",
+            if release.is_some() { "" } else { NO_RELEASE },
+        )
+        .replace("{repo}", REPO)
+        .replace("{web_label}", web_label)
+        .replace("{web_path}", web_path);
+    if let Some(r) = release {
+        let version = esc(r.tag.trim_start_matches('v'));
+        let date = r
+            .published
+            .map(|d| format!(", released {}", d.format("%-d %B %Y")))
+            .unwrap_or_default();
+        let meta = format!(
+            r#"Version {version}{date} · <a href="{REPO}/releases/tag/{}">What's new</a>"#,
+            esc(&r.tag)
+        );
+        let row = |system: &str, file: Option<&str>| match file {
+            Some(file) => format!(
+                r#"
+          <tr><td>{system}</td><td><a class="dl-file" href="{}">{file}</a></td><td class="dl-size">{}</td></tr>"#,
+                link(file),
+                r.sizes.get(file).map(|&b| size(b)).unwrap_or_default()
+            ),
+            None => format!(
+                r#"
+          <tr class="dl-off"><td>{system}</td><td>Not built yet</td><td class="dl-size"></td></tr>"#
+            ),
+        };
+        let desktop_rows: String = DESKTOP.iter().map(|&(s, f)| row(s, f)).collect();
+        let server_rows: String = SERVER.iter().map(|&(s, f)| row(s, Some(f))).collect();
+        // The release's text goes in last, so no placeholder can match it.
+        for (placeholder, value) in [
+            ("{appimage}", link(APPIMAGE)),
+            ("{deb}", link(DEB)),
+            ("{rpm}", link(RPM)),
+            ("{extension}", link(EXTENSION)),
+            ("{desktop_rows}", desktop_rows),
+            ("{server_rows}", server_rows),
+            ("{meta}", meta),
+        ] {
+            body = body.replace(placeholder, &value);
+        }
     }
     body
 }
@@ -324,6 +349,8 @@ mod tests {
         assert!(page.contains(&format!(r#"href="{REPO}/releases/tag/v0.2.0""#)));
         assert!(page.contains(r#"<td class="dl-size">92 MB</td>"#));
         assert!(page.contains(r#"<td class="dl-size">881 KB</td>"#));
+        assert!(!page.contains("No desktop release yet"));
+        assert!(!page.contains("<!--") && !page.contains("{"));
         assert!(!page.contains("evil.example"));
         assert!(!page.contains("javascript:"));
     }
@@ -350,14 +377,27 @@ mod tests {
     }
 
     #[test]
-    fn with_no_release_every_file_links_its_fixed_name_without_sizes() {
+    fn with_no_release_each_system_offers_the_web_app_and_no_files() {
         let page = render(None, false);
-        for file in [APPIMAGE, DEB, RPM, EXTENSION, "aquamarine-web.tar.gz"] {
-            assert!(page.contains(&format!(r#"href="{REPO}/releases/latest/download/{file}""#)));
-        }
-        assert!(!page.contains("dl-size"));
-        assert!(page.contains(&format!(r#"<a href="{REPO}/releases">Release notes</a>"#)));
-        assert_eq!(page.matches("Not built yet").count(), 2);
+        assert!(!page.contains("releases/latest/download"));
+        assert!(!page.contains("<table"));
+        assert!(!page.contains("dl-also"));
+        assert!(!page.contains("{"));
+        assert_eq!(page.matches("No desktop release yet.").count(), 3);
+        assert!(page.contains("No phone app yet."));
+        assert_eq!(
+            page.matches(r#"<a class="btn-primary big" href="/session/new">Open in browser</a>"#)
+                .count(),
+            4
+        );
+        assert_eq!(page.matches("btn-primary").count(), 4);
+        assert!(page.contains(&format!(
+            r#"<a href="{REPO}/releases">Watch releases on GitHub</a> · <a href="/docs/self-hosting">Host your own</a>"#
+        )));
+
+        let page = render(None, true);
+        assert_eq!(page.matches(r#"href="/accounts">Open app</a>"#).count(), 4);
+        assert!(!page.contains("Open in browser"));
     }
 
     #[tokio::test]
