@@ -34,6 +34,7 @@ import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
 import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
+import { parseRule } from "../recurrence";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -1584,7 +1585,9 @@ function tagOption(options: unknown): { tags?: string[] } {
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];
 function eventAttrs(attrs: unknown) {
   const a = pick(attrs, EVENT_FIELDS, "event") as Partial<CalendarEvent>;
-  if (a.recurrence != null && a.recurrence !== "yearly") throw new Error("recurrence must be \"yearly\" or null");
+  if (a.recurrence != null && (typeof a.recurrence !== "string" || !parseRule(a.recurrence))) {
+    throw new Error("recurrence must be \"daily\", \"weekly\", \"monthly\", \"yearly\", an RRULE the calendar reads, or null");
+  }
   if (a.record_id != null) id(a.record_id);
   return a;
 }

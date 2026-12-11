@@ -157,7 +157,7 @@ describe("install, enable, disable, uninstall", () => {
       { id: "00000000-0000-4000-8000-000000000002", title: "Trip", body: "four five", updated_at: "2026-11-01T09:00:00Z" }
     ] });
     const entries = await host.index();
-    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal"]);
+    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people", "personal", "subscriptions"]);
     await host.install(entries[0]);
     expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index", official: true }]);
 
@@ -2386,12 +2386,29 @@ describe("note references", () => {
 
     await call("calendar.update", made.id, { location: "Park" });
     expect(server.state.events.at(-1)).toMatchObject({ title: "Anna's birthday", location: "Park" });
-    await expect(call("calendar.create", { title: "x", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", recurrence: "weekly" })).rejects.toThrow(/yearly/);
 
     server.state.events.push({ id: "mine", title: "Dentist", starts_at: "2026-11-03T10:00:00Z", ends_at: "2026-11-03T11:00:00Z" });
     await expect(call("calendar.delete", "mine")).rejects.toThrow(/no event/);
     await call("calendar.delete", made.id);
     expect(server.state.events.map((e: CalendarEvent) => e.id)).toEqual(["mine"]);
+  });
+
+  // The server's rule parser decides what a calendar can repeat by; the host
+  // lets through what it would draw and refuses the rest before the request.
+  it.each([
+    ["weekly", true], ["monthly", true], ["yearly", true], ["FREQ=MONTHLY;INTERVAL=3", true],
+    ["FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", true], ["RRULE:FREQ=YEARLY;COUNT=5", true],
+    ["", false], [12, false], ["sometimes", false], ["FREQ=HOURLY", false], ["FREQ=MONTHLY;INTERVAL=100", false], ["FREQ=MONTHLY;BYMONTHDAY=15", false]
+  ])("an extension's event repeating by %j is allowed: %s", async (recurrence, allowed) => {
+    const { server, call } = await running("", ["write:calendar"]);
+    const made = call("calendar.create", { title: "Rent", starts_at: "2026-01-31T00:00:00Z", ends_at: "2026-02-01T00:00:00Z", all_day: true, recurrence });
+    if (allowed) {
+      await made;
+      expect(server.state.events.at(-1)).toMatchObject({ title: "Rent", recurrence });
+    } else {
+      await expect(made).rejects.toThrow(/recurrence must be/);
+      expect(server.state.events).toEqual([]);
+    }
   });
 
   it("stores an image only as ciphertext and draws it where the view placed it", async () => {
