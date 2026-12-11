@@ -214,12 +214,12 @@ async function taskOrNull(id) {
   return aquamarine.tasks.get(id).catch(() => null);
 }
 
-// Marks the open reminder done, as there is no question left to answer.
-// Returns whether it was open.
-async function closeReminder(id) {
+// Deletes the reminder while it is open, as there is no question left to
+// answer; a done one stays as a record of the answer. Returns whether it went.
+async function removeReminder(id) {
   const task = await taskOrNull(id);
   if (!task || task.status === "done") return false;
-  await aquamarine.tasks.complete(id);
+  await aquamarine.tasks.delete(id);
   return true;
 }
 
@@ -238,7 +238,7 @@ async function syncReminder(data, wanted) {
   const task = await taskOrNull(data.reminder_task_id);
   const open = task && task.status !== "done" ? task : null;
   if (!wanted) {
-    if (open) await aquamarine.tasks.complete(open.id);
+    if (open) await aquamarine.tasks.delete(open.id);
     return { reminder_task_id: null, reminder_for: null };
   }
   const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes };
@@ -491,9 +491,9 @@ aquamarine.views.register({
     if (name === "delete") {
       const record = await aquamarine.records.get(SUBS, String(data.value));
       for (const e of await aquamarine.calendar.list({ record_id: record.id }).catch(() => [])) await aquamarine.calendar.delete(e.id).catch(() => {});
-      const reopen = await closeReminder(record.data.reminder_task_id).catch(() => false);
+      const removed = await removeReminder(record.data.reminder_task_id).catch(() => false);
       await aquamarine.records.delete(SUBS, record.id);
-      deleted.set(record.id, { record, reopen });
+      deleted.set(record.id, { record, removed });
       // A pass that read the record before it went may have put its event back.
       await reconcile().catch(() => {});
       return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: record.id, label: "Undo" } } };
@@ -502,8 +502,9 @@ aquamarine.views.register({
       const gone = deleted.get(String(data.value));
       if (!gone) return;
       deleted.delete(gone.record.id);
-      await aquamarine.records.create(SUBS, gone.record.data, { id: gone.record.id, tags: gone.record.tags || [] });
-      if (gone.reopen) await aquamarine.tasks.reopen(gone.record.data.reminder_task_id).catch(() => {});
+      // Without the deleted reminder's id, reconcile makes it again.
+      const back = gone.removed ? withoutNulls({ ...gone.record.data, reminder_task_id: null, reminder_for: null }) : gone.record.data;
+      await aquamarine.records.create(SUBS, back, { id: gone.record.id, tags: gone.record.tags || [] });
       await reconcile().catch(() => {});
       return { go: gone.record.id };
     }

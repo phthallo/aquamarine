@@ -28,13 +28,7 @@ function communityFetch(url: string) {
 
 async function subscriptions() {
   const server = fakeServer();
-  // The host takes only UUIDs as ids, as the real server makes them; the
-  // fake numbers its tasks unless the request names an id.
-  const fetch = ((url: string, init: RequestInit = {}) => {
-    const made = init.method === "POST" && new URL(url).pathname === "/api/v1/tasks";
-    return server.fetch(url, made ? { ...init, body: JSON.stringify({ ...JSON.parse(String(init.body)), id: crypto.randomUUID() }) } : init);
-  }) as typeof globalThis.fetch;
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
   await host.load();
@@ -168,7 +162,7 @@ describe("subscriptions extension", () => {
 
     await s.act("active", { value: false, item: id });
     expect([s.events(), s.openTasks()]).toEqual([[], []]);
-    expect((s.server.state.tasks as Task[]).find((t) => t.id === task)!.status).toBe("done");
+    expect((s.server.state.tasks as Task[]).some((t) => t.id === task)).toBe(false);
 
     await s.act("active", { value: true, item: id });
     expect(s.events()).toHaveLength(1);
@@ -186,10 +180,11 @@ describe("subscriptions extension", () => {
     const done = await s.outcome("delete", { value: id }, id);
     expect(done.toast).toMatchObject({ text: "Deleted Netflix", undo: { action: "restore", value: id } });
     expect([s.records(), s.events(), s.openTasks()]).toEqual([[], [], []]);
+    expect((s.server.state.tasks as Task[]).some((t) => t.id === task)).toBe(false);
 
     await s.act("restore", { value: id });
-    expect(s.data(id)).toMatchObject({ name: "Netflix", reminder_task_id: task });
+    expect(s.data(id)).toMatchObject({ name: "Netflix" });
     expect(s.events()).toEqual([expect.objectContaining({ record_id: id })]);
-    expect(s.openTasks().map((t) => t.id)).toEqual([task]);
+    expect(s.openTasks()).toEqual([expect.objectContaining({ id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
   });
 });
