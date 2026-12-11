@@ -30,6 +30,8 @@ const EURO = new Set(["AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR"
 const SETTLE_MS = 2000;
 const CHANGE_GAP_MS = 60_000;
 const LIST_LIMIT = 500;
+// calendar.list without a record returns at most this many events.
+const EVENT_LIST_LIMIT = 200;
 
 const { html } = aquamarine.ui;
 
@@ -300,12 +302,16 @@ async function reconcileAll() {
   const today = dayIn(new Date(), zone);
   const records = await aquamarine.records.list(SUBS, { limit: LIST_LIMIT });
   const events = await aquamarine.calendar.list();
+  // A full page may leave events out, so each record then asks for its own.
+  const whole = events.length < EVENT_LIST_LIMIT;
   let failed = false;
   for (const record of records) {
     const plan = record.data && planFor(record.data, today);
     if (!plan) continue;
     const patch = { anchor: plan.anchor, next_renewal: plan.next };
-    await syncEvent(record, plan.event, events, zone).catch(() => { failed = true; });
+    await (whole ? Promise.resolve(events) : aquamarine.calendar.list({ record_id: record.id }))
+      .then((own) => syncEvent(record, plan.event, own, zone))
+      .catch(() => { failed = true; });
     await syncReminder(record.data, plan.reminder).then((fields) => Object.assign(patch, fields), () => { failed = true; });
     const changed = changes(record.data, patch);
     if (Object.keys(changed).length) {
@@ -314,7 +320,7 @@ async function reconcileAll() {
     }
   }
   // Events whose subscription was deleted elsewhere, when the list is whole.
-  if (records.length < LIST_LIMIT) {
+  if (records.length < LIST_LIMIT && whole) {
     const ids = new Set(records.map((r) => r.id));
     for (const e of events) if (!ids.has(e.record_id)) await aquamarine.calendar.delete(e.id).catch(() => {});
   }

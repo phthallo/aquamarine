@@ -80,6 +80,19 @@ describe("subscriptions extension", () => {
     expect(JSON.stringify([s.records(), s.events(), s.server.state.tasks])).toBe(before);
   });
 
+  it("keeps one event each past the 200 events a calendar list returns", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    const s = await subscriptions();
+    for (let i = 0; i < 205; i++) s.add({ name: `Service ${i}`, amount: 1, currency: "USD", cycle: "monthly", next_renewal: "2026-03-20", remind_days: 0 });
+    await s.list();
+    await s.list();
+    const perRecord = new Map<string, number>();
+    for (const e of s.events()) perRecord.set(e.record_id!, (perRecord.get(e.record_id!) ?? 0) + 1);
+    expect(perRecord.size).toBe(205);
+    expect([...perRecord.values()].every((n) => n === 1)).toBe(true);
+  });
+
   it.each([
     ["a month after the 31st, on the last day of February", "monthly", "2026-01-31", "2026-02-10", "2026-02-28"],
     ["a missed weekly renewal", "weekly", "2026-01-05", "2026-01-20", "2026-01-26"],

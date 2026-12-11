@@ -493,7 +493,9 @@ export function fakeServer(options = {}) {
     if (path === "/calendar_events" && method === "GET" && u.searchParams.get("extension_id")) {
       const record = u.searchParams.get("record_id");
       const only = u.searchParams.get("id");
-      return json(state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record) && (!only || e.id === only)));
+      const found = state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record) && (!only || e.id === only));
+      // The server answers the newest 200 by start.
+      return json([...found].sort((a, b) => String(b.starts_at).localeCompare(String(a.starts_at))).slice(0, 200));
     }
     if (path === "/calendar_events" && method === "GET" && u.searchParams.get("series_id")) {
       return json(state.events.filter((e) => e.series_id === u.searchParams.get("series_id")));
