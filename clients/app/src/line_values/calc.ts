@@ -1,4 +1,4 @@
-import { addDays } from "../calendar";
+import { addCycle, type CycleUnit } from "../calendar";
 import { datePhrases, type DateOrder } from "../date_phrases";
 import { fmtDayMonth } from "../format";
 import { MASK } from "../suggestions";
@@ -364,7 +364,12 @@ function valueOf(q: Q, shown: boolean, locale: NumberLocale): LineValue | null {
   return shown ? { number: q.n, unit: null, text: formatNumber(q.n, locale), kind: "number", shown } : null;
 }
 
-const DAY_STEP: Record<string, number> = { d: 1, day: 1, days: 1, w: 7, wk: 7, wks: 7, week: 7, weeks: 7 };
+const STEP_UNIT: Record<string, CycleUnit> = {
+  d: "day", day: "day", days: "day",
+  w: "week", wk: "week", wks: "week", week: "week", weeks: "week",
+  mo: "month", mos: "month", month: "month", months: "month",
+  y: "year", yr: "year", yrs: "year", year: "year", years: "year"
+};
 
 // The day a whole phrase names, or null when it is not one day phrase.
 function wholeDay(text: string, opts: CalcOptions) {
@@ -381,14 +386,16 @@ function dayText(ymd: string, today: string) {
   return `${weekday} ${fmtDayMonth(date)}${year}`;
 }
 
-// "today + 10 days", "fri + 3 weeks", "dec 25 - today". Months are not
-// read: adding a month needs the month-end rule of repeats.
+// "today + 10 days", "fri + 3 weeks", "jan 31 + 1 month", "dec 25 - today".
+// A month or year without the day ends on its last day, as repeats do.
 function dateMath(expr: string, opts: CalcOptions): LineValue | null {
-  const step = expr.match(/^(.+?)\s*([+-])\s*(\d{1,4})\s*(d|days?|w|wks?|weeks?)$/i);
+  const step = expr.match(/^(.+?)\s*([+-])\s*(\d{1,4})\s*(d|days?|w|wks?|weeks?|mos?|months?|y|yrs?|years?)$/i);
   if (step) {
     const day = wholeDay(step[1].trim(), opts);
     if (!day) return null;
-    const ymd = addDays(day, (step[2] === "+" ? 1 : -1) * Number(step[3]) * DAY_STEP[step[4].toLowerCase()]);
+    const ymd = addCycle(day, { every: (step[2] === "+" ? 1 : -1) * Number(step[3]), unit: STEP_UNIT[step[4].toLowerCase()] });
+    // Past year 9999 or before 1000 the date no longer has four digits.
+    if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(ymd)) return null;
     return { number: 0, unit: null, text: dayText(ymd, opts.today), kind: "date", shown: true };
   }
   const between = expr.match(/^(.+?)\s+-\s+(.+)$/);

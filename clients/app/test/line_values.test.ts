@@ -95,6 +95,12 @@ describe("calculator lines", () => {
     ["fri + 3 weeks", "Fri 27 Nov"],
     ["tomorrow - 2 days", "Mon 2 Nov"],
     ["today + 60 days", "Sat 2 Jan 2027"],
+    ["today + 1 month", "Thu 3 Dec"],
+    ["today+1mo", "Thu 3 Dec"],
+    ["jan 31 + 1 month", "Sun 28 Feb 2027"],
+    ["jan 31 - 1 month", "Thu 31 Dec"],
+    ["today + 2 years", "Fri 3 Nov 2028"],
+    ["Today + 1 Yr", "Wed 3 Nov 2027"],
     ["dec 25 - today", "52 days"]
   ])("%s gives %s", (line, answer) => {
     expect(shown(line)).toBe(answer);
@@ -128,7 +134,8 @@ describe("calculator lines", () => {
     ["a heading", "## 2 + 2"],
     ["a masked span", "2 + ￼"],
     ["a sum already answered", "2 + 2 = 4"],
-    ["months, which need the repeat rules", "today + 2 months"]
+    ["a date past year 9999", "today + 9999 years"],
+    ["a date before year 1000", "today - 2100 years"]
   ])("%s: %s", (_name, line) => {
     expect(shown(line)).toBeNull();
   });

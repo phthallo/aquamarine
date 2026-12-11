@@ -18,7 +18,7 @@ The whole line must read as one, after a list marker, a checkbox or a quote mark
 - Units of one kind, converted with `in`, `to`, `as` or `into`: length (mm to mi), weight (mg to stone), volume (ml, l, tsp, tbsp, cups, fl oz, pints, quarts, gallons), time (s to weeks), energy (kcal, kJ) and temperature (°C, °F, kelvin). `5km to miles`, `20 C in F`, `2 h + 30 min` (2.5 h). Cups and spoons follow the device's region: a cup is 250 ml in Australia, New Zealand, South Africa and Canada, and 236.59 ml elsewhere; an Australian tablespoon is 20 ml.
 - Ounces: `oz` is weight or fluid by the other side, so `8 oz in g` is 226.8 g and `8 oz in ml` 236.59 ml. `fl oz` is always fluid. `8 oz * 2`, with nothing to say which, shows nothing.
 - Currencies, by ISO code (`120 EUR in AUD`, `120 eur to aud`) or symbol (`€`, `£`, `¥`, `₹` and others). `$` is the dollar of the device's region (AUD in Australia), else USD. Amounts in different currencies are added in the first one's currency.
-- Dates: `today + 10 days`, `fri + 3 weeks`, `tomorrow - 2 days`, and `dec 25 - today` (52 days). The day is read like the date underlines read it (see [note suggestions](../ai/note-suggestions.md)). Months are not added yet.
+- Dates: `today + 10 days`, `fri + 3 weeks`, `tomorrow - 2 days`, `today + 1 month`, `today + 2 years`, and `dec 25 - today` (52 days). The day is read like the date underlines read it (see [note suggestions](../ai/note-suggestions.md)). A month or year without the day ends on its last day, as repeats do: `jan 31 + 1 month` is 28 February.
 
 An answer with a unit shows two decimals at most (`3.11 mi`); a plain number up to six (`0.333333`). A number of 15 digits or more is shown with an exponent (`1.219326e+17`). A currency is shown the device's way for that currency (`A$198.00` on an American device).
 
@@ -61,5 +61,5 @@ Settings, Assistant, Behaviour, "While writing", "Work out sums": on by default,
 
 ## Open questions and verification
 
-- Not built: adding months (`today + 2 months`), which needs the month-end rule that repeats use, and dates read from the note's own day (`today` is always the device's today).
+- Not built: dates read from the note's own day (`today` is always the device's today).
 - Kept tests: `clients/app/test/line_values.test.ts` (the calculation tables: arithmetic, units, currencies, dates, lines that are not calculations, the answer after `=`; and the totals table: sections, blank lines, nested bullets, mixed units and currencies, the note's row), the "works out a sum" case in `clients/app/test/pages.test.tsx` (both editors, a section's total and its lines, Tab and turning the answer down), the ECB file in `crates/aquamarine-server/src/routes/rates.rs`, and the contract case `workspace/currency-rates`.
