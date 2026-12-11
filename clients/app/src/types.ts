@@ -222,6 +222,22 @@ export interface PublishingDomain {
   publications: { title: string; path: string; live: boolean }[];
 }
 
+// Earlier text of a note, as `GET /pages/:id/versions` lists it.
+export interface PageVersion {
+  id: string;
+  // When the note last held this text.
+  saved_at: string;
+}
+
+// One version; a sealed one comes as its ciphertext, for the device to open.
+export interface PageVersionText extends PageVersion {
+  page_id: string;
+  title?: string;
+  body?: string;
+  ciphertext?: string;
+  key_version?: number;
+}
+
 export interface Page {
   id: string;
   kind?: PageKind;

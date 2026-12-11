@@ -137,6 +137,7 @@ export function fakeServer(options = {}) {
     changes: [],
     tasks: options.tasks || [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }],
     pages: options.pages || [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }],
+    pageVersions: /** @type {Record<string, any[]>} */ (options.pageVersions || {}),
     routines: options.routines || [],
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
@@ -569,6 +570,14 @@ export function fakeServer(options = {}) {
       const created = !page;
       if (created) state.pages.push(page = { id: `p${state.pages.length + 1}`, title, body: "", updated_at: "2026-11-03T10:00:00Z" });
       return json({ ...page, created }, created ? 201 : 200);
+    }
+    // Versions by page id, newest first, each with its title and body.
+    const versions = path.match(/^\/pages\/([^/]+)\/versions(?:\/([^/]+))?$/);
+    if (versions && method === "GET") {
+      const list = state.pageVersions[versions[1]] || [];
+      if (!versions[2]) return json(list.map(({ id, saved_at }) => ({ id, saved_at })));
+      const version = list.find((v) => v.id === versions[2]);
+      return version ? json({ ...version, page_id: versions[1] }) : json({ error: "Not found" }, 404);
     }
     const pageAction = path.match(/^\/pages\/([^/]+)\/(archive|restore|favorite|duplicate)$/);
     if (pageAction) {

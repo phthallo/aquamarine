@@ -533,6 +533,26 @@
           "verbs": [
             "GET"
           ],
+          "path": "/pages/:id/versions",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "Earlier versions of a page, newest first, as `id` and `saved_at` (when the page last held that text). A save that changes the title or body keeps the text it replaces, at most once per 10 minutes; a page keeps its newest 50."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages/:id/versions/:version_id",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "One version's `title` and `body`; for a sealed page, the `ciphertext` and `key_version` it had, unless the request's keys open it."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
           "path": "/pages",
           "scope": [
             "read:notes"

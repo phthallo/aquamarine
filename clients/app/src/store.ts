@@ -2863,6 +2863,19 @@ export class Store extends EventTarget {
 
   // A copy made on the server, with template placeholders filled in. The
   // server cannot read an encrypted page, so this device copies it.
+  pageVersions(id: string) { return this.api.pageVersions(id); }
+
+  // A version's title and body, opened on this device when it was sealed.
+  async pageVersion(id: string, versionId: string): Promise<{ title: string; body: string }> {
+    const v = await this.api.pageVersion(id, versionId);
+    if (v.ciphertext == null) return { title: v.title ?? "", body: v.body ?? "" };
+    const opened = await keysFor(this).open({
+      id, extension_id: CORE, collection: "pages", created_at: "", updated_at: "", ciphertext: v.ciphertext, key_version: v.key_version!
+    }).then((row) => row.data ?? null, () => null);
+    if (!opened) throw new ApiError(403, NO_PAGE_KEY);
+    return { title: String(opened.title ?? ""), body: String(opened.body ?? "") };
+  }
+
   async duplicatePage(id: string) {
     if (await this.encryptsPages()) {
       const page = await this.loadPage(id);

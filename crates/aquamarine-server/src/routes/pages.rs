@@ -34,6 +34,7 @@ mod batch;
 pub(crate) mod publications;
 pub(crate) mod text;
 pub mod vault;
+mod versions;
 mod yaml;
 
 pub struct PagesController;
@@ -76,6 +77,7 @@ pub fn router() -> Router<AppState> {
         .route("/pages/{id}/duplicate", post(duplicate))
         .merge(publications::router())
         .merge(batch::router())
+        .merge(versions::router())
 }
 
 const KINDS: &[&str] = &["page", "folder", "section"];
@@ -620,6 +622,7 @@ impl Save {
                 compare.updated_at = row.updated_at;
                 if compare != row {
                     row.updated_at = stamp;
+                    versions::keep(conn, account, before, &row, stamp).await?;
                     update_row(conn, &row).await?;
                 }
                 // Rails records an update even when nothing changed.
