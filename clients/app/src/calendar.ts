@@ -160,6 +160,20 @@ export function addDays(ymd: string, by: number): string {
   return isoDate(new Date(y, m - 1, d + by));
 }
 
+export type CycleUnit = "day" | "week" | "month" | "year";
+
+// `ymd` plus `every` units. A month or year that lacks the day lands on its
+// last day, as the server's recurrence.rs does (Jan 31 + 1 month is Feb 28).
+// That clamp carries into chained calls (Jan 31, Feb 28, Mar 28), so the nth
+// date of a series is addCycle(first, { every: n * every, unit }).
+export function addCycle(ymd: string, { every, unit }: { every: number; unit: CycleUnit }): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (unit === "day" || unit === "week") return new Date(Date.UTC(y, m - 1, d + every * (unit === "week" ? 7 : 1))).toISOString().slice(0, 10);
+  const months = every * (unit === "year" ? 12 : 1);
+  const last = new Date(Date.UTC(y, m + months, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + months, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
 // The weekly note's title for the week starting `start`, as "2026-W50": the
 // ISO week of the Monday among its seven days, so a week starting on Sunday
 // has the number of the ISO week it mostly overlaps.

@@ -30,10 +30,12 @@ import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } fro
 import { AiHistory } from "./settings/ai_history";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
+import { CalendarFeeds } from "./settings/calendar_feeds";
 import { ExtensionSources, Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
+import { LauncherKey } from "./settings/shortcuts";
 import { holdBodyClass } from "~/ui/body-class";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
@@ -143,6 +145,7 @@ function General(props: { store: Store }) {
         </div>
       </Row>
       <StartOnLogin />
+      <LauncherKey />
     </div>
   );
 }
@@ -554,6 +557,7 @@ function SectionBody(props: { store: Store; extension?: string }) {
           <ManagersOnly store={props.store}>
             <Connections store={props.store} />
             <PrefRow store={props.store} name="sync_interval_minutes" label="Sync every" />
+            <CalendarFeeds store={props.store} />
           </ManagersOnly>
         </div>
       </Match>

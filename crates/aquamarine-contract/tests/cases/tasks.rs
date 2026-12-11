@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("tasks/autoplan-apply-times", autoplan_apply_times),
     case("tasks/autoplan-limits", autoplan_limits),
     case("tasks/show-and-destroy", show_destroy),
+    case("tasks/extension-deletes-its-own", extension_destroy),
     case("tasks/index", index),
     case("tasks/index-by-reference", index_reference),
     case("tasks/refuse-other-workspaces", other_workspace),
@@ -606,6 +607,36 @@ fn show_destroy(env: &Env) -> Outcome {
     ws.get(&format!("/tasks/{id}"))?.refused(404, "not found")?;
     ws.get(&format!("/tasks/{child}"))?
         .refused(404, "not found")
+}
+
+/// An extension's own token marks the tasks it makes and deletes only those.
+fn extension_destroy(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account();
+    let scopes = ["read:tasks", "write:tasks"];
+    let people = super::calendar::extension_session(&ws, "people", &scopes)?;
+    let recipes = super::calendar::extension_session(&ws, "recipes", &scopes)?;
+    let call = |token: &String, method: &str, path: &str, body: Value| {
+        env.call(method, path, Some(token), Some(&account), Body::Json(&body))
+    };
+    let made = call(
+        &people,
+        "POST",
+        "/tasks",
+        json!({ "title": "Cancel or keep Netflix?" }),
+    )?;
+    made.status(201)?;
+    made.same("/extension_id", json!("people"))?;
+    let own = aquamarine_contract::id_of(&made.body)?;
+    let mine = plant(&ws)?;
+    ws.get(&format!("/tasks/{mine}"))?
+        .same("/extension_id", json!(null))?;
+
+    call(&recipes, "DELETE", &format!("/tasks/{own}"), json!({}))?.refused(404, "not found")?;
+    call(&people, "DELETE", &format!("/tasks/{mine}"), json!({}))?.refused(404, "not found")?;
+    ws.get(&format!("/tasks/{mine}"))?.status(200)?;
+    call(&people, "DELETE", &format!("/tasks/{own}"), json!({}))?.status(204)?;
+    ws.get(&format!("/tasks/{own}"))?.refused(404, "not found")
 }
 
 fn index(env: &Env) -> Outcome {

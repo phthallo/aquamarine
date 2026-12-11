@@ -1,0 +1,59 @@
+{
+  "id": "subscriptions",
+  "name": "Subscriptions",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.0",
+  "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
+  "author": "Aquamarine",
+  "scopes": ["read:tasks", "write:tasks", "read:calendar", "write:calendar"],
+  "main": "main.js",
+  "collections": {
+    "subscriptions": {
+      "description": "One subscription.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "amount", "currency", "cycle", "next_renewal"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "amount": { "type": "number", "minimum": 0, "description": "What one renewal costs" },
+          "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code, such as USD, EUR or AUD" },
+          "cycle": {
+            "description": "How often it renews: weekly, monthly, quarterly or yearly, or { every, unit } such as { \"every\": 6, \"unit\": \"month\" }",
+            "oneOf": [
+              { "enum": ["weekly", "monthly", "quarterly", "yearly"] },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["every", "unit"],
+                "properties": {
+                  "every": { "type": "integer", "minimum": 1, "maximum": 99 },
+                  "unit": { "enum": ["week", "month", "year"] }
+                }
+              }
+            ]
+          },
+          "next_renewal": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "YYYY-MM-DD. Once it passes, the app moves it on by one cycle." },
+          "category": { "type": "string", "maxLength": 60, "description": "Such as Streaming, Software or Utilities" },
+          "active": { "type": "boolean", "description": "False while paused or cancelled; leave unset for an active one" },
+          "website": { "type": "string", "maxLength": 2000, "description": "Where to manage or cancel it" },
+          "notes": { "type": "string", "maxLength": 5000 },
+          "remind_days": { "type": "integer", "minimum": 0, "maximum": 60, "description": "How many days before a renewal to add a \"Cancel or keep?\" task; 0 is off, unset is 3" },
+          "shared_with": { "type": "array", "maxItems": 20, "items": { "type": "string", "pattern": "^people/[\\w-]{1,64}$" }, "description": "People who share it, as \"people/<record id>\"" },
+          "anchor": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Kept by the app: the renewal the cycle counts from. Leave unset." },
+          "reminder_task_id": { "type": "string", "maxLength": 64, "description": "Kept by the app. Leave unset." },
+          "reminder_for": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Kept by the app. Leave unset." }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "add", "collection": "subscriptions", "action": "create", "description": "Add a subscription. Give the price of one renewal in `amount`, the ISO currency code, the cycle and the next renewal date. The app puts its renewals on the calendar and adds the reminder task." },
+    { "name": "list", "collection": "subscriptions", "action": "list", "description": "List subscriptions, newest first; `query` matches a name, category or note. Ones with `active: false` are paused or cancelled." },
+    { "name": "get", "collection": "subscriptions", "action": "get", "description": "One subscription." },
+    { "name": "update", "collection": "subscriptions", "action": "update", "description": "Change fields of a subscription, such as its price, cycle or next renewal, or set `active: false` when it is cancelled." }
+  ],
+  "links": [
+    { "collection": "subscriptions", "fields": ["shared_with"], "title": "name" }
+  ]
+}

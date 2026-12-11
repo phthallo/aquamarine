@@ -1,0 +1,20 @@
+/* The desktop launcher window (screens/launcher.tsx): the whole window,
+   with no sidebar. */
+.launcher { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); border: 1px solid var(--line); overflow: hidden; }
+.launcher-tabs { display: flex; gap: 4px; padding: 8px 10px 0; flex: none; }
+.launcher-tabs button { border: 0; background: none; padding: 6px 10px; border-radius: var(--radius); color: var(--ink-3); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.launcher-tabs button[aria-selected="true"] { color: var(--ink); background: var(--option-active); }
+.launcher-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.launcher .palette.launcher-search { width: auto; margin: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.launcher .palette.launcher-search ul { flex: 1; max-height: none; }
+.launcher .today-tray.docked { position: static; flex: 1; min-height: 0; padding: 8px 14px 12px; border-top: 0; background: var(--bg); }
+.launcher .today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.launcher-clip { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.launcher-clip svg { flex: none; align-self: center; }
+.launcher-clip .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+@media (hover: hover) { .launcher-clip:hover { color: var(--ink); } }
+.launcher-status { flex: none; margin: 0; padding: 6px 14px; border-top: 1px solid var(--line); font-size: var(--text-sm); color: var(--ink-2); }
+.launcher-gate { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px; text-align: center; color: var(--ink-2); }
+.launcher-gate p { margin: 0; }
+.launcher-lines { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--surface); font: var(--text-xs) var(--font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.launcher-key { width: 12em; font-family: var(--font-mono, ui-monospace, monospace); cursor: pointer; }

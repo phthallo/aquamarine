@@ -1,5 +1,5 @@
 import type {
-  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
@@ -295,6 +295,12 @@ export class Api {
     return this.patch<CalendarEvent>(`/calendar_events/${id}`, this.sealing ? await this.sealing.event(id, attrs, external) : attrs);
   }
   deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
+  calendarFeeds() { return this.get<CalendarFeed[]>("/calendar_feeds"); }
+  // The server fetches the link at once and refuses one that isn't a calendar.
+  addCalendarFeed(url: string) { return this.post<CalendarFeed>("/calendar_feeds", { url }); }
+  updateCalendarFeed(id: string, attrs: Partial<Pick<CalendarFeed, "name" | "colour" | "visible">>) { return this.patch<CalendarFeed>(`/calendar_feeds/${id}`, attrs); }
+  deleteCalendarFeed(id: string) { return this.delete(`/calendar_feeds/${id}`); }
+  refreshCalendarFeed(id: string) { return this.post<CalendarFeed>(`/calendar_feeds/${id}/refresh`, {}); }
   extensionEvents(extensionId: string, only: { record_id?: string; id?: string } = {}) {
     const query: Record<string, string> = { extension_id: extensionId };
     if (only.record_id) query.record_id = only.record_id;
@@ -391,7 +397,14 @@ export class Api {
     const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.wrapped(row.id, data)) } : row;
     return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
   }
+  async updateSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "decision" | "data">) {
+    const { data, decision } = row;
+    const body = this.sealing && (await this.sealing.encrypts("pages")) ? { decision, ...(await this.sealing.wrapped(row.id, data)) } : { decision, data };
+    return this.patch<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions/${row.id}`, body);
+  }
   deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
+  // The ECB's daily rates per euro, for the calculator in notes.
+  rates() { return this.get<{ base: string; date: string | null; rates: Record<string, number> }>("/rates"); }
   aiComments(pageId: string) { return this.get<NoteComment[]>(`/pages/${pageId}/ai_comments`); }
   // The device picks the id, which a sealed answer's ciphertext is bound to.
   // `sealed`: the data went with the pages key.

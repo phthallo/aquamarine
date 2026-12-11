@@ -1,0 +1,190 @@
+// @vitest-environment jsdom
+// The community Subscriptions extension, run by the real host against the
+// fake server: what it puts on the calendar and in tasks, and the totals it
+// shows.
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { Store } from "../../src/store";
+import { fakeServer, memoryStorage } from "../fake_server.js";
+import { ExtensionHost } from "../../src/extensions/host";
+import { inlineSandbox } from "../../src/extensions/sandbox";
+import type { CalendarEvent, Task } from "../../src/types";
+
+vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+
+const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../../community");
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+function communityFetch(url: string) {
+  const path = new URL(url).pathname.replace(/^\/extensions\//, "");
+  try {
+    return Promise.resolve(new Response(readFileSync(resolve(COMMUNITY, path), "utf8"), { status: 200 }));
+  } catch {
+    return Promise.resolve(new Response("not here", { status: 404 }));
+  }
+}
+
+async function subscriptions() {
+  const server = fakeServer();
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+  await host.load();
+  await host.install((await host.index()).find((e) => e.id === "subscriptions")!);
+  await host.enable("subscriptions");
+  await settle();
+  await settle();
+  const records = () => server.state.records.filter((r: any) => r.extension_id === "subscriptions");
+  return {
+    server,
+    store,
+    records,
+    data: (id: string) => records().find((r: any) => r.id === id)!.data,
+    events: () => server.state.events as CalendarEvent[],
+    // The fake server starts with a task of its own.
+    openTasks: () => (server.state.tasks as Task[]).filter((t) => t.status !== "done" && t.title.startsWith("Cancel or keep")),
+    // As an MCP client's `subscriptions_add` would store it.
+    add: (data: Record<string, unknown>) => {
+      const id = crypto.randomUUID();
+      server.state.records.push({ id, extension_id: "subscriptions", collection: "subscriptions", data, tags: [] });
+      return id;
+    },
+    list: () => host.renderView("subscriptions", "subscriptions", ""),
+    outcome: (name: string, data: Record<string, unknown>, path = "") => host.viewAction("subscriptions", "subscriptions", name, data, path),
+    act: async (name: string, data: Record<string, unknown>, path = "") => (await host.viewAction("subscriptions", "subscriptions", name, data, path)).path
+  };
+}
+
+const today = (day: string) => vi.setSystemTime(new Date(`${day}T09:00:00`));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("subscriptions extension", () => {
+  it("keeps one renewal event and one reminder task per subscription", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    const s = await subscriptions();
+    const id = await s.act("save", { sub_name: "Netflix", amount: "15.99", currency: "usd", cycle: "quarterly", next_renewal: "2026-03-20", remind_days: "3", active: "1" }, "new");
+
+    expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" });
+    expect(s.events()).toEqual([expect.objectContaining({ record_id: id, extension_id: "subscriptions", all_day: true, recurrence: "FREQ=MONTHLY;INTERVAL=3", title: expect.stringMatching(/^Netflix renews · .*15\.99/) })]);
+    expect(s.openTasks()).toEqual([expect.objectContaining({ id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
+
+    // Rendering again finds everything in place and changes nothing.
+    const before = JSON.stringify([s.records(), s.events(), s.server.state.tasks]);
+    await s.list();
+    expect(JSON.stringify([s.records(), s.events(), s.server.state.tasks])).toBe(before);
+  });
+
+  it.each([
+    ["a month after the 31st, on the last day of February", "monthly", "2026-01-31", "2026-02-10", "2026-02-28"],
+    ["a missed weekly renewal", "weekly", "2026-01-05", "2026-01-20", "2026-01-26"],
+    ["every 2 weeks", { every: 2, unit: "week" }, "2026-01-05", "2026-01-20", "2026-02-02"],
+    ["a quarter, months later", "quarterly", "2025-11-30", "2026-06-01", "2026-08-30"],
+    ["a year from a leap day", "yearly", "2024-02-29", "2025-03-01", "2026-02-28"],
+    ["a renewal still ahead", "yearly", "2027-01-15", "2026-12-11", "2027-01-15"]
+  ])("moves next_renewal on after %s", async (_label, cycle, next, day, expected) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today(day);
+    const s = await subscriptions();
+    const id = s.add({ name: "Rent", amount: 100, currency: "USD", cycle, next_renewal: next, remind_days: 0 });
+    await s.list();
+    expect(s.data(id).next_renewal).toBe(expected);
+    expect(s.openTasks()).toEqual([]);
+  });
+
+  it("counts renewals from the first date, so a renewal on the 31st comes back after a short month", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-02-10");
+    const s = await subscriptions();
+    const id = s.add({ name: "Gym", amount: 40, currency: "USD", cycle: "monthly", next_renewal: "2026-01-31" });
+    await s.list();
+    expect(s.data(id)).toMatchObject({ next_renewal: "2026-02-28", anchor: "2026-01-31" });
+    const first = s.openTasks();
+    expect(first).toEqual([expect.objectContaining({ due_on: "2026-02-25" })]);
+
+    // The reminder for February was never answered: it moves to March.
+    today("2026-03-01");
+    await s.list();
+    expect(s.data(id).next_renewal).toBe("2026-03-31");
+    expect(s.openTasks()).toEqual([expect.objectContaining({ id: first[0].id, due_on: "2026-03-28" })]);
+    expect(s.events()).toHaveLength(1);
+  });
+
+  it("asks once per renewal: a done reminder stays done until the next one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-05-01");
+    const s = await subscriptions();
+    const id = s.add({ name: "Spotify", amount: 11.99, currency: "USD", cycle: "monthly", next_renewal: "2026-05-15" });
+    await s.list();
+    const first = s.data(id).reminder_task_id;
+    await s.server.fetch(`https://s/api/v1/tasks/${first}/complete`, { method: "POST" });
+    await s.store.refresh();
+    await s.list();
+    expect(s.openTasks()).toEqual([]);
+
+    today("2026-05-16");
+    await s.list();
+    expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Spotify?", due_on: "2026-06-12" })]);
+    expect(s.data(id).reminder_task_id).not.toBe(first);
+  });
+
+  it("adds up active subscriptions a month and a year per currency, leaving out inactive ones", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-01");
+    const s = await subscriptions();
+    for (const [name, amount, currency, cycle, active] of [
+      ["Netflix", 10, "USD", "monthly"], ["Lunch box", 12, "USD", "weekly"], ["Domain", 120, "USD", "yearly"],
+      ["Backup", 30, "USD", "quarterly"], ["Old gym", 100, "USD", "monthly", false], ["Zeitung", 5, "EUR", "monthly"]
+    ] as const) s.add({ name, amount, currency, cycle, next_renewal: "2026-04-01", remind_days: 0, ...(active === false ? { active } : {}) });
+
+    const page = document.createElement("div");
+    page.innerHTML = await s.list();
+    const totals = page.querySelector(".ext-lede")!.textContent!;
+    // 10 + 12 × 52 / 12 + 120 / 12 + 30 / 3 = 82 a month.
+    expect(totals).toMatch(/≈ \D*82\.00 \/ month · \D*984 \/ year/);
+    expect(totals).toMatch(/≈ \D*5\.00 \/ month · \D*60 \/ year/);
+    expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["Other", "Inactive"]);
+    expect(s.events().map((e) => e.title).some((t) => t.startsWith("Old gym"))).toBe(false);
+  });
+
+  it("takes a paused subscription off the calendar and its tasks, and puts it back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    const s = await subscriptions();
+    const id = s.add({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "monthly", next_renewal: "2026-03-20" });
+    await s.list();
+    const task = s.data(id).reminder_task_id;
+
+    await s.act("active", { value: false, item: id });
+    expect([s.events(), s.openTasks()]).toEqual([[], []]);
+    expect((s.server.state.tasks as Task[]).some((t) => t.id === task)).toBe(false);
+
+    await s.act("active", { value: true, item: id });
+    expect(s.events()).toHaveLength(1);
+    expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
+  });
+
+  it("deletes a subscription with its renewals, and Undo brings all of it back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    const s = await subscriptions();
+    const id = s.add({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "monthly", next_renewal: "2026-03-20" });
+    await s.list();
+    const task = s.data(id).reminder_task_id;
+
+    const done = await s.outcome("delete", { value: id }, id);
+    expect(done.toast).toMatchObject({ text: "Deleted Netflix", undo: { action: "restore", value: id } });
+    expect([s.records(), s.events(), s.openTasks()]).toEqual([[], [], []]);
+    expect((s.server.state.tasks as Task[]).some((t) => t.id === task)).toBe(false);
+
+    await s.act("restore", { value: id });
+    expect(s.data(id)).toMatchObject({ name: "Netflix" });
+    expect(s.events()).toEqual([expect.objectContaining({ record_id: id })]);
+    expect(s.openTasks()).toEqual([expect.objectContaining({ id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
+  });
+});

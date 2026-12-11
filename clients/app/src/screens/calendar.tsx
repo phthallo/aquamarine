@@ -16,14 +16,15 @@ import { attempt, undoNote } from "../notify";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
-import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, seriesEnd, seriesStart, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
+import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
-import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Globe, Link2, MapPin, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarFeeds } from "./settings/calendar_feeds";
+import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -36,6 +37,8 @@ import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTim
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
+import { convertRecord, convertible, eventCopy, type ConvertMode, type RecordKind } from "../convert";
+import { ConvertItems } from "./convert_menu";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -52,6 +55,13 @@ function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
   return color ? ` tagged c-${color}` : "";
 }
 const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.kind === "task" ? item.task.tags : undefined);
+// An event from a calendar feed takes the feed's colour.
+function eventClass(event: CalendarEvent, colors: Record<string, string>) {
+  return event.feed ? ` tagged c-${event.feed.colour} from-feed` : tagClass(event.tags, colors);
+}
+const blockClass = (item: Item, colors: Record<string, string>) =>
+  item.kind === "event" ? eventClass(item.event, colors) : tagClass(blockTags(item), colors);
+const feedTitle = (event: CalendarEvent) => (event.feed ? ` (from ${event.feed.name})` : "");
 function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
   return (tags || []).find((t) => colors[t]) || tags?.[0];
 }
@@ -546,6 +556,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
         <DialogContent>
           <DialogTitle>Calendars</DialogTitle>
           <CalendarSources store={props.store} onSynced={reload} onLeave={() => setSourcesOpen(false)} />
+          <Show when={store().manager}><CalendarFeeds store={props.store} onChange={reload} /></Show>
         </DialogContent>
       </Dialog>
       <Show when={plan()}>{(p) => (
@@ -612,7 +623,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>{event.title}</button>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title + feedTitle(event)} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                    <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
+                  </button>
                 )}</For>
                 <For each={list.proposals}>{(p) => (
                   <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}`} {...marks(p.action)}>
@@ -693,19 +706,22 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string; onD
                   <button
                     type="button"
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
-                      + tagClass(blockTags(block.item), store().tagColors)
+                      + blockClass(block.item, store().tagColors)
                       + (isShort(block, hourHeight()) ? " short" : "")
                       + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")
                       + (notSaved(block.item) ? " not-saved" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={style(block)}
-                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
+                    title={`${block.item.kind === "event" ? block.item.event.title + feedTitle(block.item.event) : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
                       : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
                   >
-                    <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
+                    <span class="n">
+                      <Show when={block.item.kind === "event" && block.item.event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>
+                      {block.item.kind === "event" ? block.item.event.title : block.item.task.title}
+                    </span>
                     <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>
                     <Show when={block.item.kind === "event" && movable(block.item.event) && block.item.event}>{(event) => (
                       <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event(), date)} onclick={(e) => e.stopPropagation()} />
@@ -743,6 +759,9 @@ export interface EventEditorOptions {
   locations?: string[];
   // The zone the calendar is shown in: a new event's zone.
   zone?: string;
+  // Aborted when the event is gone, as on Undo of the convert that made it:
+  // the sheet closes and a Save from it writes nothing.
+  signal?: AbortSignal;
 }
 
 // Which occurrences of a repeating event a change applies to.
@@ -782,10 +801,11 @@ const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: s
 // event was saved or deleted, false when the dialog was dismissed.
 export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
   const result = await openDialog<boolean | { patch: Partial<Task>; parseTitle: boolean }>((close) => {
+    options.signal?.addEventListener("abort", () => close(false), { once: true });
     const guard = unsavedGuard(() => close(false));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="event-editor sheet max-w-xl" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="event-editor sheet max-w-xl" sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched}>
           <EventEditor store={store} options={options} onClose={close} onTask={(patch, parseTitle) => close({ patch, parseTitle })} />
         </DialogContent>
       </Dialog>
@@ -801,6 +821,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // An event from a connected calendar keeps that calendar's details; only
   // its tags and linked records, which live here, can change.
   const external = existing != null && props.store.plainEvent(existing);
+  // A calendar feed's event can't be changed at all, tags and links included:
+  // the next fetch would put it back.
+  const readOnly = existing?.read_only === true;
   const generation = props.store.generation;
   const moved = () => props.store.generation !== generation;
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
@@ -930,6 +953,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   }
 
   async function save() {
+    if (readOnly) return false;
+    if (props.options.signal?.aborted) return false;
     if (!external) {
       if (!title().trim()) { titleInput.focus(); return false; }
       if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
@@ -976,10 +1001,6 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     let changed: CalendarEvent[] = [];
     // An event whose text this device does not have cannot be made again.
     const readable = (e: CalendarEvent) => !e.locked && !!e.title;
-    const remade =(e: CalendarEvent): Partial<CalendarEvent> => {
-      const { title, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date } = e;
-      return { title, starts_at: seriesStart(e), ends_at: seriesEnd(e), timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date };
-    };
     if (wasRepeating) {
       // Deleting every event also deletes the ones changed on their own
       // (the server does it), unless they are kept as plain events first.
@@ -1006,7 +1027,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         props.onClose(true);
         undoNote(scope === "one" ? "Deleted this event" : "Deleted this and following events", () => {
           props.store.updateEvent(event.id, before);
-          for (const one of later.filter(readable)) props.store.createEvent(remade(one));
+          for (const one of later.filter(readable)) props.store.createEvent(eventCopy(one));
         });
         return;
       }
@@ -1016,9 +1037,25 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     props.onClose(true);
     if (!remakeable) return;
     undoNote(`Deleted ${event.title || "event"}`, () => {
-      const id = props.store.createEvent(remade(event));
-      for (const one of changed.filter(readable)) props.store.createEvent({ ...remade(one), series_id: id });
+      const id = props.store.createEvent(eventCopy(event));
+      for (const one of changed.filter(readable)) props.store.createEvent({ ...eventCopy(one), series_id: id });
     });
+  }
+
+  // Saves edits made in the sheet first so they carry over, except on a
+  // repeating event, whose save asks which events it is for. A convert of
+  // all of a repeating event takes the events changed on their own with
+  // it, so Undo can make them again as Delete's does.
+  const shown = () => JSON.stringify([attrs(), ruleText()]);
+  const openedAs = existing ? shown() : "";
+  async function convertTo(to: RecordKind, mode: ConvertMode) {
+    const event = existing!;
+    const edited = shown() !== openedAs;
+    if (wasRepeating || !edited) props.onClose(true);
+    else if (!(await save())) return;
+    const saved = wasRepeating || !edited ? event : { ...event, ...(external ? attrs() : withRule(attrs(), repeat())) };
+    const changed = wasRepeating && mode === "convert" ? await changedOccurrences(props.store, event.id) : [];
+    await convertRecord(props.store, { kind: "event", event: saved, changed }, to, mode);
   }
 
   // The same title and time, as a scheduled task instead.
@@ -1050,7 +1087,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (set.length) setOpened((list) => [...list, ...set]);
   });
   const shows = (key: EventExtra) => opened().includes(key) || has[key]();
-  const offered = () => EVENT_EXTRAS.filter((x) => !external || x.key === "record_refs" || x.key === "tags");
+  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => !external || x.key === "record_refs" || x.key === "tags"));
   function reveal(extra: (typeof EVENT_EXTRAS)[number]) {
     setOpened((list) => [...list, extra.key]);
     document.getElementById(extra.focus)?.focus();
@@ -1065,7 +1102,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     >
       <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
       <Show when={external}>
-        <p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>
+        <Show when={readOnly} fallback={<p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>}>
+          <p class="muted">From {existing!.feed?.name || "a calendar feed"}. Read-only: it changes only in that calendar.</p>
+        </Show>
       </Show>
       <fieldset class="plain" disabled={external}>
       <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
@@ -1145,8 +1184,18 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </Show>
       <div class="form-actions">
         <Show when={existing && !external}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
+        <Show when={existing && !existing.locked}>
+          <DropdownMenu>
+            <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
         <span class="muted end" role="status">{status()}</span>
-        <Button type="submit">Save</Button>
+        <Show when={!readOnly} fallback={<Button type="button" variant="outline" onClick={() => props.onClose(false)}>Close</Button>}>
+          <Button type="submit">Save</Button>
+        </Show>
       </div>
     </form>
   );

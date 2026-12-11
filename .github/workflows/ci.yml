@@ -170,6 +170,11 @@ jobs:
       - name: Check dependencies
         run: cargo deny check
 
+      # The desktop shell is outside the workspace and has its own lock file.
+      - name: Check the desktop shell's dependencies
+        if: ${{ !cancelled() }}
+        run: cargo deny --manifest-path clients/app/src-tauri/Cargo.toml --config deny.toml check
+
   audit:
     name: cargo audit
     runs-on: ubuntu-24.04

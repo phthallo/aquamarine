@@ -16,44 +16,70 @@ import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
 import { watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
+import { watchTrayStatus } from "./tray_status";
 
 watchErrors();
 fitViewport();
 watchKeyboardInset();
-const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount() });
-if (!inTauri()) store.subscribe(() => followAccountPath(store.accountId));
-void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
-  body: "Some changes aren't saved on this device yet.",
-  action: "Quit anyway", cancel: "Keep open", danger: true
-}));
-// The local Markdown mirror follows the store; the settings screen reaches
-// it through the store.
-// A second copy of the desktop app (a dev build beside the installed one)
-// has the first one's folder path; two mirrors of one folder would each
-// apply the other's writes as folder edits. It runs without the folder.
-const firstCopy = !inTauri() || (await import("@tauri-apps/api/core").then(({ invoke }) => invoke<boolean>("first_instance")).catch(() => true)) !== false;
-store.vault = new Vault(store, firstCopy ? localFs() : null);
-store.vault.addEventListener("change", () => store.changed());
-if (store.vault.enabled) store.vault.watch();
-store.subscribe(() => store.vault.schedule());
-// A queued write the server refused is undone locally; say why.
-store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
-// Refused for want of an encryption key: point at where the device is approved.
-store.addEventListener("refused-locked", (e) =>
-  note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } }));
-store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
-// Extensions start once the store is signed in to a workspace.
-const extensions = new ExtensionHost(store, { fs: localFs() });
-watchAutoEnable(extensions);
-watchDeviceWorkflows(store);
-watchReminders(store);
-if (store.signedIn && store.hasWorkspace) extensions.load();
+// The desktop app's launcher window runs the same files with a store of
+// its own, and no workspace folder, extensions, device workflows or task
+// reminders: those run once, in the main window.
+const launcher = inTauri() && (await import("@tauri-apps/api/window")).getCurrentWindow().label === "launcher";
+const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount(), ownOutbox: launcher });
+if (launcher) await bootLauncher(store);
+else await bootApp(store);
 
-if (!inTauri()) adoptPathRoute();
-render(() => <App store={store} />, document.getElementById("app")!);
-if (!inTauri()) showFlash();
+async function bootLauncher(store: Store) {
+  const { Launcher, launcherTab, tauriBridge } = await import("./screens/launcher");
+  void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
+    body: "Some changes aren't saved on this device yet.",
+    action: "Quit anyway", cancel: "Keep open", danger: true
+  }));
+  store.vault = new Vault(store, null);
+  store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
+  store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
+  render(() => <Launcher store={store} bridge={tauriBridge()} tab={launcherTab(location.hash)} />, document.getElementById("app")!);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && store.hasWorkspace) store.sync();
+  });
+}
 
-// Resync when the window comes back after a sleep or a long background.
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && store.hasWorkspace) store.sync();
-});
+async function bootApp(store: Store) {
+  if (!inTauri()) store.subscribe(() => followAccountPath(store.accountId));
+  void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
+    body: "Some changes aren't saved on this device yet.",
+    action: "Quit anyway", cancel: "Keep open", danger: true
+  }));
+  // The local Markdown mirror follows the store; the settings screen reaches
+  // it through the store.
+  // A second copy of the desktop app (a dev build beside the installed one)
+  // has the first one's folder path; two mirrors of one folder would each
+  // apply the other's writes as folder edits. It runs without the folder.
+  const firstCopy = !inTauri() || (await import("@tauri-apps/api/core").then(({ invoke }) => invoke<boolean>("first_instance")).catch(() => true)) !== false;
+  store.vault = new Vault(store, firstCopy ? localFs() : null);
+  store.vault.addEventListener("change", () => store.changed());
+  if (store.vault.enabled) store.vault.watch();
+  store.subscribe(() => store.vault.schedule());
+  // A queued write the server refused is undone locally; say why.
+  store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
+  // Refused for want of an encryption key: point at where the device is approved.
+  store.addEventListener("refused-locked", (e) =>
+    note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } }));
+  store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
+  // Extensions start once the store is signed in to a workspace.
+  const extensions = new ExtensionHost(store, { fs: localFs() });
+  watchAutoEnable(extensions);
+  watchDeviceWorkflows(store);
+  watchReminders(store);
+  if (store.signedIn && store.hasWorkspace) extensions.load();
+  watchTrayStatus(store);
+
+  if (!inTauri()) adoptPathRoute();
+  render(() => <App store={store} />, document.getElementById("app")!);
+  if (!inTauri()) showFlash();
+
+  // Resync when the window comes back after a sleep or a long background.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && store.hasWorkspace) store.sync();
+  });
+}

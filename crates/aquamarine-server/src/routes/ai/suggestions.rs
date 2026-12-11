@@ -28,6 +28,7 @@ use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat
 use super::references::{
     self, Candidate, Grouped, NEW, ProposedReferences, RECORD, Reference, ReferenceResolver,
 };
+use super::values::{self, LineValue, Spec};
 use super::{internal, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -188,6 +189,8 @@ struct Read {
     /// The labels' probability that it states facts, kept so a later check
     /// does not label it again.
     claim: Option<f64>,
+    /// Kept under a values request's own key, never with suggestions.
+    value: Option<LineValue>,
 }
 
 /// Suggestions by paragraph with when each was last used, in memory and
@@ -466,6 +469,7 @@ async fn create(
     let about = about_note(&params)?;
     let candidates = references::candidates(&params, &CANDIDATE_KINDS)?;
     let known = known(&params);
+    let values = values::spec(&params)?;
     let mut conn = state.pool.acquire().await?;
     let allow_sealed = params.get("allow_sealed").and_then(params::boolean) == Some(true);
     let sealed = sealed::current_version(&mut conn, ctx.account.id, "pages")
@@ -492,6 +496,9 @@ async fn create(
     drop(conn);
 
     let today = time::today(ctx.zone);
+    if let Some(spec) = values {
+        return estimate_values(&ctx, &state, provider, spec, &paragraphs, today).await;
+    }
     // Only a date format the user chose says how they write 11/12.
     let order = match ctx
         .account
@@ -680,6 +687,89 @@ async fn create(
         // Paragraphs whose check failed, asked for again later.
         "unchecked": unchecked_ids,
         "trace": trace.as_ref().map(Trace::json),
+    })))
+}
+
+/// A request with `values`: only each paragraph's value comes back, kept
+/// in memory under keys of their own.
+async fn estimate_values(
+    ctx: &Ctx<SuggestionsController>,
+    state: &AppState,
+    provider: Provider,
+    spec: Spec,
+    paragraphs: &[Paragraph],
+    today: NaiveDate,
+) -> Result<Json<Value>, ApiError> {
+    let request = spec.cache_tag();
+    let keys: Vec<Key> = paragraphs
+        .iter()
+        .map(|p| {
+            cache_key(
+                ctx.user.id,
+                ctx.account.id,
+                &provider,
+                &request,
+                (today, today),
+                p,
+            )
+        })
+        .collect();
+    let mut found: Vec<Option<Option<LineValue>>> = paragraphs
+        .iter()
+        .zip(&keys)
+        .map(|(p, key)| {
+            if params::blank(&p.text) {
+                Some(None)
+            } else {
+                state.suggestions.get(key).map(|r| r.value)
+            }
+        })
+        .collect();
+    let missing: Vec<usize> = (0..paragraphs.len())
+        .filter(|&i| found[i].is_none())
+        .collect();
+    if !missing.is_empty() {
+        if state.rate_limits.exceeded_for(
+            "ai/suggestions",
+            None,
+            Some(ctx.user.id),
+            RATE,
+            RATE_WINDOW,
+        ) {
+            return Err(refused(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many suggestion requests. Try again in a minute.",
+            ));
+        }
+        let asked: Vec<Paragraph> = missing.iter().map(|&i| paragraphs[i].clone()).collect();
+        let estimated =
+            tokio::task::spawn_blocking(move || values::estimate(&provider, &spec, &asked))
+                .await
+                .map_err(|_| internal("the value estimate panicked"))?
+                .map_err(|message| refused(StatusCode::BAD_GATEWAY, &message))?;
+        for (&i, value) in missing.iter().zip(estimated) {
+            state.suggestions.put(
+                keys[i],
+                Read {
+                    value: value.clone(),
+                    ..Read::default()
+                },
+            );
+            found[i] = Some(value);
+        }
+    }
+    let values: Vec<Value> = paragraphs
+        .iter()
+        .zip(&found)
+        .filter_map(|(p, v)| v.as_ref()?.as_ref().map(|v| v.json(&p.id)))
+        .collect();
+    Ok(Json(json!({
+        "suggestions": [],
+        "note_kind": null,
+        "checks": [],
+        "unchecked": [],
+        "values": values,
+        "trace": null,
     })))
 }
 
@@ -1199,6 +1289,7 @@ fn propose(
             checks: Vec::new(),
             checked: false,
             claim: None,
+            value: None,
         })
         .collect();
     Ok(read)

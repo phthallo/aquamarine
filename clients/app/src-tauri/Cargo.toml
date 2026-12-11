@@ -3,6 +3,7 @@ name = "aquamarine"
 version = "0.1.0"
 description = "Aquamarine desktop app"
 edition = "2021"
+license = "GPL-3.0-or-later"
 publish = false
 
 [lib]
@@ -34,6 +35,10 @@ hmac = "0.12"
 sha2 = "0.10"
 zeroize = "1"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-clipboard-manager = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"

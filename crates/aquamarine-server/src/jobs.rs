@@ -14,6 +14,8 @@ pub(crate) const PUSH: &str = "Integrations::PushJob";
 pub(crate) const SYNC: &str = "Integrations::SyncJob";
 pub(crate) const SYNC_ALL: &str = "Integrations::SyncAllJob";
 pub(crate) const PROCESS_INBOUND: &str = "Integrations::ProcessInboundEventJob";
+/// Not from Rails: fetches one calendar feed.
+pub(crate) const FEED_SYNC: &str = "CalendarFeedSyncJob";
 pub(crate) const AI_RUN: &str = "Ai::RunJob";
 pub(crate) const DAILY_REPORT: &str = "DailyReportJob";
 pub(crate) const WEEKLY_REPORT: &str = "WeeklyReportJob";
@@ -53,6 +55,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         SYNC => integrations::sync(pool, &args).await,
         SYNC_ALL => integrations::sync_all(pool).await,
         PROCESS_INBOUND => integrations::process_inbound(pool, &args).await,
+        FEED_SYNC => integrations::feeds::perform(pool, &args).await,
         AI_RUN => ai::agent::perform_job(pool, &args).await,
         DAILY_REPORT => reports::daily(pool, &args).await,
         WEEKLY_REPORT => reports::weekly(pool, &args).await,

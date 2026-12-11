@@ -38,6 +38,10 @@ pub struct Task {
     /// task by this, not by the text of `created_by`.
     #[serde(default)]
     pub created_by_kind: Option<String>,
+    /// The extension whose own token made the task; only that token may
+    /// delete it. Left out for every other task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_id: Option<String>,
     /// How many of the task's subtasks are done, and how many it has.
     #[serde(default)]
     pub subtasks_done: i64,

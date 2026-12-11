@@ -120,6 +120,24 @@ export interface CalendarEvent {
   // IANA zone the times were entered in; null on imported events.
   timezone?: string | null;
   updated_at?: string;
+  // Only on an event from a calendar feed (source "feed"), which can't be changed here.
+  feed?: { id: string; name: string; colour: string };
+  read_only?: boolean;
+}
+
+// A calendar subscribed to by ICS or webcal link. The link itself is never
+// sent back, only its host.
+export interface CalendarFeed {
+  id: string;
+  name: string;
+  host: string;
+  colour: string;
+  visible: boolean;
+  synced_at: string | null;
+  checked_at: string | null;
+  // Set once three fetches in a row have failed.
+  error: string | null;
+  created_at: string;
 }
 
 // One day of the calendar endpoint: events, tasks scheduled that day and
@@ -673,7 +691,10 @@ export interface AiSuggestionTrace { labelled_by: string; flagged: number; propo
 
 // `note_kind` is what the model reads the note as ("fiction draft"), null
 // for the writer's own notes.
-export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null; note_kind?: string | null; checks?: AiCheck[]; unchecked?: string[] }
+export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null; note_kind?: string | null; checks?: AiCheck[]; unchecked?: string[]; values?: AiLineValue[] }
+
+// A paragraph's estimated value, from a request with `values`.
+export interface AiLineValue { paragraph_id: string; number: number; unit: string; estimate: true }
 
 // A factual mistake the model points out, at `span` (UTF-16, within the
 // paragraph) where `quote` is written; `fix` is empty when it has none.
@@ -681,13 +702,15 @@ export interface AiCheck { paragraph_id: string; span: [number, number]; quote: 
 
 // What the person did with one suggestion on a note. `data` is null on a
 // sealed one this device has no key for (`locked`).
-export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone";
+export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone" | "confirmed" | "typed";
 export interface SuggestionDecision {
   id: string;
-  kind: "link" | "task" | "event" | "note" | "person" | "check";
+  kind: "link" | "task" | "event" | "note" | "person" | "check" | "value";
   decision: SuggestionVerdict;
-  // `key` keeps a dismissed suggestion dismissed when its words move.
-  data: { key: string; text: string } | null;
+  // `key` keeps a dismissed suggestion dismissed when its words move. A
+  // line's value keeps its number and unit, and `written` when the line
+  // already says it.
+  data: { key: string; text: string; number?: number; unit?: string; written?: boolean } | null;
   created_at: string;
   locked?: boolean;
 }
@@ -735,6 +758,9 @@ export interface AiSuggestionRequest {
   checks?: boolean;
   // Only check: no records are read, and no suggestions come back.
   checks_only?: boolean;
+  // Only estimate each paragraph's value of what the note tracks: a preset
+  // or a prompt (at most 200 characters), and a goal (at most 100).
+  values?: { preset?: string | null; prompt?: string | null; goal?: string | null };
 }
 
 export interface AiCandidate { id: string; kind: "task" | "event"; title: string; start?: string; end?: string; due?: string }

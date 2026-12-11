@@ -87,13 +87,14 @@ server refuses the same writes to a plain collection.
 | `tasks.update(id, attrs)` | `write:tasks` | Task | Changes a task on the server. |
 | `tasks.complete(id)` | `write:tasks` | Task | Marks a task done. |
 | `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done task. |
+| `tasks.delete(id)` | `write:tasks` |  | Deletes a task the extension made, with its subtasks. The server refuses any other task, and the call fails with "<extension> has no task". |
 
 ### `aquamarine.calendar`
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
 | `calendar.list({ record_id })` | `read:calendar` | Event[] | The extension's own calendar events, newest first, or only those linked to `record_id`. |
-| `calendar.create({ title, starts_at, ends_at, all_day, location, meeting_url, description, recurrence, record_id, tags })` | `write:calendar` | Event | Puts an event on the workspace's calendar. `recurrence: "yearly"` shows it on the same date every year, as for a birthday. `record_id` links it to one of the extension's records, which opens when the person clicks the event. |
+| `calendar.create({ title, starts_at, ends_at, all_day, location, meeting_url, description, recurrence, record_id, tags })` | `write:calendar` | Event | Puts an event on the workspace's calendar. `recurrence` repeats it: `"daily"`, `"weekly"`, `"monthly"`, `"yearly"` (the same date every year, as for a birthday), or an RRULE such as `"FREQ=MONTHLY;INTERVAL=3"` that uses only `FREQ` (DAILY, WEEKLY, MONTHLY, YEARLY), `INTERVAL` (1 to 99), `BYDAY` (weekly only), and `UNTIL` or `COUNT`. A monthly event from the 29th to the 31st falls on the last day of shorter months. Any other rule is refused. `record_id` links it to one of the extension's records, which opens when the person clicks the event. |
 | `calendar.update(id, attrs)` | `write:calendar` | Event | Changes one of the extension's events. Takes the same fields as create. |
 | `calendar.delete(id)` | `write:calendar` |  | Deletes one of the extension's events. |
 

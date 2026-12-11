@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-launcher-key"
+description = "Enables the launcher_key command without any pre-configured scope."
+commands.allow = ["launcher_key"]
+
+[[permission]]
+identifier = "deny-launcher-key"
+description = "Denies the launcher_key command without any pre-configured scope."
+commands.deny = ["launcher_key"]

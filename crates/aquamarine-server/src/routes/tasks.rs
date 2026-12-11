@@ -60,7 +60,7 @@ pub(crate) const REF_LIMIT: usize = 20;
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
-    source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, \
+    source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
     reminder_minutes, reminder_user_id, reminded_at";
 
 /// Who made a task, when not the person in the app. The kind is kept in
@@ -164,6 +164,8 @@ pub(crate) struct Fields {
     /// The client or workflow that made the task; kept as text, so it
     /// outlives the token or workflow. Set once, on create.
     pub(crate) created_by: Option<Creator>,
+    /// The extension whose own token made the task. Set once, on create.
+    pub(crate) extension_id: Option<String>,
     /// Minutes before the task's time (its scheduled time, or
     /// `reminders::DUE_HOUR` on its due date) that a reminder is sent.
     pub(crate) reminder_minutes: Option<i64>,
@@ -200,6 +202,7 @@ impl Default for Fields {
             record_refs: Vec::new(),
             source_anchor: None,
             created_by: None,
+            extension_id: None,
             reminder_minutes: None,
             reminder_user_id: None,
             reminded_at: None,
@@ -253,6 +256,7 @@ impl Stored {
                     row.try_get("created_by")?,
                     row.try_get::<Option<&str>, _>("created_by_kind")?,
                 ),
+                extension_id: row.try_get("extension_id")?,
                 reminder_minutes: int("reminder_minutes")?,
                 reminder_user_id: row.try_get("reminder_user_id")?,
                 reminded_at: row.try_get("reminded_at")?,
@@ -316,6 +320,7 @@ impl Stored {
             source_anchor: f.source_anchor.clone(),
             created_by: f.created_by.as_ref().map(Creator::label),
             created_by_kind: f.created_by.as_ref().map(|by| by.kind().to_string()),
+            extension_id: f.extension_id.clone(),
             subtasks_done,
             subtasks_total,
             completed_at: at(f.completed_at),
@@ -650,8 +655,8 @@ pub(crate) async fn insert(
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
          created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind, \
-         reminder_minutes, reminder_user_id) \
-         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29) \
+         extension_id, reminder_minutes, reminder_user_id) \
+         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -681,6 +686,7 @@ pub(crate) async fn insert(
     .bind(now)
     .bind((!task.id.is_nil()).then_some(task.id))
     .bind(f.created_by.as_ref().map(Creator::kind))
+    .bind(&f.extension_id)
     .bind(int4(f.reminder_minutes))
     .bind(f.reminder_user_id)
     .fetch_one(&mut *conn)
@@ -1292,6 +1298,7 @@ async fn create(
         .session
         .agent_name("API client")
         .map(|name| Creator::Client(name.to_string()));
+    task.f.extension_id = ctx.session.token_extension_id().map(str::to_string);
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;
@@ -1330,6 +1337,13 @@ async fn destroy(
     let ws = Ws::of(&ctx);
     let mut tx = state.pool.begin().await?;
     let task = find(&mut tx, &ws, &id).await?;
+    // An extension's own token deletes only the tasks it made, as it reaches
+    // only its own calendar events.
+    if let Some(extension) = ctx.session.token_extension_id()
+        && task.f.extension_id.as_deref() != Some(extension)
+    {
+        return Err(ApiError::not_found());
+    }
     let mut changes = Changes::new(ws.account_id);
     destroy_task(&mut tx, &mut changes, task.id).await?;
     let events = changes.save(&mut tx).await?;

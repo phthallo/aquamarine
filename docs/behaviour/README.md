@@ -189,6 +189,11 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 
 - calendar/calendar-views.md: day and week views, navigation, the connected calendars shown.
 - calendar/calendar-events.md: creating, editing and deleting events. An event made in Aquamarine can be dragged to another time or day, and resized by dragging its bottom edge.
+- calendar/feeds.md: subscribing to read-only calendars by ICS or webcal link.
+
+### Records
+
+- records/convert.md: converting or copying a task, event or note as one of the other kinds, what carries over, repeating events and Undo.
 
 ### Today
 
@@ -219,6 +224,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - notes/publishing.md: publishing, settings, unpublishing, the "Changes not published" state.
 - notes/custom-domains.md: adding and checking a publishing domain.
 - notes/import-and-export.md: importing an Obsidian vault or zip; exporting the workspace.
+- notes/sums.md: the calculator in note lines, the answer after "=", and totals per section.
 
 ### Search and AI
 
@@ -339,6 +345,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | tasks/autoplan | drafted |
 | calendar/calendar-views | drafted |
 | calendar/calendar-events | drafted |
+| calendar/feeds | drafted |
 | today/today-dashboard | drafted |
 | today/week-report | drafted |
 | routines/routines | drafted |
