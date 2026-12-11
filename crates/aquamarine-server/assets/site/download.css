@@ -25,6 +25,11 @@
 .dl-off td { color: var(--ink-3); }
 .dl-end { margin-top: 14px; }
 
+/* download.js unhides the phone block on phones. */
+.dl-phone-only { display: none; }
+.dl:has([data-os="mobile"]:not([hidden])) .dl-phone-only { display: inline; }
+.dl:has([data-os="mobile"]:not([hidden])) .dl-desktop-only { display: none; }
+
 @media (max-width: 800px) {
   .dl { padding-top: 32px; }
   .dl-top { grid-template-columns: minmax(0, 1fr); gap: 28px; }
