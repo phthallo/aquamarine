@@ -242,9 +242,9 @@ async function syncReminder(data, wanted) {
     return { reminder_task_id: null, reminder_for: null };
   }
   const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes };
-  // Only the due date is kept in line, so a task the person retitled stays so.
+  // The title is left alone, so a task the person retitled stays so.
   if (open) {
-    if (open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, attrs);
+    if (open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes });
     return { reminder_task_id: open.id, reminder_for: wanted.for };
   }
   // This renewal's reminder was done or deleted: it is answered.

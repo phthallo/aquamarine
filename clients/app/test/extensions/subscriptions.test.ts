@@ -115,6 +115,22 @@ describe("subscriptions extension", () => {
     expect(s.events()).toHaveLength(1);
   });
 
+  it("keeps a reminder the person retitled when its due date moves", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-02-10");
+    const s = await subscriptions();
+    const id = s.add({ name: "Gym", amount: 40, currency: "USD", cycle: "monthly", next_renewal: "2026-01-31" });
+    await s.list();
+    const task = s.data(id).reminder_task_id;
+    await s.server.fetch(`https://s/api/v1/tasks/${task}`, { method: "PATCH", body: JSON.stringify({ title: "Call the gym" }) });
+    await s.store.refresh();
+
+    today("2026-03-01");
+    await s.list();
+    expect(s.openTasks()).toEqual([]);
+    expect((s.server.state.tasks as Task[]).find((t) => t.id === task)).toMatchObject({ title: "Call the gym", due_on: "2026-03-28" });
+  });
+
   it("asks once per renewal: a done reminder stays done until the next one", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-05-01");
