@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("tasks/pause-and-resume", pause_resume),
     case("tasks/complete-and-reopen", complete_reopen),
     case("tasks/repeat-from-completion", repeat_from_completion),
+    case("tasks/reminder", reminder),
     case("tasks/unschedule", unschedule),
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
@@ -311,6 +312,34 @@ fn repeat_from_completion(env: &Env) -> Outcome {
         json!((today() + chrono::Days::new(7)).to_string()),
     )?;
     next.same("/0/repeat_from_completion", json!(true))
+}
+
+/// A reminder is kept in minutes, goes to the next occurrence of a repeat,
+/// is cleared by null, and is refused past a week.
+fn reminder(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Renew the passport", "due_on": today().to_string(),
+            "recurrence": "weekly", "reminder_minutes": 30 }),
+    )?;
+    ws.get(&format!("/tasks/{id}"))?
+        .same("/reminder_minutes", json!(30))?;
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?
+        .status(200)?;
+    let next = ws.get("/tasks?status=inbox")?;
+    next.same("/0/reminder_minutes", json!(30))?;
+    let next_id = next.at("/0/id").as_str().unwrap_or_default().to_string();
+    ws.patch(
+        &format!("/tasks/{next_id}"),
+        json!({ "reminder_minutes": 20_000 }),
+    )?
+    .refused(422, "Reminder minutes must be in 0..10080")?;
+    ws.patch(
+        &format!("/tasks/{next_id}"),
+        json!({ "reminder_minutes": null }),
+    )?
+    .same("/reminder_minutes", Value::Null)
 }
 
 fn unschedule(env: &Env) -> Outcome {

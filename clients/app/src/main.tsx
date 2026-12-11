@@ -10,6 +10,7 @@ import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { watchAutoEnable } from "./screens/settings/extensions";
 import { watchDeviceWorkflows } from "./device_workflows";
+import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
@@ -45,6 +46,7 @@ store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent change
 const extensions = new ExtensionHost(store, { fs: localFs() });
 watchAutoEnable(extensions);
 watchDeviceWorkflows(store);
+watchReminders(store);
 if (store.signedIn && store.hasWorkspace) extensions.load();
 
 if (!inTauri()) adoptPathRoute();

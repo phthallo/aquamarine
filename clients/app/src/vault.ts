@@ -54,7 +54,7 @@ const FROM_FOLDER_UNASKED = 5;
 const MISSING_UNASKED = 5;
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
-  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion"
+  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion", "reminder_minutes"
 ] as const satisfies readonly (keyof Task)[];
 
 // `title` and `parent` are what the page had when its file was written; a

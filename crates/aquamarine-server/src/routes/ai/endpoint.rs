@@ -1222,7 +1222,16 @@ mod tests {
             let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
             return format!("one of {}", values.join(", "));
         }
-        let mut kind = schema["type"].as_str().unwrap_or_default().to_string();
+        // A nullable argument's type is `[type, "null"]`.
+        let mut kind = match &schema["type"] {
+            Value::Array(types) => types
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|t| *t != "null")
+                .unwrap_or_default(),
+            other => other.as_str().unwrap_or_default(),
+        }
+        .to_string();
         if kind == "array"
             && let Some(items) = schema["items"]["type"].as_str()
         {

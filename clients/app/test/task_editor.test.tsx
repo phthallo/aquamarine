@@ -156,6 +156,17 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ repeat_from_completion: true });
   });
 
+  it("adds a reminder from the Add row and removes it again", async () => {
+    const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], scheduled_at: "2026-11-20T04:15:00.000Z" }];
+    const { server, dialog } = await open({ id: "t1" }, { tasks });
+    button(dialog, "Reminder").click();
+    type(q<HTMLSelectElement>(dialog, "#task-reminder"), "15");
+    expect(q<HTMLSelectElement>(dialog, "#task-reminder").selectedOptions[0].textContent).toBe("15 min before");
+    submit(dialog);
+    await wait(10);
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ reminder_minutes: 15 });
+  });
+
   it("shows and saves Scheduled on the workspace's clock, not the device's", async () => {
     // +05:45 all year, unlike any zone a test machine is likely set to.
     const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], scheduled_at: "2026-11-20T04:15:00.000Z" }];

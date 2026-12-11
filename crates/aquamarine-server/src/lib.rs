@@ -31,6 +31,7 @@ mod params;
 mod preferences;
 pub mod queue;
 mod recurrence;
+mod reminders;
 mod reports;
 mod routes;
 mod site;

@@ -32,9 +32,13 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/{id}", patch(update).put(update))
 }
 
+/// A task's reminder (`crate::reminders`).
+pub(crate) const TASK_REMINDER: &str = "task_reminder";
+
 const KINDS: &[&str] = &[
     "routine_due",
     "sync_error",
+    TASK_REMINDER,
     "workflow_failed",
     "workflow_fallback",
     "workflow_key",
@@ -81,6 +85,33 @@ pub(crate) async fn notify_member(
     .fetch_one(&mut *conn)
     .await?;
     logged(conn, notification.account, id).await?;
+    Ok(id)
+}
+
+/// Saves a notification every member of `account` sees. Call it in a
+/// transaction.
+pub(crate) async fn notify_all(
+    conn: &mut PgConnection,
+    account: Uuid,
+    kind: &str,
+    title: &str,
+    body: Option<&str>,
+    path: &str,
+) -> Result<Uuid, sqlx::Error> {
+    let cut = |text: &str| text.chars().take(200).collect::<String>();
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO notifications (account_id, kind, title, body, path, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id",
+    )
+    .bind(account)
+    .bind(kind)
+    .bind(cut(title))
+    .bind(body.map(cut))
+    .bind(path)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    logged(conn, account, id).await?;
     Ok(id)
 }
 

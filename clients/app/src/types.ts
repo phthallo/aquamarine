@@ -34,6 +34,9 @@ export interface Task {
   recurrence?: string | null;
   // The next occurrence counts from the completion day, not the due date.
   repeat_from_completion?: boolean;
+  // Minutes before the scheduled time, or before 09:00 on the due date,
+  // that the server sends a reminder.
+  reminder_minutes?: number | null;
   completed_at?: string | null;
   paused_at?: string | null;
   created_at?: string;

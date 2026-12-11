@@ -25,6 +25,28 @@ export async function openExternal(url: string) {
   }
 }
 
+// Asks once for leave to show system notifications. A browser asks only
+// from a click or key press, so call it from one.
+export async function askToNotify(): Promise<boolean> {
+  if (inTauri()) {
+    const { isPermissionGranted, requestPermission } = await import("@tauri-apps/plugin-notification");
+    return (await isPermissionGranted()) || (await requestPermission()) === "granted";
+  }
+  if (typeof Notification === "undefined") return false;
+  if (Notification.permission === "default") await Notification.requestPermission();
+  return Notification.permission === "granted";
+}
+
+// Shows a system notification when leave was given; nothing otherwise.
+export async function systemNotify(title: string, body?: string) {
+  if (inTauri()) {
+    const { isPermissionGranted, sendNotification } = await import("@tauri-apps/plugin-notification");
+    if (await isPermissionGranted()) sendNotification({ title, body });
+    return;
+  }
+  if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, { body });
+}
+
 // Leaves the app for another page of the server.
 export function navigateTo(url: string) {
   location.assign(url);
