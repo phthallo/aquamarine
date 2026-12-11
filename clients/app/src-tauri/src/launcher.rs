@@ -70,7 +70,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
     app.manage(KeyState::default());
     if !wayland() {
         let keys = saved_key(app).unwrap_or_else(|| DEFAULT_KEY.to_string());
-        let _ = register_key(app, &keys);
+        set_start_error(app, register_key(app, &keys).err());
     }
 }
 
@@ -190,10 +190,22 @@ pub struct LauncherKey {
     // `aquamarine --launcher`.
     mode: &'static str,
     keys: Option<String>,
+    // Why `keys` was not taken when the app started.
+    error: Option<String>,
 }
 
+// The key held, and why the saved key could not be taken at start.
 #[derive(Default)]
-struct KeyState(Mutex<Option<Shortcut>>);
+struct KeyState {
+    held: Mutex<Option<Shortcut>>,
+    error: Mutex<Option<String>>,
+}
+
+fn set_start_error<R: Runtime>(app: &AppHandle<R>, error: Option<String>) {
+    if let Ok(mut held) = app.state::<KeyState>().error.lock() {
+        *held = error;
+    }
+}
 
 fn key_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join(KEY_FILE))
@@ -212,32 +224,60 @@ fn register_key<R: Runtime>(app: &AppHandle<R>, keys: &str) -> Result<(), String
     };
     let shortcuts = app.global_shortcut();
     let state = app.state::<KeyState>();
-    let mut held = state.0.lock().map_err(|e| e.to_string())?;
-    if let Some(old) = held.take() {
-        let _ = shortcuts.unregister(old);
+    let mut held = state.held.lock().map_err(|e| e.to_string())?;
+    swap_key(
+        &mut held,
+        next,
+        |old| {
+            let _ = shortcuts.unregister(*old);
+        },
+        |shortcut| {
+            shortcuts
+                .on_shortcut(*shortcut, |app, _, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle(app);
+                    }
+                })
+                .map_err(|_| format!("{keys} is taken by another app"))
+        },
+    )
+}
+
+// Replaces the held key with `next`. When `next` can't be registered, the
+// held key is registered again, so a refused key leaves the old one working.
+fn swap_key<K, E>(
+    held: &mut Option<K>,
+    next: Option<K>,
+    unregister: impl Fn(&K),
+    register: impl Fn(&K) -> Result<(), E>,
+) -> Result<(), E> {
+    let old = held.take();
+    if let Some(old) = &old {
+        unregister(old);
     }
-    if let Some(shortcut) = next {
-        shortcuts
-            .on_shortcut(shortcut, |app, _, event| {
-                if event.state == ShortcutState::Pressed {
-                    toggle(app);
-                }
-            })
-            .map_err(|_| format!("{keys} is taken by another app"))?;
-        *held = Some(shortcut);
+    let Some(next) = next else { return Ok(()) };
+    match register(&next) {
+        Ok(()) => {
+            *held = Some(next);
+            Ok(())
+        }
+        Err(e) => {
+            *held = old.filter(|old| register(old).is_ok());
+            Err(e)
+        }
     }
-    Ok(())
 }
 
 // `keys` None reads the key; Some sets it, and an empty string turns it off.
 #[tauri::command]
 pub fn launcher_key<R: Runtime>(app: AppHandle<R>, keys: Option<String>) -> Result<LauncherKey, String> {
     if wayland() {
-        return Ok(LauncherKey { mode: "command", keys: None });
+        return Ok(LauncherKey { mode: "command", keys: None, error: None });
     }
     if let Some(keys) = keys {
         let keys = keys.trim().to_string();
         register_key(&app, &keys)?;
+        set_start_error(&app, None);
         let file = key_file(&app).ok_or("the app's data folder is unknown")?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -245,7 +285,8 @@ pub fn launcher_key<R: Runtime>(app: AppHandle<R>, keys: Option<String>) -> Resu
         std::fs::write(file, &keys).map_err(|e| e.to_string())?;
     }
     let keys = saved_key(&app).unwrap_or_else(|| DEFAULT_KEY.to_string());
-    Ok(LauncherKey { mode: "global", keys: (!keys.is_empty()).then_some(keys) })
+    let error = app.state::<KeyState>().error.lock().ok().and_then(|e| e.clone());
+    Ok(LauncherKey { mode: "global", keys: (!keys.is_empty()).then_some(keys), error })
 }
 
 #[cfg(test)]
@@ -283,6 +324,35 @@ mod tests {
             assert_eq!(clipboard_url(text).as_deref(), want, "{text:?}");
         }
         assert_eq!(clipboard_url(&format!("https://example.com/{}", "a".repeat(MAX_URL))), None);
+    }
+
+    #[test]
+    fn a_key_that_is_refused_leaves_the_old_key_working() {
+        use std::cell::RefCell;
+        let registered = RefCell::new(vec!["Alt+Space"]);
+        let unregister = |k: &&'static str| registered.borrow_mut().retain(|r| r != k);
+        let register = |k: &&'static str| -> Result<(), String> {
+            if *k == "Ctrl+Q" {
+                return Err(format!("{k} is taken by another app"));
+            }
+            registered.borrow_mut().push(*k);
+            Ok(())
+        };
+        let mut held = Some("Alt+Space");
+
+        assert!(swap_key(&mut held, Some("Ctrl+Q"), unregister, register).is_err());
+        assert_eq!(held, Some("Alt+Space"));
+        assert_eq!(*registered.borrow(), ["Alt+Space"]);
+
+        assert!(swap_key(&mut held, Some("Super+K"), unregister, register).is_ok());
+        assert_eq!(held, Some("Super+K"));
+        assert_eq!(*registered.borrow(), ["Super+K"]);
+
+        // Turned off, then refused: nothing was held, so nothing comes back.
+        assert!(swap_key(&mut held, None, unregister, register).is_ok());
+        assert!(swap_key(&mut held, Some("Ctrl+Q"), unregister, register).is_err());
+        assert_eq!(held, None);
+        assert!(registered.borrow().is_empty());
     }
 
     #[test]

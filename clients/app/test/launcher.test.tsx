@@ -6,7 +6,8 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { Launcher, SAVED_MS, type LauncherBridge, type LauncherTab } from "../src/screens/launcher";
 import { runLauncherTarget } from "../src/screens/launcher_target";
 import { trayStatus } from "../src/tray_status";
-import { accelerator } from "../src/screens/settings/shortcuts";
+import { accelerator, LauncherKey } from "../src/screens/settings/shortcuts";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import type { CalendarEvent, Task } from "../src/types";
 import type { Sealing } from "../src/sealing";
 
@@ -216,4 +217,37 @@ describe("launcher key field", () => {
     [press("AltLeft", { altKey: true }), null],
     [press("ShiftRight", { shiftKey: true }), null]
   ])("%s", (got, want) => expect(got).toBe(want));
+
+  // The desktop app's answers: `held` is the key it holds, `startError` why
+  // it could not take it at start; "Ctrl+Q" is taken by another app.
+  function desktop(startError: string | null = null) {
+    let held = "Alt+Space";
+    mockIPC((cmd, args) => {
+      if (cmd !== "launcher_key") return null;
+      const keys = (args as { keys: string | null }).keys;
+      if (keys === "Ctrl+Q") throw "Ctrl+Q is taken by another app";
+      if (keys != null) { held = keys; startError = null; }
+      return { mode: "global", keys: held, error: startError };
+    });
+  }
+  afterEach(() => clearMocks());
+
+  it("says why a new key was refused, and keeps showing the key that still works", async () => {
+    desktop();
+    render(() => <LauncherKey />);
+    const field = await screen.findByLabelText<HTMLInputElement>("Quick search key");
+    fireEvent.keyDown(field, { key: "q", code: "KeyQ", ctrlKey: true });
+    expect((await screen.findByRole("alert")).textContent).toBe("Ctrl+Q is taken by another app");
+    expect(field.value).toBe("Alt+Space");
+
+    fireEvent.keyDown(field, { key: "k", code: "KeyK", metaKey: true });
+    await vi.waitFor(() => expect(field.value).toBe("Super+K"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says why the saved key could not be taken when the app started", async () => {
+    desktop("Alt+Space is taken by another app");
+    render(() => <LauncherKey />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Alt+Space is taken by another app");
+  });
 });

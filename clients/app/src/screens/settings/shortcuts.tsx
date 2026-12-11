@@ -13,7 +13,8 @@ export const HYPRLAND_LINES = [
   ...["float", "center", "pin", "stay_focused"].map((rule) => `windowrule = ${rule} on, match:title ${TITLE}`)
 ].join("\n");
 
-type LauncherKey = { mode: "global" | "command"; keys: string | null };
+// `error`: why `keys` was not taken when the app started.
+type LauncherKey = { mode: "global" | "command"; keys: string | null; error?: string | null };
 
 const MODIFIER_CODES = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;
 
@@ -34,10 +35,20 @@ const invoke = <T,>(cmd: string, args?: Record<string, unknown>) => import("@tau
 // key of its own (Wayland), the lines to bind one in Hyprland instead.
 export function LauncherKey() {
   const [key, setKey] = createSignal<LauncherKey | null>(null);
+  // A key the app could not take; the one before it stays.
+  const [refused, setRefused] = createSignal<string | null>(null);
   onMount(() => {
     if (inTauri()) invoke<LauncherKey>("launcher_key", { keys: null }).then(setKey, () => {});
   });
-  const set = (keys: string) => attempt(async () => setKey(await invoke<LauncherKey>("launcher_key", { keys })));
+  async function set(keys: string) {
+    try {
+      setKey(await invoke<LauncherKey>("launcher_key", { keys }));
+      setRefused(null);
+    } catch (e) {
+      setRefused(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const problem = () => refused() ?? key()?.error ?? null;
   const copy = () => attempt(async () => { await navigator.clipboard.writeText(HYPRLAND_LINES); note("Copied"); });
   function capture(e: KeyboardEvent) {
     if (e.key === "Tab" || (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey)) return;
@@ -59,6 +70,7 @@ export function LauncherKey() {
               title="Press the new keys" onKeyDown={capture} />
             <Show when={k().keys}><Button size="sm" variant="ghost" onClick={() => void set("")}>Turn off</Button></Show>
           </div>
+          <Show when={problem()}><p class="error" role="alert">{problem()}</p></Show>
         </Row>
       </Show>
     )}</Show>
