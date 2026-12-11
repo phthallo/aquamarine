@@ -2,7 +2,7 @@
 
 ## Summary
 
-A line of a note that is one calculation as a whole gets its answer at the end of the line, worked out on the device. It works with AI off and in encrypted workspaces. Nothing leaves the device except the request for the daily currency rates, which carries no note text. The note's text changes only when the user presses Tab to write an answer in.
+A line of a note that is one calculation as a whole gets its answer at the end of the line, worked out on the device. Values in a section are totalled at the end of its heading or ":" line. It works with AI off and in encrypted workspaces. Nothing leaves the device except the request for the daily currency rates, which carries no note text. The note's text changes only when the user presses Tab to write an answer in.
 
 ## The simple case
 
@@ -42,6 +42,15 @@ A line ending in `=` (with or without a space after it) offers its answer as gre
 
 After the line's text in the editor's quiet small style, in both the rich and the source editor. In a pane 1,000 pixels or wider it stands at the right edge of the text column, level with the line, so it never meets the plan label in the left margin or the underline rows in the right one. In narrower panes and on phones it follows the line's text.
 
+## Totals
+
+Values in a note are added up by the device, never by a model. A value is a calculation's answer, a line that only states an amount (`- $4.50`, `2 h`, `350 kcal`), or an AI value once it is confirmed (see "Values" in [note suggestions](../ai/note-suggestions.md)). Days (`today + 10 days`) are not added up.
+
+- Sections follow the lines a value sits under, as note suggestions read them: the nearest heading, line ending in ":" or bullet ending in ":" above it. A blank line ends the section of a ":" line, even where its list goes on after the blank line. A heading's section runs to the next heading of its level or higher.
+- A section with two values or more gets its total at the end of its heading or ":" line, for example `Expenses:  $22.00`. Values with the same unit are added; others are listed side by side (`3.5 h · 1,025 kcal`, `€25.00 · $13.00`). Units are not converted for a total, so `2 h` and `30 min` stay apart. Minus amounts subtract.
+- Clicking a total lists its lines, each with its value. Clicking it again closes the list.
+- The note's totals show as one quiet row above its first line when values with a unit sit in more than one section, or in a section and outside any. Plain numbers (answers without a unit) count only in their section's total, since sums in different places of a note are rarely one quantity.
+
 ## Currency rates
 
 The device asks the server for `GET /rates` the first time a line names a currency and it has no rates, and again once its rates are 6 hours old. The server fetches the European Central Bank's daily reference rates at most every 6 hours and keeps them; the device keeps the last rates it got. Offline, those are used. Hovering a currency answer shows "Rates from <date>". With no rates at all, currency conversions show nothing; amounts in one currency still add up.
@@ -53,4 +62,4 @@ Settings, Assistant, Behaviour, "While writing", "Work out sums": on by default,
 ## Open questions and verification
 
 - Not built: adding months (`today + 2 months`), which needs the month-end rule that repeats use, and dates read from the note's own day (`today` is always the device's today).
-- Kept tests: `clients/app/test/line_values.test.ts` (the calculation tables: arithmetic, units, currencies, dates, lines that are not calculations, the answer after `=`), the "works out a sum" case in `clients/app/test/pages.test.tsx` (both editors, Tab and turning the answer down), the ECB file in `crates/aquamarine-server/src/routes/rates.rs`, and the contract case `workspace/currency-rates`.
+- Kept tests: `clients/app/test/line_values.test.ts` (the calculation tables: arithmetic, units, currencies, dates, lines that are not calculations, the answer after `=`; and the totals table: sections, blank lines, nested bullets, mixed units and currencies, the note's row), the "works out a sum" case in `clients/app/test/pages.test.tsx` (both editors, a section's total and its lines, Tab and turning the answer down), the ECB file in `crates/aquamarine-server/src/routes/rates.rs`, and the contract case `workspace/currency-rates`.

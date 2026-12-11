@@ -5,7 +5,7 @@ import { Prec, StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
 import { MASK, dateSpans, isTodo, partText, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
-import { ghostElement, ghostKey, NO_VALUES, placeValues, valueElement, valueId, type Ghost, type PlacedValue, type ValueFrame, type ValueHooks } from "./line_values";
+import { ghostElement, ghostKey, NO_VALUES, noteTotalsElement, placeValues, totalElement, totalId, valueElement, valueId, type Ghost, type PlacedTotal, type PlacedValue, type ValueFrame, type ValueHooks } from "./line_values";
 
 // Underlines and the plan label of suggestions while writing, for the rich
 // editor (ProseMirror) and the source editor (CodeMirror). Both only add
@@ -199,6 +199,9 @@ function richValues(frame: ValueFrame) {
   const decos = frame.values.filter((v) => v.label).map((v) => RichDecoration.widget(v.at, () => valueElement(v), { side: 2, key: `value ${valueId(v)}`, ignoreSelection: true }));
   const g = frame.ghost;
   if (g) decos.push(RichDecoration.widget(g.at, () => ghostElement(g), { side: 1, key: `ghost ${g.insert}`, ignoreSelection: true }));
+  for (const t of frame.totals) decos.push(RichDecoration.widget(t.at, () => totalElement(t), { side: 3, key: `total ${totalId(t)}`, ignoreSelection: true, stopEvent: () => true }));
+  const note = frame.note;
+  if (note) decos.push(RichDecoration.widget(note.at, () => noteTotalsElement(note.text), { side: -1, key: `note-totals ${note.text}`, ignoreSelection: true }));
   return decos;
 }
 
@@ -281,9 +284,25 @@ class GhostWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+class TotalWidget extends WidgetType {
+  constructor(readonly total: PlacedTotal) { super(); }
+  eq(other: TotalWidget) { return totalId(other.total) === totalId(this.total); }
+  toDOM() { return totalElement(this.total); }
+  ignoreEvent() { return true; }
+}
+
+class NoteTotalsWidget extends WidgetType {
+  constructor(readonly text: string) { super(); }
+  eq(other: NoteTotalsWidget) { return other.text === this.text; }
+  toDOM() { return noteTotalsElement(this.text); }
+  ignoreEvent() { return true; }
+}
+
 function sourceValues(frame: ValueFrame): Range<Decoration>[] {
   const ranges = frame.values.filter((v) => v.label).map((v) => Decoration.widget({ widget: new ValueWidget(v), side: 2 }).range(v.at));
   if (frame.ghost) ranges.push(Decoration.widget({ widget: new GhostWidget(frame.ghost), side: 1 }).range(frame.ghost.at));
+  for (const t of frame.totals) ranges.push(Decoration.widget({ widget: new TotalWidget(t), side: 3 }).range(t.at));
+  if (frame.note) ranges.push(Decoration.widget({ widget: new NoteTotalsWidget(frame.note.text), side: -1, block: true }).range(frame.note.at));
   return ranges;
 }
 

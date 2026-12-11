@@ -1,5 +1,6 @@
-import type { Block } from "../suggestions";
-import { calculate, mentionsCurrency, type CalcOptions, type Calculation, type LineValue } from "../line_values/calc";
+import { plainLine, type Block } from "../suggestions";
+import { calculate, deviceLocale, mentionsCurrency, type CalcOptions, type Calculation, type LineValue } from "../line_values/calc";
+import { noteTotals } from "../line_values/totals";
 
 // Answers at the end of calculation lines, and the answer offered after a
 // trailing "=", for both editors (see suggest.ts, which draws them). They
@@ -20,9 +21,20 @@ export interface PlacedValue { at: number; block: number; value: LineValue; labe
 // The answer offered at the caret; Tab writes `insert` there.
 export interface Ghost { at: number; text: string; insert: string; key: string }
 
-export interface ValueFrame { values: PlacedValue[]; ghost: Ghost | null; ghostLine: string | null }
+// A section's total at the end of its heading or ":" line, and the lines
+// it adds up, listed when it is clicked.
+export interface PlacedTotal { at: number; text: string; lines: { text: string; value: string }[] }
 
-export const NO_VALUES: ValueFrame = { values: [], ghost: null, ghostLine: null };
+export interface ValueFrame {
+  values: PlacedValue[];
+  ghost: Ghost | null;
+  ghostLine: string | null;
+  totals: PlacedTotal[];
+  // The note's totals, in a row before its first line.
+  note: { at: number; text: string } | null;
+}
+
+export const NO_VALUES: ValueFrame = { values: [], ghost: null, ghostLine: null, totals: [], note: null };
 
 // Lines worked out before, by their text and what reading them depends
 // on, so a long note works out only the lines that changed.
@@ -71,7 +83,60 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
     const label = calc.value.shown ? (calc.ghost ? calc.value.text : `= ${calc.value.text}`) : null;
     values.push({ at: end, block: i, value: calc.value, label, title });
   });
-  return { values, ghost, ghostLine };
+  const locale = opts.locale ?? deviceLocale();
+  const found = noteTotals(blocks, values.map((v) => ({ block: v.block, value: v.value })), locale);
+  const totals = found.sections.map((s) => {
+    const header = blocks[s.header];
+    return {
+      at: header.from + header.text.length,
+      text: s.totals.map((t) => t.text).join(" · "),
+      lines: s.lines.map((c) => ({ text: plainLine(blocks[c.block].text), value: c.value.text }))
+    };
+  });
+  const note = found.note && blocks.length ? { at: blocks[0].from, text: found.note.map((t) => t.text).join(" · ") } : null;
+  return { values, ghost, ghostLine, totals, note };
+}
+
+// A button with the total, listing the lines it adds up when clicked.
+export function totalElement(t: PlacedTotal) {
+  const el = document.createElement("span");
+  el.className = "line-value line-total";
+  el.contentEditable = "false";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "line-total-button";
+  button.textContent = t.text;
+  button.setAttribute("aria-expanded", "false");
+  const list = document.createElement("ul");
+  list.className = "line-total-lines";
+  list.hidden = true;
+  for (const line of t.lines) {
+    const item = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = line.text;
+    const value = document.createElement("span");
+    value.textContent = line.value;
+    item.append(text, value);
+    list.append(item);
+  }
+  button.addEventListener("mousedown", (e) => e.preventDefault());
+  button.addEventListener("click", (e) => {
+    e.preventDefault();
+    list.hidden = !list.hidden;
+    button.setAttribute("aria-expanded", String(!list.hidden));
+  });
+  el.append(button, list);
+  return el;
+}
+
+export const totalId = (t: PlacedTotal) => `${t.text}|${t.lines.map((l) => `${l.text}=${l.value}`).join("\n")}`;
+
+export function noteTotalsElement(text: string) {
+  const el = document.createElement("span");
+  el.className = "line-totals-note";
+  el.contentEditable = "false";
+  el.textContent = text;
+  return el;
 }
 
 export function valueElement(v: PlacedValue) {

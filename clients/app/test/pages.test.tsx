@@ -407,18 +407,27 @@ describe("page", () => {
     screen.dispose!();
   });
 
-  it("works out a sum at the end of its line in both editors, and Tab writes in the answer offered after =", async () => {
-    const { screen, el } = await open([{ id: "p1", title: "Sums", body: "25*18+120\n\nfive apples cost 3\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+  it("works out a sum at the end of its line in both editors, totals its section, and Tab writes in the answer offered after =", async () => {
+    const { screen, el } = await open([{ id: "p1", title: "Sums", body: "25*18+120\n\nfive apples cost 3\n\nCosts:\n- 2 * $3\n- $4\n\nOther:\n- $5\n- $1\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     // jsdom does no layout; the source editor measures its lines.
     Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
     Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
-    const answers = (host: string) => [...el.querySelectorAll(`${host} .line-value`)].map((s) => s.textContent);
+    const answers = (host: string) => [...el.querySelectorAll(`${host} .line-value:not(.line-total)`)].map((s) => s.textContent);
     const ghost = () => el.querySelector(".source-host .line-value-ghost")?.textContent ?? null;
     await showMode(screen, "Edit");
-    await vi.waitFor(() => expect(answers(".rich-host")).toEqual(["= 570"]));
+    await vi.waitFor(() => expect(answers(".rich-host")).toEqual(["= 570", "= $6.00"]));
+    const total = q<HTMLButtonElement>(el, ".rich-host .line-total-button");
+    expect(total.textContent).toBe("$10.00");
+    total.click();
+    expect([...total.parentElement!.querySelectorAll(".line-total-lines li")].map((li) => li.textContent)).toEqual(["2 * $3$6.00", "$4$4.00"]);
+    // Amounts in two sections: the note's total sits above its first line.
+    const noteRow = (host: string) => el.querySelector(`${host} .line-totals-note`)?.textContent ?? null;
+    expect(noteRow(".rich-host")).toBe("$16.00");
 
     await showMode(screen, "Source");
     const view = source(el);
+    await vi.waitFor(() => expect(noteRow(".source-host")).toBe("$16.00"));
+    expect([...el.querySelectorAll(".source-host .line-total-button")].map((b) => b.textContent)).toEqual(["$10.00", "$6.00"]);
     view.focus();
     const press = (key: string) => {
       const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { calculate, deviceLocale, type CalcOptions, type Rates } from "../src/line_values/calc";
+import { placeValues } from "../src/editor/line_values";
+import { sourceBlocks } from "../src/suggestions";
 
 // Tuesday 3 Nov 2026, as in date_phrases.test.ts.
 const TUESDAY = "2026-11-03";
@@ -145,5 +147,31 @@ describe("calculator lines", () => {
     expect(calculate("- $4.50", opts())?.value).toMatchObject({ number: 4.5, unit: "USD", shown: false });
     expect(calculate("2 h", opts())?.value).toMatchObject({ number: 2, unit: "h", shown: false });
     expect(calculate("350 kcal", opts())?.value).toMatchObject({ number: 350, unit: "kcal", shown: false });
+  });
+});
+
+// The totals of a note as the editors place them: each section's header
+// line with its total, and the note's row.
+function totals(doc: string) {
+  const frame = placeValues(sourceBlocks(doc), null, { on: () => true, options: () => opts(), wantRates: () => {} }, null);
+  const line = (at: number) => doc.slice(doc.lastIndexOf("\n", at - 1) + 1, at).trim();
+  return { sections: frame.totals.map((t) => [line(t.at), t.text]), note: frame.note?.text ?? null };
+}
+
+describe("totals", () => {
+  it.each([
+    ["plus and minus amounts under a label", "Expenses:\n- $12.50\n- -$2.50\n- 3 * $4\n", [["Expenses:", "$22.00"]], null],
+    ["units kept apart", "## Monday\n- 2 h\n- 1.5 h\n- 350 kcal\n- 675 kcal\n", [["## Monday", "3.5 h · 1,025 kcal"]], null],
+    ["a blank line ends a label's section", "Food:\n- $5\n- $7\n\n- $100\n", [["Food:", "$12.00"]], "$112.00"],
+    ["a nested bullet ending in : starts its own section", "- Trip:\n  - $200\n  - $50\n- $10\n", [["- Trip:", "$250.00"]], "$260.00"],
+    ["labels under a heading", "# Budget\nRent:\n- $1000\n- $50\nOther:\n- $5\n- $5\n", [["Rent:", "$1,050.00"], ["Other:", "$10.00"]], "$1,060.00"],
+    ["one value says nothing a total would", "Lunch:\n- $12\n\nDinner:\n- $20\n- $5\n", [["Dinner:", "$25.00"]], "$37.00"],
+    ["days are not added up", "Dates:\n- today + 1 day\n- today + 2 days\n", [], null],
+    ["sentences with amounts are not values", "Shopping:\n- milk $2\n- bread $4\n", [], null],
+    ["euros and dollars kept apart", "Trip:\n- €20\n- €5\n- $10\n- $3\n", [["Trip:", "€25.00 · $13.00"]], null],
+    ["plain numbers total in their section only", "6*7\n\nScores:\n- 3+4\n- 2*5\n\n2 h\n", [["Scores:", "17"]], null],
+    ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h · 30 min"]], "6 h · 30 min"]
+  ])("%s", (_name, doc, sections, note) => {
+    expect(totals(doc)).toEqual({ sections, note });
   });
 });

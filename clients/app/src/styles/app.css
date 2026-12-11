@@ -1456,6 +1456,16 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @container (min-width: 1000px) {
   .doc .line-value { float: right; margin-left: 16px; }
 }
+/* A section's total; clicking it lists the lines it adds up. */
+.doc .line-total { position: relative; }
+.doc .line-total-button { padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .doc .line-total-button:hover { color: var(--accent-text); } }
+.doc .line-total-lines { position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); min-width: 200px; max-width: 320px; max-height: 240px; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink); text-align: left; white-space: normal; }
+.doc .line-total-lines li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 10px; }
+.doc .line-total-lines li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc .line-total-lines li > span:last-child { color: var(--ink-3); white-space: nowrap; }
+/* The note's totals, one quiet row before its first line. */
+.doc .line-totals-note { display: block; margin-bottom: 8px; color: var(--ink-3); font-size: var(--text-xs); font-weight: 400; font-style: normal; font-variant-numeric: tabular-nums; user-select: none; }
 /* Suggestion kit (ui/suggest-card.tsx). Colours come from the global
    tokens; a theme sets the card's own --sg-* surface and shape. */
 :root {
