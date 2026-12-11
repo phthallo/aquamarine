@@ -3,6 +3,7 @@
     <div>
       <section data-os="linux" aria-labelledby="dl-linux-h">
         <h1 id="dl-linux-h">Aquamarine for Linux</h1>
+<!-- release -->
         <p class="dl-meta">{meta}</p>
         <div class="dl-btns">
           <a class="btn-primary big" href="{appimage}">Download AppImage</a>
@@ -10,37 +11,51 @@
           <a class="btn big" href="{rpm}">.rpm</a>
         </div>
         <p class="dl-note">For 64-bit Intel and AMD PCs. <a href="#all">Other systems</a></p>
+<!-- /release -->
+{no_release}
       </section>
       <section data-os="macos" aria-labelledby="dl-macos-h" hidden>
         <h1 id="dl-macos-h">Aquamarine for macOS</h1>
+<!-- release -->
         <p class="dl-meta">No Mac app yet. Aquamarine runs in the browser.</p>
         <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a></div>
+<!-- /release -->
+{no_release}
       </section>
       <section data-os="windows" aria-labelledby="dl-windows-h" hidden>
         <h1 id="dl-windows-h">Aquamarine for Windows</h1>
+<!-- release -->
         <p class="dl-meta">No Windows app yet. Aquamarine runs in the browser.</p>
         <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a></div>
+<!-- /release -->
+{no_release}
       </section>
       <section data-os="mobile" aria-labelledby="dl-mobile-h" hidden>
         <h1 id="dl-mobile-h">Aquamarine on your phone</h1>
+<!-- release -->
         <p class="dl-meta">No phone app yet. Aquamarine runs in your phone's browser.</p>
         <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a></div>
+<!-- /release -->
+{no_release}
       </section>
     </div>
+<!-- release -->
     <aside class="dl-also" aria-labelledby="dl-also-h">
       <h2 id="dl-also-h">Also</h2>
-      <div class="dl-also-row"><span>Use it in the browser</span><a href="{web_path}">{web_label}</a></div>
-      <div class="dl-also-row"><span>Browser extension</span><a href="{extension}">Download .zip</a></div>
-      <p class="dl-caveat">Not in the browser stores yet. Load it unpacked in Chrome or Firefox Developer Edition. <a href="/docs/install#browser-extension">How</a></p>
+      <div class="dl-also-row dl-desktop-only"><span>Use it in the browser</span><a href="{web_path}">{web_label}</a></div>
+      <div class="dl-also-row dl-desktop-only"><span>Browser extension</span><a href="{extension}">Download .zip</a></div>
+      <p class="dl-caveat dl-desktop-only">Not in the browser stores yet. Load it unpacked in Chrome or Firefox Developer Edition. <a href="/docs/install#browser-extension">How</a></p>
       <div class="dl-also-row"><span>Run your own server</span><a href="/docs/self-hosting">Self-host</a></div>
     </aside>
+<!-- /release -->
   </div>
+<!-- release -->
 
   <section id="all" aria-labelledby="dl-all-h">
-    <h2 class="dl-h" id="dl-all-h">All builds</h2>
+    <h2 class="dl-h" id="dl-all-h"><span class="dl-desktop-only">All builds</span><span class="dl-phone-only">Builds for computers</span></h2>
     <div class="dl-table">
       <table>
-        <thead><tr><th scope="col">System</th><th scope="col">File</th>{size_head}</tr></thead>
+        <thead><tr><th scope="col">System</th><th scope="col">File</th><th scope="col" class="dl-size">Size</th></tr></thead>
         <tbody>{desktop_rows}
         </tbody>
       </table>
@@ -51,11 +66,12 @@
     <h2 class="dl-h" id="dl-server-h">Server without Docker</h2>
     <div class="dl-table">
       <table>
-        <thead><tr><th scope="col">Part</th><th scope="col">File</th>{size_head}</tr></thead>
+        <thead><tr><th scope="col">Part</th><th scope="col">File</th><th scope="col" class="dl-size">Size</th></tr></thead>
         <tbody>{server_rows}
         </tbody>
       </table>
     </div>
     <p class="dl-note dl-end"><a href="/docs/self-hosting#without-docker">Setup steps</a> · <a href="{repo}/releases">Older versions</a></p>
   </section>
+<!-- /release -->
 </main>
