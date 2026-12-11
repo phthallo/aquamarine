@@ -1,5 +1,6 @@
 import type { CalendarEvent } from "./types";
 import { dayOf, instant, validTimezone, wallClock } from "./zone";
+import { addCycle } from "./calendar";
 
 // Repeating calendar events on this device: the rule in an event's
 // `recurrence`, the occurrences it gives, and the writes that change one
@@ -87,14 +88,6 @@ export const shiftDay = (ymd: string, by: number) => ymdOf(dayNumber(ymd) + by);
 // 0 is Monday.
 export const weekdayOf = (ymd: string) => (new Date(dayNumber(ymd) * 86400000).getUTCDay() + 6) % 7;
 
-// `ymd` plus whole months, on the last day of a shorter month.
-function addMonths(ymd: string, months: number): string {
-  const [y, m, d] = ymd.split("-").map(Number);
-  const last = new Date(Date.UTC(y, m - 1 + months + 1, 0));
-  const day = Math.min(d, last.getUTCDate());
-  return new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), day)).toISOString().slice(0, 10);
-}
-
 // The days occurrences start on from `first`, in order, each with its place
 // in the series, up to `last`. Without a count the days may begin at the
 // period holding `near` instead of at `first`.
@@ -117,7 +110,7 @@ function ruleDays(rule: Rule, first: string, near: string, last: string): { inde
   for (let k = skip; k < skip + MAX_PERIODS; k++) {
     const period = rule.freq === "DAILY" ? [ymdOf(start + k * step)]
       : rule.freq === "WEEKLY" ? days.map((d) => ymdOf(week + 7 * k * step + d)).filter((d) => d >= first)
-        : [addMonths(first, (rule.freq === "MONTHLY" ? 1 : 12) * k * step)];
+        : [addCycle(first, { every: k * step, unit: rule.freq === "MONTHLY" ? "month" : "year" })];
     for (const date of period) {
       if (date > end || (rule.count != null && index >= rule.count)) return out;
       out.push({ index: index++, date });
