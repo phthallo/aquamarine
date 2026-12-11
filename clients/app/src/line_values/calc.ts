@@ -361,6 +361,30 @@ export function formatNumber(n: number, locale: NumberLocale, fraction = 6) {
   }
 }
 
+// A number for a box the person edits: without group separators, which
+// some locales write as spaces or apostrophes ("1 250", "1’250", "1,25,000")
+// that `typedValue` can't read back.
+export function editableNumber(n: number, locale: NumberLocale) {
+  n = tidy(n);
+  try {
+    // Latin digits, a "." or "," decimal mark and no direction marks, which
+    // the tokenizer reads ("١٢٥٠٫٥" and "‎-450" it can't).
+    const parts = new Intl.NumberFormat(locale.tag, { useGrouping: false, maximumFractionDigits: 6, numberingSystem: "latn" }).formatToParts(n);
+    return parts.map((p) => (p.type === "decimal" ? (p.value === "," ? "," : ".") : p.type === "minusSign" ? "-" : p.type === "integer" || p.type === "fraction" ? p.value : "")).join("");
+  } catch {
+    return String(n);
+  }
+}
+
+// What was typed in a value's box: a number or a sum ("2*150"), with or
+// without a unit. Null when it is neither.
+export function typedValue(text: string, locale: NumberLocale): { number: number; unit: string | null; currency: boolean } | null {
+  // A number alone is no calculation, so it goes in as one.
+  const calc = calculate(`(${text}) * 1`, { today: "2000-01-01", rates: null, locale });
+  if (!calc || calc.value.kind === "date") return null;
+  return { number: calc.value.number, unit: calc.value.unit, currency: calc.value.kind === "currency" };
+}
+
 export function formatMoney(n: number, code: string, locale: NumberLocale) {
   n = tidy(n);
   if (Math.abs(n) >= 1e15) return `${n.toExponential(6).replace(/\.?0+e/, "e")} ${code}`;

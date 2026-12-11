@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { calculate, deviceLocale, type CalcOptions, type Rates } from "../src/line_values/calc";
+import { calculate, deviceLocale, editableNumber, typedValue, type CalcOptions, type Rates } from "../src/line_values/calc";
 import { placeValues } from "../src/editor/line_values";
 import { sourceBlocks } from "../src/suggestions";
 import { readValuesSpec, writeValuesSpec } from "../src/line_values/ai_values";
@@ -227,6 +227,38 @@ describe("currency rates", () => {
     ["no currency in the note", "2 h + 30 min\nlunch", 7 * HOUR, 0]
   ])("%s", async (_name, doc, age, want) => {
     expect(await fetches(doc, age)).toBe(want);
+  });
+});
+
+// A value's card starts with the value in its box; confirming it untouched
+// must read back the same number on every device.
+describe("a value's box", () => {
+  it.each([
+    ["en-US", 1250.5],
+    ["en-IN", 125000],
+    ["fr-FR", 1250],
+    ["de-CH", 1250.25],
+    ["de-DE", 1234567.5],
+    ["en-AU", 12.345],
+    ["fr-FR", -450],
+    ["en-US", 0.0001],
+    ["ar-EG", 1250.5],
+    ["fa-IR", 1250],
+    ["he-IL", -450]
+  ])("%s %d", (tag, n) => {
+    const locale = deviceLocale(tag);
+    expect(typedValue(editableNumber(n, locale), locale)?.number).toBe(n);
+  });
+
+  it.each([
+    ["2*150", 300, null],
+    ["450 kcal", 450, "kcal"],
+    ["1,5", 1.5, null],
+    ["$12", 12, "USD"],
+    ["lots", null, null]
+  ])("reads %s", (text, number, unit) => {
+    const t = typedValue(text, EN);
+    expect(t && [t.number, t.unit]).toEqual(number == null ? null : [number, unit]);
   });
 });
 

@@ -26,7 +26,7 @@ import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
 import type { AiLines, AiLineValue } from "../editor/line_values";
-import { calculate, deviceLocale, formatNumber, type Rates } from "../line_values/calc";
+import { deviceLocale, editableNumber, typedValue, type Rates } from "../line_values/calc";
 import { forgetRemembered, lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type RememberScope, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
 import { currencyRates, wantRates } from "../line_values/rates";
 import { sumsOn } from "../line_values/setting";
@@ -1860,13 +1860,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // A line's value: the number to confirm or change, in the value's unit.
   const valueView = (c: Accessor<ValueShown>) => {
     const v = () => c().value;
-    const [typed, setTyped] = createSignal(formatNumber(v().number, NUMBER_LOCALE, 2));
+    const [typed, setTyped] = createSignal(editableNumber(v().number, NUMBER_LOCALE));
     // A sum works too ("2*150"); a unit typed with it is kept.
     const number = (): Estimate | null => {
-      // A number alone is no calculation, so it goes in as one.
-      const calc = calculate(`(${typed()}) * 1`, { today: isoDate(new Date()), rates: null, locale: NUMBER_LOCALE });
-      if (!calc || calc.value.kind === "date") return null;
-      return { number: calc.value.number, unit: calc.value.kind === "currency" || !calc.value.unit ? v().unit : calc.value.unit };
+      const t = typedValue(typed(), NUMBER_LOCALE);
+      return t && { number: t.number, unit: t.currency || !t.unit ? v().unit : t.unit };
     };
     const decide = (decision: "confirmed" | "typed" | "dismissed", value: (Estimate & { written?: boolean }) | null, key = c().line.key, text = c().line.text) => {
       close();
