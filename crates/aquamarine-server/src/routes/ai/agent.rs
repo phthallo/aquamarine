@@ -26,6 +26,7 @@ use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
+use super::runs::RunStatus;
 use super::{actions, executor, fixed_step, workspace};
 use crate::auth::Account;
 use crate::params;
@@ -423,9 +424,9 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = row else { return Ok(()) };
-    let status: String = row.try_get("status")?;
+    let status: RunStatus = row.try_get("status")?;
     let stored: Value = row.try_get("transcript")?;
-    if status != "running" || stored.as_array().is_some_and(|t| !t.is_empty()) {
+    if status != RunStatus::Running || stored.as_array().is_some_and(|t| !t.is_empty()) {
         return Ok(());
     }
     let step = fixed_step::of_run(&mut conn, id).await?;
@@ -472,16 +473,20 @@ async fn end(
     if keyed {
         transcript.clear();
     }
-    let (status, reply, question, error) = match outcome {
-        Ok((reply, question)) => ("done", Some(reply), question, None),
-        Err(Stop::Provider(message)) => ("failed", None, None, Some(message)),
-        Err(Stop::Model(_)) if keyed => ("failed", None, None, Some(MODEL_ERROR.to_string())),
-        Err(Stop::Model(message)) => ("failed", None, None, Some(message)),
+    let (reply, question, error) = match outcome {
+        Ok((reply, question)) => (Some(reply), question, None),
+        Err(Stop::Provider(message)) => (None, None, Some(message)),
+        Err(Stop::Model(_)) if keyed => (None, None, Some(MODEL_ERROR.to_string())),
+        Err(Stop::Model(message)) => (None, None, Some(message)),
         Err(Stop::Broken(reason)) => {
             tracing::error!(%id, reason, "an AI run failed");
-            ("failed", None, None, Some(BROKEN.to_string()))
+            (None, None, Some(BROKEN.to_string()))
         }
         Err(Stop::Cancelled) => return Ok(false),
+    };
+    let status = match error {
+        Some(_) => RunStatus::Failed,
+        None => RunStatus::Done,
     };
     // One transaction, so a poll never sees the run finished with its prompt.
     let mut tx = pool.begin().await?;
@@ -493,7 +498,7 @@ async fn end(
     )
     .bind(id)
     .bind(Value::Array(transcript))
-    .bind(status)
+    .bind(status.as_str())
     .bind(reply)
     .bind(question)
     .bind(error)
@@ -1144,8 +1149,7 @@ async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
     .fetch_optional(&mut *conn)
     .await?
     .ok_or(Stop::Cancelled)?;
-    let status: String = row.try_get("status")?;
-    if status != "running" {
+    if row.try_get::<RunStatus, _>("status")? != RunStatus::Running {
         return Err(Stop::Cancelled);
     }
     let run = Run::from(&row)?;
@@ -1201,11 +1205,11 @@ async fn keyed_reads(
 
 /// Stops the run when the user cancelled it.
 async fn still_running(pool: &PgPool, id: Uuid) -> Result<(), Stop> {
-    let status: Option<String> = sqlx::query_scalar("SELECT status FROM ai_runs WHERE id = $1")
+    let status: Option<RunStatus> = sqlx::query_scalar("SELECT status FROM ai_runs WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
-    if status.as_deref() == Some("running") {
+    if status == Some(RunStatus::Running) {
         Ok(())
     } else {
         Err(Stop::Cancelled)

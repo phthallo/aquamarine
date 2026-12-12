@@ -12,8 +12,7 @@ use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::agent::{self, SELECTION_LIMIT};
@@ -95,11 +94,22 @@ const COLUMNS: &str =
     "id, conversation_id, prompt, reply, status, error, question, context, blocks, created_at";
 
 struct AiRun {
+text_column! {
+    /// Where an AI run stands.
+    RunStatus {
+        Running = "running",
+        Done = "done",
+        Failed = "failed",
+        Cancelled = "cancelled",
+    }
+}
+
+#[derive(FromRow)]
     id: Uuid,
     conversation_id: Uuid,
     prompt: String,
     reply: Option<String>,
-    status: String,
+    status: RunStatus,
     error: Option<String>,
     question: Option<Value>,
     context: Value,
@@ -108,21 +118,6 @@ struct AiRun {
 }
 
 impl AiRun {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            conversation_id: row.try_get("conversation_id")?,
-            prompt: row.try_get("prompt")?,
-            reply: row.try_get("reply")?,
-            status: row.try_get("status")?,
-            error: row.try_get("error")?,
-            question: row.try_get("question")?,
-            context: row.try_get("context")?,
-            blocks: row.try_get("blocks")?,
-            created_at: row.try_get("created_at")?,
-        })
-    }
-
     /// `as_json` without its actions; `proposed` when it has some, which the
     /// answer's blocks place.
     fn json(&self, zone: Tz, proposed: bool) -> Map<String, Value> {
@@ -143,7 +138,7 @@ impl AiRun {
         );
         out.insert("prompt".into(), json!(self.prompt));
         out.insert("reply".into(), json!(self.reply));
-        out.insert("status".into(), json!(self.status));
+        out.insert("status".into(), json!(self.status.as_str()));
         out.insert("error".into(), json!(self.error));
         out.insert("question".into(), json!(question));
         out.insert(
@@ -202,7 +197,7 @@ pub(crate) async fn of_workflow(
     .await?;
     let runs = rows
         .iter()
-        .map(AiRun::from)
+        .map(AiRun::from_row)
         .collect::<Result<Vec<_>, _>>()?;
     let mut out = with_actions(conn, &runs, zone).await?;
     for ((json, run), row) in out.iter_mut().zip(&runs).zip(&rows) {
@@ -321,7 +316,7 @@ async fn found(
     filter: &str,
 ) -> Result<AiRun, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    let row = sqlx::query(&format!(
+    sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 AND id = $3 {filter}"
     ))
     .bind(user)
@@ -329,8 +324,7 @@ async fn found(
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(ApiError::not_found)?;
-    Ok(AiRun::from(&row)?)
+    .ok_or_else(ApiError::not_found)
 }
 
 /// `GET /ai/runs`: the latest conversations, each by its first run, with how
@@ -340,7 +334,7 @@ async fn index(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let rows = sqlx::query(&format!(
+    let roots: Vec<AiRun> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
          AND id = conversation_id AND workflow_id IS NULL ORDER BY created_at DESC LIMIT 50"
     ))
@@ -348,10 +342,6 @@ async fn index(
     .bind(ctx.account.id)
     .fetch_all(&mut *conn)
     .await?;
-    let roots = rows
-        .iter()
-        .map(AiRun::from)
-        .collect::<Result<Vec<_>, _>>()?;
     let ids: Vec<Uuid> = roots.iter().map(|r| r.id).collect();
     let counts: HashMap<Uuid, i64> = sqlx::query_as(
         "SELECT conversation_id, COUNT(*) FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
@@ -434,7 +424,7 @@ async fn cancel(
     .await?;
     if stopped.rows_affected() > 0 {
         agent::forget_sealed_text(&mut tx, run.id).await?;
-        run.status = "cancelled".into();
+        run.status = RunStatus::Cancelled;
     }
     let mut out = with_actions(&mut tx, std::slice::from_ref(&run), ctx.zone).await?;
     tx.commit().await?;
@@ -553,7 +543,7 @@ async fn conversation(
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let run = find_conversation(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
-    let rows = sqlx::query(&format!(
+    let runs: Vec<AiRun> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
          AND conversation_id = $3 ORDER BY created_at, id"
     ))
@@ -562,10 +552,6 @@ async fn conversation(
     .bind(run.conversation_id)
     .fetch_all(&mut *conn)
     .await?;
-    let runs = rows
-        .iter()
-        .map(AiRun::from)
-        .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(with_actions(&mut conn, &runs, ctx.zone).await?))
 }
 
@@ -759,7 +745,7 @@ async fn create(
     let id = Uuid::new_v4();
     let conversation_id = conversation.as_ref().map_or(id, |c| c.conversation_id);
     let now = time::now();
-    let row = sqlx::query(&format!(
+    let run: AiRun = sqlx::query_as(&format!(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, status, transcript, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'running', '[]'::jsonb, $8, $8) RETURNING {COLUMNS}"
@@ -774,7 +760,6 @@ async fn create(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    let run = AiRun::from(&row)?;
     agent::enqueue(&mut tx, run.id).await?;
     tx.commit().await?;
     let mut out = run.json(ctx.zone, false);

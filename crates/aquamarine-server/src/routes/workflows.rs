@@ -18,6 +18,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::ai::runs::RunStatus;
 use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, providers, require_ai_enabled, runs,
 };
@@ -3608,11 +3609,14 @@ async fn begin(
     .bind(&prompt)
     .bind(context)
     .bind(workflow_id)
-    .bind(if provider.is_ok() {
-        "running"
-    } else {
-        "failed"
-    })
+    .bind(
+        if provider.is_ok() {
+            RunStatus::Running
+        } else {
+            RunStatus::Failed
+        }
+        .as_str(),
+    )
     .bind(provider.as_ref().err())
     .bind(now)
     .bind(started_by.as_ref().map(|(by, _)| by))
@@ -5353,9 +5357,8 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     let account: Uuid = row.try_get("account_id")?;
     let name: String = row.try_get("name")?;
     let path = path(account, workflow);
-    let status: String = row.try_get("status")?;
-    let (kind, title, body) = match status.as_str() {
-        "done" => {
+    let (kind, title, body) = match row.try_get("status")? {
+        RunStatus::Done => {
             sqlx::query("UPDATE workflows SET failures = 0 WHERE id = $1")
                 .bind(workflow)
                 .execute(&mut *conn)
@@ -5367,7 +5370,7 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             };
             ("workflow_review", title, None)
         }
-        "failed" => {
+        RunStatus::Failed => {
             // `paused`: this failure paused it. "Run now" also fails a
             // workflow that was paused already.
             let paused: Option<bool> = sqlx::query_scalar(
@@ -5394,7 +5397,7 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
                 ("workflow_failed", format!("{name} failed"), error)
             }
         }
-        _ => return Ok(()),
+        RunStatus::Running | RunStatus::Cancelled => return Ok(()),
     };
     notifications::notify_member(
         conn,
