@@ -31,7 +31,7 @@ fn sealed(ciphertext: &Option<String>) -> bool {
 }
 
 pub(crate) const PAGE_COLUMNS: &str = "id, kind, title, icon, body, parent_id, position, template, \
-    favorite, archived_at, updated_at, link_titles, aliases, category, note_date, ciphertext, key_version";
+    favorite, archived_at, updated_at, edited_at, link_titles, aliases, category, note_date, ciphertext, key_version";
 
 /// Pages with their tags and publication, less the body when `body` is
 /// false (search drops it).
@@ -108,6 +108,7 @@ pub(crate) async fn pages(
             "favorite": row.try_get::<bool, _>("favorite")?,
             "archived_at": at(row.try_get("archived_at")?, zone),
             "updated_at": time::json(updated_at, zone),
+            "edited_at": time::json(row.try_get::<NaiveDateTime, _>("edited_at")?, zone),
             "tags": names.remove(&id).unwrap_or_default(),
             "links": row.try_get::<Vec<String>, _>("link_titles")?,
             "aliases": row.try_get::<Vec<String>, _>("aliases")?,

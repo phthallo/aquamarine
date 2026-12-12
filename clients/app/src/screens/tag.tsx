@@ -14,7 +14,7 @@ import { TAG_COLORS, confirmTagDelete } from "./settings/tags";
 import { TaskRow } from "./tasks";
 import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
-import { fmtFullDate, fmtRelative, parseTime } from "../format";
+import { editedAt, fmtFullDate, fmtRelative, parseTime } from "../format";
 import { hostFor } from "../extensions/host";
 import { iconElement } from "../extensions/icons";
 import { openRecord } from "./open_reference";
@@ -106,7 +106,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
         <section class="section">
           <h2>Notes <span class="count">{pages().length}</span></h2>
           <For each={pages()}>{(p) => (
-            <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} when={fmtRelative(p.updated_at)} {...draggable({ type: "page", page_id: p.id }, p.title)} />
+            <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, p.title)} />
           )}</For>
         </section>
       </Show>

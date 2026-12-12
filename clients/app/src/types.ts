@@ -268,6 +268,8 @@ export interface Page {
   template?: boolean;
   archived_at?: string | null;
   updated_at?: string;
+  // When the content last changed; a move or reorder leaves it.
+  edited_at?: string;
   tags: string[];
   links: string[];
   // From the frontmatter; the server keeps none for an encrypted note.

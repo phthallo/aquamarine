@@ -8,7 +8,7 @@ import type { Nav } from "./shell";
 import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
 import { attempt, note, undoNote } from "../notify";
-import { fmtRelative } from "../format";
+import { editedAt, fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
@@ -287,7 +287,7 @@ export function PageTree(props: TreeProps) {
               <For each={p.page.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])} data-tag-menu={tag}>{tag}</span>}</For>
             </span>
           </Show>
-          <span class="when">{fmtRelative(p.page.updated_at)}</span>
+          <span class="when">{fmtRelative(editedAt(p.page))}</span>
         </Show>
         <MenuButton page={p.page} />
         </ContextMenuTrigger>

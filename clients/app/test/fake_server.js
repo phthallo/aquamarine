@@ -189,6 +189,8 @@ export function fakeServer(options = {}) {
     // DELETE /profile went through: the person's tokens are gone.
     accountDeleted: false,
     down: false,
+    // Every request waits until this settles.
+    hold: /** @type {Promise<void> | null} */ (null),
     // true refuses every write with 422; a number refuses with that status.
     refuse: /** @type {boolean | number} */ (false),
     // How many of the next note or tag writes meet a concurrent change twice,

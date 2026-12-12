@@ -269,7 +269,15 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
   const store = useStore(props.store);
   const mine = () => store().ai.proposals.filter((a) => a.tool === "notes_update" && a.arguments.id === props.pageId);
   const latest = () => mine().at(-1);
-  const undoable = () => store().ai.undoable.filter((a) => a.tool === "notes_update" && a.arguments.id === props.pageId).at(-1);
+  // The server refuses Undo once the note was edited after the change, so
+  // the bar goes when the note no longer reads as the change left it.
+  const undoable = () => {
+    const action = store().ai.undoable.filter((a) => a.tool === "notes_update" && a.arguments.id === props.pageId).at(-1);
+    const { body, title } = action?.arguments ?? {};
+    if (typeof body === "string" && body !== props.body) return undefined;
+    if (typeof title === "string" && title !== props.title) return undefined;
+    return action;
+  };
   const parts = (): Part[] => {
     const next = latest()?.arguments.body;
     return typeof next === "string" ? diffText(props.body, next) : [{ op: "eq", text: props.body }];

@@ -91,6 +91,13 @@ describe("moves", () => {
     expect(q(fallback, ".vcard .vtitle").textContent).toBe("Task");
   });
 
+  it("shows when a task is planned apart from when it is due", () => {
+    const days = (t: Task) => [...renderTaskView("kanban", [t], { today, timezone: "UTC" }).querySelectorAll(".vday")].map((el) => el.textContent);
+    expect(days(task({ due_on: "2026-11-08", scheduled_at: "2026-11-03T18:00:00Z" }))).toEqual(["Today 18:00", "due 8 Nov"]);
+    expect(days(task({ due_on: "2026-11-04", scheduled_at: "2026-11-04T09:00:00Z" }))).toEqual(["Tomorrow 09:00"]);
+    expect(days(task({ due_on: "2026-11-04" }))).toEqual(["due tomorrow"]);
+  });
+
   it("completes on the Done column and reopens when leaving it", () => {
     expect(planMove(task(), { board_column: 3 })).toEqual([["complete"]]);
     expect(planMove(task({ status: "done" }), { board_column: 1 })).toEqual([["reopen"], ["update", { board_column: 1 }]]);

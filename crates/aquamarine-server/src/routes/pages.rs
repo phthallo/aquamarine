@@ -87,8 +87,8 @@ const DAILY_FOLDER: &str = "Daily notes";
 const DAILY_TEMPLATE: &str = "Daily note";
 
 const COLUMNS: &str = "id, account_id, parent_id, title, body, icon, template, favorite, position, \
-                       archived_at, updated_at, aliases, kind, link_titles, category, note_date, \
-                       ciphertext, key_version, record_refs";
+                       archived_at, updated_at, edited_at, aliases, kind, link_titles, category, \
+                       note_date, ciphertext, key_version, record_refs";
 
 #[derive(Clone, PartialEq)]
 struct PageRow {
@@ -102,6 +102,8 @@ struct PageRow {
     position: i32,
     archived_at: Option<NaiveDateTime>,
     updated_at: NaiveDateTime,
+    /// When the content last changed; a move or reorder leaves it.
+    edited_at: NaiveDateTime,
     aliases: Vec<String>,
     kind: String,
     link_titles: Vec<String>,
@@ -128,6 +130,7 @@ impl PageRow {
             position: row.try_get("position")?,
             archived_at: row.try_get("archived_at")?,
             updated_at: row.try_get("updated_at")?,
+            edited_at: row.try_get("edited_at")?,
             aliases: row.try_get("aliases")?,
             kind: row.try_get("kind")?,
             link_titles: row.try_get("link_titles")?,
@@ -153,6 +156,7 @@ impl PageRow {
             position: 0,
             archived_at: None,
             updated_at: time::now(),
+            edited_at: time::now(),
             aliases: Vec::new(),
             kind: "page".into(),
             link_titles: Vec::new(),
@@ -199,6 +203,18 @@ impl PageRow {
             row.body = body;
         }
         row
+    }
+
+    /// Whether what the note says differs, as against where it sits.
+    fn content_differs(&self, other: &PageRow) -> bool {
+        self.title != other.title
+            || self.body != other.body
+            || self.icon != other.icon
+            || self.aliases != other.aliases
+            || self.category != other.category
+            || self.note_date != other.note_date
+            || self.ciphertext != other.ciphertext
+            || self.record_refs != other.record_refs
     }
 
     fn container(&self) -> bool {
@@ -339,6 +355,7 @@ async fn serialize_all(
                 "favorite": page.favorite,
                 "archived_at": at(page.archived_at),
                 "updated_at": time::json(page.updated_at, zone),
+                "edited_at": time::json(page.edited_at, zone),
                 "tags": tags.get(&page.id).cloned().unwrap_or_default(),
                 "links": page.link_titles,
                 "aliases": page.aliases,
@@ -614,14 +631,19 @@ impl Save {
         match &before_columns {
             None => {
                 row.updated_at = stamp;
+                row.edited_at = stamp;
                 insert(conn, account, &row, stamp).await?;
                 changes.created("Page", row.id);
             }
             Some(before) => {
                 let mut compare = before.clone();
                 compare.updated_at = row.updated_at;
+                compare.edited_at = row.edited_at;
                 if compare != row {
                     row.updated_at = stamp;
+                    if before.content_differs(&row) {
+                        row.edited_at = stamp;
+                    }
                     versions::keep(conn, account, before, &row, stamp).await?;
                     update_row(conn, &row).await?;
                 }
@@ -726,9 +748,9 @@ async fn insert(
     sqlx::query(
         "INSERT INTO pages (id, account_id, parent_id, title, body, icon, template, favorite, \
          position, archived_at, aliases, kind, link_titles, category, note_date, record_refs, \
-         ciphertext, key_version, created_at, updated_at) \
+         ciphertext, key_version, created_at, updated_at, edited_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $18, \
-         $19, $17, $17)",
+         $19, $17, $17, $17)",
     )
     .bind(page.id)
     .bind(account)
@@ -759,7 +781,7 @@ async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiEr
         "UPDATE pages SET parent_id = $2, title = $3, body = $4, icon = $5, template = $6, \
          favorite = $7, position = $8, archived_at = $9, aliases = $10, link_titles = $11, \
          category = $12, note_date = $13, record_refs = $14, updated_at = $15, ciphertext = $16, \
-         key_version = $17 WHERE id = $1",
+         key_version = $17, edited_at = $18 WHERE id = $1",
     )
     .bind(page.id)
     .bind(page.parent_id)
@@ -778,6 +800,7 @@ async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiEr
     .bind(page.updated_at)
     .bind(&page.ciphertext)
     .bind(page.key_version)
+    .bind(page.edited_at)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -1832,5 +1855,29 @@ mod tests {
         }
         let later = stored + chrono::TimeDelta::milliseconds(1);
         assert!(changed_since(later, stored));
+    }
+
+    #[test]
+    fn moving_or_archiving_a_note_is_not_an_edit() {
+        let before = PageRow::new();
+        let placed = PageRow {
+            parent_id: Some(Uuid::new_v4()),
+            position: 3,
+            favorite: true,
+            archived_at: Some(time::now()),
+            ..before.clone()
+        };
+        assert!(!before.content_differs(&placed));
+        let edits: [fn(&mut PageRow); 4] = [
+            |p| p.title = "Plan".into(),
+            |p| p.body = "Draft".into(),
+            |p| p.icon = Some("star".into()),
+            |p| p.ciphertext = Some("sealed".into()),
+        ];
+        for edit in edits {
+            let mut edited = before.clone();
+            edit(&mut edited);
+            assert!(before.content_differs(&edited));
+        }
     }
 }

@@ -78,6 +78,10 @@ export interface SuggestSource {
   // those newly linked.
   addRefs: (record: AiCandidate, refs: string[]) => string[];
   removeRefs: (record: AiCandidate, refs: string[]) => void;
+  // Writes `markdown` in place of `words` in note `pageId` as saved, for a
+  // link that comes after its editor closed. False when the words are not
+  // there exactly once.
+  linkSaved: (pageId: string, words: string, markdown: string) => boolean;
   remove: (made: Made) => Promise<void>;
   // The server's id of a task or event made here, once its create is sent,
   // or null when that takes too long. A link holding the id the device
@@ -358,6 +362,13 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     },
     addRefs: (r, refs) => addRefs(store, r, refs),
     removeRefs: (r, refs) => removeRefs(store, r, refs),
+    linkSaved(pageId, words, markdown) {
+      const body = store.pages.get(pageId)?.body ?? "";
+      const at = words ? body.indexOf(words) : -1;
+      if (at < 0 || body.indexOf(words, at + 1) >= 0) return false;
+      void store.updatePage(pageId, { body: body.slice(0, at) + markdown + body.slice(at + words.length) });
+      return true;
+    },
     remove: (m) => removeMade(store, m),
     settled: (m) => new Promise((done) => {
       const sent = () => { const id = store.serverId(m.id); return isLocal(id) ? null : id; };
@@ -659,6 +670,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
   });
   onCleanup(() => ai.dispose());
+  // Set when the editor closes; a record made before that may settle after.
+  let closed = false;
+  onCleanup(() => { closed = true; });
 
   // Values per line, for a note whose frontmatter asks for them.
   const estimates = new ValueSuggester({
@@ -1244,8 +1258,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // too.
   async function linkMade(src: SuggestSource, made: Made, title: string, words: { from: number; to: number; text: string }, entry?: Auto) {
     if (made.type !== "task" && made.type !== "event") return;
+    const pageId = src.pageId();
     const id = await src.settled(made);
     if (!id || entry?.undone) return;
+    // The editor is gone, so the link goes into the note as saved.
+    if (closed) {
+      if (pageId) src.linkSaved(pageId, words.text, recordLink({ kind: made.type, id, title }).markdown);
+      return;
+    }
     const at = wordsNow(words, entry?.block);
     const done = at != null ? linkTo(at, at + words.text.length, words.text, { kind: made.type, id, title }) : null;
     if (entry && done) Object.assign(entry, done);
