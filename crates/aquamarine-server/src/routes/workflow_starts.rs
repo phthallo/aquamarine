@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 use aquamarine_core::api::ai::{WorkflowBlocks, WorkflowRecord};
 use chrono::{Datelike, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 use chrono_tz::Tz;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -18,9 +19,43 @@ use crate::{ApiError, preferences, time};
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
 /// `manual` is a workflow with no start.
 pub(crate) const TRIGGERS: &[&str] = &["manual", "schedule", "interval", "change", "call"];
-/// The kinds a start may have. `call` lets an outside client ask the
+
+/// The kinds a start may have. `Call` lets an outside client ask the
 /// workflow to run (`workflows::ask`).
-const KINDS: [&str; 4] = ["schedule", "interval", "change", "call"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Kind {
+    Schedule,
+    Interval,
+    Change,
+    Call,
+}
+
+impl Kind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::Interval => "interval",
+            Self::Change => "change",
+            Self::Call => "call",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text {
+            "schedule" => Some(Self::Schedule),
+            "interval" => Some(Self::Interval),
+            "change" => Some(Self::Change),
+            "call" => Some(Self::Call),
+            _ => None,
+        }
+    }
+
+    /// Whether time starts it.
+    pub(crate) fn timed(self) -> bool {
+        matches!(self, Self::Schedule | Self::Interval)
+    }
+}
 /// The record kinds a change start may watch, as `changes.record_type` names
 /// them, each with the scope a token needs to write one, its label and the
 /// collection whose sealing hides its text.
@@ -84,7 +119,7 @@ pub(crate) type Watch = (String, String, Option<String>, Option<String>);
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Start {
     pub(crate) id: Uuid,
-    pub(crate) kind: String,
+    pub(crate) kind: Kind,
     /// `schedule`: `daily`, `weekdays`, or day codes in week order.
     pub(crate) days: Option<String>,
     /// `schedule`: `HH:MM` on the workspace's clock.
@@ -108,7 +143,7 @@ pub(crate) struct Start {
 
 impl Start {
     /// A start of `kind` with nothing else set.
-    pub(crate) fn of_kind(kind: String) -> Self {
+    pub(crate) fn of_kind(kind: Kind) -> Self {
         Self {
             id: Uuid::nil(),
             kind,
@@ -140,7 +175,7 @@ impl Start {
     pub(crate) fn watched(&self) -> Option<Watch> {
         let record = self.on_record.as_deref()?;
         let action = self.on_action.as_deref()?;
-        (self.kind == "change" && watchable(record, action)).then(|| {
+        (self.kind == Kind::Change && watchable(record, action)).then(|| {
             (
                 record.to_string(),
                 action.to_string(),
@@ -152,12 +187,12 @@ impl Start {
 
     /// When time starts the workflow; `None` for another kind.
     fn timing(&self) -> Option<Timing> {
-        match self.kind.as_str() {
-            "schedule" => Some(Timing::Days {
+        match self.kind {
+            Kind::Schedule => Some(Timing::Days {
                 days: parse_days(self.days.as_deref()?)?,
                 at: parse_clock(self.run_at.as_deref()?)?,
             }),
-            "interval" => self
+            Kind::Interval => self
                 .every_hours
                 .filter(|hours| (1..=MAX_EVERY_HOURS).contains(hours))
                 .map(Timing::Hours),
@@ -224,14 +259,13 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
             add("Starts has the wrong type");
             continue;
         };
-        let kind = sent.kind.unwrap_or_default();
-        if !KINDS.contains(&kind.as_str()) {
+        let Some(kind) = sent.kind.as_deref().and_then(Kind::parse) else {
             add("Start kind must be schedule, interval, change or call");
             continue;
-        }
+        };
         let mut start = Start::of_kind(kind);
-        match start.kind.as_str() {
-            "schedule" => {
+        match kind {
+            Kind::Schedule => {
                 match sent.days.as_deref().and_then(parse_days) {
                     Some(days) => start.days = Some(week_order(sent.days.as_deref(), days)),
                     None => add("Days must be daily, weekdays or day codes such as MO,WE"),
@@ -241,13 +275,13 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
                     None => add("Run at must be a time such as 07:00"),
                 }
             }
-            "interval" => match sent.every_hours {
+            Kind::Interval => match sent.every_hours {
                 Some(hours) if (1..=MAX_EVERY_HOURS).contains(&hours) => {
                     start.every_hours = Some(hours);
                 }
                 _ => add("Every hours must be a whole number from 1 to 168"),
             },
-            "change" => {
+            Kind::Change => {
                 let record = sent.on_record.unwrap_or_default();
                 let action = sent.on_action.unwrap_or_default();
                 if !RECORDS.iter().any(|(kind, ..)| *kind == record) && record != EXTENSION_RECORD {
@@ -269,7 +303,7 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
                 start.on_record = Some(record);
                 start.on_action = Some(action);
             }
-            _ => {}
+            Kind::Call => {}
         }
         if starts.iter().any(|known| known.same_as(&start)) {
             add("The same start can't be added twice");
@@ -320,7 +354,7 @@ pub(crate) async fn of(
             .or_default()
             .push(Start {
                 id: row.try_get("id")?,
-                kind: row.try_get("kind")?,
+                kind: kind_of(&row)?,
                 days: row.try_get("days")?,
                 run_at: row
                     .try_get::<Option<NaiveTime>, _>("run_at")?
@@ -335,6 +369,13 @@ pub(crate) async fn of(
             });
     }
     Ok(out)
+}
+
+fn kind_of(row: &PgRow) -> Result<Kind, sqlx::Error> {
+    Kind::parse(row.try_get("kind")?).ok_or_else(|| sqlx::Error::ColumnDecode {
+        index: "kind".into(),
+        source: "not a start kind".into(),
+    })
 }
 
 /// Why the starts can't be saved in the workspace: a start on an extension
@@ -475,7 +516,7 @@ pub(crate) async fn save(
         .bind(start.id)
         .bind(workflow)
         .bind(i32::try_from(position).unwrap_or(i32::MAX))
-        .bind(&start.kind)
+        .bind(start.kind.as_str())
         .bind(&start.days)
         .bind(start.run_at.as_deref().and_then(parse_clock))
         .bind(start.every_hours.and_then(|h| i32::try_from(h).ok()))
@@ -523,7 +564,7 @@ async fn reschedule(
                 .try_get::<Option<NaiveTime>, _>("run_at")?
                 .map(|at| at.format("%H:%M").to_string()),
             every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
-            ..Start::of_kind(row.try_get("kind")?)
+            ..Start::of_kind(kind_of(&row)?)
         };
         let zone = time::zone(
             preferences::get(&row.try_get("preferences")?, "timezone")
@@ -786,12 +827,12 @@ mod tests {
             extension_id: Some("crm".into()),
             collection: Some(collection.into()),
             missing,
-            ..Start::of_kind("change".into())
+            ..Start::of_kind(Kind::Change)
         };
         let task = Start {
             on_record: Some("Task".into()),
             on_action: Some("created".into()),
-            ..Start::of_kind("change".into())
+            ..Start::of_kind(Kind::Change)
         };
         let read = [task.clone(), watch("contacts", true)];
         assert!(same_watches(
@@ -916,17 +957,27 @@ mod tests {
             next_start(&Timing::Hours(6), zone, utc("2026-12-07 21:15"), &office),
             utc("2026-12-08 09:15")
         );
-        let start = |kind: &str, days, run_at, every_hours| Start {
+        let start = |kind, days, run_at, every_hours| Start {
             id: Uuid::from_u128(1),
             days,
             run_at,
             every_hours,
-            ..Start::of_kind(kind.into())
+            ..Start::of_kind(kind)
         };
-        let at_seven = start("schedule", Some("daily".into()), Some("07:00".into()), None);
-        let at_ten = start("schedule", Some("daily".into()), Some("10:00".into()), None);
+        let at_seven = start(
+            Kind::Schedule,
+            Some("daily".into()),
+            Some("07:00".into()),
+            None,
+        );
+        let at_ten = start(
+            Kind::Schedule,
+            Some("daily".into()),
+            Some("10:00".into()),
+            None,
+        );
         // Every 24 hours from 21:15 stays at 21:15.
-        let daily = start("interval", None, None, Some(24));
+        let daily = start(Kind::Interval, None, None, Some(24));
         let starts = [at_seven.clone(), at_ten, daily.clone()];
         let now = utc("2026-12-07 21:15");
         assert_eq!(
