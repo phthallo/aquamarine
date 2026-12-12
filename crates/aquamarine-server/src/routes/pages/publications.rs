@@ -18,8 +18,8 @@ use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::yaml::Yaml;
@@ -96,7 +96,7 @@ fn display_defaults() -> Map<String, Value> {
 }
 
 /// A publication row with its domain's host.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, sqlx::FromRow)]
 pub(crate) struct Stored {
     pub(crate) id: Uuid,
     account_id: Uuid,
@@ -126,38 +126,6 @@ pub(crate) struct Stored {
     /// id of the attachment that name found when it was taken.
     files: Value,
     host: Option<String>,
-}
-
-impl Stored {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            account_id: row.try_get("account_id")?,
-            page_id: row.try_get("page_id")?,
-            slug: row.try_get("slug")?,
-            author_user_id: row.try_get("author_user_id")?,
-            author_name: row.try_get("author_name")?,
-            title: row.try_get("title")?,
-            body: row.try_get("body")?,
-            link_targets: row.try_get("link_targets")?,
-            linked_page_ids: row.try_get("linked_page_ids")?,
-            look: row.try_get("look")?,
-            display: row.try_get("display")?,
-            edited_at: row.try_get("edited_at")?,
-            published_at: row.try_get("published_at")?,
-            password_digest: row.try_get("password_digest")?,
-            password_version: row.try_get("password_version")?,
-            expires_at: row.try_get("expires_at")?,
-            taken_down_at: row.try_get("taken_down_at")?,
-            takedown_reason: row.try_get("takedown_reason")?,
-            created_at: row.try_get("created_at")?,
-            updated_at: row.try_get("updated_at")?,
-            domain_id: row.try_get("domain_id")?,
-            use_custom_css: row.try_get("use_custom_css")?,
-            files: row.try_get("files")?,
-            host: row.try_get("host")?,
-        })
-    }
 }
 
 /// A publication being changed, as `Publication` tracks it between saves.
@@ -476,7 +444,7 @@ impl Publication {
         };
         let wanted = if params::present(value) {
             let id = Uuid::parse_str(&params::to_s(value)).map_err(|_| ApiError::not_found())?;
-            let row = sqlx::query(
+            let found: (Uuid, String) = sqlx::query_as(
                 "SELECT id, host FROM publishing_domains \
                  WHERE account_id = $1 AND id = $2 AND status = 'verified'",
             )
@@ -485,10 +453,7 @@ impl Publication {
             .fetch_optional(&mut *conn)
             .await?
             .ok_or_else(ApiError::not_found)?;
-            Some((
-                row.try_get::<Uuid, _>("id")?,
-                row.try_get::<String, _>("host")?,
-            ))
+            Some(found)
         } else {
             None
         };
@@ -747,26 +712,24 @@ impl Publication {
         let row = &self.row;
         // Links to pages on another host need the whole URL.
         let mut hrefs: HashMap<Uuid, String> = HashMap::new();
-        for linked in sqlx::query(
-            "SELECT p.page_id, p.domain_id, p.slug, d.host FROM publications p \
-             LEFT JOIN publishing_domains d ON d.id = p.domain_id \
-             WHERE p.page_id = ANY($1) AND p.taken_down_at IS NULL \
-             AND (p.expires_at IS NULL OR p.expires_at > $2)",
-        )
-        .bind(&row.linked_page_ids)
-        .bind(time::now())
-        .fetch_all(&mut *conn)
-        .await?
+        for (page, domain, slug, host) in
+            sqlx::query_as::<_, (Uuid, Option<Uuid>, String, Option<String>)>(
+                "SELECT p.page_id, p.domain_id, p.slug, d.host FROM publications p \
+                 LEFT JOIN publishing_domains d ON d.id = p.domain_id \
+                 WHERE p.page_id = ANY($1) AND p.taken_down_at IS NULL \
+                 AND (p.expires_at IS NULL OR p.expires_at > $2)",
+            )
+            .bind(&row.linked_page_ids)
+            .bind(time::now())
+            .fetch_all(&mut *conn)
+            .await?
         {
-            let domain: Option<Uuid> = linked.try_get("domain_id")?;
-            let slug: String = linked.try_get("slug")?;
-            let host: Option<String> = linked.try_get("host")?;
             let href = if domain == row.domain_id {
                 super::path(&slug, host.as_deref())
             } else {
                 super::url(&slug, host.as_deref())
             };
-            hrefs.insert(linked.try_get("page_id")?, href);
+            hrefs.insert(page, href);
         }
         let ids = self.file_ids();
         let shown = attachments::still_public(
@@ -903,6 +866,7 @@ fn taken_on_conflict(error: sqlx::Error) -> ApiError {
     }
 }
 
+#[derive(sqlx::FromRow)]
 struct Held {
     id: Uuid,
     publication_id: Option<Uuid>,
@@ -914,21 +878,13 @@ async fn held_slug(
     host: &str,
     slug: &str,
 ) -> Result<Option<Held>, ApiError> {
-    let row = sqlx::query(
+    Ok(sqlx::query_as(
         "SELECT id, publication_id, released_at FROM published_slugs WHERE host = $1 AND slug = $2",
     )
     .bind(host)
     .bind(slug)
     .fetch_optional(&mut *conn)
-    .await?;
-    row.map(|row| {
-        Ok(Held {
-            id: row.try_get("id")?,
-            publication_id: row.try_get("publication_id")?,
-            released_at: row.try_get("released_at")?,
-        })
-    })
-    .transpose()
+    .await?)
 }
 
 /// `Publication.default_slug`: the title parameterized, cut to 60
@@ -1181,37 +1137,40 @@ async fn check_items(
         .map(|(key, id)| (key.as_str(), *id))
         .collect();
     let ids: Vec<Uuid> = targets.values().filter_map(|id| *id).collect();
-    let mut archived: HashMap<Uuid, bool> = HashMap::new();
-    for row in
-        sqlx::query("SELECT id, archived_at FROM pages WHERE account_id = $1 AND id = ANY($2)")
-            .bind(account)
-            .bind(&ids)
-            .fetch_all(&mut *conn)
-            .await?
-    {
-        let at: Option<NaiveDateTime> = row.try_get("archived_at")?;
-        archived.insert(row.try_get("id")?, at.is_some());
-    }
+    let archived: HashMap<Uuid, bool> = sqlx::query_as::<_, (Uuid, Option<NaiveDateTime>)>(
+        "SELECT id, archived_at FROM pages WHERE account_id = $1 AND id = ANY($2)",
+    )
+    .bind(account)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(id, at)| (id, at.is_some()))
+    .collect();
     let found: Vec<Uuid> = archived.keys().copied().collect();
-    let mut published: HashMap<Uuid, Target> = HashMap::new();
-    for row in sqlx::query(
+    type Published = (
+        Uuid,
+        Option<NaiveDateTime>,
+        Option<NaiveDateTime>,
+        Option<String>,
+    );
+    let published: HashMap<Uuid, Target> = sqlx::query_as::<_, Published>(
         "SELECT page_id, taken_down_at, expires_at, password_digest FROM publications \
          WHERE page_id = ANY($1)",
     )
     .bind(&found)
     .fetch_all(&mut *conn)
     .await?
-    {
-        let digest: Option<String> = row.try_get("password_digest")?;
-        published.insert(
-            row.try_get("page_id")?,
-            Target {
-                taken_down_at: row.try_get("taken_down_at")?,
-                expires_at: row.try_get("expires_at")?,
-                protected: digest.is_some_and(|d| !params::blank(&d)),
-            },
-        );
-    }
+    .into_iter()
+    .map(|(page, taken_down_at, expires_at, digest)| {
+        let target = Target {
+            taken_down_at,
+            expires_at,
+            protected: digest.is_some_and(|d| !params::blank(&d)),
+        };
+        (page, target)
+    })
+    .collect();
     let own_expiry = existing.and_then(|p| p.row.expires_at);
     let shown = if shows_properties {
         body.as_str()
@@ -1307,13 +1266,11 @@ async fn load(
     filter: &str,
     id: Uuid,
 ) -> Result<Vec<Publication>, ApiError> {
-    let rows = sqlx::query(&format!("SELECT {COLUMNS} {FROM} WHERE {filter}"))
+    let rows: Vec<Stored> = sqlx::query_as(&format!("SELECT {COLUMNS} {FROM} WHERE {filter}"))
         .bind(id)
         .fetch_all(&mut *conn)
         .await?;
-    rows.iter()
-        .map(|row| Ok(Publication::loaded(Stored::from_row(row)?)))
-        .collect()
+    Ok(rows.into_iter().map(Publication::loaded).collect())
 }
 
 pub(super) async fn of_page(
@@ -1355,7 +1312,7 @@ pub(crate) async fn linking_to(
 ) -> Result<Vec<Value>, ApiError> {
     let pages: Vec<Uuid> = publications.iter().filter_map(|p| p.row.page_id).collect();
     let ids: Vec<Uuid> = publications.iter().map(|p| p.row.id).collect();
-    let rows = sqlx::query(
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT p.slug, p.title, d.host FROM publications p \
          LEFT JOIN publishing_domains d ON d.id = p.domain_id \
          WHERE p.taken_down_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > $1) \
@@ -1366,16 +1323,10 @@ pub(crate) async fn linking_to(
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        let host: Option<String> = row.try_get("host")?;
-        out.push(super::link(
-            row.try_get("title")?,
-            row.try_get("slug")?,
-            host.as_deref(),
-        ));
-    }
-    Ok(out)
+    Ok(rows
+        .iter()
+        .map(|(slug, title, host)| super::link(title, slug, host.as_deref()))
+        .collect())
 }
 
 /// `Publication.clean_display`: the display keys sent, each true or false.
