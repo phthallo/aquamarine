@@ -9,6 +9,7 @@ pub mod messages;
 pub mod note_write;
 pub mod trust;
 mod types;
+pub mod typo;
 
 pub use error::{Error, Result};
 pub use types::IdentityKey;

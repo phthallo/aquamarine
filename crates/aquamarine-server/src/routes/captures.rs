@@ -5,6 +5,7 @@
 use std::sync::LazyLock;
 
 use aquamarine_core::api::tasks::Task;
+use aquamarine_core::typo::{self, WEEKDAYS};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -49,15 +50,6 @@ pub fn router() -> Router<AppState> {
 /// `Capture::SOURCES`.
 const SOURCES: &[&str] = &["web", "extension", "desktop", "android", "api"];
 const MAX_TEXT: usize = 20_000;
-const WEEKDAYS: [&str; 7] = [
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-    "sunday",
-];
 
 /// Ruby's `\s` and `\d`, which are ASCII-only.
 const S: &str = r"[\t\n\x0B\x0C\r ]";
@@ -76,6 +68,7 @@ struct Patterns {
     iso_date: Regex,
     relative_day: Regex,
     weekday: Regex,
+    typo_day: Regex,
     next_week: Regex,
     day_of_month: Regex,
     place: Regex,
@@ -110,6 +103,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         iso_date: re(format!(r"(?m)\b({D}{{4}}-{D}{{2}}-{D}{{2}})\b")),
         relative_day: re(r"(?mi)\b(today|tomorrow|tmr|tmrw)\b".to_string()),
         weekday: re(format!(r"(?mi)\b(?:on{S}+|next{S}+)?({days})\b")),
+        typo_day: re(format!(r"(?mi)\b(?:on{S}+|next{S}+)?(2?[a-z]{{3,}})\b")),
         next_week: re(r"(?mi)\bnext week\b".to_string()),
         day_of_month: re(format!(
             r"(?mi)\b(?:by|due){S}+({D}{{1,2}})(?:st|nd|rd|th)?\b"
@@ -320,6 +314,19 @@ fn parse_line(
             return Ok(false);
         }
         r.due_on = Some(next_weekday(today, &c[1].to_lowercase())?);
+        Ok(true)
+    })?;
+    // "tomorow", "fridy": only when no day was written correctly.
+    let source = title.clone();
+    let title = remove(&title, &p.typo_day, |c| {
+        if r.due_on.is_some() || possessive(&source, c.get(0).expect("group 0").end()) {
+            return Ok(false);
+        }
+        r.due_on = match typo::day(&c[1].to_lowercase()) {
+            Some("tomorrow") => Some(today + Days::new(1)),
+            Some(day) => Some(next_weekday(today, day)?),
+            None => return Ok(false),
+        };
         Ok(true)
     })?;
     let source = title.clone();
@@ -899,6 +906,30 @@ mod tests {
     fn weekday_names_go_to_the_next_such_day() {
         assert_eq!(parsed("Gym on friday").due_on, Some(date(2026, 11, 6)));
         assert_eq!(parsed("Gym on tuesday").due_on, Some(date(2026, 11, 10)));
+    }
+
+    #[test]
+    fn a_misspelt_day_is_read_and_left_out_of_the_title() {
+        for (line, title, due) in [
+            (
+                "finish draft of chapter 3 tomorow",
+                "finish draft of chapter 3",
+                date(2026, 11, 4),
+            ),
+            ("call mum 2moro", "call mum", date(2026, 11, 4)),
+            ("Gym on fridy", "Gym", date(2026, 11, 6)),
+            ("pay rent thrusday", "pay rent", date(2026, 11, 5)),
+        ] {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.due_on), (title, Some(due)), "{line}");
+        }
+        let r = parsed("finish draft tomorow 7pm");
+        assert_eq!(r.scheduled_at, at(2026, 11, 4, 19, 0));
+        assert_eq!(parsed("sundae on fridays").due_on, None);
+        assert_eq!(
+            parsed("Gym friday not tuesdy").due_on,
+            Some(date(2026, 11, 6))
+        );
     }
 
     #[test]

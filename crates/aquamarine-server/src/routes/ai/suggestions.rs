@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use aquamarine_core::typo::{self, WEEKDAYS, distance as typo_distance};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -1649,16 +1650,6 @@ fn date_stated(words: &str, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) 
     }
 }
 
-const WEEKDAYS: [&str; 7] = [
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-    "sunday",
-];
-
 fn number_word(word: &str) -> bool {
     matches!(
         word,
@@ -1731,7 +1722,7 @@ fn longhand(lower: &str) -> String {
             "sun" => "sunday",
             "wk" | "wks" => "week",
             "nxt" => "next",
-            other => typo_day(other).unwrap_or(other),
+            other => typo::day(other).unwrap_or(other),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -1886,77 +1877,6 @@ fn locate_words(text: &str, quote: &str) -> Option<(usize, usize)> {
         }
     }
     best.map(|(at, len, _)| (at, len))
-}
-
-/// Edits from `a` to `b`, a swap of two neighbours counting as one; any
-/// value over `max` means "more than `max`".
-fn typo_distance(a: &str, b: &str, max: usize) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a.len().abs_diff(b.len()) > max {
-        return max + 1;
-    }
-    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in d[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut v = (d[i - 1][j] + 1)
-                .min(d[i][j - 1] + 1)
-                .min(d[i - 1][j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                v = v.min(d[i - 2][j - 2] + 1);
-            }
-            d[i][j] = v;
-        }
-    }
-    d[a.len()][b.len()]
-}
-
-/// The day or "tomorrow" a word written with a typo stands for, as the app
-/// reads it: "fridy", "firday", "tomorow", "2moro". Not a real word a typo
-/// away ("sundae", "frida"), a plural, or a word as close to two days.
-fn typo_day(word: &str) -> Option<&'static str> {
-    match word {
-        "2moro" | "2morro" | "2morrow" | "2mrw" | "tmrrw" | "tomoz" => return Some("tomorrow"),
-        "wensday" | "wendsday" | "wenesday" => return Some("wednesday"),
-        "sundae" | "sundry" | "sunray" | "sunway" | "sunay" | "sunda" | "monda" | "munday"
-        | "frida" | "thursby" | "thurstan" | "saturnal" | "saturity" | "tomorrower" => {
-            return None;
-        }
-        _ => {}
-    }
-    if word.ends_with('s') {
-        return None;
-    }
-    let mut close: Vec<(usize, &'static str)> = WEEKDAYS
-        .iter()
-        .chain(&["tomorrow"])
-        .filter_map(|&day| {
-            let n = word.chars().count().min(day.len());
-            let allow = if n >= 7 {
-                2
-            } else if n >= 4 {
-                1
-            } else {
-                0
-            };
-            if allow == 0 || word == day || !word.starts_with(&day[..1]) {
-                return None;
-            }
-            let d = typo_distance(word, day, allow);
-            (d <= allow).then_some((d, day))
-        })
-        .collect();
-    close.sort();
-    match close.as_slice() {
-        [(d, day), rest @ ..] if rest.first().is_none_or(|(e, _)| e > d) => Some(day),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
