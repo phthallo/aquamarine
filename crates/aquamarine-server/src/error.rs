@@ -36,6 +36,10 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not found")
     }
 
+    pub fn internal() -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+    }
+
     pub fn unauthenticated() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "unauthenticated")
     }
@@ -73,7 +77,7 @@ impl From<sqlx::Error> for ApiError {
         tracing::error!(%error, "database error");
         Self {
             deadlock: deadlock(&error),
-            ..Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+            ..Self::internal()
         }
     }
 }
