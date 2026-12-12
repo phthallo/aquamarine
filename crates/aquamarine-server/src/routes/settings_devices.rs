@@ -14,8 +14,7 @@ use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::Value;
-use sqlx::Row;
-use sqlx::postgres::PgRow;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use aquamarine_core::{crypto, messages};
@@ -70,83 +69,107 @@ impl FromRequestParts<AppState> for RequestDetails {
     }
 }
 
-/// `serialize(session)`; `collection_keys` are its keys in this workspace.
-fn serialize(
-    row: &PgRow,
-    current: Uuid,
-    keys: &mut HashMap<Uuid, Vec<HeldKey>>,
-    zone: Tz,
-) -> Result<Session, sqlx::Error> {
-    let id: Uuid = row.try_get("id")?;
-    let at = |column: &str| -> Result<Option<String>, sqlx::Error> {
-        Ok(row
-            .try_get::<Option<chrono::NaiveDateTime>, _>(column)?
-            .map(|t| time::json(t, zone)))
-    };
-    Ok(Session {
-        id: id.to_string(),
-        kind: row.try_get("kind")?,
-        // As the session reads it (`auth::session_from`).
-        name: row
-            .try_get::<Option<String>, _>("name")?
-            .and_then(|name| crate::auth::token_name(&name).ok()),
-        user_agent: row.try_get("user_agent")?,
-        ip_address: row.try_get("ip_address")?,
-        last_used_at: at("last_used_at")?,
-        last_used_ip: row.try_get("last_used_ip")?,
-        created_at: time::json(row.try_get("created_at")?, zone),
-        expires_at: at("expires_at")?,
-        scopes: row.try_get("scopes")?,
-        extension_id: row.try_get("extension_id")?,
-        public_key: row.try_get("public_key")?,
-        token_certificate: row.try_get("token_certificate")?,
-        token_signer_id: row
-            .try_get::<Option<Uuid>, _>("token_signer_id")?
-            .map(|id| id.to_string()),
-        current: id == current,
-        carries_keys: row
-            .try_get::<Option<String>, _>("secret_digest")?
-            .is_some_and(|d| !params::blank(&d)),
-        collection_keys: keys.remove(&id).unwrap_or_default(),
-    })
+/// A session as `COLUMNS` reads it.
+#[derive(sqlx::FromRow)]
+struct Device {
+    id: Uuid,
+    kind: String,
+    name: Option<String>,
+    user_agent: Option<String>,
+    ip_address: Option<String>,
+    last_used_at: Option<NaiveDateTime>,
+    last_used_ip: Option<String>,
+    created_at: NaiveDateTime,
+    expires_at: Option<NaiveDateTime>,
+    scopes: Option<Vec<String>>,
+    extension_id: Option<String>,
+    public_key: Option<String>,
+    token_certificate: Option<String>,
+    token_signer_id: Option<Uuid>,
+    secret_digest: Option<String>,
+}
+
+impl Device {
+    /// `serialize(session)`; `collection_keys` are its keys in this workspace.
+    fn json(self, current: Uuid, keys: &mut HashMap<Uuid, Vec<HeldKey>>, zone: Tz) -> Session {
+        let at = |at: Option<NaiveDateTime>| at.map(|t| time::json(t, zone));
+        Session {
+            id: self.id.to_string(),
+            kind: self.kind,
+            // As the session reads it (`auth::session_from`).
+            name: self
+                .name
+                .and_then(|name| crate::auth::token_name(&name).ok()),
+            user_agent: self.user_agent,
+            ip_address: self.ip_address,
+            last_used_at: at(self.last_used_at),
+            last_used_ip: self.last_used_ip,
+            created_at: time::json(self.created_at, zone),
+            expires_at: at(self.expires_at),
+            scopes: self.scopes,
+            extension_id: self.extension_id,
+            public_key: self.public_key,
+            token_certificate: self.token_certificate,
+            token_signer_id: self.token_signer_id.map(|id| id.to_string()),
+            current: self.id == current,
+            carries_keys: self.secret_digest.is_some_and(|d| !params::blank(&d)),
+            collection_keys: keys.remove(&self.id).unwrap_or_default(),
+        }
+    }
+}
+
+/// A collection key a session holds, as `HELD` reads it.
+#[derive(sqlx::FromRow)]
+struct Held {
+    session_id: Uuid,
+    extension_id: String,
+    collection: String,
+    key_version: i32,
+}
+
+const HELD: &str = "SELECT session_id, extension_id, collection, key_version FROM collection_keys";
+
+/// The keys each of `sessions` holds in `account`, oldest first.
+async fn held(
+    conn: &mut PgConnection,
+    sessions: &[Uuid],
+    account: Uuid,
+) -> Result<HashMap<Uuid, Vec<HeldKey>>, sqlx::Error> {
+    let rows: Vec<Held> = sqlx::query_as(&format!(
+        "{HELD} WHERE session_id = ANY($1) AND account_id = $2 ORDER BY created_at, id"
+    ))
+    .bind(sessions)
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut keys: HashMap<Uuid, Vec<HeldKey>> = HashMap::new();
+    for row in rows {
+        keys.entry(row.session_id).or_default().push(HeldKey {
+            extension_id: row.extension_id,
+            collection: row.collection,
+            key_version: u32::try_from(row.key_version).unwrap_or(0),
+        });
+    }
+    Ok(keys)
 }
 
 async fn index(
     ctx: Ctx<DevicesController>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Session>>, ApiError> {
-    let rows = sqlx::query(&format!(
+    let mut conn = state.pool.acquire().await?;
+    let devices: Vec<Device> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sessions WHERE identity_id = $1 ORDER BY created_at DESC"
     ))
     .bind(ctx.session.identity_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *conn)
     .await?;
-    let ids = rows
-        .iter()
-        .map(|row| row.try_get("id"))
-        .collect::<Result<Vec<Uuid>, _>>()?;
-    let mut keys: HashMap<Uuid, Vec<HeldKey>> = HashMap::new();
-    let key_rows = sqlx::query(
-        "SELECT session_id, extension_id, collection, key_version FROM collection_keys \
-         WHERE session_id = ANY($1) AND account_id = $2",
-    )
-    .bind(&ids)
-    .bind(ctx.account.id)
-    .fetch_all(&state.pool)
-    .await?;
-    for row in key_rows {
-        keys.entry(row.try_get("session_id")?)
-            .or_default()
-            .push(HeldKey {
-                extension_id: row.try_get("extension_id")?,
-                collection: row.try_get("collection")?,
-                key_version: u32::try_from(row.try_get::<i32, _>("key_version")?).unwrap_or(0),
-            });
-    }
-    let sessions = rows
-        .iter()
-        .map(|row| serialize(row, ctx.session.id, &mut keys, ctx.zone))
-        .collect::<Result<_, _>>()?;
+    let ids: Vec<Uuid> = devices.iter().map(|d| d.id).collect();
+    let mut keys = held(&mut conn, &ids, ctx.account.id).await?;
+    let sessions = devices
+        .into_iter()
+        .map(|device| device.json(ctx.session.id, &mut keys, ctx.zone))
+        .collect();
     Ok(Json(sessions))
 }
 
@@ -320,7 +343,7 @@ async fn create(
     let name = name_param(&params, "Device")?;
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
-    let row = sqlx::query(&format!(
+    let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
          extension_id, account_id, expires_at, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) RETURNING {COLUMNS}"
@@ -338,11 +361,10 @@ async fn create(
     .bind(now)
     .fetch_one(&state.pool)
     .await?;
-    let device = serialize(&row, session.id, &mut HashMap::new(), ctx.zone)?;
     Ok((
         StatusCode::CREATED,
         Json(NewSession {
-            session: device,
+            session: device.json(session.id, &mut HashMap::new(), ctx.zone),
             token: Some(token),
         }),
     ))
@@ -483,7 +505,7 @@ async fn create_key_token(
     let name = name_param(params, "MCP client")?;
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
-    let row = sqlx::query(&format!(
+    let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
          account_id, secret_digest, public_key, encrypted_private_key, expires_at, \
          token_certificate, token_signer_id, created_at, updated_at) \
@@ -506,11 +528,10 @@ async fn create_key_token(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    let device: Uuid = row.try_get("id")?;
     let raws: Vec<Value> = grants
         .into_iter()
         .map(|mut grant| {
-            grant["session_id"] = Value::String(device.to_string());
+            grant["session_id"] = Value::String(device.id.to_string());
             grant
         })
         .collect();
@@ -523,25 +544,8 @@ async fn create_key_token(
     }
     .add(&mut tx, &raws)
     .await?;
-    let held = sqlx::query(
-        "SELECT extension_id, collection, key_version FROM collection_keys \
-         WHERE session_id = $1 AND account_id = $2 ORDER BY created_at, id",
-    )
-    .bind(device)
-    .bind(ctx.account.id)
-    .fetch_all(&mut *tx)
-    .await?
-    .iter()
-    .map(|row| {
-        Ok(HeldKey {
-            extension_id: row.try_get("extension_id")?,
-            collection: row.try_get("collection")?,
-            key_version: u32::try_from(row.try_get::<i32, _>("key_version")?).unwrap_or(0),
-        })
-    })
-    .collect::<Result<Vec<_>, sqlx::Error>>()?;
-    let mut held = HashMap::from([(device, held)]);
-    let session = serialize(&row, ctx.session.id, &mut held, ctx.zone)?;
+    let mut keys = held(&mut tx, &[device.id], ctx.account.id).await?;
+    let session = device.json(ctx.session.id, &mut keys, ctx.zone);
     tx.commit().await?;
     Ok(session)
 }
