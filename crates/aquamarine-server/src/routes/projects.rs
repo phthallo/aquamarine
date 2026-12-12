@@ -11,7 +11,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::client_ids;
@@ -47,7 +47,7 @@ pub(crate) const COLUMNS: &str =
     "id, name, color, keyword, page_id, position, archived_at, updated_at";
 
 /// A project as stored, or as a request left it before validation.
-#[derive(Clone)]
+#[derive(Clone, FromRow)]
 pub(crate) struct Stored {
     pub(crate) id: Uuid,
     pub(crate) name: Option<String>,
@@ -61,16 +61,7 @@ pub(crate) struct Stored {
 
 impl Stored {
     pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            name: row.try_get("name")?,
-            color: row.try_get("color")?,
-            keyword: row.try_get("keyword")?,
-            page_id: row.try_get("page_id")?,
-            position: row.try_get("position")?,
-            archived_at: row.try_get("archived_at")?,
-            updated_at: row.try_get("updated_at")?,
-        })
+        Self::from_row(row)
     }
 
     fn same(&self, other: &Self) -> bool {
@@ -265,7 +256,13 @@ async fn index(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Vec<Project>>, ApiError> {
-    let filter = if params.present("archived") {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct IndexParams {
+        archived: Option<String>,
+    }
+    let p: IndexParams = params.parse()?;
+    let filter = if params::filled(p.archived).is_some() {
         ""
     } else {
         "AND archived_at IS NULL"
