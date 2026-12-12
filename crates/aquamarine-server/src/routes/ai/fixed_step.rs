@@ -549,7 +549,7 @@ pub(super) async fn run(
             let row = actions::reload(&mut tx, action).await?;
             tx.commit().await?;
             events.send(pool);
-            Ok(if row.status == "applied" {
+            Ok(if row.status == actions::ActionStatus::Applied {
                 Ok(format!("Done: {summary}."))
             } else {
                 Err(row

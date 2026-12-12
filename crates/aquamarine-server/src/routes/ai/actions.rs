@@ -10,8 +10,8 @@ use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::{Value, json};
-use sqlx::postgres::{PgQueryResult, PgRow};
-use sqlx::{PgConnection, Row};
+use sqlx::postgres::PgQueryResult;
+use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
@@ -72,13 +72,26 @@ const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remo
 pub(crate) const SEALED_PAGE_UNDO: &str = "sealed_page";
 
 pub(super) struct Action {
+text_column! {
+    /// Where a change an AI run or an MCP client made stands.
+    ActionStatus {
+        Proposed = "proposed",
+        Applied = "applied",
+        Rejected = "rejected",
+        Replaced = "replaced",
+        Failed = "failed",
+        Undone = "undone",
+    }
+}
+
+#[derive(FromRow)]
     pub(super) id: Uuid,
     pub(super) user_id: Uuid,
     pub(super) remote_mcp_server_id: Option<Uuid>,
     pub(super) tool: String,
     pub(super) arguments: Value,
     summary: String,
-    pub(super) status: String,
+    pub(super) status: ActionStatus,
     pub(super) result: Option<Value>,
     pub(super) undo: Option<Value>,
     pub(super) error: Option<String>,
@@ -100,37 +113,19 @@ pub(super) struct Action {
 }
 
 impl Action {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            user_id: row.try_get("user_id")?,
-            remote_mcp_server_id: row.try_get("remote_mcp_server_id")?,
-            tool: row.try_get("tool")?,
-            arguments: row.try_get("arguments")?,
-            summary: row.try_get("summary")?,
-            status: row.try_get("status")?,
-            result: row.try_get("result")?,
-            undo: row.try_get("undo")?,
-            error: row.try_get("error")?,
-            applied_at: row.try_get("applied_at")?,
-            client: row.try_get("client")?,
-            created_at: row.try_get("created_at")?,
-            page_updated_at: row.try_get("page_updated_at")?,
-            read_on_device: row.try_get("read_on_device")?,
-            server_name: row.try_get("server_name")?,
-            workflow_name: row.try_get("workflow_name")?,
-            auto_apply: row.try_get("auto_apply")?,
-            wait_reason: row.try_get("wait_reason")?,
-        })
-    }
-
     pub(super) fn remote(&self) -> bool {
         self.remote_mcp_server_id.is_some() || self.tool.contains("__")
     }
 
     /// `undoable?`.
     pub(super) fn undoable(&self) -> bool {
-        self.status == "applied" && self.undo.as_ref().is_some_and(params::present)
+        self.status == ActionStatus::Applied && self.undo.as_ref().is_some_and(params::present)
+    }
+
+    /// Why a change that was already decided cannot be decided again.
+    pub(super) fn decided(&self) -> Option<String> {
+        (self.status != ActionStatus::Proposed)
+            .then(|| format!("This change was already {}.", self.status.as_str()))
     }
 
     /// Whether the change is past the time the app offers its Undo.
@@ -148,7 +143,7 @@ impl Action {
             "tool": self.tool,
             "summary": self.summary,
             "arguments": self.arguments,
-            "status": self.status,
+            "status": self.status.as_str(),
             "error": self.error,
             "result": self.result,
             "remote": self.remote(),
@@ -183,7 +178,7 @@ pub(super) async fn of_runs(
     .fetch_all(&mut *conn)
     .await?;
     rows.iter()
-        .map(|row| Ok((row.try_get("ai_run_id")?, Action::from(row)?)))
+        .map(|row| Ok((row.try_get("ai_run_id")?, Action::from_row(row)?)))
         .collect()
 }
 
@@ -195,7 +190,7 @@ pub(super) async fn locked(
     id: &str,
 ) -> Result<Action, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    let row = sqlx::query(&format!(
+    sqlx::query_as(&format!(
         "SELECT {} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3 \
          FOR UPDATE OF a",
         columns()
@@ -205,16 +200,16 @@ pub(super) async fn locked(
     .bind(account)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(ApiError::not_found)?;
-    Ok(Action::from(&row)?)
+    .ok_or_else(ApiError::not_found)
 }
 
 pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
-    let row = sqlx::query(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
-        .bind(id)
-        .fetch_one(&mut *conn)
-        .await?;
-    Ok(Action::from(&row)?)
+    Ok(
+        sqlx::query_as(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?,
+    )
 }
 
 /// `GET /ai/actions`: what MCP clients changed, newest first. With
@@ -263,16 +258,14 @@ async fn index(
          AND {filter} ORDER BY {order} LIMIT 100",
         columns()
     );
-    let mut query = sqlx::query(&sql).bind(ctx.user.id).bind(ctx.account.id);
+    let mut query = sqlx::query_as::<_, Action>(&sql)
+        .bind(ctx.user.id)
+        .bind(ctx.account.id);
     if status == Some("undoable") {
         query = query.bind(time::now() - UNDO_KEPT);
     }
-    let rows = query.fetch_all(&state.pool).await?;
-    let actions = rows
-        .iter()
-        .map(|row| Ok(Action::from(row)?.json(ctx.zone)))
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
-    Ok(Json(actions))
+    let actions = query.fetch_all(&state.pool).await?;
+    Ok(Json(actions.iter().map(|a| a.json(ctx.zone)).collect()))
 }
 
 /// `sealed_event`: an event the app encrypted when accepting it. Answers
@@ -489,7 +482,7 @@ async fn decide_one<C: Controller>(
     // Unlike the check below, the base stays: the run never read the record
     // as it is now, so the change cannot be accepted after it changed.
     if matches!(step, Step::Apply(_))
-        && action.status == "proposed"
+        && action.status == ActionStatus::Proposed
         && let Some(refusal) = read_on_device_stale(&mut tx, &action, ctx.account.id).await?
     {
         tx.rollback().await?;
@@ -498,7 +491,7 @@ async fn decide_one<C: Controller>(
         return Ok(Decided::Refused(refusal.into(), body));
     }
     if matches!(step, Step::Apply(_))
-        && action.status == "proposed"
+        && action.status == ActionStatus::Proposed
         && !action.read_on_device
         && let Some(now) = changed_since(&mut tx, &action, ctx.account.id).await?
     {
@@ -799,14 +792,11 @@ async fn edit(
     };
     let mut tx = state.pool.begin().await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
-    if action.status != "proposed" {
+    if let Some(error) = action.decided() {
         let body = action.json(ctx.zone);
         return Ok((
             StatusCode::CONFLICT,
-            Json(json!({
-                "error": format!("This change was already {}.", action.status),
-                "action": body,
-            })),
+            Json(json!({ "error": error, "action": body })),
         )
             .into_response());
     }
@@ -855,13 +845,10 @@ async fn reject_action(
     action: &Action,
     account: Uuid,
 ) -> Result<(), Failure> {
-    if action.status != "proposed" {
-        return Err(Failure::Refused(format!(
-            "This change was already {}.",
-            action.status
-        )));
+    if let Some(refusal) = action.decided() {
+        return Err(Failure::Refused(refusal));
     }
-    set_status(conn, action.id, "rejected").await?;
+    set_status(conn, action.id, ActionStatus::Rejected).await?;
     forget_sealed(conn, action, account).await?;
     // Last: `forget_sealed_text` writes back the arguments as they were.
     forget_keyed(conn, &[action.id]).await?;
@@ -944,7 +931,7 @@ pub(crate) async fn reject_old_sealed_notes(conn: &mut PgConnection) -> Result<(
     .fetch_all(&mut *conn)
     .await?;
     for action in old {
-        set_status(conn, action, "rejected").await?;
+        set_status(conn, action, ActionStatus::Rejected).await?;
         forget_sealed_note(conn, action, None).await?;
     }
     Ok(())
@@ -969,7 +956,7 @@ pub(crate) async fn reject_old_keyed(conn: &mut PgConnection) -> Result<(), ApiE
     .fetch_all(&mut *conn)
     .await?;
     for action in &old {
-        set_status(conn, *action, "rejected").await?;
+        set_status(conn, *action, ActionStatus::Rejected).await?;
     }
     forget_keyed(conn, &old).await?;
     Ok(())
@@ -1071,13 +1058,13 @@ pub(crate) async fn forget_page_undo_text(
 pub(super) async fn set_status(
     conn: &mut PgConnection,
     id: Uuid,
-    status: &str,
+    status: ActionStatus,
 ) -> Result<(), ApiError> {
     let done = sqlx::query(&format!(
         "UPDATE ai_actions SET status = $2, updated_at = $3 WHERE id = $1 AND {VALID}"
     ))
     .bind(id)
-    .bind(status)
+    .bind(status.as_str())
     .bind(time::now())
     .execute(&mut *conn)
     .await?;

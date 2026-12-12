@@ -21,12 +21,13 @@ use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
+use super::actions::ActionStatus;
 use super::blocks::{self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS};
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
-use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
 use super::runs::RunStatus;
+use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
 use super::{actions, executor, fixed_step, workspace};
 use crate::auth::Account;
 use crate::params;
@@ -276,15 +277,14 @@ fn around(body: &str, quote: &str) -> String {
 const CONTEXT_RECORDS: usize = 20;
 const MEMORY_LIMIT: usize = 2_000;
 
-fn status_words(status: &str) -> &str {
+fn status_words(status: ActionStatus) -> &'static str {
     match status {
-        "proposed" => "still waiting for the user",
-        "applied" => "accepted and applied",
-        "rejected" => "skipped by the user",
-        "failed" => "accepted but failed",
-        "undone" => "applied, then undone by the user",
-        "replaced" => "replaced by your later proposal",
-        other => other,
+        ActionStatus::Proposed => "still waiting for the user",
+        ActionStatus::Applied => "accepted and applied",
+        ActionStatus::Rejected => "skipped by the user",
+        ActionStatus::Failed => "accepted but failed",
+        ActionStatus::Undone => "applied, then undone by the user",
+        ActionStatus::Replaced => "replaced by your later proposal",
     }
 }
 
@@ -1516,7 +1516,7 @@ fn ask_question(call: &Call, results: Vec<Value>) -> Value {
 /// `changes_text`: where each change proposed so far in the conversation
 /// stands.
 async fn changes_text(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows: Vec<(String, ActionStatus)> = sqlx::query_as(
         "SELECT summary, status FROM (SELECT a.summary, a.status, a.created_at, a.id FROM ai_actions a \
          JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE r.conversation_id = $1 AND r.user_id = $2 AND r.id <> $3 \
@@ -1530,14 +1530,10 @@ async fn changes_text(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx
     if rows.is_empty() {
         return Ok(String::new());
     }
-    let lines = rows
-        .iter()
-        .map(|row| {
-            let summary: String = row.try_get("summary")?;
-            let status: String = row.try_get("status")?;
-            Ok(format!("{summary}: {}", status_words(&status)))
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let lines: Vec<String> = rows
+        .into_iter()
+        .map(|(summary, status)| format!("{summary}: {}", status_words(status)))
+        .collect();
     Ok(format!("\n\n<changes>\n{}\n</changes>", lines.join("\n")))
 }
 
@@ -2045,7 +2041,8 @@ async fn handle(
         match executor::apply_now(&mut tx, &row, ws).await {
             Ok((events, failed)) => {
                 // The owner is told in the transaction that saves it.
-                let applied = actions::reload(&mut tx, action).await?.status == "applied";
+                let applied =
+                    actions::reload(&mut tx, action).await?.status == ActionStatus::Applied;
                 if applied && tools.saves_after_read() {
                     let notice = workflow_keys::saved_after_read(
                         &mut tx,
@@ -2062,7 +2059,7 @@ async fn handle(
                 }
                 events.send(pool);
                 let row = actions::reload(conn, action).await?;
-                if row.status == "applied" {
+                if row.status == ActionStatus::Applied {
                     return Ok(result(&call.id, saved_text(action, &summary, &row), false));
                 }
                 // Only a record that was gone fails with no reply.

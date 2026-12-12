@@ -35,10 +35,11 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
-use super::{actions, runs, toolbox};
+use super::{runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
@@ -906,7 +907,7 @@ async fn call_extension(
                 name,
                 Value::Object(args),
                 &summary,
-                "proposed",
+                ActionStatus::Proposed,
             )
             .await?;
             let action = actions::reload(&mut tx, id).await?;
@@ -946,7 +947,7 @@ async fn call_extension(
                     &declared.name,
                     arguments,
                     &summary,
-                    "applied",
+                    ActionStatus::Applied,
                 )
                 .await?;
             }
@@ -1076,7 +1077,15 @@ async fn call(
                 None => json!({}),
             };
             let summary = format!("{} (end-to-end encrypted)", name.replace('_', " "));
-            record(&mut tx, caller, name, arguments, &summary, "applied").await?;
+            record(
+                &mut tx,
+                caller,
+                name,
+                arguments,
+                &summary,
+                ActionStatus::Applied,
+            )
+            .await?;
         }
         (events, reply)
     } else {
@@ -1096,7 +1105,7 @@ async fn call(
             name,
             Value::Object(args),
             &summary,
-            "proposed",
+            ActionStatus::Proposed,
         )
         .await?;
         let action = actions::reload(&mut tx, id).await?;
@@ -1130,7 +1139,7 @@ async fn record(
     tool: &str,
     arguments: Value,
     summary: &str,
-    status: &str,
+    status: ActionStatus,
 ) -> Result<Uuid, ApiError> {
     let client = caller
         .session_name
@@ -1138,7 +1147,7 @@ async fn record(
         .filter(|n| !params::blank(n))
         .unwrap_or("MCP client");
     let now = time::now();
-    let applied_at = (status == "applied").then_some(now);
+    let applied_at = (status == ActionStatus::Applied).then_some(now);
     Ok(sqlx::query_scalar(
         "INSERT INTO ai_actions (user_id, account_id, session_id, client, tool, arguments, \
          summary, status, applied_at, created_at, updated_at) \
@@ -1151,7 +1160,7 @@ async fn record(
     .bind(tool)
     .bind(arguments)
     .bind(summary)
-    .bind(status)
+    .bind(status.as_str())
     .bind(applied_at)
     .bind(now)
     .fetch_one(&mut *conn)

@@ -11,8 +11,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::actions::{
-    Action, SEALED_PAGE_UNDO, VALID, forget_page_undo, forget_sealed_note, forget_sealed_record,
-    forget_sealed_text, saved,
+    Action, ActionStatus, SEALED_PAGE_UNDO, VALID, forget_page_undo, forget_sealed_note,
+    forget_sealed_record, forget_sealed_text, saved,
 };
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, seals_note, workspace_tool};
@@ -64,11 +64,8 @@ pub(super) async fn apply(
     sealed: Option<SealedEvent>,
     by: &Publisher<'_>,
 ) -> Result<Events, Failure> {
-    if action.status != "proposed" {
-        return Err(Failure::Refused(format!(
-            "This change was already {}.",
-            action.status
-        )));
+    if let Some(refusal) = action.decided() {
+        return Err(Failure::Refused(refusal));
     }
     if action.remote() {
         apply_remote(conn, action).await?;
@@ -105,11 +102,8 @@ pub(super) async fn apply_fixed(
     action: &Action,
     ws: &Ws,
 ) -> Result<Events, Failure> {
-    if action.status != "proposed" {
-        return Err(Failure::Refused(format!(
-            "This change was already {}.",
-            action.status
-        )));
+    if let Some(refusal) = action.decided() {
+        return Err(Failure::Refused(refusal));
     }
     if action.remote() {
         apply_remote(conn, action).await?;
@@ -133,7 +127,7 @@ async fn apply_publication(
             sqlx::query("RELEASE SAVEPOINT executor")
                 .execute(&mut *conn)
                 .await?;
-            finish(conn, action.id, "applied", Some(body), None, None).await?;
+            finish(conn, action.id, Some(body), None, None).await?;
             Ok(events)
         }
         Err(error) if error.status().is_client_error() => {
@@ -142,7 +136,7 @@ async fn apply_publication(
                 .await?;
             let reply = workspace::reply(Err(error))?;
             let message: String = reply.text.chars().take(500).collect();
-            finish(conn, action.id, "failed", None, None, Some(&message)).await?;
+            finish(conn, action.id, None, None, Some(&message)).await?;
             Ok(Events::new(by.account_id))
         }
         Err(error) => Err(error.into()),
@@ -515,7 +509,7 @@ async fn apply_sealed_note(
                 StatusCode::NOT_FOUND if daily => Err(Failure::Refused(DAILY_NOTE_GONE.into())),
                 // The note, or the folder a new note goes in, is gone.
                 StatusCode::NOT_FOUND => {
-                    finish(conn, action.id, "failed", None, None, Some("not found")).await?;
+                    finish(conn, action.id, None, None, Some("not found")).await?;
                     forget_sealed_note(conn, action.id, None).await?;
                     Ok(Events::new(account))
                 }
@@ -542,7 +536,7 @@ async fn apply_sealed_note(
     // An earlier change to this note can no longer be undone: the note was
     // saved since. Its kept ciphertext goes now, not when its day is up.
     forget_page_undo(conn, account, sealed.id).await?;
-    finish(conn, action.id, "applied", None, undo, None).await?;
+    finish(conn, action.id, None, undo, None).await?;
     forget_sealed_note(conn, action.id, Some(sealed.id)).await?;
     Ok(events)
 }
@@ -569,7 +563,7 @@ async fn apply_logged(
             sqlx::query("ROLLBACK TO SAVEPOINT executor")
                 .execute(&mut *conn)
                 .await?;
-            finish(conn, action.id, "failed", None, None, Some("not found")).await?;
+            finish(conn, action.id, None, None, Some("not found")).await?;
             return Ok((Events::new(account), None));
         }
         Err(error) => return Err(error.into()),
@@ -579,7 +573,7 @@ async fn apply_logged(
             .execute(&mut *conn)
             .await?;
         let error: String = reply.text.chars().take(500).collect();
-        finish(conn, action.id, "failed", None, None, Some(&error)).await?;
+        finish(conn, action.id, None, None, Some(&error)).await?;
         return Ok((Events::new(account), Some(reply)));
     }
     sqlx::query("RELEASE SAVEPOINT executor")
@@ -590,15 +584,7 @@ async fn apply_logged(
     for page in writes.announce {
         events.extend(announce(conn, account, page, &maker).await?);
     }
-    finish(
-        conn,
-        action.id,
-        "applied",
-        reply.structured.clone(),
-        undo,
-        None,
-    )
-    .await?;
+    finish(conn, action.id, reply.structured.clone(), undo, None).await?;
     Ok((events, Some(reply)))
 }
 
@@ -690,14 +676,18 @@ async fn run_workspace(
     Ok(Some((reply, undo)))
 }
 
+/// Ends a change as applied, or as failed with `error`.
 async fn finish(
     conn: &mut PgConnection,
     id: Uuid,
-    status: &str,
     result: Option<Value>,
     undo: Option<Value>,
     error: Option<&str>,
 ) -> Result<(), ApiError> {
+    let status = match error {
+        Some(_) => ActionStatus::Failed,
+        None => ActionStatus::Applied,
+    };
     let now = time::now();
     let done = sqlx::query(&format!(
         "UPDATE ai_actions SET status = $2, error = $3, result = COALESCE($4, result), \
@@ -706,7 +696,7 @@ async fn finish(
          WHERE id = $1 AND {VALID}"
     ))
     .bind(id)
-    .bind(status)
+    .bind(status.as_str())
     .bind(error)
     .bind(result)
     .bind(undo)
@@ -714,7 +704,7 @@ async fn finish(
     .execute(&mut *conn)
     .await?;
     saved(&done)?;
-    if status == "failed" {
+    if status == ActionStatus::Failed {
         super::actions::forget_keyed(conn, &[id]).await?;
     }
     Ok(())
@@ -756,7 +746,14 @@ async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Fa
     let query = match called {
         Ok((text, error)) => sqlx::query(&applied)
             .bind(action.id)
-            .bind(if error { "failed" } else { "applied" })
+            .bind(
+                if error {
+                    ActionStatus::Failed
+                } else {
+                    ActionStatus::Applied
+                }
+                .as_str(),
+            )
             .bind(now)
             .bind(json!({ "text": text.chars().take(RESULT_LIMIT).collect::<String>() }))
             .bind(error.then(|| text.chars().take(500).collect::<String>())),
@@ -1148,7 +1145,7 @@ pub(super) async fn undo(
         }
         Err(failure) => return Err(failure),
     }
-    super::actions::set_status(conn, action.id, "undone")
+    super::actions::set_status(conn, action.id, ActionStatus::Undone)
         .await
         .map_err(|error| match error.status() {
             StatusCode::UNPROCESSABLE_ENTITY => refused("Undo failed: Ai run can't be blank"),
