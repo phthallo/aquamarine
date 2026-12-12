@@ -15,9 +15,8 @@ use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::error::BoxDynError;
-use sqlx::postgres::{PgRow, PgTypeInfo, PgValueRef};
-use sqlx::{FromRow, PgConnection, Postgres};
+use sqlx::postgres::PgRow;
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::pages::{like_escape, locked};
@@ -61,48 +60,13 @@ pub fn router() -> Router<AppState> {
 
 const LIMIT: i64 = 200;
 
-/// Where an event comes from. Events from a feed are written only by the
-/// feed's fetch, never through `save`.
-#[derive(Clone, Copy, PartialEq)]
-enum Source {
-    Aquamarine,
-    Google,
-    Feed,
-}
-
-impl Source {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Aquamarine => "aquamarine",
-            Self::Google => "google",
-            Self::Feed => "feed",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        match text {
-            "aquamarine" => Some(Self::Aquamarine),
-            "google" => Some(Self::Google),
-            "feed" => Some(Self::Feed),
-            _ => None,
-        }
-    }
-}
-
-impl sqlx::Type<Postgres> for Source {
-    fn type_info() -> PgTypeInfo {
-        <&str as sqlx::Type<Postgres>>::type_info()
-    }
-
-    fn compatible(ty: &PgTypeInfo) -> bool {
-        <&str as sqlx::Type<Postgres>>::compatible(ty)
-    }
-}
-
-impl<'r> sqlx::Decode<'r, Postgres> for Source {
-    fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
-        let text = <&str as sqlx::Decode<Postgres>>::decode(value)?;
-        Ok(Self::parse(text).ok_or("not an event source")?)
+text_column! {
+    /// Where an event comes from. Events from a feed are written only by the
+    /// feed's fetch, never through `save`.
+    Source {
+        Aquamarine = "aquamarine",
+        Google = "google",
+        Feed = "feed",
     }
 }
 

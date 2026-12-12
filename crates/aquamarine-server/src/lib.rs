@@ -10,6 +10,9 @@ use axum::routing::get;
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
+#[macro_use]
+mod text_column;
+
 pub mod at_rest;
 pub mod auth;
 mod browser;

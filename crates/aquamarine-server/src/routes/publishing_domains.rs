@@ -19,9 +19,7 @@ use chrono_tz::Tz;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::error::BoxDynError;
-use sqlx::postgres::{PgTypeInfo, PgValueRef};
-use sqlx::{PgConnection, PgPool, Postgres, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::pages::publications::{self, Publication};
@@ -60,47 +58,12 @@ const TAKEN: &str = "Another workspace already uses this domain.";
 
 const COLUMNS: &str = "id, host, token, status, failure, checked_at, verified_at, created_at";
 
-/// Where a domain's TXT record check stands.
-#[derive(Clone, Copy, PartialEq)]
-enum DomainStatus {
-    Pending,
-    Verified,
-    Failed,
-}
-
-impl DomainStatus {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Verified => "verified",
-            Self::Failed => "failed",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        match text {
-            "pending" => Some(Self::Pending),
-            "verified" => Some(Self::Verified),
-            "failed" => Some(Self::Failed),
-            _ => None,
-        }
-    }
-}
-
-impl sqlx::Type<Postgres> for DomainStatus {
-    fn type_info() -> PgTypeInfo {
-        <&str as sqlx::Type<Postgres>>::type_info()
-    }
-
-    fn compatible(ty: &PgTypeInfo) -> bool {
-        <&str as sqlx::Type<Postgres>>::compatible(ty)
-    }
-}
-
-impl<'r> sqlx::Decode<'r, Postgres> for DomainStatus {
-    fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
-        let text = <&str as sqlx::Decode<Postgres>>::decode(value)?;
-        Ok(Self::parse(text).ok_or("not a domain status")?)
+text_column! {
+    /// Where a domain's TXT record check stands.
+    DomainStatus {
+        Pending = "pending",
+        Verified = "verified",
+        Failed = "failed",
     }
 }
 
