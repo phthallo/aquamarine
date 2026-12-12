@@ -9,8 +9,7 @@ use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
@@ -94,7 +93,7 @@ impl FromRequestParts<AppState> for ExtensionId {
 const COLUMNS: &str =
     "id, extension_id, name, version, declaration, encrypted_collections, updated_at";
 
-#[derive(Clone)]
+#[derive(Clone, sqlx::FromRow)]
 pub(crate) struct Install {
     pub(crate) id: Uuid,
     pub extension_id: String,
@@ -106,18 +105,6 @@ pub(crate) struct Install {
 }
 
 impl Install {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            extension_id: row.try_get("extension_id")?,
-            name: row.try_get("name")?,
-            version: row.try_get("version")?,
-            declaration: row.try_get("declaration")?,
-            encrypted_collections: row.try_get("encrypted_collections")?,
-            updated_at: row.try_get("updated_at")?,
-        })
-    }
-
     fn collections(&self) -> Option<&Map<String, Value>> {
         self.declaration
             .get("collections")
@@ -202,14 +189,13 @@ pub(crate) async fn find(
     account_id: Uuid,
     extension_id: &str,
 ) -> Result<Option<Install>, ApiError> {
-    let row = sqlx::query(&format!(
+    Ok(sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 AND extension_id = $2"
     ))
     .bind(account_id)
     .bind(extension_id)
     .fetch_optional(&mut *conn)
-    .await?;
-    Ok(row.as_ref().map(Install::from).transpose()?)
+    .await?)
 }
 
 /// `account.extension_installs.order(:extension_id)`.
@@ -217,16 +203,12 @@ pub(crate) async fn all(
     conn: &mut PgConnection,
     account_id: Uuid,
 ) -> Result<Vec<Install>, ApiError> {
-    let rows = sqlx::query(&format!(
+    Ok(sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 ORDER BY extension_id"
     ))
     .bind(account_id)
     .fetch_all(&mut *conn)
-    .await?;
-    Ok(rows
-        .iter()
-        .map(Install::from)
-        .collect::<Result<_, sqlx::Error>>()?)
+    .await?)
 }
 
 /// `GET /extensions`, by name.
@@ -234,17 +216,13 @@ async fn index(
     ctx: Ctx<ExtensionsController>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    let rows = sqlx::query(&format!(
+    let installs: Vec<Install> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 ORDER BY name"
     ))
     .bind(ctx.account.id)
     .fetch_all(&state.pool)
     .await?;
-    let installs = rows
-        .iter()
-        .map(|row| Ok(Install::from(row)?.json(ctx.zone)))
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
-    Ok(Json(installs))
+    Ok(Json(installs.iter().map(|i| i.json(ctx.zone)).collect()))
 }
 
 /// `refuse_core`.
@@ -285,13 +263,15 @@ async fn update(
     };
     let mut tx = state.pool.begin().await?;
     let existing = find(&mut tx, ctx.account.id, &extension_id).await?;
+    let stored = |key: &str| {
+        existing
+            .as_ref()
+            .and_then(|install| install.declaration.get(key).cloned())
+    };
     // A write that sends no `workflows` or `scopes`, as turning the
     // extension off does, keeps those declared.
     let kept = |key: &str| match params.get(key) {
-        None => existing
-            .as_ref()
-            .and_then(|install| install.declaration.get(key).cloned())
-            .unwrap_or_else(|| json!([])),
+        None => stored(key).unwrap_or_else(|| json!([])),
         Some(_) => or(key, json!([])),
     };
     let mut declaration = json!({
@@ -303,9 +283,7 @@ async fn update(
     // Left out while no write has sent it, so a member's workflow scopes
     // are checked as they were before options were declared.
     let choices = match params.get(SCOPE_CHOICES) {
-        None => existing
-            .as_ref()
-            .and_then(|install| install.declaration.get(SCOPE_CHOICES).cloned()),
+        None => stored(SCOPE_CHOICES),
         Some(_) => Some(or(SCOPE_CHOICES, json!([]))),
     };
     if let Some(choices) = choices {
@@ -313,9 +291,7 @@ async fn update(
     }
     // Kept when a write leaves it out, as turning the extension off does.
     let description = match params.get("description") {
-        None => existing
-            .as_ref()
-            .and_then(|install| install.declaration.get("description").cloned()),
+        None => stored("description"),
         Some(Value::Null) => None,
         Some(Value::String(text)) => Some(json!(text.trim())),
         Some(other) => Some(other.clone()),
@@ -346,7 +322,7 @@ async fn update(
             install
         }
         Some(install) => {
-            let row = sqlx::query(&format!(
+            let install = sqlx::query_as(&format!(
                 "UPDATE extension_installs SET name = $2, version = $3, declaration = $4, \
                  updated_at = $5 WHERE id = $1 RETURNING {COLUMNS}"
             ))
@@ -359,11 +335,11 @@ async fn update(
             .await?;
             super::workflows::redeclare(&mut tx, ctx.account.id, &extension_id, &declaration)
                 .await?;
-            Install::from(&row)?
+            install
         }
         None => {
             let encrypted = restored_encryption(&mut tx, ctx.account.id, &extension_id).await?;
-            let row = sqlx::query(&format!(
+            sqlx::query_as(&format!(
                 "INSERT INTO extension_installs (account_id, extension_id, name, version, declaration, \
                  encrypted_collections, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
                  RETURNING {COLUMNS}"
@@ -376,8 +352,7 @@ async fn update(
             .bind(&encrypted)
             .bind(time::now())
             .fetch_one(&mut *tx)
-            .await?;
-            Install::from(&row)?
+            .await?
         }
     };
     tx.commit().await?;
@@ -423,14 +398,12 @@ pub(crate) async fn restored_encryption(
         "SELECT collection, max(key_version) AS version FROM extension_records \
          WHERE account_id = $1 AND extension_id = $2 AND ciphertext IS NOT NULL GROUP BY collection",
     ] {
-        let rows = sqlx::query(sql)
+        let rows: Vec<(String, Option<i32>)> = sqlx::query_as(sql)
             .bind(account_id)
             .bind(extension_id)
             .fetch_all(&mut *conn)
             .await?;
-        for row in rows {
-            let collection: String = row.try_get("collection")?;
-            let version: Option<i32> = row.try_get("version")?;
+        for (collection, version) in rows {
             let newer = match (versions.get(&collection).and_then(Value::as_i64), version) {
                 (Some(old), Some(new)) => Some(old.max(i64::from(new))),
                 (old, new) => new.map(i64::from).or(old),
@@ -604,15 +577,9 @@ async fn validate(
     {
         errors.push("Declaration declares a tool twice".to_string());
     }
-    let others: Vec<Value> = sqlx::query_scalar(
-        "SELECT declaration FROM extension_installs WHERE account_id = $1 AND id IS DISTINCT FROM $2",
-    )
-    .bind(account_id)
-    .bind(id)
-    .fetch_all(&mut *conn)
-    .await?;
-    let other_ids: Vec<String> = sqlx::query_scalar(
-        "SELECT extension_id FROM extension_installs WHERE account_id = $1 AND id IS DISTINCT FROM $2",
+    let others: Vec<(Value, String)> = sqlx::query_as(
+        "SELECT declaration, extension_id FROM extension_installs \
+         WHERE account_id = $1 AND id IS DISTINCT FROM $2",
     )
     .bind(account_id)
     .bind(id)
@@ -622,7 +589,7 @@ async fn validate(
         .into_iter()
         .map(str::to_string)
         .collect();
-    for (other, other_id) in others.iter().zip(&other_ids) {
+    for (other, other_id) in &others {
         if let Some(tools) = other.get("tools").and_then(Value::as_array) {
             taken.extend(tools.iter().map(|t| tool_name(other_id, t)));
         }

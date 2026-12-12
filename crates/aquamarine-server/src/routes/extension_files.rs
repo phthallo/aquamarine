@@ -14,7 +14,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use super::extension_records::{require_extension_data_scope, uuid_text};
+use super::extension_records::require_extension_data_scope;
 use super::extensions;
 use crate::auth::{Controller, Ctx, Rule, Storage, read_verb};
 use crate::params::{self, Params};
@@ -123,11 +123,7 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let id = params.text("id");
-    if !uuid_text(&id) {
-        return Err(params::bad_request());
-    }
-    let id = Uuid::parse_str(&id).map_err(|_| params::bad_request())?;
+    let id = super::sealed::client_id(&params)?;
     let ciphertext = params::to_s(params.require("ciphertext")?);
 
     let mut tx = state.pool.begin().await?;
