@@ -12,7 +12,7 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta, Timelike};
 use chrono_tz::Tz;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -25,12 +25,12 @@ use super::extensions;
 use super::notifications::{self, ForMember};
 use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
-use super::workflow_starts::{self, Start, Watch};
+use super::workflow_starts::{self, Kind, Start, Watch};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::{Changes, EXTENSION_RECORD};
 use crate::params::{self, Params, Patch};
 use crate::queue::Failure;
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, time};
 
 pub struct WorkflowsController;
 
@@ -229,8 +229,8 @@ struct Workflow {
     may_loop: Option<String>,
     /// The extension whose manifest declares it, and its id there.
     extension: Option<(String, String)>,
-    /// `server`, or `device` for one an open app of its owner starts.
-    runs_on: String,
+    /// `None` after a write that sent neither, which `problems` refuses.
+    runs_on: Option<RunsOn>,
     /// Whether a run its device drives, once it has read encrypted notes,
     /// still saves changes outside encrypted collections at once.
     save_after_read: bool,
@@ -252,6 +252,31 @@ struct Proposal {
     fetches: bool,
 }
 
+/// Where a workflow runs: `Device` for one an open app of its owner starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum RunsOn {
+    Server,
+    Device,
+}
+
+impl RunsOn {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Device => "device",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "server" => Some(Self::Server),
+            "device" => Some(Self::Device),
+            _ => None,
+        }
+    }
+}
+
 impl Workflow {
     /// A new workflow of the member's, with nothing set.
     fn blank() -> Self {
@@ -271,7 +296,7 @@ impl Workflow {
             unreadable: false,
             may_loop: None,
             extension: None,
-            runs_on: "server".into(),
+            runs_on: Some(RunsOn::Server),
             save_after_read: false,
             proposal: None,
         }
@@ -301,7 +326,12 @@ impl Workflow {
             extension: row
                 .try_get::<Option<String>, _>("extension_id")?
                 .zip(row.try_get::<Option<String>, _>("extension_key")?),
-            runs_on: row.try_get("runs_on")?,
+            runs_on: Some(RunsOn::parse(row.try_get("runs_on")?).ok_or_else(|| {
+                sqlx::Error::ColumnDecode {
+                    index: "runs_on".into(),
+                    source: "not server or device".into(),
+                }
+            })?),
             save_after_read: row.try_get("save_after_read")?,
             proposal: match row.try_get::<Option<String>, _>("proposed_by")? {
                 Some(by) => Some(Proposal {
@@ -432,7 +462,7 @@ async fn clients(
     let wanted: Vec<String> = workflow
         .starts
         .iter()
-        .filter(|start| start.kind == "change")
+        .filter(|start| start.kind == Kind::Change)
         .filter_map(|start| {
             let record = start.on_record.as_deref()?;
             if record == EXTENSION_RECORD {
@@ -569,6 +599,40 @@ struct WorkflowPatch {
     runs_on: Patch<String>,
     save_after_read: Patch<bool>,
     remote_server_ids: Option<Vec<Value>>,
+    starts: Patch<Value>,
+    conditions: Patch<Value>,
+}
+
+/// What a write sends, as sent, for the checks that answer their own
+/// message whatever the type: a proposal's refusals, a review, a key copy
+/// and the full access clients.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Sent {
+    name: Patch<Value>,
+    instructions: Option<Value>,
+    tool: Patch<Value>,
+    tool_arguments: Patch<Value>,
+    saves: Patch<Value>,
+    fetches: Patch<Value>,
+    starts: Patch<Value>,
+    conditions: Patch<Value>,
+    remote_server_ids: Patch<Value>,
+    runs_on: Patch<Value>,
+    save_after_read: Option<Value>,
+    key: Option<Value>,
+    /// The member's clients whose changes start full runs.
+    full_access_clients: Patch<Value>,
+}
+
+/// A field as sent: `None` when left out, null when sent as null.
+fn raw(field: &Patch<Value>) -> Option<&Value> {
+    static NULL: Value = Value::Null;
+    match field {
+        Patch::Keep => None,
+        Patch::Clear => Some(&NULL),
+        Patch::Set(value) => Some(value),
+    }
 }
 
 impl Workflow {
@@ -582,16 +646,16 @@ impl Workflow {
     fn assign(&mut self, params: &Params) -> Result<(), ApiError> {
         if workflow_starts::OLD_FIELD_NAMES
             .iter()
-            .any(|field| params.get(field).is_some())
+            .any(|field| params.has(field))
         {
             return Err(params::invalid(&[workflow_starts::OLD_FIELDS.to_string()]));
         }
         let p: WorkflowPatch = params.parse()?;
-        if let Some(sent) = params.get("starts") {
+        if let Some(sent) = raw(&p.starts) {
             self.starts =
                 workflow_starts::parse(sent).map_err(|errors| params::invalid(&errors))?;
         }
-        if let Some(sent) = params.get("conditions") {
+        if let Some(sent) = raw(&p.conditions) {
             self.conditions =
                 workflow_conditions::parse(sent).map_err(|errors| params::invalid(&errors))?;
             self.unreadable = false;
@@ -625,23 +689,14 @@ impl Workflow {
             self.fetches = fetches;
         }
         if let Some(Some(runs_on)) = p.runs_on.sent() {
-            self.runs_on = runs_on;
+            self.runs_on = RunsOn::parse(&runs_on);
         }
         if let Some(Some(save)) = p.save_after_read.sent() {
             self.save_after_read = save;
         }
         if let Some(ids) = p.remote_server_ids {
-            let mut servers = Vec::new();
-            for id in &ids {
-                let id = id
-                    .as_str()
-                    .and_then(|id| Uuid::parse_str(id).ok())
-                    .ok_or_else(|| params::invalid(&[NOT_OWN_SERVER.to_string()]))?;
-                if !servers.contains(&id) {
-                    servers.push(id);
-                }
-            }
-            self.remote_server_ids = servers;
+            self.remote_server_ids =
+                unique_ids(&ids).ok_or_else(|| params::invalid(&[NOT_OWN_SERVER.to_string()]))?;
         }
         Ok(())
     }
@@ -718,20 +773,17 @@ impl Workflow {
             }
             (None, Some(_)) => {}
         }
-        let untimed = self
-            .starts
-            .iter()
-            .any(|start| !matches!(start.kind.as_str(), "schedule" | "interval"));
-        match self.runs_on.as_str() {
-            "server" => {}
-            "device" if untimed || self.tool.is_some() => {
+        let untimed = self.starts.iter().any(|start| !start.kind.timed());
+        match self.runs_on {
+            Some(RunsOn::Server) => {}
+            Some(RunsOn::Device) if untimed || self.tool.is_some() => {
                 errors.push(DEVICE_ONLY_TIMED.to_string());
             }
-            "device" if self.fetches || !self.remote_server_ids.is_empty() => {
+            Some(RunsOn::Device) if self.fetches || !self.remote_server_ids.is_empty() => {
                 errors.push(DEVICE_NO_OUTBOUND.to_string());
             }
-            "device" => {}
-            _ => errors.push("Runs on must be server or device".to_string()),
+            Some(RunsOn::Device) => {}
+            None => errors.push("Runs on must be server or device".to_string()),
         }
         errors
     }
@@ -802,7 +854,7 @@ async fn device_context<C>(
     let Some((extension, _)) = workflow.extension.as_ref() else {
         return Ok(Value::Null);
     };
-    if workflow.runs_on != "device" {
+    if workflow.runs_on != Some(RunsOn::Device) {
         return Ok(Value::Null);
     }
     let reach = device_reach(conn, pool, ctx.account.id, ctx.user.id, workflow.id).await?;
@@ -859,34 +911,28 @@ const REVIEW_EVERY_SETTING: &str = "A proposed workflow is turned on only by a s
 /// What a proposal may not ask for, as full messages: remote servers, a key
 /// copy, or running on a device. The member adds what they want when they
 /// review it.
-fn proposal_refusals(params: &Params) -> Vec<String> {
+fn proposal_refusals(sent: &Sent) -> Vec<String> {
     let mut errors = Vec::new();
-    if params
-        .get("remote_server_ids")
+    if raw(&sent.remote_server_ids)
         .is_some_and(|ids| ids.as_array().is_none_or(|ids| !ids.is_empty()))
     {
         errors.push("A proposed workflow can't use remote servers".to_string());
     }
-    if params.get("key").is_some_and(|key| !key.is_null()) {
+    if sent.key.is_some() {
         errors.push("A proposed workflow can't hold a key copy".to_string());
     }
-    if params
-        .get("runs_on")
-        .is_some_and(|runs_on| runs_on.as_str() != Some("server"))
-    {
+    if raw(&sent.runs_on).is_some_and(|runs_on| runs_on.as_str() != Some("server")) {
         errors.push("A proposed workflow runs on the server".to_string());
     }
-    if params.get("save_after_read").and_then(params::boolean) == Some(true) {
+    if sent.save_after_read.as_ref().and_then(params::boolean) == Some(true) {
         errors.push("A proposed workflow can't save after reading encrypted data".to_string());
     }
-    if params.get(FULL_ACCESS_CLIENTS).is_some() {
+    if raw(&sent.full_access_clients).is_some() {
         errors.push("A proposed workflow can't give any client full access".to_string());
     }
     errors
 }
 
-/// The field that lists the member's clients whose changes start full runs.
-const FULL_ACCESS_CLIENTS: &str = "full_access_clients";
 const NOT_OWN_CLIENT: &str = "Full access clients can only name your own clients that are \
     limited to scopes";
 const NOT_LISTABLE: &str = "An extension's token or a token that carries keys can't start this \
@@ -944,18 +990,21 @@ fn listable(session: &crate::auth::Session, workflow: &Workflow) -> Result<(), A
 
 /// The ids `full_access_clients` sends, once each.
 fn client_ids(sent: &Value) -> Result<Vec<Uuid>, ApiError> {
-    let refused = || params::invalid(&[NOT_OWN_CLIENT.to_string()]);
+    sent.as_array()
+        .and_then(|ids| unique_ids(ids))
+        .ok_or_else(|| params::invalid(&[NOT_OWN_CLIENT.to_string()]))
+}
+
+/// A list of id strings, once each; `None` when one is not an id.
+fn unique_ids(sent: &[Value]) -> Option<Vec<Uuid>> {
     let mut ids = Vec::new();
-    for id in sent.as_array().ok_or_else(refused)? {
-        let id = id
-            .as_str()
-            .and_then(|id| Uuid::parse_str(id).ok())
-            .ok_or_else(refused)?;
+    for id in sent {
+        let id = Uuid::parse_str(id.as_str()?).ok()?;
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
-    Ok(ids)
+    Some(ids)
 }
 
 /// Makes `ids` the workflow's full access clients. A client taken off the
@@ -975,14 +1024,52 @@ async fn set_full_access(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    set_access(conn, workflow, ids, "full").await
+    set_access(conn, workflow, ids, Access::Full).await
+}
+
+/// Whether a client's changes, or a provider's sync, start a full run of a
+/// workflow or a limited one.
+#[derive(Clone, Copy)]
+enum Access {
+    Full,
+    Limited,
+}
+
+impl Access {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Limited => "limited",
+        }
+    }
+
+    /// `access` as a write sends it.
+    fn sent(params: &Params) -> Result<Self, ApiError> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Sent {
+            access: Option<Value>,
+        }
+        match params
+            .parse::<Sent>()?
+            .access
+            .as_ref()
+            .and_then(Value::as_str)
+        {
+            Some("full") => Ok(Self::Full),
+            Some("limited") => Ok(Self::Limited),
+            _ => Err(params::invalid(&[
+                "Access must be full or limited".to_string()
+            ])),
+        }
+    }
 }
 
 async fn set_access(
     conn: &mut PgConnection,
     workflow: Uuid,
     ids: &[Uuid],
-    access: &str,
+    access: Access,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO workflow_clients (workflow_id, session_id, access, created_at, updated_at) \
@@ -991,7 +1078,7 @@ async fn set_access(
     )
     .bind(workflow)
     .bind(ids)
-    .bind(access)
+    .bind(access.as_str())
     .bind(time::now())
     .execute(&mut *conn)
     .await?;
@@ -1000,23 +1087,24 @@ async fn set_access(
 
 /// Whether a member's save of a proposal sends every setting, so that they
 /// have seen each one: only such a save clears the mark.
-fn reviewed(params: &Params, after: &Workflow) -> bool {
+fn reviewed(sent: &Sent, after: &Workflow) -> bool {
     [
-        "name",
-        "starts",
-        "conditions",
-        "saves",
-        "fetches",
-        "remote_server_ids",
+        &sent.name,
+        &sent.starts,
+        &sent.conditions,
+        &sent.saves,
+        &sent.fetches,
+        &sent.remote_server_ids,
     ]
     .iter()
-    .all(|field| params.get(field).is_some())
+    .all(|field| raw(field).is_some())
         // Decided from the workflow the save leaves, so that the step it
         // ends with was sent by the member and not kept from the proposal.
         && match &after.tool {
-            Some(_) => params.get("tool").is_some() && params.get("tool_arguments").is_some(),
-            None => params
-                .get("instructions")
+            Some(_) => raw(&sent.tool).is_some() && raw(&sent.tool_arguments).is_some(),
+            None => sent
+                .instructions
+                .as_ref()
                 .and_then(Value::as_str)
                 .is_some_and(|text| !params::strip(text).is_empty()),
         }
@@ -1044,7 +1132,7 @@ pub(crate) async fn propose(
         ));
     }
     count_attempt(pool, session.id).await?;
-    let refused = proposal_refusals(params);
+    let refused = proposal_refusals(&params.parse()?);
     if !refused.is_empty() {
         return Err(params::invalid(&refused));
     }
@@ -1119,12 +1207,18 @@ fn for_proposer(out: &mut Value) {
 }
 
 /// The member's own workflows in the workspace and their waiting
-/// proposals. Those an extension set up count toward neither.
+/// proposals. Those an extension set up count toward neither. Holds the
+/// member's lock until the transaction ends: two creates at once would each
+/// count 19 and each add one.
 async fn counts(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
 ) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(format!("workflows:{account}:{user}"))
+        .execute(&mut *conn)
+        .await?;
     sqlx::query_as(
         "SELECT COUNT(*) FILTER (WHERE proposed_by IS NULL), \
          COUNT(*) FILTER (WHERE proposed_by IS NOT NULL) FROM workflows \
@@ -1158,11 +1252,6 @@ async fn add(
     let lookups = workflow.proposal.is_none();
     workflow
         .validate(&mut tx, account, user, lookups, lookups)
-        .await?;
-    // Two creates at once would each count 19 and each add one.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(format!("workflows:{account}:{user}"))
-        .execute(&mut *tx)
         .await?;
     let (own, proposed) = counts(&mut tx, account, user).await?;
     match &workflow.proposal {
@@ -1199,7 +1288,7 @@ async fn add(
     .bind(now)
     .bind(&workflow.tool)
     .bind(&workflow.tool_arguments)
-    .bind(&workflow.runs_on)
+    .bind(workflow.runs_on.map(RunsOn::as_str))
     .bind(workflow_conditions::column(workflow.conditions.as_ref()))
     .bind(proposal.map(|p| &p.by))
     .bind(proposal.and_then(|p| p.session))
@@ -1281,14 +1370,15 @@ async fn update_once<C>(
     params: &Params,
 ) -> Result<Json<Value>, ApiError> {
     let proposer = !ctx.session.full();
+    let sent: Sent = params.parse()?;
     if proposer {
-        let refused = proposal_refusals(params);
+        let refused = proposal_refusals(&sent);
         if !refused.is_empty() {
             return Err(params::invalid(&refused));
         }
     }
     let mut tx = state.pool.begin().await?;
-    let grant = params.get("key").filter(|key| !key.is_null());
+    let grant = sent.key.as_ref();
     if grant.is_some() {
         // A grant takes the workspace before the workflow, as a re-key and
         // a member's removal do.
@@ -1314,9 +1404,9 @@ async fn update_once<C>(
     if let Some(error) = extension_refusal(&before, &workflow) {
         return Err(params::invalid(&[error]));
     }
-    if let Some(sent) = params.get(FULL_ACCESS_CLIENTS) {
+    if let Some(clients) = raw(&sent.full_access_clients) {
         listable(&ctx.session, &before)?;
-        let ids = client_ids(sent)?;
+        let ids = client_ids(clients)?;
         own_clients(&mut tx, ctx.session.identity_id, ctx.account.id, &ids).await?;
         set_full_access(&mut tx, workflow.id, &ids).await?;
     }
@@ -1329,7 +1419,7 @@ async fn update_once<C>(
         workflow.fetches = false;
         workflow.enabled = false;
     } else if before.proposal.is_some() {
-        if reviewed(params, &workflow) {
+        if reviewed(&sent, &workflow) {
             workflow.proposal = None;
         } else if workflow.enabled {
             return Err(params::invalid(&[REVIEW_EVERY_SETTING.to_string()]));
@@ -1366,10 +1456,6 @@ async fn update_once<C>(
         .await?;
     if review {
         // Reviewed, a proposal becomes one of the member's own workflows.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-            .bind(format!("workflows:{}:{}", ctx.account.id, ctx.user.id))
-            .execute(&mut *tx)
-            .await?;
         if counts(&mut tx, ctx.account.id, ctx.user.id).await?.0 >= MAX_WORKFLOWS {
             return Err(too_many_workflows());
         }
@@ -1398,7 +1484,7 @@ async fn update_once<C>(
     .bind(now)
     .bind(&workflow.tool)
     .bind(&workflow.tool_arguments)
-    .bind(&workflow.runs_on)
+    .bind(workflow.runs_on.map(RunsOn::as_str))
     .bind(workflow_conditions::column(workflow.conditions.as_ref()))
     .bind(workflow.proposal.as_ref().map(|p| &p.by))
     .bind(workflow.proposal.as_ref().is_some_and(|p| p.saves))
@@ -1467,11 +1553,7 @@ async fn integration_access(
     Path((id, provider)): Path<(String, String)>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(access @ ("full" | "limited")) = params.get("access").and_then(Value::as_str) else {
-        return Err(params::invalid(&[
-            "Access must be full or limited".to_string()
-        ]));
-    };
+    let access = Access::sent(&params)?;
     if !PROVIDERS.iter().any(|(key, _)| *key == provider) {
         return Err(ApiError::not_found());
     }
@@ -1485,7 +1567,7 @@ async fn integration_access(
     )
     .bind(workflow.id)
     .bind(&provider)
-    .bind(access)
+    .bind(access.as_str())
     .bind(time::now())
     .execute(&mut *tx)
     .await?;
@@ -1504,11 +1586,7 @@ async fn client_access(
     Path((id, client)): Path<(String, String)>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(access @ ("full" | "limited")) = params.get("access").and_then(Value::as_str) else {
-        return Err(params::invalid(&[
-            "Access must be full or limited".to_string()
-        ]));
-    };
+    let access = Access::sent(&params)?;
     let client = Uuid::parse_str(&client).map_err(|_| ApiError::not_found())?;
     let mut tx = state.pool.begin().await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
@@ -1740,8 +1818,9 @@ async fn run_now(
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    let sent: RunSent = params.parse()?;
     if !ctx.session.full() && !ctx.session.runner() {
-        let input = call_input(params.get("input"))?;
+        let input = call_input(raw(&sent.input))?;
         runs::rate_limited(&state, ctx.user.id)?;
         let run = ask(
             &state.pool,
@@ -1758,13 +1837,13 @@ async fn run_now(
         )
             .into_response());
     }
-    if params.get("input").is_some() {
+    if raw(&sent.input).is_some() {
         return Err(params::invalid(&[
             "Only an outside client's ask takes input".to_string(),
         ]));
     }
-    let mut notes = DeviceNotes::parse(&params, ctx.zone)?;
-    let mut driven = DeviceLoop::parse(&params, ctx.zone)?;
+    let mut notes = DeviceNotes::parse(&sent, ctx.zone)?;
+    let mut driven = DeviceLoop::parse(&sent, ctx.zone)?;
     if driven.is_some() && notes.is_some() {
         return Err(params::invalid(&[
             "A run its device drives is sent no notes".to_string(),
@@ -1916,17 +1995,53 @@ pub(crate) struct DeviceLoop {
     context: Option<DeviceContext>,
 }
 
+/// What `POST /workflows/:id/run` sends, as sent: each reader answers its
+/// own message whatever the type.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RunSent {
+    input: Patch<Value>,
+    notes: Patch<Value>,
+    r#loop: Option<Value>,
+    memory_notes: Option<Value>,
+    since: Option<Value>,
+    through: Option<Value>,
+    more: Option<Value>,
+    context: Option<Value>,
+}
+
+impl RunSent {
+    fn more(&self) -> bool {
+        self.more
+            .as_ref()
+            .and_then(params::boolean)
+            .unwrap_or(false)
+    }
+}
+
+/// A time a device sends, as the API answers times.
+fn stamp(value: Option<&Value>, zone: Tz) -> Result<Option<String>, ApiError> {
+    let refused = || params::invalid(&["Times must be ISO 8601".to_string()]);
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => time::parse_time(text, zone)
+            .map(|at| Some(time::json(at, zone)))
+            .ok_or_else(refused),
+        Some(_) => Err(refused()),
+    }
+}
+
 impl DeviceLoop {
     /// `None` when the request does not ask for one.
-    fn parse(params: &Params, zone: Tz) -> Result<Option<Self>, ApiError> {
+    fn parse(sent: &RunSent, zone: Tz) -> Result<Option<Self>, ApiError> {
         let refused = |message: &str| params::invalid(&[message.to_string()]);
-        match params.get("loop") {
-            None | Some(Value::Null) => return Ok(None),
+        match &sent.r#loop {
+            None => return Ok(None),
             Some(Value::String(place)) if place == "device" => {}
             Some(_) => return Err(refused("Loop must be device")),
         }
-        let memory_notes = match params.get("memory_notes") {
-            None | Some(Value::Null) => Vec::new(),
+        let memory_notes = match &sent.memory_notes {
+            None => Vec::new(),
             Some(Value::Array(ids)) if ids.len() <= MAX_NOTES => ids
                 .iter()
                 .map(|id| id.as_str().and_then(|id| Uuid::parse_str(id).ok()))
@@ -1938,23 +2053,11 @@ impl DeviceLoop {
                 )));
             }
         };
-        let through = match params.get("through") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(text)) => Some(
-                time::parse_time(text, zone)
-                    .map(|at| time::json(at, zone))
-                    .ok_or_else(|| refused("Times must be ISO 8601"))?,
-            ),
-            Some(_) => return Err(refused("Times must be ISO 8601")),
-        };
         Ok(Some(Self {
             memory_notes,
-            through,
-            more: params
-                .get("more")
-                .and_then(params::boolean)
-                .unwrap_or(false),
-            context: DeviceContext::parse_ids(params.get("context"), zone)?,
+            through: stamp(sent.through.as_ref(), zone)?,
+            more: sent.more(),
+            context: DeviceContext::parse_ids(sent.context.as_ref(), zone)?,
         }))
     }
 }
@@ -1984,8 +2087,8 @@ struct DeviceNote {
 
 impl DeviceNotes {
     /// `None` when the request sends no `notes`.
-    fn parse(params: &Params, zone: Tz) -> Result<Option<Self>, ApiError> {
-        let Some(list) = params.get("notes") else {
+    fn parse(sent: &RunSent, zone: Tz) -> Result<Option<Self>, ApiError> {
+        let Some(list) = raw(&sent.notes) else {
             return Ok(None);
         };
         let refused = |message: &str| params::invalid(&[message.to_string()]);
@@ -1997,15 +2100,6 @@ impl DeviceNotes {
                 "Send at most {MAX_NOTES} notes in one run"
             )));
         }
-        let stamp = |value: Option<&Value>| -> Result<Option<String>, ApiError> {
-            match value {
-                None | Some(Value::Null) => Ok(None),
-                Some(Value::String(text)) => time::parse_time(text, zone)
-                    .map(|at| Some(time::json(at, zone)))
-                    .ok_or_else(|| refused("Times must be ISO 8601")),
-                Some(_) => Err(refused("Times must be ISO 8601")),
-            }
-        };
         fn text<'a>(note: &'a Value, key: &str) -> &'a str {
             note.get(key).and_then(Value::as_str).unwrap_or("")
         }
@@ -2021,7 +2115,7 @@ impl DeviceNotes {
                 id,
                 title,
                 body,
-                updated_at: stamp(note.get("updated_at"))?,
+                updated_at: stamp(note.get("updated_at"), zone)?,
             });
         }
         if total > NOTES_CHARS {
@@ -2032,13 +2126,10 @@ impl DeviceNotes {
         }
         Ok(Some(Self {
             notes,
-            since: stamp(params.get("since"))?,
-            through: stamp(params.get("through"))?,
-            more: params
-                .get("more")
-                .and_then(params::boolean)
-                .unwrap_or(false),
-            context: DeviceContext::parse(params.get("context"), zone)?,
+            since: stamp(sent.since.as_ref(), zone)?,
+            through: stamp(sent.through.as_ref(), zone)?,
+            more: sent.more(),
+            context: DeviceContext::parse(sent.context.as_ref(), zone)?,
         }))
     }
 
@@ -2442,7 +2533,8 @@ async fn ensure(
     let install = super::extensions::find(&mut tx, ctx.account.id, &extension_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let scopes = member_scopes(&params, &install.declaration)?;
+    let sent: ExtensionSent = params.parse()?;
+    let scopes = member_scopes(raw(&sent.scopes), &install.declaration)?;
     let mut workflow = declared(&install.declaration, &key).ok_or_else(ApiError::not_found)?;
     let now = time::now();
     let made: Option<Uuid> = sqlx::query_scalar(
@@ -2458,7 +2550,7 @@ async fn ensure(
     .bind(&workflow.name)
     .bind(&workflow.instructions)
     .bind(workflow.saves)
-    .bind(&workflow.runs_on)
+    .bind(workflow.runs_on.map(RunsOn::as_str))
     .bind(&extension_id)
     .bind(&key)
     .bind(now)
@@ -2542,12 +2634,13 @@ async fn pause_extension(
     Path(extension_id): Path<String>,
     params: Params,
 ) -> Result<StatusCode, ApiError> {
-    if params.get("scopes").is_some() {
+    let sent: ExtensionSent = params.parse()?;
+    if let Some(asked) = raw(&sent.scopes) {
         let mut conn = state.pool.acquire().await?;
         let install = super::extensions::find(&mut conn, ctx.account.id, &extension_id)
             .await?
             .ok_or_else(ApiError::not_found)?;
-        let scopes = member_scopes(&params, &install.declaration)?;
+        let scopes = member_scopes(Some(asked), &install.declaration)?;
         sqlx::query(
             "UPDATE workflows SET extension_scopes = $4, updated_at = $5 \
              WHERE account_id = $1 AND user_id = $2 AND extension_id = $3",
@@ -2559,11 +2652,11 @@ async fn pause_extension(
         .bind(time::now())
         .execute(&state.pool)
         .await?;
-        if params.get("enabled").is_none() {
+        if raw(&sent.enabled).is_none() {
             return Ok(StatusCode::NO_CONTENT);
         }
     }
-    if params.get("enabled").and_then(params::boolean) != Some(false) {
+    if raw(&sent.enabled).and_then(params::boolean) != Some(false) {
         return Err(params::invalid(&[
             "Enabled must be false: an extension resumes its own workflows".to_string(),
         ]));
@@ -2582,11 +2675,19 @@ async fn pause_extension(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What the member's app sends about an extension's workflows, as sent.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ExtensionSent {
+    scopes: Patch<Value>,
+    enabled: Patch<Value>,
+}
+
 /// `scopes`, when sent, stored as sent: the scopes of one of the scope
 /// options `declaration` lists, or its own scopes when it lists none. A
 /// declaration saved before it listed them takes any known scopes.
-fn member_scopes(params: &Params, declaration: &Value) -> Result<Option<Value>, ApiError> {
-    let Some(scopes) = params.get("scopes") else {
+fn member_scopes(scopes: Option<&Value>, declaration: &Value) -> Result<Option<Value>, ApiError> {
+    let Some(scopes) = scopes else {
         return Ok(None);
     };
     if !super::extensions::known_scopes(scopes) {
@@ -2649,11 +2750,7 @@ pub(crate) async fn redeclare(
         };
         before.starts = workflow_starts::of_one(conn, before.id).await?;
         let mut after = redeclared(&before, &declared);
-        let zone = time::zone(
-            preferences::get(&row.try_get("preferences")?, "timezone")
-                .as_str()
-                .unwrap_or("UTC"),
-        );
+        let zone = workflow_starts::zone_of(&row.try_get("preferences")?);
         sqlx::query(
             "UPDATE workflows SET name = $2, instructions = $3, runs_on = $4, updated_at = $5 \
              WHERE id = $1",
@@ -2661,7 +2758,7 @@ pub(crate) async fn redeclare(
         .bind(after.id)
         .bind(&after.name)
         .bind(&after.instructions)
-        .bind(&after.runs_on)
+        .bind(after.runs_on.map(RunsOn::as_str))
         .bind(now)
         .execute(&mut *conn)
         .await?;
@@ -2698,10 +2795,10 @@ fn redeclared(before: &Workflow, declared: &Workflow) -> Workflow {
     let mut after = before.clone();
     after.name = declared.name.clone();
     after.instructions = declared.instructions.clone();
-    after.runs_on = declared.runs_on.clone();
+    after.runs_on = declared.runs_on;
     after.starts = declared.starts.clone();
     for (start, kept) in after.starts.iter_mut().zip(&before.starts) {
-        if start.kind == "schedule" && kept.kind == "schedule" {
+        if start.kind == Kind::Schedule && kept.kind == Kind::Schedule {
             start.run_at = kept.run_at.clone();
         }
     }
@@ -3048,11 +3145,7 @@ async fn begin(
             )),
         };
     };
-    let zone = time::zone(
-        preferences::get(&row.try_get("preferences")?, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    );
+    let zone = workflow_starts::zone_of(&row.try_get("preferences")?);
     let clock = conditions.as_ref().map_or(&[][..], |c| c.clock.as_slice());
     let held = match trigger {
         Trigger::Due | Trigger::Fallback => !allows_any(clock, &due_at, zone),
@@ -4987,11 +5080,7 @@ pub(crate) async fn started_by_write(
         .bind(account)
         .fetch_one(&mut *conn)
         .await?;
-    let zone = time::zone(
-        preferences::get(&preferences, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    );
+    let zone = workflow_starts::zone_of(&preferences);
     let now = time::now();
     let mut written: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
     for (kind, _, id) in changed {
@@ -5762,7 +5851,7 @@ mod tests {
         let id = "0b9c6a52-8d0e-4a35-9a39-2f0c4f3e7c11";
         let note = |body: String| json!({ "id": id, "title": "Diary \"May\"", "body": body, "updated_at": "2026-12-01T09:00:00Z" });
         let parse = |fields: Value| {
-            DeviceNotes::parse(&Params(fields.as_object().unwrap().clone()), chrono_tz::UTC)
+            DeviceNotes::parse(&serde_json::from_value(fields).unwrap(), chrono_tz::UTC)
         };
 
         assert!(parse(json!({})).unwrap().is_none());
@@ -5821,11 +5910,11 @@ mod tests {
         assert_eq!(
             (
                 key.as_str(),
-                workflow.runs_on.as_str(),
+                workflow.runs_on,
                 workflow.saves,
                 workflow.starts[0].run_at.as_deref()
             ),
-            ("daily", "device", false, Some("07:00"))
+            ("daily", Some(RunsOn::Device), false, Some("07:00"))
         );
     }
 
@@ -5838,8 +5927,8 @@ mod tests {
         let (key, workflow) = from_manifest(&daily(json!({}))).unwrap();
         assert_eq!(key, "daily");
         assert_eq!(
-            (workflow.saves, workflow.runs_on.as_str()),
-            (false, "device")
+            (workflow.saves, workflow.runs_on),
+            (false, Some(RunsOn::Device))
         );
         // A tool, web pages and remote servers are not taken from a manifest.
         let (_, plain) = from_manifest(&daily(json!({

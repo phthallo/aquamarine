@@ -31,7 +31,7 @@ use super::{ADMIN, OWNER};
 use crate::auth::Ctx;
 use crate::key_ring;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, time};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -726,11 +726,7 @@ pub(crate) async fn expire(conn: &mut PgConnection) -> Result<(), ApiError> {
         .await?;
         let account: Uuid = row.try_get("account_id")?;
         let name: String = row.try_get("name")?;
-        let zone = time::zone(
-            preferences::get(&row.try_get("preferences")?, "timezone")
-                .as_str()
-                .unwrap_or("UTC"),
-        );
+        let zone = super::workflow_starts::zone_of(&row.try_get("preferences")?);
         notifications::notify_member(
             conn,
             ForMember {
