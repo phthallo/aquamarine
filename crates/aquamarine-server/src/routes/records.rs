@@ -65,6 +65,7 @@ pub(crate) async fn pages(
         let title: String = row.try_get("title")?;
         let text: String = row.try_get("body")?;
         let updated_at: NaiveDateTime = row.try_get("updated_at")?;
+        let page_edited_at: NaiveDateTime = row.try_get("edited_at")?;
         let ciphertext: Option<String> = row.try_get("ciphertext")?;
         let readable = !sealed(&ciphertext);
         let publication = match published.get(&id) {
@@ -85,7 +86,7 @@ pub(crate) async fn pages(
                     shown != p.try_get::<String, _>("title")?
                         || strip_comments(&text) != p.try_get::<String, _>("body")?
                 } else {
-                    updated_at > edited_at
+                    page_edited_at > edited_at
                 };
                 json!({
                     "path": if domain_id.is_some() { format!("/{slug}") } else { format!("/p/{slug}") },
@@ -108,7 +109,7 @@ pub(crate) async fn pages(
             "favorite": row.try_get::<bool, _>("favorite")?,
             "archived_at": at(row.try_get("archived_at")?, zone),
             "updated_at": time::json(updated_at, zone),
-            "edited_at": time::json(row.try_get::<NaiveDateTime, _>("edited_at")?, zone),
+            "edited_at": time::json(page_edited_at, zone),
             "tags": names.remove(&id).unwrap_or_default(),
             "links": row.try_get::<Vec<String>, _>("link_titles")?,
             "aliases": row.try_get::<Vec<String>, _>("aliases")?,

@@ -275,7 +275,7 @@ struct PublicationRow {
 /// `Publication#stale?`: the page differs from the snapshot taken of it.
 fn stale(page: &PageRow, title: &str, body: &str, edited_at: NaiveDateTime) -> bool {
     if !page.readable() {
-        return page.updated_at > edited_at;
+        return page.edited_at > edited_at;
     }
     page.display_title() != title || publish::snapshot(&page.body) != body
 }

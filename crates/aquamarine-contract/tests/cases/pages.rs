@@ -993,6 +993,10 @@ fn publication_sealed(env: &Env) -> Outcome {
         return Err(format!("sealed page published as {slug}"));
     }
     ws.get(&path)?.same("/stale", json!(false))?;
+    // Favouriting moves updated_at but leaves the content as published.
+    ws.post(&format!("/pages/{sealed}/favorite"), json!({}))?
+        .same("/favorite", json!(true))?;
+    ws.get(&path)?.same("/stale", json!(false))?;
     ws.patch(&path, json!({ "display": { "badge": false } }))?
         .same("/display/badge", json!(false))
 }
