@@ -27,7 +27,8 @@ DATABASE_URL=... AQUAMARINE_ENV=test AQUAMARINE_BIND=127.0.0.1:3971 cargo run -p
 
 Environment: `DATABASE_URL` is required. `AQUAMARINE_BIND` defaults to
 `127.0.0.1:3000`. `AQUAMARINE_DB_POOL` defaults to 5. `AQUAMARINE_LOG` sets
-the log level and defaults to `info`. Columns encrypted at rest (such as
+the log level and defaults to `info`; `info,tower_http=debug` also logs each
+request's status. Columns encrypted at rest (such as
 extension record data) use `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
 `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, which production must set. CI
 generates fresh values each run with `openssl rand -hex 32`. Browser cookies

@@ -58,7 +58,7 @@ Optional, with the default when unset:
 | --- | --- |
 | `AQUAMARINE_BIND` | Listen address (`lib.rs`). Default `127.0.0.1:3000`. The image sets `0.0.0.0:80`. |
 | `AQUAMARINE_DB_POOL` | Pool size. Default 5. |
-| `AQUAMARINE_LOG` | One log level for all targets. Default `info`. |
+| `AQUAMARINE_LOG` | A log level, optionally with `target=level` overrides (`info,tower_http=debug`). Default `info`. |
 | `AQUAMARINE_SCHEME`, `AQUAMARINE_PORT` | Public origin (`site.rs`). In production the defaults are `https` and no port. |
 | `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
 | `AQUAMARINE_WEB_DIST` | Where the client build (`/:account/app` and `/client/*`) is read from. Default `clients/app/dist`, relative to the working directory. The image sets `/app/clients/app/dist`. |

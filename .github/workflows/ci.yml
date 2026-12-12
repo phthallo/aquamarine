@@ -125,6 +125,8 @@ jobs:
           CONTRACT_TARGET: rust
           CONTRACT_MAIL_DIR: ${{ runner.temp }}/mail/rust
           AQUAMARINE_ENV: test
+          # Logs each request's start and status, kept in the uploaded server log.
+          AQUAMARINE_LOG: info,tower_http=debug
           AQUAMARINE_BIND: 127.0.0.1:3971
           AQUAMARINE_MAIL_DIR: ${{ runner.temp }}/mail/rust
           AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/app/dist

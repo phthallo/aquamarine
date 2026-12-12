@@ -3,7 +3,9 @@ use std::process::ExitCode;
 
 use aquamarine_server::{Config, app, migrate, queue, sweep_files, warn_of_private_hosts};
 use sqlx::postgres::PgPoolOptions;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 mod init;
 
@@ -13,12 +15,17 @@ async fn main() -> ExitCode {
     if args.peek().is_some_and(|arg| arg == "init") {
         return init::main(args.skip(1));
     }
-    // AQUAMARINE_LOG is one level (error, warn, info, debug, trace) for every target.
-    let level = std::env::var("AQUAMARINE_LOG")
+    // AQUAMARINE_LOG is a level (error, warn, info, debug, trace), optionally
+    // followed by target=level overrides, as in `info,tower_http=debug`.
+    let filter = std::env::var("AQUAMARINE_LOG")
         .ok()
-        .and_then(|level| level.parse().ok())
-        .unwrap_or(LevelFilter::INFO);
-    tracing_subscriber::fmt().with_max_level(level).init();
+        .and_then(|filter| filter.parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
+    tracing_subscriber::fmt()
+        .with_max_level(LevelFilter::TRACE)
+        .finish()
+        .with(filter)
+        .init();
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
