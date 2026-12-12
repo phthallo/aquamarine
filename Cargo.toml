@@ -38,3 +38,12 @@ wildcard_imports = "warn"
 [profile.dev]
 # Fewer codegen units per crate keeps the build within the machine's memory.
 codegen-units = 4
+
+# crates/aquamarine-wasm for the client (clients/app/script/build-wasm.mjs):
+# small rather than fast.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

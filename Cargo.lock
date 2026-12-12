@@ -214,6 +214,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aquamarine-wasm"
+version = "0.1.0"
+dependencies = [
+ "aquamarine-core",
+ "chrono",
+ "getrandom 0.4.3",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "argon2"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

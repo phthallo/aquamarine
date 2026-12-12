@@ -1,0 +1,25 @@
+[package]
+name = "aquamarine-wasm"
+version.workspace = true
+description = "aquamarine-core's date phrase parser for the web and desktop client, as WebAssembly"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+aquamarine-core = { path = "../aquamarine-core", features = ["dates"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+serde_json = "1.0.154"
+# wasm-bindgen-cli must be this same version (clients/app/script/build-wasm.mjs).
+wasm-bindgen = "=0.2.130"
+
+# aquamarine-core's crypto draws on getrandom, which needs a source of
+# randomness picked for the browser.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
