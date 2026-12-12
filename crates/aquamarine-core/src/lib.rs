@@ -2,6 +2,8 @@
 pub mod agent;
 pub mod api;
 pub mod crypto;
+#[cfg(feature = "dates")]
+pub mod dates;
 mod error;
 pub mod keys;
 pub mod markdown;

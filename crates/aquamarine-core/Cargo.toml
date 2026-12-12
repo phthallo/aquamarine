@@ -12,10 +12,13 @@ workspace = true
 [features]
 # The agent loop's provider formats, for the server and the runner only.
 agent = ["dep:chrono", "dep:chrono-tz"]
+# The task-line and date phrase parser, for the server and the wasm client.
+dates = ["dep:chrono", "dep:regex"]
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std"], optional = true }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"], optional = true }
+regex = { version = "1.13.1", optional = true }
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22.1"
 # Without default features: no syntect (native regex) and no command line.
