@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use aquamarine_core::api::routines::{
-    Routine as RoutineJson, RoutineDetail, RoutineRun as RunJson, Step as StepJson,
-    StepRun as StepRunJson,
+    Routine as RoutineJson, RoutineDetail, RoutineRun as RunJson, RunStatus, Step as StepJson,
+    StepOutcome, StepRun as StepRunJson,
 };
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -17,7 +17,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::client_ids;
@@ -96,7 +96,7 @@ pub(crate) const RUN_COLUMNS: &str =
     "id, routine_id, started_at, finished_at, target_finish_at, status";
 
 /// A routine as stored, or as a request left it before validation.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, FromRow)]
 pub(crate) struct Routine {
     id: Uuid,
     name: Option<String>,
@@ -113,17 +113,7 @@ pub(crate) struct Routine {
 
 impl Routine {
     pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            name: row.try_get("name")?,
-            icon: row.try_get("icon")?,
-            color: row.try_get("color")?,
-            finish_by: row.try_get("finish_by")?,
-            days: row.try_get("days")?,
-            position: row.try_get("position")?,
-            archived_at: row.try_get("archived_at")?,
-            updated_at: row.try_get("updated_at")?,
-        })
+        Self::from_row(row)
     }
 
     fn same(&self, other: &Self) -> bool {
@@ -188,7 +178,9 @@ impl Routine {
         p.icon.set(&mut self.icon);
         p.color.set(&mut self.color);
         if let Some(at) = p.finish_by.sent() {
-            self.finish_by = clock(&at.map_or(Value::Null, Value::String))
+            self.finish_by = at
+                .as_deref()
+                .and_then(clock)
                 .map(|t| time::local(zone, finish_by_date().and_time(t)).time());
         }
         if let Some(days) = p.days {
@@ -209,21 +201,17 @@ struct RoutinePatch {
     days: Option<Vec<Option<String>>>,
 }
 
-fn finish_by_date() -> NaiveDate {
+/// The day Rails puts a `time` column's time of day on.
+pub(crate) fn finish_by_date() -> NaiveDate {
     NaiveDate::from_ymd_opt(2000, 1, 1).expect("a valid date")
 }
 
 /// A time of day as `ActiveModel::Type::Time` reads one: "H:MM", with
 /// optional seconds. `None` for a blank value or one without an hour.
-fn clock(value: &Value) -> Option<NaiveTime> {
-    if !params::present(value) {
-        return None;
-    }
-    let text = params::to_s(value);
-    let text = text.trim();
+fn clock(text: &str) -> Option<NaiveTime> {
     ["%H:%M:%S%.f", "%H:%M"]
         .iter()
-        .find_map(|f| NaiveTime::parse_from_str(text, f).ok())
+        .find_map(|f| NaiveTime::parse_from_str(text.trim(), f).ok())
 }
 
 /// A step as stored, or as a request left it before validation.
@@ -811,6 +799,12 @@ async fn one(
         .remove(0))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct IndexParams {
+    archived: Option<String>,
+}
+
 /// `GET /routines`: active routines; `archived=1` lists the archived ones
 /// with them.
 async fn index(
@@ -818,7 +812,8 @@ async fn index(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Vec<RoutineJson>>, ApiError> {
-    let filter = if params.present("archived") {
+    let p: IndexParams = params.parse()?;
+    let filter = if params::filled(p.archived).is_some() {
         ""
     } else {
         "AND archived_at IS NULL"
@@ -1045,7 +1040,7 @@ struct Run {
     started_at: NaiveDateTime,
     finished_at: Option<NaiveDateTime>,
     target_finish_at: Option<NaiveDateTime>,
-    status: String,
+    status: RunStatus,
 }
 
 impl Run {
@@ -1056,12 +1051,28 @@ impl Run {
             started_at: row.try_get("started_at")?,
             finished_at: row.try_get("finished_at")?,
             target_finish_at: row.try_get("target_finish_at")?,
-            status: row.try_get("status")?,
+            status: decode("status", RunStatus::parse(row.try_get("status")?))?,
         })
     }
 
     fn running(&self) -> bool {
-        self.status == "running"
+        self.status == RunStatus::Running
+    }
+}
+
+/// A text column's value read as `T`, which a value it cannot be fails.
+fn decode<T>(column: &str, value: Option<T>) -> Result<T, sqlx::Error> {
+    value.ok_or_else(|| sqlx::Error::ColumnDecode {
+        index: column.into(),
+        source: format!("not a {column} value").into(),
+    })
+}
+
+/// The outcome a request to advance a run names: "skipped", else done.
+pub(crate) fn outcome(text: &str) -> StepOutcome {
+    match text {
+        "skipped" => StepOutcome::Skipped,
+        _ => StepOutcome::Done,
     }
 }
 
@@ -1076,7 +1087,7 @@ struct StepRun {
     predicted_seconds: i32,
     started_at: Option<NaiveDateTime>,
     ended_at: Option<NaiveDateTime>,
-    outcome: Option<String>,
+    outcome: Option<StepOutcome>,
     paused_seconds: i32,
 }
 
@@ -1092,7 +1103,10 @@ impl StepRun {
             predicted_seconds: row.try_get("predicted_seconds")?,
             started_at: row.try_get("started_at")?,
             ended_at: row.try_get("ended_at")?,
-            outcome: row.try_get("outcome")?,
+            outcome: row
+                .try_get::<Option<&str>, _>("outcome")?
+                .map(|o| decode("outcome", StepOutcome::parse(o)))
+                .transpose()?,
             paused_seconds: row.try_get("paused_seconds")?,
         })
     }
@@ -1119,7 +1133,7 @@ impl StepRun {
             predicted_seconds: self.predicted_seconds.into(),
             started_at: self.started_at.map(|at| time::json(at, zone)),
             ended_at: self.ended_at.map(|at| time::json(at, zone)),
-            outcome: self.outcome.clone(),
+            outcome: self.outcome,
             elapsed_seconds: self.elapsed(now),
         }
     }
@@ -1260,7 +1274,7 @@ fn run_value(run: &Run, steps: &[StepRun], zone: Tz, now: NaiveDateTime) -> RunJ
         started_at: time::json(run.started_at, zone),
         finished_at: run.finished_at.map(|at| time::json(at, zone)),
         target_finish_at: run.target_finish_at.map(|at| time::json(at, zone)),
-        status: run.status.clone(),
+        status: run.status,
         predicted_finish_at,
         behind_seconds,
         current_step_run_id: cur.map(|i| steps[i].id.to_string()),
@@ -1270,10 +1284,14 @@ fn run_value(run: &Run, steps: &[StepRun], zone: Tz, now: NaiveDateTime) -> RunJ
 
 /// `Time.zone.parse`: a date and time, or a bare time of day today.
 pub(crate) fn moment(text: &str, zone: Tz) -> Option<NaiveDateTime> {
-    time::parse_time(text, zone).or_else(|| {
-        let clock = clock(&Value::String(text.into()))?;
-        Some(time::local(zone, time::today(zone).and_time(clock)))
-    })
+    time::parse_time(text, zone)
+        .or_else(|| Some(time::local(zone, time::today(zone).and_time(clock(text)?))))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct StartParams {
+    finish_by: Option<String>,
 }
 
 /// `POST /routines/:id/runs`: the run in progress, or a new one with its
@@ -1287,11 +1305,8 @@ async fn start_run(
 ) -> Result<(StatusCode, Json<RunJson>), ApiError> {
     let mut tx = state.pool.begin().await?;
     let routine = find(&mut tx, ctx.account.id, &id).await?;
-    let finish_by = if params.present("finish_by") {
-        moment(&params.text("finish_by"), ctx.zone)
-    } else {
-        None
-    };
+    let p: StartParams = params.parse()?;
+    let finish_by = params::filled(p.finish_by).and_then(|at| moment(&at, ctx.zone));
     let mut changes = Changes::new(ctx.account.id);
     let run_id = match running_run(&mut tx, routine.id).await? {
         Some(run_id) => run_id,
@@ -1366,7 +1381,7 @@ async fn show_run(
 }
 
 pub(crate) enum Action {
-    Advance(&'static str),
+    Advance(StepOutcome),
     Defer,
     Abandon,
 }
@@ -1430,11 +1445,15 @@ async fn advance(
     Path((id, run_id)): Path<(String, String)>,
     params: Params,
 ) -> Result<Json<RunJson>, ApiError> {
-    let outcome = match params.get("outcome").and_then(Value::as_str) {
-        Some("skipped") => "skipped",
-        _ => "done",
-    };
+    let p: AdvanceParams = params.parse()?;
+    let outcome = outcome(p.outcome.as_deref().unwrap_or_default());
     act(ctx, state, id, run_id, Action::Advance(outcome)).await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AdvanceParams {
+    outcome: Option<String>,
 }
 
 /// `RoutineRun#complete_current!`.
@@ -1442,7 +1461,7 @@ async fn complete_current(
     conn: &mut PgConnection,
     changes: &mut Changes,
     run: &Run,
-    outcome: &str,
+    outcome: StepOutcome,
 ) -> Result<(), sqlx::Error> {
     if !run.running() {
         return Ok(());
@@ -1457,11 +1476,11 @@ async fn complete_current(
     )
     .bind(steps[i].id)
     .bind(now)
-    .bind(outcome)
+    .bind(outcome.as_str())
     .execute(&mut *conn)
     .await?;
     steps[i].ended_at = Some(now);
-    steps[i].outcome = Some(outcome.into());
+    steps[i].outcome = Some(outcome);
     match current(run, &steps) {
         Some(next) => start_step(conn, steps[next].id, now).await,
         None => finish(conn, changes, run.id, now).await,
@@ -1599,14 +1618,11 @@ mod tests {
     #[test]
     fn finish_by_is_a_time_of_day() {
         let at = |h, m| NaiveTime::from_hms_opt(h, m, 0);
-        assert_eq!(clock(&json!("08:30")), at(8, 30));
-        assert_eq!(clock(&json!("8:30")), at(8, 30));
-        assert_eq!(
-            clock(&json!("08:30:15")),
-            NaiveTime::from_hms_opt(8, 30, 15)
-        );
-        assert_eq!(clock(&json!("")), None);
-        assert_eq!(clock(&json!("soon")), None);
+        assert_eq!(clock("08:30"), at(8, 30));
+        assert_eq!(clock("8:30"), at(8, 30));
+        assert_eq!(clock("08:30:15"), NaiveTime::from_hms_opt(8, 30, 15));
+        assert_eq!(clock(""), None);
+        assert_eq!(clock("soon"), None);
     }
 
     #[test]

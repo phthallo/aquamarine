@@ -342,13 +342,7 @@ async fn save(
     let mut tx = state.pool.begin().await?;
     lock(&mut tx, account, &stored.sha256).await?;
     // Bytes the workspace stores already take no more room.
-    let kept: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND sha256 = $2)",
-    )
-    .bind(account)
-    .bind(&stored.sha256)
-    .fetch_one(&mut *tx)
-    .await?;
+    let kept = holds(&mut tx, account, &stored.sha256).await?;
     reserve_freeing(
         &mut tx,
         &state.files,
@@ -422,10 +416,7 @@ async fn insert_plain(
     let account = ctx.account.id;
     // Names are unique per workspace, so two uploads with one name wait
     // for each other here.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-        .bind(format!("attachment-names:{account}"))
-        .execute(&mut *tx)
-        .await?;
+    advisory_lock(tx, format!("attachment-names:{account}")).await?;
     let taken: Vec<String> = sqlx::query_scalar(
         "SELECT lower(name) FROM attachments WHERE account_id = $1 AND name IS NOT NULL",
     )
@@ -506,10 +497,7 @@ async fn reserve_freeing(
     adding: u64,
     replaces: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-        .bind(format!("workspace-files:{account}"))
-        .execute(&mut *tx)
-        .await?;
+    advisory_lock(tx, format!("workspace-files:{account}")).await?;
     let used = stored_bytes(tx, account).await?;
     let freed = freed_by(tx, account, replaces).await?;
     check_quota(used.saturating_sub(freed), adding, files.workspace_bytes)
@@ -571,11 +559,27 @@ fn store_error(e: object_store::Error) -> ApiError {
 /// Serialises writes to one stored object: an upload making it and a
 /// delete removing it.
 async fn lock(conn: &mut PgConnection, account: Uuid, sha256: &str) -> Result<(), sqlx::Error> {
+    advisory_lock(conn, format!("attachment:{account}:{sha256}")).await
+}
+
+/// Waits for, then holds until the transaction ends, the lock named `key`.
+async fn advisory_lock(conn: &mut PgConnection, key: String) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-        .bind(format!("attachment:{account}:{sha256}"))
+        .bind(key)
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Whether an attachment of `account` holds the bytes `sha256`.
+async fn holds(conn: &mut PgConnection, account: Uuid, sha256: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND sha256 = $2)",
+    )
+    .bind(account)
+    .bind(sha256)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 async fn find(
@@ -688,13 +692,7 @@ async fn destroy(
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found());
     }
-    let shared: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND sha256 = $2)",
-    )
-    .bind(account)
-    .bind(&sha256)
-    .fetch_one(&mut *tx)
-    .await?;
+    let shared = holds(&mut tx, account, &sha256).await?;
     let mut changes = Changes::new(account);
     changes.deleted("Attachment", id);
     let events = changes.save(&mut tx).await?;
@@ -720,15 +718,10 @@ async fn delete_unused(
     lock(&mut tx, account, sha256)
         .await
         .map_err(|e| e.to_string())?;
-    let named: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM attachments WHERE account_id = $1 AND sha256 = $2)",
-    )
-    .bind(account)
-    .bind(sha256)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
-    if !named {
+    if !holds(&mut tx, account, sha256)
+        .await
+        .map_err(|e| e.to_string())?
+    {
         files
             .delete(account, sha256)
             .await

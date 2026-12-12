@@ -39,6 +39,59 @@ pub struct RoutineDetail {
     pub running_run_id: Option<String>,
 }
 
+/// Where a run of a routine stands.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RunStatus {
+    Running,
+    Finished,
+    Abandoned,
+}
+
+impl RunStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Finished => "finished",
+            Self::Abandoned => "abandoned",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "running" => Some(Self::Running),
+            "finished" => Some(Self::Finished),
+            "abandoned" => Some(Self::Abandoned),
+            _ => None,
+        }
+    }
+}
+
+/// How a step of a run ended.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StepOutcome {
+    Done,
+    Skipped,
+}
+
+impl StepOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Skipped => "skipped",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "done" => Some(Self::Done),
+            "skipped" => Some(Self::Skipped),
+            _ => None,
+        }
+    }
+}
+
 /// A run of a routine.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct RoutineRun {
@@ -47,8 +100,7 @@ pub struct RoutineRun {
     pub started_at: String,
     pub finished_at: Option<String>,
     pub target_finish_at: Option<String>,
-    /// "running", "finished" or "abandoned".
-    pub status: String,
+    pub status: RunStatus,
     /// Null unless running.
     pub predicted_finish_at: Option<String>,
     /// Null unless running; negative when ahead.
@@ -68,7 +120,6 @@ pub struct StepRun {
     pub predicted_seconds: i64,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
-    /// "done" or "skipped".
-    pub outcome: Option<String>,
+    pub outcome: Option<StepOutcome>,
     pub elapsed_seconds: i64,
 }

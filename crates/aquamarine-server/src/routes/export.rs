@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::pages::publications::parameterize;
 use super::pages::vault::{self, Counts};
+use super::routines::finish_by_date;
 use crate::auth::{Controller, Ctx, READ_SCOPES, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -149,7 +150,7 @@ async fn send(
         )
     } else {
         let export = export_json_value(&mut conn, &ctx).await?;
-        let text = serde_json::to_string_pretty(&export).map_err(|_| internal())?;
+        let text = serde_json::to_string_pretty(&export).map_err(|_| ApiError::internal())?;
         (
             text.into_bytes(),
             format!("aquamarine-{name}-{today}.json"),
@@ -171,10 +172,6 @@ async fn send(
         body,
     )
         .into_response())
-}
-
-fn internal() -> ApiError {
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
 }
 
 /// How a column is written into the export, as `as_json` writes its Ruby
@@ -211,10 +208,10 @@ fn columns(row: &PgRow, spec: &[(&str, Col)], zone: Tz) -> Result<Map<String, Va
                 row.try_get::<Option<NaiveDate>, _>(name)?
                     .map(|d| d.to_string())
             ),
-            Col::Clock => json!(row.try_get::<Option<NaiveTime>, _>(name)?.map(|t| {
-                let day = NaiveDate::from_ymd_opt(2000, 1, 1).expect("a valid date");
-                time::json(day.and_time(t), zone)
-            })),
+            Col::Clock => json!(
+                row.try_get::<Option<NaiveTime>, _>(name)?
+                    .map(|t| time::json(finish_by_date().and_time(t), zone))
+            ),
             Col::Texts => json!(row.try_get::<Vec<String>, _>(name)?),
         };
         out.insert(name.to_string(), value);
@@ -259,8 +256,50 @@ fn add_sealed(row: &PgRow, out: &mut Map<String, Value>) -> Result<(), sqlx::Err
     Ok(())
 }
 
-fn ids(rows: &[PgRow]) -> Result<Vec<Uuid>, sqlx::Error> {
-    rows.iter().map(|r| r.try_get("id")).collect()
+/// A table's rows of `account` as `spec` writes them, each with its tags
+/// when `taggable` names its type, and with its ciphertext when `sealed`
+/// and the row is sealed.
+async fn objects(
+    conn: &mut PgConnection,
+    (account, zone): (Uuid, Tz),
+    table: &str,
+    spec: &[(&str, Col)],
+    taggable: Option<&str>,
+    sealed: bool,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let extra = if sealed {
+        ", ciphertext, key_version"
+    } else {
+        ""
+    };
+    let found = rows(conn, table, spec, extra, account, "").await?;
+    let tags = match taggable {
+        Some(taggable) => {
+            let ids = found
+                .iter()
+                .map(|r| r.try_get("id"))
+                .collect::<Result<Vec<Uuid>, _>>()?;
+            Some(tags::names(conn, taggable, &ids).await?)
+        }
+        None => None,
+    };
+    found
+        .iter()
+        .map(|row| {
+            let mut out = columns(row, spec, zone)?;
+            if let Some(tags) = &tags {
+                let id: Uuid = row.try_get("id")?;
+                out.insert(
+                    "tags".into(),
+                    json!(tags.get(&id).cloned().unwrap_or_default()),
+                );
+            }
+            if sealed {
+                add_sealed(row, &mut out)?;
+            }
+            Ok(Value::Object(out))
+        })
+        .collect()
 }
 
 /// `Export#to_h`. Rows come in the order Rails loads them, which for the
@@ -270,9 +309,7 @@ async fn export_json_value(
     ctx: &Ctx<ExportsController>,
 ) -> Result<Value, ApiError> {
     use Col::*;
-    let account = ctx.account.id;
-    let zone = ctx.zone;
-    let sealed = ", ciphertext, key_version";
+    let of = (ctx.account.id, ctx.zone);
 
     let spec = [
         ("id", Id),
@@ -287,19 +324,7 @@ async fn export_json_value(
         ("created_at", At),
         ("updated_at", At),
     ];
-    let found = rows(conn, "pages", &spec, sealed, account, "").await?;
-    let page_tags = tags::names(conn, "Page", &ids(&found)?).await?;
-    let mut pages = Vec::with_capacity(found.len());
-    for row in &found {
-        let mut page = columns(row, &spec, zone)?;
-        let id: Uuid = row.try_get("id")?;
-        page.insert(
-            "tags".into(),
-            json!(page_tags.get(&id).cloned().unwrap_or_default()),
-        );
-        add_sealed(row, &mut page)?;
-        pages.push(Value::Object(page));
-    }
+    let pages = objects(conn, of, "pages", &spec, Some("Page"), true).await?;
 
     let spec = [
         ("id", Id),
@@ -309,11 +334,7 @@ async fn export_json_value(
         ("page_id", Id),
         ("archived_at", At),
     ];
-    let projects = rows(conn, "projects", &spec, "", account, "")
-        .await?
-        .iter()
-        .map(|row| columns(row, &spec, zone).map(Value::Object))
-        .collect::<Result<Vec<_>, _>>()?;
+    let projects = objects(conn, of, "projects", &spec, None, false).await?;
 
     let spec = [
         ("id", Id),
@@ -332,18 +353,7 @@ async fn export_json_value(
         ("completed_at", At),
         ("created_at", At),
     ];
-    let found = rows(conn, "tasks", &spec, "", account, "").await?;
-    let task_tags = tags::names(conn, "Task", &ids(&found)?).await?;
-    let mut tasks = Vec::with_capacity(found.len());
-    for row in &found {
-        let mut task = columns(row, &spec, zone)?;
-        let id: Uuid = row.try_get("id")?;
-        task.insert(
-            "tags".into(),
-            json!(task_tags.get(&id).cloned().unwrap_or_default()),
-        );
-        tasks.push(Value::Object(task));
-    }
+    let tasks = objects(conn, of, "tasks", &spec, Some("Task"), false).await?;
 
     let spec = [
         ("id", Id),
@@ -360,12 +370,7 @@ async fn export_json_value(
         ("extension_id", Text),
         ("record_id", Text),
     ];
-    let mut calendar_events = Vec::new();
-    for row in rows(conn, "calendar_events", &spec, sealed, account, "").await? {
-        let mut event = columns(&row, &spec, zone)?;
-        add_sealed(&row, &mut event)?;
-        calendar_events.push(Value::Object(event));
-    }
+    let calendar_events = objects(conn, of, "calendar_events", &spec, None, true).await?;
 
     let spec = [
         ("id", Id),
@@ -375,16 +380,12 @@ async fn export_json_value(
         ("planned_minutes", Int),
         ("outcome", Text),
     ];
-    let focus_sessions = rows(conn, "focus_sessions", &spec, "", account, "")
-        .await?
-        .iter()
-        .map(|row| columns(row, &spec, zone).map(Value::Object))
-        .collect::<Result<Vec<_>, _>>()?;
+    let focus_sessions = objects(conn, of, "focus_sessions", &spec, None, false).await?;
 
-    let routines = routines(conn, account, zone).await?;
+    let routines = routines(conn, ctx.account.id, ctx.zone).await?;
 
     Ok(json!({
-        "exported_at": exported_at(zone),
+        "exported_at": exported_at(ctx.zone),
         "workspace": { "name": ctx.account.name, "preferences": ctx.account.preferences },
         "pages": pages,
         "projects": projects,
@@ -400,6 +401,25 @@ fn exported_at(zone: Tz) -> String {
     let full = time::json(time::now(), zone);
     // "YYYY-MM-DDTHH:MM:SS" then ".mmm" then the offset.
     format!("{}{}", &full[..19], &full[23..])
+}
+
+/// A table's rows of `account` as `spec` writes them, by the `parent`
+/// column.
+async fn children(
+    conn: &mut PgConnection,
+    (account, zone): (Uuid, Tz),
+    table: &str,
+    spec: &[(&str, Col)],
+    parent: &str,
+    order: &str,
+) -> Result<HashMap<Uuid, Vec<Value>>, sqlx::Error> {
+    let mut out: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for row in rows(conn, table, spec, &format!(", {parent}"), account, order).await? {
+        out.entry(row.try_get(parent)?)
+            .or_default()
+            .push(Value::Object(columns(&row, spec, zone)?));
+    }
+    Ok(out)
 }
 
 /// Routines with their steps (`order(:position, :created_at)`) and runs
@@ -442,38 +462,25 @@ async fn routines(
         ("outcome", Text),
     ];
     let found = rows(conn, "routines", &routine_spec, "", account, "").await?;
-    let mut steps: HashMap<Uuid, Vec<Value>> = HashMap::new();
-    for row in rows(
+    let of = (account, zone);
+    let mut steps = children(
         conn,
+        of,
         "routine_steps",
         &step_spec,
-        ", routine_id",
-        account,
+        "routine_id",
         "ORDER BY position, created_at",
     )
-    .await?
-    {
-        steps
-            .entry(row.try_get("routine_id")?)
-            .or_default()
-            .push(Value::Object(columns(&row, &step_spec, zone)?));
-    }
-    let mut step_runs: HashMap<Uuid, Vec<Value>> = HashMap::new();
-    for row in rows(
+    .await?;
+    let mut step_runs = children(
         conn,
+        of,
         "routine_step_runs",
         &step_run_spec,
-        ", routine_run_id",
-        account,
+        "routine_run_id",
         "ORDER BY position",
     )
-    .await?
-    {
-        step_runs
-            .entry(row.try_get("routine_run_id")?)
-            .or_default()
-            .push(Value::Object(columns(&row, &step_run_spec, zone)?));
-    }
+    .await?;
     let mut runs: HashMap<Uuid, Vec<Value>> = HashMap::new();
     for row in rows(
         conn,
@@ -626,11 +633,11 @@ async fn import(
     let mut counts = Counts::default();
     let files: Vec<NamedFile> = if let Some(vault) = vault {
         let Field::File { bytes, .. } = vault else {
-            return Err(internal());
+            return Err(ApiError::internal());
         };
         tokio::task::spawn_blocking(move || read_zip(&bytes))
             .await
-            .map_err(|_| internal())?
+            .map_err(|_| ApiError::internal())?
             .map(|(files, skipped)| {
                 counts.skipped = skipped;
                 files
@@ -640,7 +647,7 @@ async fn import(
             .into_iter()
             .map(|field| match field {
                 Field::File { name, bytes } => Ok((name, bytes)),
-                Field::Text => Err(internal()),
+                Field::Text => Err(ApiError::internal()),
             })
             .collect::<Result<_, _>>()?
     } else {

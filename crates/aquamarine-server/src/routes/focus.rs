@@ -2,13 +2,14 @@
 //! `FocusSession` model). Writes log changes; the task pushes and webhooks
 //! Rails sends when a session changes its task are not ported yet (see
 //! docs/server-routes.md).
-use aquamarine_core::api::focus::FocusSession;
+use aquamarine_core::api::focus::{FocusOutcome, FocusSession};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -17,7 +18,7 @@ use uuid::Uuid;
 use super::tasks::{self, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, preferences, time};
 
 pub struct FocusSessionsController;
@@ -37,7 +38,6 @@ pub fn router() -> Router<AppState> {
         .route("/focus_sessions/{id}/finish", post(finish))
 }
 
-const OUTCOMES: &[&str] = &["finished", "stopped"];
 const MAX_PLANNED: i64 = 240;
 const MAX_BLOCK: i64 = 1440;
 
@@ -51,7 +51,7 @@ struct Focus {
     started_at: NaiveDateTime,
     ended_at: Option<NaiveDateTime>,
     planned_minutes: i64,
-    outcome: Option<String>,
+    outcome: Option<FocusOutcome>,
     auto_extend: bool,
 }
 
@@ -69,7 +69,15 @@ fn from_row(row: &PgRow) -> Result<(Focus, Option<String>, Option<NaiveDateTime>
             started_at: row.try_get("started_at")?,
             ended_at: row.try_get("ended_at")?,
             planned_minutes: row.try_get::<i32, _>("planned_minutes")?.into(),
-            outcome: row.try_get("outcome")?,
+            outcome: row
+                .try_get::<Option<&str>, _>("outcome")?
+                .map(|o| {
+                    FocusOutcome::parse(o).ok_or_else(|| sqlx::Error::ColumnDecode {
+                        index: "outcome".into(),
+                        source: "not a focus outcome".into(),
+                    })
+                })
+                .transpose()?,
             auto_extend: row.try_get("auto_extend")?,
         },
         row.try_get("task_title")?,
@@ -166,7 +174,7 @@ async fn save(
     .bind(focus.id)
     .bind(focus.ended_at)
     .bind(focus.planned_minutes as i32)
-    .bind(&focus.outcome)
+    .bind(focus.outcome.map(FocusOutcome::as_str))
     .bind(focus.auto_extend)
     .bind(time::now())
     .execute(&mut *conn)
@@ -182,12 +190,10 @@ fn ceil_minutes(delta: TimeDelta) -> i64 {
 
 /// `client_time`: a time the client sends, never in the future; now when it
 /// sends none.
-fn client_time(params: &Params, key: &str, ws: &Ws) -> NaiveDateTime {
+fn client_time(sent: Option<String>, ws: &Ws) -> NaiveDateTime {
     let now = time::now();
-    params
-        .present(key)
-        .then(|| time::parse_time(&params.text(key), ws.zone))
-        .flatten()
+    params::filled(sent)
+        .and_then(|at| time::parse_time(&at, ws.zone))
         .map_or(now, |at| at.min(now))
 }
 
@@ -233,11 +239,38 @@ async fn task_of(
 }
 
 /// Ruby's `to_i` on a present param; `true`, lists and objects have none.
-fn to_i(value: Option<&Value>, label: &str) -> Result<i64, ApiError> {
+fn to_i(value: &Value, label: &str) -> Result<i64, ApiError> {
     match value {
-        Some(v @ (Value::Number(_) | Value::String(_))) => Ok(preferences::integer(v)),
+        v @ (Value::Number(_) | Value::String(_)) => Ok(preferences::integer(v)),
         _ => Err(params::invalid(&[format!("{label} is not a number")])),
     }
+}
+
+/// What `create` reads. Minutes stay JSON values: they are cast like
+/// Ruby's `to_i`, with a message of their own for a value that has none.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CreateParams {
+    task_id: Option<String>,
+    planned_minutes: Option<Value>,
+    started_at: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct UpdateParams {
+    if_planned_minutes: Option<Value>,
+    delta: Option<Value>,
+    /// Cast like a boolean column, so "1" and "false" count.
+    auto_extend: Patch<Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FinishParams {
+    outcome: Option<String>,
+    then: Option<String>,
+    ended_at: Option<String>,
 }
 
 async fn index(
@@ -286,16 +319,17 @@ async fn create(
     if let Some(id) = running {
         return Ok((StatusCode::OK, Json(serialize(&mut tx, &ws, id).await?)));
     }
-    let task = if params.present("task_id") {
-        Some(tasks::find(&mut tx, &ws, &params.text("task_id")).await?)
-    } else {
-        None
-    };
-    let now = time::now();
-    let asked = match params.get("planned_minutes").filter(|v| params::present(v)) {
-        Some(value) => Some(to_i(Some(value), "Planned minutes")?),
+    let p: CreateParams = params.parse()?;
+    let task = match params::filled(p.task_id) {
+        Some(id) => Some(tasks::find(&mut tx, &ws, &id).await?),
         None => None,
     };
+    let now = time::now();
+    let asked = p
+        .planned_minutes
+        .filter(params::present)
+        .map(|value| to_i(&value, "Planned minutes"))
+        .transpose()?;
     let block_left = task.as_ref().and_then(|t| {
         let (start, end) = (t.f.scheduled_at?, t.scheduled_end(&ws)?);
         (start <= now && end > now).then(|| ceil_minutes(end - now))
@@ -307,7 +341,7 @@ async fn create(
             preferences::integer(&preferences::get(&ctx.account.preferences, "focus_minutes"))
         })
         .clamp(1, MAX_PLANNED);
-    let started_at = client_time(&params, "started_at", &ws);
+    let started_at = client_time(p.started_at, &ws);
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO focus_sessions (account_id, task_id, started_at, planned_minutes, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $5) RETURNING id",
@@ -354,18 +388,18 @@ async fn update(
     }
     let mut focus = find(&mut tx, &ws, &id).await?;
     let mut changes = Changes::new(ws.account_id);
-    let expected = if params.present("if_planned_minutes") {
-        Some(to_i(
-            params.get("if_planned_minutes"),
-            "If planned minutes",
-        )?)
-    } else {
-        None
-    };
-    if params.present("delta") && expected.is_none_or(|minutes| minutes == focus.planned_minutes) {
+    let p: UpdateParams = params.parse()?;
+    let expected = p
+        .if_planned_minutes
+        .filter(params::present)
+        .map(|value| to_i(&value, "If planned minutes"))
+        .transpose()?;
+    if let Some(delta) = p.delta.filter(params::present)
+        && expected.is_none_or(|minutes| minutes == focus.planned_minutes)
+    {
         // `FocusSession#stretch!`: the task's started block keeps the
         // session's end.
-        let delta = to_i(params.get("delta"), "Delta")?;
+        let delta = to_i(&delta, "Delta")?;
         let before = focus.clone();
         focus.planned_minutes = (focus.planned_minutes + delta).clamp(1, MAX_PLANNED);
         save(&mut tx, &mut changes, &before, &focus).await?;
@@ -377,10 +411,10 @@ async fn update(
             resize_for_focus(&mut tx, &mut changes, &ws, &task, minutes).await?;
         }
     }
-    if params.has("auto_extend") {
+    if let Some(sent) = p.auto_extend.sent() {
         let before = focus.clone();
-        focus.auto_extend = params
-            .get("auto_extend")
+        focus.auto_extend = sent
+            .as_ref()
             .and_then(params::boolean)
             .ok_or_else(|| params::invalid(&["Auto extend must be true or false".into()]))?;
         save(&mut tx, &mut changes, &before, &focus).await?;
@@ -405,21 +439,20 @@ async fn finish(
     let mut tx = state.pool.begin().await?;
     let mut focus = find(&mut tx, &ws, &id).await?;
     let mut changes = Changes::new(ws.account_id);
+    let p: FinishParams = params.parse()?;
     if focus.running() {
         let before = focus.clone();
-        let asked = params.text("outcome");
-        let outcome = if params.present("outcome") && OUTCOMES.contains(&asked.as_str()) {
-            asked
-        } else {
-            "stopped".to_string()
-        };
-        focus.ended_at = Some(client_time(&params, "ended_at", &ws).max(focus.started_at));
-        focus.outcome = Some(outcome);
+        focus.ended_at = Some(client_time(p.ended_at, &ws).max(focus.started_at));
+        focus.outcome = Some(
+            p.outcome
+                .as_deref()
+                .and_then(FocusOutcome::parse)
+                .unwrap_or(FocusOutcome::Stopped),
+        );
         save(&mut tx, &mut changes, &before, &focus).await?;
     }
-    let then = params.get("then").and_then(Value::as_str).unwrap_or("");
     if let Some(task) = task_of(&mut tx, &ws, &focus).await? {
-        match then {
+        match p.then.as_deref().unwrap_or_default() {
             "done" => {
                 tasks::complete_task(&mut tx, &mut changes, &ws, &task).await?;
             }
