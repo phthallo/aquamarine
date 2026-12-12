@@ -12,7 +12,8 @@ workspace = true
 [features]
 # The agent loop's provider formats, for the server and the runner only.
 agent = ["dep:chrono", "dep:chrono-tz"]
-# The task-line and date phrase parser, for the server and the wasm client.
+# The task-line and date phrase parser and repeat rules, for the server and
+# the wasm client.
 dates = ["dep:chrono", "dep:regex"]
 
 [dependencies]
