@@ -3,7 +3,8 @@ import type { Store } from "../store";
 import type { Autoplan, AutoplanPlacement, AutoplanUnplaced } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { fmtMinutes, fmtTime } from "../format";
+import { fmtDay, fmtMinutes, fmtTime } from "../format";
+import { dayOf } from "../zone";
 import { attempt, note } from "../notify";
 
 const REASONS: Record<AutoplanUnplaced["reason"], string> = {
@@ -118,6 +119,11 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
     };
     const tz = store.pref("timezone") || undefined;
     const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
+    // Planning a task early keeps its due date; say so when that is another day.
+    const due = (p: AutoplanPlacement) => {
+      const on = store.tasks.get(p.id)?.due_on;
+      return on && on !== dayOf(new Date(p.scheduled_at), tz) ? `due ${fmtDay(on, store.today?.date)}` : null;
+    };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="autoplan-sheet">
@@ -130,6 +136,7 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
                     <input type="checkbox" checked={!dropped().has(p.id)} onChange={() => toggle(p.id)} />
                     <span class="t">{time(p)}</span>
                     <span class="n">{p.title || "Untitled"}</span>
+                    <Show when={due(p)}>{(d) => <span class="due">{d()}</span>}</Show>
                   </label>
                 </li>
               )}</For>

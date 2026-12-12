@@ -15,7 +15,7 @@ import { EmptyState } from "~/ui/empty-state";
 import { TaskRow } from "./tasks";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
-import { fmtRelative } from "../format";
+import { editedAt, fmtRelative } from "../format";
 import { render } from "../markdown";
 
 const DEBOUNCE = 250;
@@ -209,7 +209,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>
                 <For each={r().pages}>{(p) => (
-                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} when={fmtRelative(p.updated_at)} {...draggable({ type: "page", page_id: p.id }, p.title)} />
+                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, p.title)} />
                 )}</For>
               </section>
             </Show>

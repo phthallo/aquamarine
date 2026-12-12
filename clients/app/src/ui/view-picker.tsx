@@ -24,7 +24,7 @@ export const ViewPicker = <T extends string>(props: { label: string; options: re
       <DropdownMenuContent>
         <DropdownMenuRadioGroup value={props.value} onChange={(v: string) => props.onChange(v as T)}>
           <For each={props.options}>{(o) => (
-            <DropdownMenuRadioItem value={o.id}><o.icon size={14} aria-hidden="true" />{o.name}</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value={o.id} closeOnSelect><o.icon size={14} aria-hidden="true" />{o.name}</DropdownMenuRadioItem>
           )}</For>
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>

@@ -2752,7 +2752,9 @@ export class Store extends EventTarget {
   // the body sent.
   async updatePage(id: string, attrs: Partial<Page>, { base }: { base?: string } = {}) {
     const known = this.pages.get(id);
-    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: new Date().toISOString() } as Page;
+    const now = new Date().toISOString();
+    const edited = attrs.title != null || attrs.body != null || attrs.icon !== undefined;
+    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: now, ...(edited ? { edited_at: now } : {}) } as Page;
     this.pages.set(id, page);
     const baseBody = attrs.body != null ? base ?? known?.body : undefined;
     // The record's updated_at is the server's while no write to it waits;

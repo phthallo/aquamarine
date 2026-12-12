@@ -1142,6 +1142,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .autoplan-sheet .plan-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .autoplan-sheet .plan-list .t { flex: none; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .autoplan-sheet .plan-list .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.autoplan-sheet .plan-list .due { flex: none; margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); }
 .autoplan-sheet .plan-list label.dropped .n { color: var(--ink-3); text-decoration: line-through; }
 .autoplan-sheet .form-actions { flex-wrap: wrap; margin-top: 4px; }
 
@@ -2272,7 +2273,7 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .erow .field { flex: 0 1 auto; min-width: 0; }
 .erow .field:has(.pick, textarea, input[type="url"], #task-subtask) { flex: 1 1 180px; }
 .erow .field:not(.shown) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.erow .field.shown { flex-direction: row; align-items: center; gap: 0; }
+.erow .field.shown { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0; }
 .erow .field.shown > label { padding-left: 11px; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .erow :is(input[type="date"], input[type="datetime-local"]) { width: auto; min-width: 0; max-width: 100%; }
 .erow :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-fields-wrapper { color: inherit; }

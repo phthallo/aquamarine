@@ -65,11 +65,15 @@ describe("autoplan preview", () => {
 
   it("from Today, lists the blocks with a checkbox each and adds the ones kept", async () => {
     const { store, server } = await storeWith();
+    server.state.tasks[0].due_on = "2026-11-20";
+    await store.refresh();
     const done = autoplanSheet(store, "2026-11-03");
     await wait();
     const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
     const rows = [...sheet.querySelectorAll<HTMLInputElement>(".plan-list input[type=checkbox]")];
     expect(rows.map((r) => r.closest("label")!.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
+    // Planned early, the task keeps its due date, which the row names.
+    expect(rows.map((r) => r.closest("label")!.querySelector(".due")?.textContent ?? null)).toEqual(["due 20 Nov", null]);
 
     rows[1].click();
     button(sheet, "Add 1 block")!.click();

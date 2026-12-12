@@ -23,7 +23,7 @@ import { sanitizeView, viewRoute, extensionViewScreen } from "../src/extensions/
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
 import type { Nav } from "../src/screens/shell";
-import type { AiSuggestionRequest, CalendarEvent } from "../src/types";
+import type { AiSuggestionRequest, CalendarEvent, Change } from "../src/types";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
@@ -1880,11 +1880,22 @@ describe("extension tabs", () => {
     expect(await waitFor(() => !!screen.el.querySelector(".ext-html")?.textContent)).toBe(true);
     const frame = screen.el.querySelector(".ext-html")!;
     const before = frame.innerHTML;
+    // Renders wait until released, so a records change can start a second
+    // render of the new path before the first is in.
+    const render = host.renderView.bind(host);
+    const held: (() => void)[] = [];
+    host.renderView = (...args) => new Promise((done) => { held.push(() => done(render(...args))); });
 
     expect(screen.show!("ext/people/people/new")).toBe(true);
     expect(screen.el.querySelector(".empty")).toBeNull();
     expect(screen.el.querySelector(".ext-html")).toBe(frame);
+    store.apply({ type: "ExtensionRecord" } as Change);
+    store.changed();
+    expect(await waitFor(() => held.length === 2)).toBe(true);
+    held[0]();
     expect(await waitFor(() => frame.innerHTML !== before)).toBe(true);
+    held[1]();
+    host.renderView = render;
     expect(screen.show!("ext/recipes/recipes")).toBe(false);
     screen.dispose!();
     screen.el.remove();
@@ -2443,13 +2454,13 @@ describe("note references", () => {
     expect(server.state.files).toEqual([]);
   });
 
-  it("shows a reference whose record cannot be read as not available", async () => {
+  it("shows a reference whose record cannot be read by its saved label, marked missing", async () => {
     const { store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references: [{ prefix: "@", collection: "people", title: "name", view: "people" }] });
     server.state.pages.push({ id: "n1", title: "Met", body: "Lunch with [@Anna](aquamarine:probe/gone) and [@Bo](aquamarine:unknown/x1)", updated_at: "2026-11-01T10:00:00Z" });
     await store.refresh();
     const screen = pageScreen(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
     document.body.append(screen.el);
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll("a.ref.missing")].map((a) => a.textContent)).toEqual(["Not available", "Not available"]));
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll("a.ref.missing")].map((a) => a.textContent)).toEqual(["@Anna", "@Bo"]));
     screen.dispose!();
   });
 

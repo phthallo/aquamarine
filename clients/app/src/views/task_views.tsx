@@ -1,6 +1,6 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
-import { fmtTime } from "../format";
+import { fmtDay, fmtTime } from "../format";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Stepper } from "~/ui/stepper";
@@ -362,15 +362,19 @@ function nav(ctx: Ctx, unit: string, label: string, back: string, forward: strin
 
 function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay }: CardOptions = {}) {
   const done = isDone(task);
-  const day = taskDay(task, ctx.tz);
   const project = ctx.projects.find((p) => p.id === task.project_id);
   const meta: JSX.Element[] = [];
+  // The scheduled day and time come first; the due date shows apart, since
+  // a task can be planned for a day before the one it is due.
   const time = task.scheduled_at ? fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz) : "";
-  if (showDay && day && day === groupDay) {
-    if (time) meta.push(<span class="vday">{time}</span>);
-  } else if (showDay && day) {
-    const late = !done && day < ctx.today;
-    meta.push(<span class={late ? "vday late" : "vday"}>{dayLabel(day, ctx.today)}{time ? ` ${time}` : ""}</span>);
+  const planned = task.scheduled_at ? taskDay({ ...task, due_on: null }, ctx.tz) : null;
+  if (showDay && planned) {
+    const late = !done && planned < ctx.today;
+    meta.push(<span class={late ? "vday late" : "vday"}>{planned === groupDay ? time : `${dayLabel(planned, ctx.today)} ${time}`}</span>);
+  }
+  if (showDay && task.due_on && task.due_on !== planned && task.due_on !== groupDay) {
+    const late = !done && task.due_on < ctx.today;
+    meta.push(<span class={late ? "vday due late" : "vday due"}>due {fmtDay(task.due_on, ctx.today)}</span>);
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);

@@ -76,18 +76,24 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const host = () => hostFor(props.store);
   const entry = () => (store(), host()?.viewEntry(props.extensionId, props.viewId) || null);
   let generation = 0;
+  let shown = 0;
   let body: HTMLDivElement | undefined;
   let slot: HTMLDivElement | undefined;
   const size = useTileSize(() => body);
 
+  // A render for the path still on screen shows even when a newer one has
+  // started since: records that keep changing would otherwise hold back
+  // every render, and the old path's content stays after a tab click.
   function load() {
     const h = host();
     const n = ++generation;
+    const path = props.path;
     if (!h || !entry()) return;
-    h.renderView(props.extensionId, props.viewId, props.path, size()).then(
+    const current = () => n > shown && (n === generation || path === props.path);
+    h.renderView(props.extensionId, props.viewId, path, size()).then(
       (markup) => fillHostParts(prepareHtml(sanitizeView(markup), props.store), props.store, props.extensionId),
     ).then(
-      (markup) => { if (n === generation) { setHtml(markup); setError(null); } },
+      (markup) => { if (current()) { shown = n; setHtml(markup); setError(null); } },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }
