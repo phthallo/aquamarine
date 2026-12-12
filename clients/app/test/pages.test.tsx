@@ -998,6 +998,27 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("links an automatic task into the saved note when the note closed before the task was saved", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await showMode(screen, "Source");
+    let release!: () => void;
+    server.state.hold = new Promise<void>((done) => { release = done; });
+    write(screen.el, "call the landlord on friday\n");
+    await vi.waitFor(() => expect(server.state.requests.some((r: any) => r.method === "POST" && r.path === "/tasks")).toBe(true));
+    screen.dispose!();
+    server.state.hold = null;
+    release();
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(1));
+    const task = server.state.tasks[0] as { id: string };
+    await vi.waitFor(() => expect(server.state.pages[0].body).toBe(`[Call the landlord](aquamarine:aquamarine/task-${task.id})\n`));
+    localStorage.clear();
+  });
+
   it("only underlines that day when tasks are set to Suggest", async () => {
     const { server, screen } = await writeTodo("suggest");
     await vi.waitFor(() => expect([...screen.el.querySelectorAll(".source-host .suggest")].map((m) => m.textContent)).toEqual(["on friday"]));
