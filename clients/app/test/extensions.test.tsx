@@ -2443,13 +2443,13 @@ describe("note references", () => {
     expect(server.state.files).toEqual([]);
   });
 
-  it("shows a reference whose record cannot be read as not available", async () => {
+  it("shows a reference whose record cannot be read by its saved label, marked missing", async () => {
     const { store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references: [{ prefix: "@", collection: "people", title: "name", view: "people" }] });
     server.state.pages.push({ id: "n1", title: "Met", body: "Lunch with [@Anna](aquamarine:probe/gone) and [@Bo](aquamarine:unknown/x1)", updated_at: "2026-11-01T10:00:00Z" });
     await store.refresh();
     const screen = pageScreen(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
     document.body.append(screen.el);
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll("a.ref.missing")].map((a) => a.textContent)).toEqual(["Not available", "Not available"]));
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll("a.ref.missing")].map((a) => a.textContent)).toEqual(["@Anna", "@Bo"]));
     screen.dispose!();
   });
 
