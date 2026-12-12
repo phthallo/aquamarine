@@ -2,13 +2,19 @@
 //! length, priority, tags, project, repeat and place), and how a pasted
 //! list splits into task lines. Pure: the caller supplies today, the
 //! workspace's projects, and turns the wall-clock time into its own zone.
+//! Days and times are read by `phrases`, which note suggestions use too.
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, NaiveTime};
 use regex::{Captures, Regex};
 
-use crate::typo::{self, WEEKDAYS};
+use crate::typo::WEEKDAYS;
+
+mod phrases;
+
+pub use phrases::{DateOrder, DatePhrase, DayKind, phrases};
+use phrases::{possessive, weekday_from};
 
 /// Ruby's `\s` and `\d`, which are ASCII-only.
 const S: &str = r"[\t\n\x0B\x0C\r ]";
@@ -17,19 +23,13 @@ const D: &str = "[0-9]";
 struct Patterns {
     every_weekday: Regex,
     repeat: Regex,
-    meridiem: Regex,
-    clock: Regex,
+    midnight: Regex,
     minutes: Regex,
     hours: Regex,
     priority_word: Regex,
     bangs: Regex,
     hashtag: Regex,
-    iso_date: Regex,
-    relative_day: Regex,
-    weekday: Regex,
-    typo_day: Regex,
-    next_week: Regex,
-    day_of_month: Regex,
+    at_project: Regex,
     place: Regex,
     bullet: Regex,
 }
@@ -44,10 +44,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         repeat: re(format!(
             r"(?mi)\b(?:every{S}+(day|weekday|week|month)|(daily|weekdays|weekly|monthly))\b"
         )),
-        meridiem: re(format!(
-            r"(?mi)\b(?:at{S}+)?({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)\b"
-        )),
-        clock: re(format!(r"(?mi)\bat{S}+({D}{{1,2}}):({D}{{2}})\b")),
+        midnight: re(format!(r"(?mi)\bat{S}+24:00\b")),
         minutes: re(format!(
             r"(?mi)(?:^|{S})({D}{{1,3}}){S}?(m|min|mins|minutes?)\b"
         )),
@@ -59,14 +56,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         // lookahead, so `remove` checks that.
         bangs: re(format!(r"(?m)(?:^|{S})(!{{1,3}})")),
         hashtag: re(format!(r"(?m)(?:^|{S})#([A-Za-z0-9_-]+)")),
-        iso_date: re(format!(r"(?m)\b({D}{{4}}-{D}{{2}}-{D}{{2}})\b")),
-        relative_day: re(r"(?mi)\b(today|tomorrow|tmr|tmrw)\b".to_string()),
-        weekday: re(format!(r"(?mi)\b(?:on{S}+|next{S}+)?({days})\b")),
-        typo_day: re(format!(r"(?mi)\b(?:on{S}+|next{S}+)?(2?[a-z]{{3,}})\b")),
-        next_week: re(r"(?mi)\bnext week\b".to_string()),
-        day_of_month: re(format!(
-            r"(?mi)\b(?:by|due){S}+({D}{{1,2}})(?:st|nd|rd|th)?\b"
-        )),
+        at_project: re(format!(r"(?m)(?:^|{S})@([A-Za-z0-9_-]+)")),
         place: re(format!(r"(?m)(?:^|{S})@{S}?([^,]+)")),
         bullet: re(format!(r"(?i)\A{S}*(?:[-*•]|{D}+[.)]|\[ \]|\[x\]){S}+")),
     }
@@ -132,8 +122,13 @@ pub struct Parsed {
     pub title: String,
 }
 
-/// `CaptureParser#parse`.
-pub fn parse_line(line: &str, today: NaiveDate, projects: &[Project]) -> Parsed {
+/// `CaptureParser#parse`. `order` is how the user writes numeric dates.
+pub fn parse_line(
+    line: &str,
+    today: NaiveDate,
+    order: Option<DateOrder>,
+    projects: &[Project],
+) -> Parsed {
     let p = &*PATTERNS;
     let mut r = Parsed {
         due_on: None,
@@ -146,14 +141,13 @@ pub fn parse_line(line: &str, today: NaiveDate, projects: &[Project]) -> Parsed 
         location: None,
         title: String::new(),
     };
-    let mut clock: Option<(u32, u32)> = None;
     let number = |text: &str| text.parse::<u32>().unwrap_or(0);
 
     let title = remove(line, &p.every_weekday, |c| {
         if possessive(line, c.get(0).expect("group 0").end()) {
             return false;
         }
-        let Some(day) = next_weekday(today, &c[1].to_lowercase()) else {
+        let Some(day) = weekday_from(today, &c[1].to_lowercase(), false) else {
             return false;
         };
         r.recurrence = Some("weekly");
@@ -168,25 +162,6 @@ pub fn parse_line(line: &str, today: NaiveDate, projects: &[Project]) -> Parsed 
         let word = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
         r.recurrence = repeat(&word.to_lowercase());
         true
-    });
-    let title = remove(&title, &p.meridiem, |c| {
-        let hour = number(&c[1]) % 12;
-        let pm = c[3].eq_ignore_ascii_case("pm");
-        let minute = c.get(2).map_or(0, |m| number(m.as_str()));
-        if minute > 59 {
-            return false;
-        }
-        clock = Some((if pm { hour + 12 } else { hour }, minute));
-        true
-    });
-    // "at 25:00" is not a time: it stays in the title and schedules nothing.
-    let title = remove(&title, &p.clock, |c| {
-        let (hour, minute) = (number(&c[1]), number(&c[2]));
-        let valid = matches!((hour, minute), (24, 0) | (0..=23, 0..=59));
-        if valid {
-            clock = Some((hour, minute));
-        }
-        valid
     });
     // A length a task cannot have ("48 hours") stays in the title.
     let mut length = |minutes: i64| -> bool {
@@ -221,82 +196,54 @@ pub fn parse_line(line: &str, today: NaiveDate, projects: &[Project]) -> Parsed 
     });
     let title = remove(&title, &p.hashtag, |c| {
         let word = &c[1];
-        let lower = word.to_lowercase();
-        match projects.iter().position(|project| {
-            project.keyword.as_deref() == Some(lower.as_str())
-                || project.name.to_lowercase().replace(' ', "-") == lower
-        }) {
+        match project_named(word, projects) {
             Some(index) => r.project = Some(index),
             None => r.tags.push(word.to_string()),
         }
         true
     });
-    let title = remove(&title, &p.iso_date, |c| {
-        r.due_on = NaiveDate::parse_from_str(&c[1], "%Y-%m-%d").ok();
+    // "at 24:00" is the end of the day, which the phrase rules do not read.
+    let mut midnight = false;
+    let title = remove(&title, &p.midnight, |_| {
+        midnight = true;
         true
     });
-    let source = title.clone();
-    let title = remove(&title, &p.relative_day, |c| {
-        if possessive(&source, c.get(0).expect("group 0").end()) {
-            return false;
+    let (title, day, clock) = day_and_time(&title, today, order);
+    if day.is_some() {
+        r.due_on = day;
+    }
+    // "@work" names a project when one is called that, as "#work" does.
+    let title = remove(&title, &p.at_project, |c| {
+        match project_named(&c[1], projects) {
+            Some(index) => {
+                r.project = Some(index);
+                true
+            }
+            None => false,
         }
-        r.due_on = Some(if c[1].to_lowercase() == "today" {
-            today
-        } else {
-            today + Days::new(1)
-        });
-        true
     });
-    let source = title.clone();
-    let title = remove(&title, &p.weekday, |c| {
-        if possessive(&source, c.get(0).expect("group 0").end()) {
-            return false;
-        }
-        let Some(day) = next_weekday(today, &c[1].to_lowercase()) else {
-            return false;
-        };
-        r.due_on = Some(day);
-        true
-    });
-    // "tomorow", "fridy": only when no day was written correctly.
-    let source = title.clone();
-    let title = remove(&title, &p.typo_day, |c| {
-        if r.due_on.is_some() || possessive(&source, c.get(0).expect("group 0").end()) {
-            return false;
-        }
-        r.due_on = match typo::day(&c[1].to_lowercase()) {
-            Some("tomorrow") => Some(today + Days::new(1)),
-            Some(day) => next_weekday(today, day),
-            None => return false,
-        };
-        true
-    });
-    let source = title.clone();
-    let title = remove(&title, &p.next_week, |c| {
-        if possessive(&source, c.get(0).expect("group 0").end()) {
-            return false;
-        }
-        let monday = today - Days::new(today.weekday().num_days_from_monday().into());
-        r.due_on = Some(monday + Days::new(7));
-        true
-    });
-    let title = remove(&title, &p.day_of_month, |c| {
-        r.due_on = Some(day_of_month(today, number(&c[1])));
-        true
-    });
-    // The place runs to the end of the line or a comma, so it goes last.
+    // Otherwise "@" starts a place, or a project's full name ("@ Home
+    // Renovation"). It runs to the end of the line or a comma, so it goes
+    // last.
     let title = remove(&title, &p.place, |c| {
-        r.location = Some(strip(&c[1]).to_string());
+        let place = strip(&c[1]);
+        match projects
+            .iter()
+            .position(|project| project.name.to_lowercase() == place.to_lowercase())
+        {
+            Some(index) => r.project = Some(index),
+            None => r.location = Some(place.to_string()),
+        }
         true
     });
 
-    if let Some((hour, minute)) = clock {
-        let day = r.due_on.unwrap_or(today);
-        r.scheduled_at = match (hour, minute) {
-            (24, 0) => day.succ_opt().map(|next| next.and_time(NaiveTime::MIN)),
-            _ => day.and_hms_opt(hour, minute, 0),
-        };
-    }
+    // A time with no day is today's; a day with a time is both.
+    let day = r.due_on.unwrap_or(today);
+    r.scheduled_at = match clock {
+        Some(time) => Some(day.and_time(time)),
+        None if midnight => day.succ_opt().map(|next| next.and_time(NaiveTime::MIN)),
+        None => None,
+    };
     let squeezed = squeeze_spaces(&title);
     let trimmed = strip(&squeezed);
     r.title = if blank(trimmed) {
@@ -380,11 +327,44 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
     })
 }
 
-/// Whether the word ending at `at` goes on with an apostrophe and a letter,
-/// as in "tomorrow's": part of a longer word, so not a day.
-fn possessive(text: &str, at: usize) -> bool {
-    let mut rest = text[at..].chars();
-    matches!(rest.next(), Some('\'' | '’')) && rest.next().is_some_and(char::is_alphabetic)
+/// The day and the time a task line names, and the line without them. Of
+/// several days the first written correctly wins, and a misspelt one
+/// ("fridy") counts only when there is none; the time is the day's own, or
+/// else the first one in the line.
+fn day_and_time(
+    text: &str,
+    today: NaiveDate,
+    order: Option<DateOrder>,
+) -> (String, Option<NaiveDate>, Option<NaiveTime>) {
+    let found = phrases::adjacent(text, today, order);
+    let day = found
+        .iter()
+        .filter(|f| f.date.is_some())
+        .min_by_key(|f| f.typo);
+    let time = day
+        .filter(|d| d.time.is_some())
+        .or_else(|| found.iter().find(|f| f.time.is_some()));
+    let mut spans: Vec<Range<usize>> = day.iter().chain(&time).map(|f| f.from..f.to).collect();
+    spans.sort_by_key(|span| span.start);
+    spans.dedup();
+    let mut rest = String::with_capacity(text.len());
+    let mut kept = 0;
+    for span in spans {
+        rest.push_str(&text[kept..span.start]);
+        kept = span.end;
+    }
+    rest.push_str(&text[kept..]);
+    (rest, day.and_then(|d| d.date), time.and_then(|t| t.time))
+}
+
+/// The project a "#word" or "@word" names: by keyword, or by its name with
+/// spaces as "-".
+fn project_named(word: &str, projects: &[Project]) -> Option<usize> {
+    let lower = word.to_lowercase();
+    projects.iter().position(|project| {
+        project.keyword.as_deref() == Some(lower.as_str())
+            || project.name.to_lowercase().replace(' ', "-") == lower
+    })
 }
 
 /// `CaptureParser::REPEATS`.
@@ -396,14 +376,6 @@ fn repeat(word: &str) -> Option<&'static str> {
         "month" | "monthly" => Some("monthly"),
         _ => None,
     }
-}
-
-/// The next such weekday after today, a week on when it is today.
-fn next_weekday(today: NaiveDate, name: &str) -> Option<NaiveDate> {
-    let target = WEEKDAYS.iter().position(|day| *day == name)? as u64;
-    let from_monday = u64::from(today.weekday().num_days_from_monday());
-    let ahead = (target + 7 - from_monday) % 7;
-    Some(today + Days::new(if ahead == 0 { 7 } else { ahead }))
 }
 
 /// That day of this month (at most the 28th), or of next month once it has
@@ -516,4 +488,336 @@ fn tag_slug(text: &str) -> String {
         .collect::<String>()
         .trim_end_matches('-')
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TUESDAY: NaiveDate = NaiveDate::from_ymd_opt(2026, 11, 3).unwrap();
+
+    /// Work (keyword "work") is project 0, Home Renovation (no keyword) 1.
+    fn projects() -> Vec<Project> {
+        vec![
+            Project {
+                name: "Work".into(),
+                keyword: Some("work".into()),
+            },
+            Project {
+                name: "Home Renovation".into(),
+                keyword: None,
+            },
+        ]
+    }
+
+    fn parsed(line: &str) -> Parsed {
+        parse_line(line, TUESDAY, None, &projects())
+    }
+
+    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> Option<NaiveDateTime> {
+        date(y, m, d).and_hms_opt(h, min, 0)
+    }
+
+    #[test]
+    fn one_line_gives_duration_priority_tags_project_and_date() {
+        let r = parsed("Write the notes 45m !! #work #writing tomorrow");
+        assert_eq!(r.title, "Write the notes");
+        assert_eq!(r.duration_minutes, Some(45));
+        assert_eq!(r.priority, 2);
+        assert_eq!(r.project, Some(0));
+        assert_eq!(r.tags, ["writing"]);
+        assert_eq!(r.due_on, Some(date(2026, 11, 4)));
+    }
+
+    /// A time with no day schedules today and sets no due date; a day and
+    /// a time set both, however they are written.
+    #[test]
+    fn a_time_alone_schedules_today_and_a_day_with_a_time_is_also_due() {
+        let today_only = [
+            "call mum 7pm",
+            "call mum at 7pm",
+            "call mum 7 pm",
+            "call mum 7p",
+            "call mum at 19:00",
+            "call mum @ 7",
+            "7pm call mum",
+            "call mum tonight at 7pm",
+        ];
+        for line in today_only {
+            let r = parsed(line);
+            assert_eq!(
+                (r.due_on, r.scheduled_at),
+                (None, at(2026, 11, 3, 19, 0)),
+                "{line}"
+            );
+        }
+        let tomorrow = [
+            "call mum tomorrow 7pm",
+            "call mum tomorrow at 7pm",
+            "call mum 7pm tomorrow",
+            "call mum tmrw 7p",
+            "call mum tomorow at 7pm",
+            "call mum at 7pm tomorrow",
+            "7pm: call mum, tomorrow",
+            "tomorrow call mum at 19:00",
+        ];
+        for line in tomorrow {
+            let r = parsed(line);
+            assert_eq!(
+                (r.due_on, r.scheduled_at),
+                (Some(date(2026, 11, 4)), at(2026, 11, 4, 19, 0)),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn days_are_read_as_notes_read_them() {
+        let cases = [
+            ("Gym on friday", "Gym", date(2026, 11, 6)),
+            ("Gym on tuesday", "Gym", date(2026, 11, 10)),
+            ("Gym fri", "Gym", date(2026, 11, 6)),
+            (
+                "finish draft of chapter 3 tomorow",
+                "finish draft of chapter 3",
+                date(2026, 11, 4),
+            ),
+            ("call mum 2moro", "call mum", date(2026, 11, 4)),
+            ("Gym on fridy", "Gym", date(2026, 11, 6)),
+            ("pay rent thrusday", "pay rent", date(2026, 11, 5)),
+            ("Pay 2026-12-01", "Pay", date(2026, 12, 1)),
+            ("Rent due 1st", "Rent", date(2026, 12, 1)),
+            ("Rent by 31", "Rent", date(2026, 11, 28)),
+            ("Plan next week", "Plan", date(2026, 11, 9)),
+            ("Send report by eod", "Send report", TUESDAY),
+            ("Send report eow", "Send report", date(2026, 11, 6)),
+            ("Follow up in 3 days", "Follow up", date(2026, 11, 6)),
+            ("Follow up in two weeks", "Follow up", date(2026, 11, 17)),
+            ("Party dec 4th", "Party", date(2026, 12, 4)),
+            ("Party the 4th of december", "Party", date(2026, 12, 4)),
+        ];
+        for (line, title, due) in cases {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.due_on), (title, Some(due)), "{line}");
+        }
+        assert_eq!(parsed("sundae on fridays").due_on, None);
+        // A misspelt day counts only when no day is written correctly.
+        assert_eq!(
+            parsed("Gym friday not tuesdy").due_on,
+            Some(date(2026, 11, 6))
+        );
+    }
+
+    #[test]
+    fn a_numeric_date_needs_the_users_order_when_either_part_could_be_the_month() {
+        let read = |line: &str, order| parse_line(line, TUESDAY, order, &[]).due_on;
+        assert_eq!(read("Rent 11/20", None), Some(date(2026, 11, 20)));
+        assert_eq!(read("Rent 20/11", None), Some(date(2026, 11, 20)));
+        assert_eq!(read("Rent 4/5", None), None);
+        assert_eq!(
+            read("Rent 4/5", Some(DateOrder::DayMonth)),
+            Some(date(2027, 5, 4))
+        );
+        assert_eq!(
+            read("Rent 4/5", Some(DateOrder::MonthDay)),
+            Some(date(2027, 4, 5))
+        );
+        assert_eq!(parsed("Bake 1/2 cup").title, "Bake 1/2 cup");
+    }
+
+    #[test]
+    fn clock_times_people_write() {
+        let cases = [
+            ("Standup at 9:30", "Standup", at(2026, 11, 3, 9, 30)),
+            ("Lunch 12am", "Lunch", at(2026, 11, 3, 0, 0)),
+            ("Lunch at noon", "Lunch", at(2026, 11, 3, 12, 0)),
+            ("Coffee 3ish", "Coffee", at(2026, 11, 3, 15, 0)),
+            ("Call at 2:30", "Call", at(2026, 11, 3, 14, 30)),
+            ("Late at 24:00", "Late", at(2026, 11, 4, 0, 0)),
+            ("Workshop 2-4pm", "Workshop", at(2026, 11, 3, 14, 0)),
+        ];
+        for (line, title, when) in cases {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.scheduled_at), (title, when), "{line}");
+        }
+        for line in [
+            "Late at 24:30",
+            "Late at 25:00",
+            "Late at 9:75",
+            "Late 13pm",
+        ] {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.scheduled_at), (line, None));
+        }
+    }
+
+    #[test]
+    fn every_weekday_name_repeats_weekly_from_the_next_such_day() {
+        let r = parsed("Gym every monday");
+        assert_eq!(r.title, "Gym");
+        assert_eq!(r.recurrence, Some("weekly"));
+        assert_eq!(r.due_on, Some(date(2026, 11, 9)));
+        assert_eq!(parsed("Stretch every day").recurrence, Some("daily"));
+        assert_eq!(parsed("Standup every weekday").recurrence, Some("weekdays"));
+        assert_eq!(parsed("Rent monthly").recurrence, Some("monthly"));
+    }
+
+    #[test]
+    fn an_at_sign_names_a_project_before_it_names_a_place() {
+        let cases: [(&str, &str, Option<usize>, Option<&str>); 8] = [
+            ("Email Bob @work", "Email Bob", Some(0), None),
+            (
+                "Email Bob @Work about the invoice",
+                "Email Bob about the invoice",
+                Some(0),
+                None,
+            ),
+            ("Buy tiles @home-renovation", "Buy tiles", Some(1), None),
+            ("Buy tiles @ Home Renovation", "Buy tiles", Some(1), None),
+            (
+                "Meet Sam @ the office tomorrow #work",
+                "Meet Sam",
+                Some(0),
+                Some("the office"),
+            ),
+            (
+                "Tidy @home, then rest",
+                "Tidy, then rest",
+                None,
+                Some("home"),
+            ),
+            (
+                "Coffee @ Workshop Cafe",
+                "Coffee",
+                None,
+                Some("Workshop Cafe"),
+            ),
+            (
+                "Email sam@aquamarine.test",
+                "Email sam@aquamarine.test",
+                None,
+                None,
+            ),
+        ];
+        for (line, title, project, place) in cases {
+            let r = parsed(line);
+            assert_eq!(
+                (r.title.as_str(), r.project, r.location.as_deref()),
+                (title, project, place),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn priority_words_bangs_and_tags() {
+        let r = parsed("Fix the build !high #ci");
+        assert_eq!(r.title, "Fix the build");
+        assert_eq!(r.priority, 3);
+        assert_eq!(r.tags, ["ci"]);
+        assert_eq!(parsed("Read !low").priority, 1);
+        assert_eq!(parsed("Plan !medium").priority, 2);
+        let r = parsed("Run 5k every monday 7am 30m !2 #health");
+        assert_eq!((r.title.as_str(), r.priority), ("Run 5k !2", 0));
+        assert_eq!(r.scheduled_at, at(2026, 11, 9, 7, 0));
+        assert_eq!(parsed("Ship !!!! now").priority, 0);
+        let r = parsed("x !!!x !");
+        assert_eq!((r.title.as_str(), r.priority), ("x !!!x", 1));
+    }
+
+    #[test]
+    fn hours_become_minutes_and_the_title_survives() {
+        let r = parsed("Deep work 1.5h");
+        assert_eq!(r.duration_minutes, Some(90));
+        assert_eq!(r.title, "Deep work");
+        for line in ["Renovate kitchen 48 hours", "Wait 0 min", "Flight 30h"] {
+            let r = parsed(line);
+            assert_eq!((r.title.as_str(), r.duration_minutes), (line, None));
+        }
+        assert_eq!(parsed("tomorrow").title, "tomorrow");
+    }
+
+    #[test]
+    fn a_day_word_inside_a_longer_word_stays_in_the_title() {
+        let kept = [
+            "Review tomorrow's plan",
+            "Review tomorrow’s plan",
+            "Fix today's build",
+            "Prep Friday's standup",
+            "Read next week's agenda",
+            "Prep every Friday's standup",
+            "Pay every month's rent",
+            "Ask about TODAY'S list",
+            "Pay 2026-02-30",
+        ];
+        for line in kept {
+            let r = parsed(line);
+            assert_eq!(
+                (r.title.as_str(), r.due_on, r.recurrence),
+                (line, None, None),
+                "{line}"
+            );
+        }
+        let tomorrow = Some(date(2026, 11, 4));
+        let read = [
+            ("Call mum tomorrow.", tomorrow),
+            ("tomorrow, call mum", tomorrow),
+            ("Call mum (tomorrow)", tomorrow),
+            ("'call mum tomorrow'", tomorrow),
+            ("Call mum TODAY", Some(TUESDAY)),
+            ("Call mum tmrw", tomorrow),
+            ("Call mum tomorrow at 9:00", tomorrow),
+            ("Gym friday", Some(date(2026, 11, 6))),
+            ("'gym on friday' she said", Some(date(2026, 11, 6))),
+        ];
+        for (line, due_on) in read {
+            assert_eq!(parsed(line).due_on, due_on, "{line}");
+        }
+    }
+
+    #[test]
+    fn time_ranges_give_a_start_and_a_length() {
+        let cases = [
+            ("Tutorial 10-11:30am", Some(((10, 0), 90))),
+            ("Tutorial 10am-12pm", Some(((10, 0), 120))),
+            ("Tutorial 11-1pm", Some(((11, 0), 120))),
+            ("Tutorial 11am-1", Some(((11, 0), 120))),
+            ("Tutorial from 2pm to 3:30pm", Some(((14, 0), 90))),
+            ("Tutorial at 9:00 – 10:30", Some(((9, 0), 90))),
+            ("Tutorial 13:15-14:00", Some(((13, 15), 45))),
+            ("Tutorial 2 PM - 4 PM", Some(((14, 0), 120))),
+            ("Night shift 10pm-2am", Some(((22, 0), 240))),
+            ("Read pages 2-4", None),
+            ("Call 555-1234", None),
+            ("Due 2026-12-01", None),
+            ("Tutorial 14-15pm", None),
+            ("Tutorial 3pm", None),
+        ];
+        for (line, expected) in cases {
+            let read = time_range(line).map(|(_, clock, minutes)| (clock, minutes));
+            assert_eq!(read, expected, "{line}");
+        }
+    }
+
+    fn texts(text: &str) -> Vec<String> {
+        candidates(text).into_iter().map(|c| c.text).collect()
+    }
+
+    #[test]
+    fn a_paste_becomes_one_task_per_bullet_or_else_per_line() {
+        assert_eq!(
+            texts("Shopping\n- milk\n- eggs 10m\n* bread #home"),
+            ["milk", "eggs 10m", "bread #home"]
+        );
+        assert_eq!(
+            texts("Call mum\n\nBook the car in\n"),
+            ["Call mum", "Book the car in"]
+        );
+        assert_eq!(texts("  - one thing  "), ["one thing"]);
+        assert_eq!(texts("a\nb\nc\nd\ne\nf"), ["a", "b", "c", "d", "e", "f"]);
+    }
 }

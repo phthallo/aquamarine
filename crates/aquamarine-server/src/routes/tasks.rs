@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::{Status, Task, TaskDetail};
+use aquamarine_core::dates::DateOrder;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -112,6 +113,8 @@ pub(crate) struct Ws {
     pub(crate) account_id: Uuid,
     pub(crate) zone: Tz,
     pub(crate) default_minutes: i64,
+    /// How the quick-add parser reads numeric dates like 11/12.
+    pub(crate) date_order: Option<DateOrder>,
 }
 
 impl Ws {
@@ -126,8 +129,18 @@ impl Ws {
             default_minutes: preferences::get(&account.preferences, "default_task_minutes")
                 .as_i64()
                 .unwrap_or(30),
+            date_order: date_order(&account.preferences),
         }
     }
+}
+
+/// Only a date format the user chose says how they write 11/12; the
+/// default preference does not.
+fn date_order(preferences: &Value) -> Option<DateOrder> {
+    preferences
+        .get("date_format")
+        .and_then(Value::as_str)
+        .and_then(DateOrder::of_format)
 }
 
 /// The columns a write can change. Fields a request may leave invalid are
@@ -716,6 +729,7 @@ pub(crate) async fn create_task(
             &account.preferences,
             "default_task_minutes",
         )),
+        date_order: date_order(&account.preferences),
     };
     let mut task = Stored::new();
     task.f.title = Some(title.into());
@@ -1162,6 +1176,7 @@ pub(crate) async fn webhook_record(
         default_minutes: preferences::get(&preferences, "default_task_minutes")
             .as_i64()
             .unwrap_or(30),
+        date_order: date_order(&preferences),
     };
     let Some(row) = sqlx::query(&format!("SELECT {COLUMNS} FROM tasks WHERE id = $1"))
         .bind(id)

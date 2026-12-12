@@ -3,7 +3,7 @@
 //! capture makes log changes; the webhooks and provider push Rails enqueues
 //! for them are not ported yet (see docs/server-routes.md).
 use aquamarine_core::api::tasks::Task;
-use aquamarine_core::dates::{self, Candidate, Context, candidates, time_range};
+use aquamarine_core::dates::{self, Candidate, Context, DateOrder, candidates, time_range};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -89,16 +89,31 @@ struct Parsed {
     title: String,
 }
 
-/// `CaptureParser#parse`, with the wall-clock time read in `zone` and the
-/// project as its id.
-fn parse_line(
-    line: &str,
+/// Where and when a line is read: today and the zone of the workspace, and
+/// how its user writes numeric dates.
+#[derive(Clone, Copy)]
+struct Reading {
     today: NaiveDate,
     zone: Tz,
-    projects: &[Project],
-) -> Result<Parsed, ApiError> {
-    let r = dates::parse_line(line, today, &core_projects(projects));
-    Ok(Parsed {
+    order: Option<DateOrder>,
+}
+
+impl Reading {
+    fn of(ws: &Ws) -> Self {
+        Self {
+            today: time::today(ws.zone),
+            zone: ws.zone,
+            order: ws.date_order,
+        }
+    }
+}
+
+/// `CaptureParser#parse` (aquamarine_core::dates), with the wall-clock time
+/// read in the workspace's zone and the project as its id.
+fn parse_line(line: &str, at: Reading, projects: &[Project]) -> Parsed {
+    let r = dates::parse_line(line, at.today, at.order, &core_projects(projects));
+    let zone = at.zone;
+    Parsed {
         due_on: r.due_on,
         scheduled_at: r.scheduled_at.map(|at| time::local(zone, at)),
         duration_minutes: r.duration_minutes,
@@ -108,7 +123,7 @@ fn parse_line(
         recurrence: r.recurrence,
         location: r.location,
         title: r.title,
-    })
+    }
 }
 
 fn core_projects(projects: &[Project]) -> Vec<dates::Project> {
@@ -124,15 +139,10 @@ fn core_projects(projects: &[Project]) -> Vec<dates::Project> {
 /// A line typed as a calendar event's title: `parse_line`, and also the
 /// repeat it names (see `recurrence::phrase`) as a rule, and a time range
 /// ("10-11:30am") as the start and the length.
-fn parse_event_line(
-    line: &str,
-    today: NaiveDate,
-    zone: Tz,
-    projects: &[Project],
-) -> Result<(Parsed, Option<String>), ApiError> {
+fn parse_event_line(line: &str, at: Reading, projects: &[Project]) -> (Parsed, Option<String>) {
     let mut text = line.to_string();
     let mut repeat = None;
-    if let Some(phrase) = recurrence::phrase(line, today) {
+    if let Some(phrase) = recurrence::phrase(line, at.today) {
         text = phrase.rest;
         // Read below as the event's day.
         if let Some(start) = phrase.start {
@@ -145,28 +155,28 @@ fn parse_event_line(
         text.replace_range(spoken, &format!(" at {hour:02}:{minute:02} "));
         minutes
     });
-    let mut parsed = parse_line(&text, today, zone, projects)?;
+    let mut parsed = parse_line(&text, at, projects);
     if length.is_some() {
         parsed.duration_minutes = length;
     }
     parsed.recurrence = None;
-    Ok((parsed, repeat))
+    (parsed, repeat)
 }
 
 /// The day the quick-add parser reads from `text`, if it names one.
 pub(crate) fn named_day(text: &str, today: NaiveDate, zone: Tz) -> Option<NaiveDate> {
-    parse_line(text, today, zone, &[]).ok()?.due_on
+    let at = Reading {
+        today,
+        zone,
+        order: None,
+    };
+    parse_line(text, at, &[]).due_on
 }
 
 /// A line parsed, then given its heading's project when it names none of
 /// its own, or its heading's tag.
-fn parse_candidate(
-    line: &Candidate,
-    today: NaiveDate,
-    zone: Tz,
-    projects: &[Project],
-) -> Result<Parsed, ApiError> {
-    let mut parsed = parse_line(&line.text, today, zone, projects)?;
+fn parse_candidate(line: &Candidate, at: Reading, projects: &[Project]) -> Parsed {
+    let mut parsed = parse_line(&line.text, at, projects);
     match line
         .heading
         .as_deref()
@@ -180,7 +190,7 @@ fn parse_candidate(
         }
         _ => {}
     }
-    Ok(parsed)
+    parsed
 }
 
 /// `POST /captures`: `Capture.run!`. A repeat of a create with the same
@@ -262,13 +272,13 @@ async fn capture(
     let lines = candidates(text);
     let projects = if lines
         .iter()
-        .any(|l| l.text.contains('#') || l.heading.is_some())
+        .any(|l| l.text.contains(['#', '@']) || l.heading.is_some())
     {
         active_projects(&mut tx, ws.account_id).await?
     } else {
         Vec::new()
     };
-    let today = time::today(ws.zone);
+    let at = Reading::of(ws);
     // One transaction: a line that is refused saves none of the lines, so a
     // retry does not make the earlier ones twice.
     let mut made = Vec::with_capacity(lines.len());
@@ -277,7 +287,7 @@ async fn capture(
         changes.by_provider(provider);
     }
     for (index, line) in lines.iter().enumerate() {
-        let parsed = parse_candidate(line, today, ws.zone, &projects)?;
+        let parsed = parse_candidate(line, at, &projects);
         let mut task = Stored::new();
         task.id = task_id(capture, index);
         task.f = Fields {
@@ -358,20 +368,20 @@ async fn parse(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let line = params.text("text");
-    let projects = if line.contains('#') {
+    let projects = if line.contains(['#', '@']) {
         let mut conn = state.pool.acquire().await?;
         active_projects(&mut conn, ctx.account.id).await?
     } else {
         Vec::new()
     };
-    let today = time::today(ctx.zone);
+    let at = Reading::of(&Ws::of(&ctx));
     // `kind=event`: the line is an event's title, which can also name a
     // repeat and a time range.
     let event = params.text("kind") == "event";
     let (r, repeat) = if event {
-        parse_event_line(&line, today, ctx.zone, &projects)?
+        parse_event_line(&line, at, &projects)
     } else {
-        (parse_line(&line, today, ctx.zone, &projects)?, None)
+        (parse_line(&line, at, &projects), None)
     };
     let mut body = json!({
         "due_on": r.due_on.map(|d| d.to_string()),
@@ -404,9 +414,11 @@ mod tests {
         }]
     }
 
-    fn parsed(line: &str) -> Parsed {
-        parse_line(line, TUESDAY, Tz::UTC, &work()).expect("a parse")
-    }
+    const UTC_TUESDAY: Reading = Reading {
+        today: TUESDAY,
+        zone: Tz::UTC,
+        order: None,
+    };
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -425,179 +437,20 @@ mod tests {
         assert_ne!(task_id(capture, 0), task_id(Uuid::from_u128(8), 0));
     }
 
+    /// The server's part of a parse: the wall-clock time read in the
+    /// workspace's zone, the project as its id, and the user's date order.
     #[test]
-    fn one_line_gives_duration_priority_tags_project_and_date() {
-        let r = parsed("Write the notes 45m !! #work #writing tomorrow");
-        assert_eq!(r.title, "Write the notes");
-        assert_eq!(r.duration_minutes, Some(45));
-        assert_eq!(r.priority, 2);
+    fn a_parse_answers_in_the_workspace_zone_with_project_ids() {
+        let sydney = Reading {
+            today: TUESDAY,
+            zone: chrono_tz::Australia::Sydney,
+            order: Some(DateOrder::DayMonth),
+        };
+        let r = parse_line("Call Bob 4/12 at 5pm @work", sydney, &work());
         assert_eq!(r.project_id, Some(Uuid::from_u128(1)));
-        assert_eq!(r.tags, ["writing"]);
-        assert_eq!(r.due_on, Some(date(2026, 11, 4)));
-    }
-
-    #[test]
-    fn weekday_names_go_to_the_next_such_day() {
-        assert_eq!(parsed("Gym on friday").due_on, Some(date(2026, 11, 6)));
-        assert_eq!(parsed("Gym on tuesday").due_on, Some(date(2026, 11, 10)));
-    }
-
-    #[test]
-    fn a_misspelt_day_is_read_and_left_out_of_the_title() {
-        for (line, title, due) in [
-            (
-                "finish draft of chapter 3 tomorow",
-                "finish draft of chapter 3",
-                date(2026, 11, 4),
-            ),
-            ("call mum 2moro", "call mum", date(2026, 11, 4)),
-            ("Gym on fridy", "Gym", date(2026, 11, 6)),
-            ("pay rent thrusday", "pay rent", date(2026, 11, 5)),
-        ] {
-            let r = parsed(line);
-            assert_eq!((r.title.as_str(), r.due_on), (title, Some(due)), "{line}");
-        }
-        let r = parsed("finish draft tomorow 7pm");
-        assert_eq!(r.scheduled_at, at(2026, 11, 4, 19, 0));
-        assert_eq!(parsed("sundae on fridays").due_on, None);
-        assert_eq!(
-            parsed("Gym friday not tuesdy").due_on,
-            Some(date(2026, 11, 6))
-        );
-    }
-
-    #[test]
-    fn a_clock_time_schedules_the_task_on_its_day() {
-        let r = parsed("Call mum tomorrow at 5pm");
-        assert_eq!(r.title, "Call mum");
-        assert_eq!(r.due_on, Some(date(2026, 11, 4)));
-        assert_eq!(r.scheduled_at, at(2026, 11, 4, 17, 0));
-        assert_eq!(
-            parsed("Standup at 9:30").scheduled_at,
-            at(2026, 11, 3, 9, 30)
-        );
-        assert_eq!(parsed("Lunch 12am").scheduled_at, at(2026, 11, 3, 0, 0));
-        assert_eq!(parsed("Late at 24:00").scheduled_at, at(2026, 11, 4, 0, 0));
-        for line in ["Late at 24:30", "Late at 25:00", "Late at 9:75"] {
-            let r = parsed(line);
-            assert_eq!((r.title.as_str(), r.scheduled_at), (line, None));
-        }
-    }
-
-    #[test]
-    fn every_weekday_name_repeats_weekly_from_the_next_such_day() {
-        let r = parsed("Gym every monday");
-        assert_eq!(r.title, "Gym");
-        assert_eq!(r.recurrence, Some("weekly"));
-        assert_eq!(r.due_on, Some(date(2026, 11, 9)));
-        assert_eq!(parsed("Stretch every day").recurrence, Some("daily"));
-        assert_eq!(parsed("Standup every weekday").recurrence, Some("weekdays"));
-        assert_eq!(parsed("Rent monthly").recurrence, Some("monthly"));
-    }
-
-    #[test]
-    fn a_place_after_an_at_sign_runs_to_the_end_of_the_line() {
-        let r = parsed("Meet Sam @ the office tomorrow #work");
-        assert_eq!(r.title, "Meet Sam");
-        assert_eq!(r.location.as_deref(), Some("the office"));
-        assert_eq!(r.project_id, Some(Uuid::from_u128(1)));
-        assert_eq!(
-            parsed("Tidy @home, then rest").location.as_deref(),
-            Some("home")
-        );
-        assert_eq!(parsed("Email sam@aquamarine.test").location, None);
-    }
-
-    #[test]
-    fn priority_words_bangs_and_tags() {
-        let r = parsed("Fix the build !high #ci");
-        assert_eq!(r.title, "Fix the build");
-        assert_eq!(r.priority, 3);
-        assert_eq!(r.tags, ["ci"]);
-        assert_eq!(parsed("Read !low").priority, 1);
-        assert_eq!(parsed("Plan !medium").priority, 2);
-        let r = parsed("Run 5k every monday 7am 30m !2 #health");
-        assert_eq!((r.title.as_str(), r.priority), ("Run 5k !2", 0));
-        assert_eq!(parsed("Ship !!!! now").priority, 0);
-        let r = parsed("x !!!x !");
-        assert_eq!((r.title.as_str(), r.priority), ("x !!!x", 1));
-    }
-
-    #[test]
-    fn hours_become_minutes_and_the_title_survives() {
-        let r = parsed("Deep work 1.5h");
-        assert_eq!(r.duration_minutes, Some(90));
-        assert_eq!(r.title, "Deep work");
-        for line in ["Renovate kitchen 48 hours", "Wait 0 min", "Flight 30h"] {
-            let r = parsed(line);
-            assert_eq!((r.title.as_str(), r.duration_minutes), (line, None));
-        }
-        assert_eq!(parsed("tomorrow").title, "tomorrow");
-    }
-
-    #[test]
-    fn a_day_word_inside_a_longer_word_stays_in_the_title() {
-        let kept = [
-            "Review tomorrow's plan",
-            "Review tomorrow’s plan",
-            "Fix today's build",
-            "Prep Friday's standup",
-            "Read next week's agenda",
-            "Prep every Friday's standup",
-            "Pay every month's rent",
-            "Ask about TODAY'S list",
-        ];
-        for line in kept {
-            let r = parsed(line);
-            assert_eq!(
-                (r.title.as_str(), r.due_on, r.recurrence),
-                (line, None, None),
-                "{line}"
-            );
-        }
-        let tomorrow = Some(date(2026, 11, 4));
-        let read = [
-            ("Call mum tomorrow.", tomorrow),
-            ("tomorrow, call mum", tomorrow),
-            ("Call mum (tomorrow)", tomorrow),
-            ("'call mum tomorrow'", tomorrow),
-            ("Call mum TODAY", Some(TUESDAY)),
-            ("Call mum tmrw", tomorrow),
-            ("Call mum tomorrow at 9:00", tomorrow),
-            ("Gym friday", Some(date(2026, 11, 6))),
-            ("'gym on friday' she said", Some(date(2026, 11, 6))),
-            ("Plan next week", Some(date(2026, 11, 9))),
-        ];
-        for (line, due_on) in read {
-            assert_eq!(parsed(line).due_on, due_on, "{line}");
-        }
-    }
-
-    #[test]
-    fn dates_by_number() {
-        assert_eq!(parsed("Pay 2026-12-01").due_on, Some(date(2026, 12, 1)));
-        assert_eq!(parsed("Pay 2026-02-30").due_on, None);
-        assert_eq!(parsed("Rent due 1st").due_on, Some(date(2026, 12, 1)));
-        assert_eq!(parsed("Rent by 31").due_on, Some(date(2026, 11, 28)));
-        assert_eq!(parsed("Plan next week").due_on, Some(date(2026, 11, 9)));
-    }
-
-    fn texts(text: &str) -> Vec<String> {
-        candidates(text).into_iter().map(|c| c.text).collect()
-    }
-
-    #[test]
-    fn a_paste_becomes_one_task_per_bullet_or_else_per_line() {
-        assert_eq!(
-            texts("Shopping\n- milk\n- eggs 10m\n* bread #home"),
-            ["milk", "eggs 10m", "bread #home"]
-        );
-        assert_eq!(
-            texts("Call mum\n\nBook the car in\n"),
-            ["Call mum", "Book the car in"]
-        );
-        assert_eq!(texts("  - one thing  "), ["one thing"]);
-        assert_eq!(texts("a\nb\nc\nd\ne\nf"), ["a", "b", "c", "d", "e", "f"]);
+        assert_eq!(r.due_on, Some(date(2026, 12, 4)));
+        // 5pm in Sydney in December is 6am UTC.
+        assert_eq!(r.scheduled_at, at(2026, 12, 4, 6, 0));
     }
 
     /// A task's title, project id and tags.
@@ -615,7 +468,7 @@ mod tests {
         candidates(text)
             .iter()
             .map(|c| {
-                let p = parse_candidate(c, TUESDAY, Tz::UTC, &projects).expect("a parse");
+                let p = parse_candidate(c, UTC_TUESDAY, &projects);
                 (p.title, p.project_id.map(|id| id.as_u128()), p.tags)
             })
             .collect()
@@ -697,7 +550,7 @@ mod tests {
 
     #[test]
     fn an_event_title_names_its_class_times_place_and_repeat() {
-        let event = |line: &str| parse_event_line(line, TUESDAY, Tz::UTC, &[]).expect("a parse");
+        let event = |line: &str| parse_event_line(line, UTC_TUESDAY, &[]);
         let (class, repeat) =
             event("CS101 every mon and wed 10-11:30am @ Room 204, until dec 12 #uni");
         assert_eq!(class.title, "CS101");
@@ -718,32 +571,8 @@ mod tests {
         assert_eq!(lab.duration_minutes, Some(180));
 
         // A task title keeps the words an event title reads.
-        let task = parsed("CS101 every monday 10-11:30am");
+        let task = parse_line("CS101 every monday 10-11:30am", UTC_TUESDAY, &[]);
         assert_eq!(task.recurrence, Some("weekly"));
         assert_eq!(task.duration_minutes, None);
-    }
-
-    #[test]
-    fn time_ranges_give_a_start_and_a_length() {
-        let cases = [
-            ("Tutorial 10-11:30am", Some(((10, 0), 90))),
-            ("Tutorial 10am-12pm", Some(((10, 0), 120))),
-            ("Tutorial 11-1pm", Some(((11, 0), 120))),
-            ("Tutorial 11am-1", Some(((11, 0), 120))),
-            ("Tutorial from 2pm to 3:30pm", Some(((14, 0), 90))),
-            ("Tutorial at 9:00 – 10:30", Some(((9, 0), 90))),
-            ("Tutorial 13:15-14:00", Some(((13, 15), 45))),
-            ("Tutorial 2 PM - 4 PM", Some(((14, 0), 120))),
-            ("Night shift 10pm-2am", Some(((22, 0), 240))),
-            ("Read pages 2-4", None),
-            ("Call 555-1234", None),
-            ("Due 2026-12-01", None),
-            ("Tutorial 14-15pm", None),
-            ("Tutorial 3pm", None),
-        ];
-        for (line, expected) in cases {
-            let read = time_range(line).map(|(_, clock, minutes)| (clock, minutes));
-            assert_eq!(read, expected, "{line}");
-        }
     }
 }
