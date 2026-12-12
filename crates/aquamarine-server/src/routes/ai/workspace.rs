@@ -1359,10 +1359,9 @@ async fn result(
         "routines_advance" | "routines_defer" | "routines_abandon" => {
             let routine = find_id(conn, "routines", account, &id).await?;
             let action = match name {
-                "routines_advance" if text(args, "outcome") == "skipped" => {
-                    routines::Action::Advance("skipped")
+                "routines_advance" => {
+                    routines::Action::Advance(routines::outcome(&text(args, "outcome")))
                 }
-                "routines_advance" => routines::Action::Advance("done"),
                 "routines_defer" => routines::Action::Defer,
                 _ => routines::Action::Abandon,
             };
