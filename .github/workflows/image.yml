@@ -23,7 +23,8 @@ permissions:
 
 jobs:
   # The client build (clients/app), served at /:account/app. It is cached by
-  # its inputs: the client without the Tauri shell.
+  # its inputs: the client without the Tauri shell, and the crates its date
+  # parser (crates/aquamarine-wasm) is built from.
   web:
     name: Build the web app
     # feat/rust-server's pushes already build the same commit.
@@ -39,7 +40,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: clients/app/dist
-          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**') }}
+          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**', '!clients/app/src/wasm/**', 'crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: Set up pnpm
         if: steps.dist.outputs.cache-hit != 'true'
@@ -54,6 +55,16 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      - name: Set up Rust
+        if: steps.dist.outputs.cache-hit != 'true'
+        uses: ./.github/actions/rust
+        with:
+          cache-key: client-wasm
+
+      - name: Set up wasm-bindgen
+        if: steps.dist.outputs.cache-hit != 'true'
+        uses: ./.github/actions/wasm-bindgen
 
       # A cached build keeps the commit it was built at in dist/version.json,
       # which GET /version reports as web_commit.

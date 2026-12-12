@@ -13,6 +13,7 @@
 **/target
 **/node_modules
 clients/app/dist
+clients/app/src/wasm
 clients/app/src-tauri
 **/.claude
 **/*.mp4

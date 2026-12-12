@@ -46,7 +46,7 @@ jobs:
 
       - name: Test aquamarine-core
         if: ${{ !cancelled() }}
-        run: cargo test -p aquamarine-core
+        run: cargo test -p aquamarine-core --features dates
 
       - name: Test the server library
         if: ${{ !cancelled() }}
@@ -245,6 +245,20 @@ jobs:
       - name: Install the client's packages
         working-directory: clients/app
         run: pnpm install --frozen-lockfile
+
+      # The date parser (crates/aquamarine-wasm), which the type check and
+      # the tests import.
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: client-wasm
+
+      - name: Set up wasm-bindgen
+        uses: ./.github/actions/wasm-bindgen
+
+      - name: Build the date parser
+        working-directory: clients/app
+        run: pnpm build:wasm
 
       - name: Type check
         working-directory: clients/app

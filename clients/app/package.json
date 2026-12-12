@@ -4,8 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "pnpm build:wasm && vite",
+    "build": "pnpm build:wasm && vite build",
+    "build:wasm": "node script/build-wasm.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "check": "tsc --noEmit",

@@ -38,6 +38,17 @@ COPY --from=planner /src/recipe.json recipe.json
 RUN CARGO_BUILD_JOBS=2 cargo chef cook --locked --recipe-path recipe.json \
       --release -p aquamarine-server --bin aquamarine-server
 
+# The client's date parser, crates/aquamarine-wasm, as clients/app/script/
+# build-wasm.mjs builds it. The wasm-bindgen-cli version is the one
+# crates/aquamarine-wasm/Cargo.toml pins.
+FROM toolchain AS wasm
+RUN cargo install --locked wasm-bindgen-cli --version 0.2.130
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+RUN CARGO_BUILD_JOBS=2 cargo build --locked -p aquamarine-wasm --target wasm32-unknown-unknown --profile wasm && \
+    wasm-bindgen --target web --out-dir /out/wasm target/wasm32-unknown-unknown/wasm/aquamarine_wasm.wasm && \
+    rm -rf target
+
 # The client build: one Vite bundle serves the Tauri app and the web app at
 # /:account/app, which reads it from clients/app/dist.
 FROM docker.io/library/node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS client
@@ -46,9 +57,11 @@ RUN npm install -g pnpm@10
 COPY clients/app/package.json clients/app/pnpm-lock.yaml clients/app/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY clients/app .
+COPY --from=wasm /out/wasm src/wasm
 # The commit and build time the app and GET /version report; "dev" without them.
 ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
-RUN pnpm build && mkdir -p /src/clients/app && mv dist /src/clients/app/dist
+# `pnpm build` without its wasm step, which the stage above ran.
+RUN pnpm exec vite build && mkdir -p /src/clients/app && mv dist /src/clients/app/dist
 
 FROM deps AS server
 ENV CARGO_BUILD_JOBS=2

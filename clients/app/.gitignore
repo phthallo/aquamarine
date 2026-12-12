@@ -1,4 +1,6 @@
 node_modules
 dist
+# script/build-wasm.mjs writes the date parser here.
+src/wasm
 src-tauri/target
 src-tauri/gen/schemas
