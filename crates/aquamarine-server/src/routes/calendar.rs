@@ -15,8 +15,9 @@ use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::error::BoxDynError;
+use sqlx::postgres::{PgRow, PgTypeInfo, PgValueRef};
+use sqlx::{FromRow, PgConnection, Postgres};
 use uuid::Uuid;
 
 use super::pages::{like_escape, locked};
@@ -59,7 +60,54 @@ pub fn router() -> Router<AppState> {
 }
 
 const LIMIT: i64 = 200;
-const SOURCES: &[&str] = &["aquamarine", "google"];
+
+/// Where an event comes from. Events from a feed are written only by the
+/// feed's fetch, never through `save`.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Aquamarine,
+    Google,
+    Feed,
+}
+
+impl Source {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Aquamarine => "aquamarine",
+            Self::Google => "google",
+            Self::Feed => "feed",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "aquamarine" => Some(Self::Aquamarine),
+            "google" => Some(Self::Google),
+            "feed" => Some(Self::Feed),
+            _ => None,
+        }
+    }
+}
+
+impl sqlx::Type<Postgres> for Source {
+    fn type_info() -> PgTypeInfo {
+        <&str as sqlx::Type<Postgres>>::type_info()
+    }
+
+    fn compatible(ty: &PgTypeInfo) -> bool {
+        <&str as sqlx::Type<Postgres>>::compatible(ty)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, Postgres> for Source {
+    fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
+        let text = <&str as sqlx::Decode<Postgres>>::decode(value)?;
+        Ok(Self::parse(text).ok_or("not an event source")?)
+    }
+}
+
+const SOURCE_INVALID: &str = "Source is not included in the list";
+
 /// The most occurrences of one event that can be skipped.
 const EXCLUDED_LIMIT: usize = 500;
 
@@ -73,7 +121,7 @@ pub(crate) const FEED_READ_ONLY: &str = "Read-only: from a calendar feed";
 
 /// A calendar event row. Columns a request may leave unstorable are
 /// options, so validation (or the database) can refuse them.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, FromRow)]
 struct Event {
     id: Uuid,
     task_id: Option<Uuid>,
@@ -84,7 +132,7 @@ struct Event {
     location: Option<String>,
     meeting_url: Option<String>,
     description: Option<String>,
-    source: String,
+    source: Source,
     updated_at: NaiveDateTime,
     ciphertext: Option<String>,
     key_version: Option<i32>,
@@ -101,6 +149,7 @@ struct Event {
     original_date: Option<NaiveDate>,
     /// On one occurrence of a repeating event, whose times are that
     /// occurrence's: the times the event itself has.
+    #[sqlx(skip)]
     series_times: Option<(NaiveDateTime, NaiveDateTime)>,
     /// The refs joined with commas, as the column holds them.
     record_refs: String,
@@ -111,6 +160,7 @@ struct Event {
     feed_id: Option<Uuid>,
     /// The sealed fields' columns of an event the request opened, whose
     /// fields then hold the opened text.
+    #[sqlx(skip)]
     stored: Option<Text>,
 }
 
@@ -124,36 +174,20 @@ struct Text {
     record_refs: String,
 }
 
-impl Event {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            task_id: row.try_get("task_id")?,
-            title: row.try_get("title")?,
-            starts_at: row.try_get("starts_at")?,
-            ends_at: row.try_get("ends_at")?,
-            all_day: row.try_get("all_day")?,
-            location: row.try_get("location")?,
-            meeting_url: row.try_get("meeting_url")?,
-            description: row.try_get("description")?,
-            source: row.try_get("source")?,
-            updated_at: row.try_get("updated_at")?,
-            ciphertext: row.try_get("ciphertext")?,
-            key_version: row.try_get("key_version")?,
-            extension_id: row.try_get("extension_id")?,
-            record_id: row.try_get("record_id")?,
-            recurrence: row.try_get("recurrence")?,
-            excluded_dates: row.try_get("excluded_dates")?,
-            series_id: row.try_get("series_id")?,
-            original_date: row.try_get("original_date")?,
-            series_times: None,
-            record_refs: row.try_get("record_refs")?,
-            timezone: row.try_get("timezone")?,
-            feed_id: row.try_get("feed_id")?,
-            stored: None,
-        })
+impl Text {
+    /// What the columns of a sealed event hold.
+    fn blank() -> Self {
+        Self {
+            title: Some(String::new()),
+            location: Some(String::new()),
+            meeting_url: Some(String::new()),
+            description: Some(String::new()),
+            record_refs: String::new(),
+        }
     }
+}
 
+impl Event {
     /// A new event made through the API: the column defaults.
     fn new() -> Self {
         Self {
@@ -166,7 +200,7 @@ impl Event {
             location: None,
             meeting_url: None,
             description: None,
-            source: "aquamarine".into(),
+            source: Source::Aquamarine,
             updated_at: NaiveDateTime::MIN,
             ciphertext: None,
             key_version: None,
@@ -187,7 +221,7 @@ impl Event {
     /// Refuses a write to an event from a calendar feed: the next fetch
     /// would put it back.
     fn writable(&self) -> Result<(), ApiError> {
-        if self.source == "feed" {
+        if self.source == Source::Feed {
             return Err(ApiError::forbidden(FEED_READ_ONLY));
         }
         Ok(())
@@ -205,7 +239,7 @@ impl Event {
 
     /// `sealable?`: events from Google stay plain.
     fn sealable(&self) -> bool {
-        self.source == "aquamarine"
+        self.source == Source::Aquamarine
     }
 
     fn text(&self) -> Text {
@@ -279,7 +313,7 @@ impl Event {
             "location": self.location,
             "meeting_url": self.meeting_url,
             "description": self.description,
-            "source": self.source,
+            "source": self.source.as_str(),
             "task_id": self.task_id.map(|id| id.to_string()),
             "extension_id": self.extension_id,
             "record_id": self.record_id,
@@ -335,8 +369,8 @@ impl Event {
                 errors.push("Title is too long (maximum is 300 characters)".to_string());
             }
         }
-        if !SOURCES.contains(&self.source.as_str()) {
-            errors.push("Source is not included in the list".to_string());
+        if self.source == Source::Feed {
+            errors.push(SOURCE_INVALID.to_string());
         }
         if self
             .recurrence
@@ -521,6 +555,15 @@ struct EventPatch {
     tag_names: Patch<String>,
 }
 
+/// The extension record a REST write links an event to; `extension_id`
+/// is read only when the event is made.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct LinkParams {
+    extension_id: Option<String>,
+    record_id: Patch<String>,
+}
+
 /// Skipped dates as a list, or joined with commas.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -622,13 +665,7 @@ async fn save(
         ];
         row.ciphertext = Some(sealed::seal(keys, SEALED, event.id, version, &text)?);
         row.key_version = Some(version);
-        row.set_text(Text {
-            title: Some(String::new()),
-            location: Some(String::new()),
-            meeting_url: Some(String::new()),
-            description: Some(String::new()),
-            record_refs: String::new(),
-        });
+        row.set_text(Text::blank());
     }
     let before_columns = before.map(Event::columns);
     let key_changed = match &before_columns {
@@ -680,10 +717,7 @@ async fn write(
     let (Some(title), Some(starts_at), Some(ends_at), Some(all_day)) =
         (&event.title, event.starts_at, event.ends_at, event.all_day)
     else {
-        return Err(ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal error",
-        ));
+        return Err(ApiError::internal());
     };
     let now = time::now();
     let saved = match before {
@@ -704,7 +738,7 @@ async fn write(
             .bind(all_day)
             .bind(&event.location)
             .bind(&event.meeting_url)
-            .bind(&event.source)
+            .bind(event.source.as_str())
             .bind(&event.extension_id)
             .bind(&event.record_id)
             .bind(&event.recurrence)
@@ -811,14 +845,24 @@ fn token_extension(ctx: &EventCtx) -> Option<String> {
 
 /// `writable_events.find(id)`: an extension's token reaches only its own.
 async fn find(conn: &mut PgConnection, ctx: &EventCtx, id: &str) -> Result<Event, ApiError> {
+    find_in(conn, ctx.account.id, id, token_extension(ctx)).await
+}
+
+/// The event `id` of `account`, and of `extension` when given.
+async fn find_in(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: &str,
+    extension: Option<String>,
+) -> Result<Event, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id = $2 \
          AND ($3::text IS NULL OR extension_id = $3)"
     ))
-    .bind(ctx.account.id)
+    .bind(account)
     .bind(id)
-    .bind(token_extension(ctx))
+    .bind(extension)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
@@ -849,14 +893,19 @@ fn assign_sealed(event: &mut Event, params: &Params) -> Result<bool, ApiError> {
     event.ciphertext = Some(ciphertext);
     event.key_version = Some(version);
     event.stored = None;
-    event.set_text(Text {
-        title: Some(String::new()),
-        location: Some(String::new()),
-        meeting_url: Some(String::new()),
-        description: Some(String::new()),
-        record_refs: String::new(),
-    });
+    event.set_text(Text::blank());
     Ok(true)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct IndexParams {
+    extension_id: Option<String>,
+    record_id: Option<String>,
+    id: Option<String>,
+    series_id: Option<String>,
+    reference: Option<String>,
+    tag: Option<String>,
 }
 
 /// `GET /calendar_events`: an extension's events (its token's, or the
@@ -869,17 +918,10 @@ async fn index(
     params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let account = ctx.account.id;
+    let p: IndexParams = params.parse()?;
     let mut conn = state.pool.acquire().await?;
-    let extension = token_extension(&ctx).or_else(|| {
-        params
-            .get("extension_id")
-            .filter(|v| params::present(v))
-            .map(params::to_s)
-    });
+    let extension = token_extension(&ctx).or_else(|| params::filled(p.extension_id));
     let found = if let Some(extension) = extension {
-        let record = params
-            .present("record_id")
-            .then(|| params.text("record_id"));
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND extension_id = $2 \
              AND ($3::text IS NULL OR record_id = $3) AND ($4::uuid IS NULL OR id = $4) \
@@ -887,21 +929,21 @@ async fn index(
         ))
         .bind(account)
         .bind(extension)
-        .bind(record)
-        .bind(uuid_text(&params.text("id")))
+        .bind(params::filled(p.record_id))
+        .bind(uuid_text(p.id.as_deref().unwrap_or_default()))
         .fetch_all(&mut *conn)
         .await?
-    } else if params.present("series_id") {
+    } else if let Some(series) = params::filled(p.series_id) {
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND series_id = $2 \
              ORDER BY starts_at DESC LIMIT {LIMIT}"
         ))
         .bind(account)
-        .bind(uuid_text(&params.text("series_id")))
+        .bind(uuid_text(&series))
         .fetch_all(&mut *conn)
         .await?
-    } else if params.present("reference") {
-        let pattern = format!("%,{},%", like_escape(&params.text("reference")));
+    } else if let Some(reference) = params::filled(p.reference) {
+        let pattern = format!("%,{},%", like_escape(&reference));
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 \
              AND (ciphertext IS NULL OR ciphertext = '') \
@@ -912,16 +954,17 @@ async fn index(
         .bind(pattern)
         .fetch_all(&mut *conn)
         .await?
-    } else if !params.present("tag") {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "tag or extension_id is required",
-        ));
     } else {
+        let Some(tag) = params::filled(p.tag) else {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "tag or extension_id is required",
+            ));
+        };
         let tag: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM tags WHERE account_id = $1 AND name = $2")
                 .bind(account)
-                .bind(tags::normalize(&params.text("tag")))
+                .bind(tags::normalize(&tag))
                 .fetch_optional(&mut *conn)
                 .await?;
         let Some(tag) = tag else {
@@ -986,16 +1029,9 @@ async fn create(
         event.id = id;
     }
     let tag_names = event.assign(&params, ctx.zone)?;
-    event.extension_id = token_extension(&ctx).or_else(|| {
-        params
-            .get("extension_id")
-            .filter(|v| params::present(v))
-            .and_then(params::string)
-    });
-    event.record_id = params
-        .get("record_id")
-        .filter(|v| params::present(v))
-        .and_then(params::string);
+    let link: LinkParams = params.parse()?;
+    event.extension_id = token_extension(&ctx).or_else(|| params::filled(link.extension_id));
+    event.record_id = params::filled(link.record_id.sent().flatten());
     let client_sealed = assign_sealed(&mut event, &params)?;
     let mut changes = Changes::new(account);
     let event = save(
@@ -1031,11 +1067,9 @@ async fn update(
     before.open(keys.as_ref());
     let mut event = before.clone();
     let tag_names = event.assign(&params, ctx.zone)?;
-    if params.has("record_id") {
-        event.record_id = params
-            .get("record_id")
-            .filter(|v| params::present(v))
-            .and_then(params::string);
+    let link: LinkParams = params.parse()?;
+    if let Some(record) = link.record_id.sent() {
+        event.record_id = params::filled(record);
     }
     let client_sealed = assign_sealed(&mut event, &params)?;
     let mut changes = Changes::new(account);
@@ -1088,7 +1122,8 @@ pub(crate) async fn create_event(
     let mut event = Event::new();
     let tag_names = event.assign(params, zone)?;
     if let Some((source, task_id)) = kept {
-        event.source = source;
+        event.source =
+            Source::parse(&source).ok_or_else(|| params::invalid(&[SOURCE_INVALID.to_string()]))?;
         event.task_id = task_id;
     }
     let event = save(conn, changes, account, keys, None, event, false, tag_names).await?;
@@ -1128,7 +1163,7 @@ pub(crate) async fn update_event(
     params: &Params,
     keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
-    let mut before = find_in(conn, account, id).await?;
+    let mut before = find_in(conn, account, id, None).await?;
     before.writable()?;
     before.open(keys);
     let mut event = before.clone();
@@ -1157,7 +1192,7 @@ pub(crate) async fn destroy_event(
     id: &str,
     keys: Option<&Keys>,
 ) -> Result<Value, ApiError> {
-    let mut event = find_in(conn, account, id).await?;
+    let mut event = find_in(conn, account, id, None).await?;
     event.writable()?;
     event.open(keys);
     let body = serialize(conn, &event, zone).await?;
@@ -1241,19 +1276,6 @@ async fn delete(
         changes.deleted("CalendarEvent", id);
     }
     Ok(())
-}
-
-async fn find_in(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Event, ApiError> {
-    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id = $2"
-    ))
-    .bind(account)
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(ApiError::not_found)?;
-    Ok(Event::from_row(&row)?)
 }
 
 /// `occurring(from, to)` as the API answers it, at most `limit` events,
@@ -1341,6 +1363,14 @@ fn hours(preferences: &Value) -> Vec<i64> {
     (from..=to).collect()
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RangeParams {
+    zone: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
 /// `GET /calendar`: events and tasks per day from `from` to `to`, at most
 /// 31 days; without dates, the current week. Days and times are in `zone`
 /// when given, else the workspace's zone.
@@ -1349,25 +1379,25 @@ async fn calendar(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    let bad = || ApiError::new(StatusCode::BAD_REQUEST, "dates must be YYYY-MM-DD");
-    let zone = if params.present("zone") {
-        zones::iana(&params.text("zone"))
+    let p: RangeParams = params.parse()?;
+    let date = |sent: Option<String>| {
+        params::filled(sent)
+            .map(|d| {
+                time::parse_date(&d).ok_or_else(|| {
+                    ApiError::new(StatusCode::BAD_REQUEST, "dates must be YYYY-MM-DD")
+                })
+            })
+            .transpose()
+    };
+    let zone = match params::filled(p.zone) {
+        Some(zone) => zones::iana(&zone)
             .parse::<Tz>()
-            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "unknown timezone"))?
-    } else {
-        ctx.zone
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "unknown timezone"))?,
+        None => ctx.zone,
     };
     let today = time::today(zone);
-    let from = if params.present("from") {
-        time::parse_date(&params.text("from")).ok_or_else(bad)?
-    } else {
-        week_start(&ctx.account.preferences, today)
-    };
-    let to = if params.present("to") {
-        time::parse_date(&params.text("to")).ok_or_else(bad)?
-    } else {
-        from + Days::new(6)
-    };
+    let from = date(p.from)?.unwrap_or_else(|| week_start(&ctx.account.preferences, today));
+    let to = date(p.to)?.unwrap_or(from + Days::new(6));
     let to = to.clamp(from, from + Days::new(tasks::MAX_DAYS - 1));
     let ws = Ws::new(&ctx.account, zone);
     let mut conn = state.pool.acquire().await?;
