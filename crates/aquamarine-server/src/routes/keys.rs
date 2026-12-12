@@ -13,7 +13,7 @@ use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
@@ -174,6 +174,7 @@ async fn lock_identity(conn: &mut PgConnection, identity: Uuid) -> Result<(), Ap
 }
 
 /// One version of a person's account key.
+#[derive(sqlx::FromRow)]
 pub(crate) struct Key {
     pub(crate) id: Uuid,
     identity_id: Uuid,
@@ -188,21 +189,6 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            identity_id: row.try_get("identity_id")?,
-            version: row.try_get("version")?,
-            encryption_public_key: row.try_get("encryption_public_key")?,
-            signing_public_key: row.try_get("signing_public_key")?,
-            recovery_public_key: row.try_get("recovery_public_key")?,
-            self_signature: row.try_get("self_signature")?,
-            rotation_signature: row.try_get("rotation_signature")?,
-            recovery_check: row.try_get("recovery_check")?,
-            retired_at: row.try_get("retired_at")?,
-        })
-    }
-
     fn json(&self, zone: Tz) -> Value {
         json!({
             "id": self.id.to_string(),
@@ -243,13 +229,12 @@ pub(crate) async fn current_key(
     conn: &mut PgConnection,
     identity: Uuid,
 ) -> Result<Option<Key>, ApiError> {
-    let row = sqlx::query(&format!(
+    Ok(sqlx::query_as(&format!(
         "SELECT {KEY_COLUMNS} FROM identity_keys WHERE identity_id = $1 AND retired_at IS NULL"
     ))
     .bind(identity)
     .fetch_optional(&mut *conn)
-    .await?;
-    Ok(row.as_ref().map(Key::from).transpose()?)
+    .await?)
 }
 
 /// `IdentityKey#full_grant_for?`: a grant to the session with the signing
@@ -267,6 +252,59 @@ pub(crate) async fn full_grant(
     .bind(session)
     .fetch_one(&mut *conn)
     .await?)
+}
+
+/// Whether the key is granted to the session.
+async fn granted(conn: &mut PgConnection, key: Uuid, session: Uuid) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity_key_grants WHERE identity_key_id = $1 AND session_id = $2)",
+    )
+    .bind(key)
+    .bind(session)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// A key that is not retired, by the id `value` names.
+async fn live_key(
+    conn: &mut PgConnection,
+    value: Option<&Value>,
+    lock: &str,
+) -> Result<Option<Key>, ApiError> {
+    let Some(id) = uuid_of(value) else {
+        return Ok(None);
+    };
+    Ok(sqlx::query_as(&format!(
+        "SELECT {KEY_COLUMNS} FROM identity_keys WHERE id = $1 AND retired_at IS NULL {lock}"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// The sessions in `revoke_session_ids` that are the person's own; refused
+/// when one is the session asking.
+pub(crate) async fn revoked<C>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+    params: &Params,
+) -> Result<Vec<Uuid>, ApiError> {
+    let asked: Vec<Uuid> = array(params.get("revoke_session_ids"))
+        .iter()
+        .filter_map(|v| uuid_of(Some(v)))
+        .collect();
+    let revoked: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM sessions WHERE identity_id = $1 AND id = ANY($2)")
+            .bind(ctx.session.identity_id)
+            .bind(&asked)
+            .fetch_all(&mut *conn)
+            .await?;
+    if revoked.contains(&ctx.session.id) {
+        return Err(refuse(
+            "the session making this change cannot revoke itself",
+        ));
+    }
+    Ok(revoked)
 }
 
 /// The signed-in session's own row, for the checks that need its public
@@ -317,6 +355,20 @@ async fn require_device<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<(), 
     }
 }
 
+/// `require_device`, then the request's parameters and a transaction that
+/// holds the identity's lock.
+async fn device_change<C>(
+    ctx: &Ctx<C>,
+    state: &AppState,
+    request: Request,
+) -> Result<(Params, Transaction<'static, Postgres>), ApiError> {
+    require_device(&mut *state.pool.acquire().await?, ctx).await?;
+    let params = Params::from_request(request, state).await?;
+    let mut tx = state.pool.begin().await?;
+    lock_identity(&mut tx, ctx.session.identity_id).await?;
+    Ok((params, tx))
+}
+
 fn grant_json(row: &PgRow) -> Result<Value, sqlx::Error> {
     Ok(json!({
         "id": id(row, "id")?,
@@ -331,6 +383,7 @@ fn grant_json(row: &PgRow) -> Result<Value, sqlx::Error> {
 
 /// A stored collection key. `/identity_key` lists it with its workspace,
 /// `/collection_keys` with its session.
+#[derive(sqlx::FromRow)]
 pub(crate) struct CollectionKey {
     id: Uuid,
     pub(crate) session_id: Option<Uuid>,
@@ -346,43 +399,24 @@ pub(crate) struct CollectionKey {
 }
 
 impl CollectionKey {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            session_id: row.try_get("session_id")?,
-            identity_key_id: row.try_get("identity_key_id")?,
-            account_id: row.try_get("account_id")?,
-            extension_id: row.try_get("extension_id")?,
-            collection: row.try_get("collection")?,
-            key_version: row.try_get("key_version")?,
-            ephemeral_public_key: row.try_get("ephemeral_public_key")?,
-            wrapped_key: row.try_get("wrapped_key")?,
-            signer_id: row.try_get("signer_id")?,
-            signature: row.try_get("signature")?,
-        })
-    }
-
     /// `IdentityKeysController#collection_key_json`.
     fn with_account(&self) -> Value {
-        json!({
-            "id": self.id.to_string(),
-            "identity_key_id": self.identity_key_id.map(|u| u.to_string()),
-            "account_id": self.account_id.to_string(),
-            "extension_id": self.extension_id,
-            "collection": self.collection,
-            "key_version": self.key_version,
-            "ephemeral_public_key": self.ephemeral_public_key,
-            "wrapped_key": self.wrapped_key,
-            "signer_id": self.signer_id.map(|u| u.to_string()),
-            "signature": self.signature,
-        })
+        let mut json = self.wrapped();
+        json["account_id"] = json!(self.account_id.to_string());
+        json
     }
 
     /// `CollectionKeysController#grant_json`.
     fn with_session(&self) -> Value {
+        let mut json = self.wrapped();
+        json["session_id"] = json!(self.session_id.map(|u| u.to_string()));
+        json
+    }
+
+    /// The fields both answers have.
+    fn wrapped(&self) -> Value {
         json!({
             "id": self.id.to_string(),
-            "session_id": self.session_id.map(|u| u.to_string()),
             "identity_key_id": self.identity_key_id.map(|u| u.to_string()),
             "extension_id": self.extension_id,
             "collection": self.collection,
@@ -416,18 +450,14 @@ async fn collection_keys(
     id: Uuid,
     account: Option<Uuid>,
 ) -> Result<Vec<CollectionKey>, ApiError> {
-    let rows = sqlx::query(&format!(
+    Ok(sqlx::query_as(&format!(
         "SELECT {COLLECTION_COLUMNS} FROM collection_keys WHERE {filter} = $1 \
          AND ($2::uuid IS NULL OR account_id = $2) ORDER BY created_at, id"
     ))
     .bind(id)
     .bind(account)
     .fetch_all(&mut *conn)
-    .await?;
-    Ok(rows
-        .iter()
-        .map(CollectionKey::from)
-        .collect::<Result<_, _>>()?)
+    .await?)
 }
 
 /// A new account key's columns from `key_params`, then its validations
@@ -541,20 +571,19 @@ impl NewKey {
     }
 
     async fn insert(&self, conn: &mut PgConnection) -> Result<Key, ApiError> {
-        let previous = sqlx::query(&format!(
+        let previous: Option<Key> = sqlx::query_as(&format!(
             "SELECT {KEY_COLUMNS} FROM identity_keys WHERE identity_id = $1 AND version = $2"
         ))
         .bind(self.identity_id)
         .bind(self.version - 1)
         .fetch_optional(&mut *conn)
         .await?;
-        let previous = previous.as_ref().map(Key::from).transpose()?;
         let errors = self.errors(previous.as_ref());
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
         let stamp = time::now();
-        let row = sqlx::query(&format!(
+        Ok(sqlx::query_as(&format!(
             "INSERT INTO identity_keys (identity_id, version, encryption_public_key, signing_public_key, \
              recovery_public_key, self_signature, recovery_check, rotation_signature, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING {KEY_COLUMNS}"
@@ -569,8 +598,7 @@ impl NewKey {
         .bind(&self.rotation_signature)
         .bind(stamp)
         .fetch_one(&mut *conn)
-        .await?;
-        Ok(Key::from(&row)?)
+        .await?)
     }
 }
 
@@ -667,14 +695,7 @@ async fn add_grants(
         };
         let device = device
             .ok_or_else(|| refuse(format!("unknown device {}", to_s(raw.get("session_id")))))?;
-        let approved: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM identity_key_grants WHERE identity_key_id = $1 AND session_id = $2)",
-        )
-        .bind(key.id)
-        .bind(device.id)
-        .fetch_one(&mut *conn)
-        .await?;
-        if approved {
+        if granted(conn, key.id, device.id).await? {
             let name = device.name.as_deref().unwrap_or("that device");
             return Err(refuse(format!("{name} is already approved")));
         }
@@ -687,6 +708,14 @@ fn grant_params(raw: &Value) -> Result<Map<String, Value>, ApiError> {
     let mut fields = GRANT_FIELDS.to_vec();
     fields.push("session_id");
     slice(raw, &fields, "each grant must be an object")
+}
+
+/// `params.require(:grants)`, each sliced to a device grant's fields.
+fn device_grants(params: &Params) -> Result<Vec<Map<String, Value>>, ApiError> {
+    array(Some(params.require("grants")?))
+        .iter()
+        .map(grant_params)
+        .collect()
 }
 
 /// `add_recovery_grant`: the key wrapped to the recovery key, with no
@@ -898,16 +927,8 @@ impl Grants<'_> {
             }
             // Shared lock: a reset or rotation cannot retire the key
             // between this check and the insert.
-            let row = match uuid_of(attrs.get("identity_key_id")) {
-                Some(id) => sqlx::query(&format!(
-                    "SELECT {KEY_COLUMNS} FROM identity_keys WHERE id = $1 AND retired_at IS NULL FOR SHARE"
-                ))
-                .bind(id)
-                .fetch_optional(&mut *conn)
-                .await?,
-                None => None,
-            };
-            let key = row.as_ref().map(Key::from).transpose()?.ok_or_else(|| {
+            let key = live_key(conn, attrs.get("identity_key_id"), "FOR SHARE");
+            let key = key.await?.ok_or_else(|| {
                 refuse(format!(
                     "unknown or retired account key {}",
                     to_s(attrs.get("identity_key_id"))
@@ -1035,7 +1056,7 @@ impl Grants<'_> {
         }
         let version = i32::try_from(version).map_err(|_| refuse("Key version is not a number"))?;
         let stamp = time::now();
-        let row = sqlx::query(&format!(
+        sqlx::query_as(&format!(
             "INSERT INTO collection_keys (session_id, identity_key_id, account_id, extension_id, collection, \
              key_version, ephemeral_public_key, wrapped_key, signer_id, signature, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) RETURNING {COLLECTION_COLUMNS}"
@@ -1052,12 +1073,11 @@ impl Grants<'_> {
         .bind(&signature)
         .bind(stamp)
         .fetch_one(&mut *conn)
-        .await;
-        match row {
-            Ok(row) => Ok(CollectionKey::from(&row)?),
-            Err(e) if is_unique_violation(&e) => Err(refuse("a key holder already has that key")),
-            Err(e) => Err(e.into()),
-        }
+        .await
+        .map_err(|e| match is_unique_violation(&e) {
+            true => refuse("a key holder already has that key"),
+            false => e.into(),
+        })
     }
 }
 
@@ -1154,17 +1174,8 @@ async fn add_signatures<C>(
         let raw = raw
             .as_object()
             .ok_or_else(|| refuse("each signature must be an object"))?;
-        let row =
-            match uuid_of(raw.get("subject_id")) {
-                Some(id) => sqlx::query(&format!(
-                    "SELECT {KEY_COLUMNS} FROM identity_keys WHERE id = $1 AND retired_at IS NULL"
-                ))
-                .bind(id)
-                .fetch_optional(&mut *conn)
-                .await?,
-                None => None,
-            };
-        let subject = row.as_ref().map(Key::from).transpose()?.ok_or_else(|| {
+        let subject = live_key(conn, raw.get("subject_id"), "").await?;
+        let subject = subject.ok_or_else(|| {
             refuse(format!(
                 "unknown account key {}",
                 to_s(raw.get("subject_id"))
@@ -1238,15 +1249,12 @@ async fn show(
     require_device(&mut conn, &ctx).await?;
     let identity = ctx.session.identity_id;
     let zone = ctx.zone;
-    let keys = sqlx::query(&format!(
+    let keys: Vec<Key> = sqlx::query_as(&format!(
         "SELECT {KEY_COLUMNS} FROM identity_keys WHERE identity_id = $1 ORDER BY version"
     ))
     .bind(identity)
     .fetch_all(&mut *conn)
-    .await?
-    .iter()
-    .map(Key::from)
-    .collect::<Result<Vec<_>, _>>()?;
+    .await?;
     let current = keys.iter().find(|k| k.retired_at.is_none());
     let mut grant = Value::Null;
     let mut recovery_grant = Value::Null;
@@ -1324,7 +1332,7 @@ async fn show(
 /// the signatures the signed-in person's keys made on them.
 async fn members<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Vec<Value>, ApiError> {
     let identity = ctx.session.identity_id;
-    let users = sqlx::query(
+    let users: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT u.identity_id, u.name, i.email_address FROM users u \
          JOIN memberships m ON m.user_id = u.id JOIN identities i ON i.id = u.identity_id \
          WHERE m.account_id = $1 AND u.identity_id <> $2 ORDER BY u.created_at",
@@ -1333,48 +1341,42 @@ async fn members<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Vec<Value>,
     .bind(identity)
     .fetch_all(&mut *conn)
     .await?;
-    let signatures = sqlx::query(
+    let signatures: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
         "SELECT signer_id, subject_id, signature FROM identity_key_signatures \
          WHERE signer_id IN (SELECT id FROM identity_keys WHERE identity_id = $1) ORDER BY created_at, id",
     )
     .bind(identity)
     .fetch_all(&mut *conn)
     .await?;
-    let ids = users
-        .iter()
-        .map(|user| user.try_get::<Uuid, _>("identity_id"))
-        .collect::<Result<Vec<_>, _>>()?;
-    let all_keys = sqlx::query(&format!(
+    let ids: Vec<Uuid> = users.iter().map(|(id, _, _)| *id).collect();
+    let all_keys: Vec<Key> = sqlx::query_as(&format!(
         "SELECT {KEY_COLUMNS} FROM identity_keys WHERE identity_id = ANY($1) ORDER BY version"
     ))
     .bind(&ids)
     .fetch_all(&mut *conn)
-    .await?
-    .iter()
-    .map(Key::from)
-    .collect::<Result<Vec<_>, _>>()?;
+    .await?;
     let mut out = Vec::with_capacity(users.len());
-    for (user, member) in users.iter().zip(ids) {
+    for (member, name, email_address) in &users {
         let keys: Vec<&Key> = all_keys
             .iter()
-            .filter(|k| k.identity_id == member)
+            .filter(|k| k.identity_id == *member)
             .collect();
         let mut theirs = Vec::new();
         for key in &keys {
-            for row in &signatures {
-                if row.try_get::<Uuid, _>("subject_id")? == key.id {
+            for (signer, subject, signature) in &signatures {
+                if *subject == key.id {
                     theirs.push(json!({
-                        "signer_id": id(row, "signer_id")?,
-                        "subject_id": id(row, "subject_id")?,
-                        "signature": row.try_get::<String, _>("signature")?,
+                        "signer_id": signer.to_string(),
+                        "subject_id": subject.to_string(),
+                        "signature": signature,
                     }));
                 }
             }
         }
         out.push(json!({
             "identity_id": member.to_string(),
-            "name": user.try_get::<String, _>("name")?,
-            "email_address": user.try_get::<String, _>("email_address")?,
+            "name": name,
+            "email_address": email_address,
             "keys": keys.iter().map(|k| k.json(ctx.zone)).collect::<Vec<_>>(),
             "signatures": theirs,
         }));
@@ -1389,14 +1391,8 @@ async fn create(
     State(state): State<AppState>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    {
-        let mut conn = state.pool.acquire().await?;
-        require_device(&mut conn, &ctx).await?;
-    }
-    let params = Params::from_request(request, &state).await?;
+    let (params, mut tx) = device_change(&ctx, &state, request).await?;
     let identity = ctx.session.identity_id;
-    let mut tx = state.pool.begin().await?;
-    lock_identity(&mut tx, identity).await?;
     if current_key(&mut tx, identity).await?.is_some() {
         return Err(refuse("an account key already exists; reset it first"));
     }
@@ -1484,35 +1480,15 @@ async fn rotate(
     State(state): State<AppState>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    {
-        let mut conn = state.pool.acquire().await?;
-        require_device(&mut conn, &ctx).await?;
-    }
-    let params = Params::from_request(request, &state).await?;
+    let (params, mut tx) = device_change(&ctx, &state, request).await?;
     let identity = ctx.session.identity_id;
-    let mut tx = state.pool.begin().await?;
-    lock_identity(&mut tx, identity).await?;
     let old = current_key(&mut tx, identity)
         .await?
         .ok_or_else(|| refuse("there is no account key to replace"))?;
     if !full_grant(&mut tx, old.id, ctx.session.id).await? {
         return Err(refuse("this device does not hold the account key"));
     }
-    let asked: Vec<Uuid> = array(params.get("revoke_session_ids"))
-        .iter()
-        .filter_map(|v| uuid_of(Some(v)))
-        .collect();
-    let revoked: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM sessions WHERE identity_id = $1 AND id = ANY($2)")
-            .bind(identity)
-            .bind(&asked)
-            .fetch_all(&mut *tx)
-            .await?;
-    if revoked.contains(&ctx.session.id) {
-        return Err(refuse(
-            "the session making this change cannot revoke itself",
-        ));
-    }
+    let revoked = revoked(&mut tx, &ctx, &params).await?;
     // A device opens only keys its own account key signed, so only those
     // can be asked of it again.
     let held: Vec<CollectionKey> = collection_keys(&mut tx, "identity_key_id", old.id, None)
@@ -1521,24 +1497,17 @@ async fn rotate(
         .filter(|k| k.signer_id == Some(old.id))
         .collect();
     let signed: Vec<(Uuid, Uuid)> =
-        sqlx::query("SELECT id, subject_id FROM identity_key_signatures WHERE signer_id = $1")
+        sqlx::query_as("SELECT id, subject_id FROM identity_key_signatures WHERE signer_id = $1")
             .bind(old.id)
             .fetch_all(&mut *tx)
-            .await?
-            .iter()
-            .map(|row| Ok((row.try_get("id")?, row.try_get("subject_id")?)))
-            .collect::<Result<_, sqlx::Error>>()?;
+            .await?;
     // Its collection keys stay until the new ones are in: a disabled
     // extension's current key version is read from them.
     retire(&mut tx, &old, true, true).await?;
     let key = NewKey::from(&params, identity, old.version + 1, true)?
         .insert(&mut tx)
         .await?;
-    let grants = array(Some(params.require("grants")?))
-        .iter()
-        .map(grant_params)
-        .collect::<Result<Vec<_>, _>>()?;
-    add_grants(&mut tx, identity, &key, &grants).await?;
+    add_grants(&mut tx, identity, &key, &device_grants(&params)?).await?;
     add_recovery_grant(&mut tx, &params, &key).await?;
     if !full_grant(&mut tx, key.id, ctx.session.id).await? {
         return Err(refuse("the new key must be granted to this device"));
@@ -1608,22 +1577,12 @@ async fn grants(
     State(state): State<AppState>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    {
-        let mut conn = state.pool.acquire().await?;
-        require_device(&mut conn, &ctx).await?;
-    }
-    let params = Params::from_request(request, &state).await?;
+    let (params, mut tx) = device_change(&ctx, &state, request).await?;
     let identity = ctx.session.identity_id;
-    let mut tx = state.pool.begin().await?;
-    lock_identity(&mut tx, identity).await?;
     let key = current_key(&mut tx, identity)
         .await?
         .ok_or_else(|| refuse("there is no account key"))?;
-    let raws = array(Some(params.require("grants")?))
-        .iter()
-        .map(grant_params)
-        .collect::<Result<Vec<_>, _>>()?;
-    let made = add_grants(&mut tx, identity, &key, &raws).await?;
+    let made = add_grants(&mut tx, identity, &key, &device_grants(&params)?).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
 }
@@ -1634,14 +1593,8 @@ async fn signatures(
     State(state): State<AppState>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    {
-        let mut conn = state.pool.acquire().await?;
-        require_device(&mut conn, &ctx).await?;
-    }
-    let params = Params::from_request(request, &state).await?;
+    let (params, mut tx) = device_change(&ctx, &state, request).await?;
     let identity = ctx.session.identity_id;
-    let mut tx = state.pool.begin().await?;
-    lock_identity(&mut tx, identity).await?;
     let key = current_key(&mut tx, identity)
         .await?
         .ok_or_else(|| refuse("there is no account key"))?;
@@ -1695,13 +1648,7 @@ async fn index(
     let identity = ctx.session.identity_id;
     let key = current_key(&mut conn, identity).await?;
     let approved = match &key {
-        Some(key) => sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM identity_key_grants WHERE identity_key_id = $1 AND session_id = $2)",
-        )
-        .bind(key.id)
-        .bind(ctx.session.id)
-        .fetch_one(&mut *conn)
-        .await?,
+        Some(key) => granted(&mut conn, key.id, ctx.session.id).await?,
         None => false,
     };
     let mut own = collection_keys(&mut conn, "session_id", ctx.session.id, Some(account)).await?;
@@ -1913,21 +1860,15 @@ async fn countersign(
     let params = Params::from_request(request, &state).await?;
     let mut signed = Vec::new();
     for raw in array(Some(params.require("signatures")?)) {
-        let row = match uuid_of(raw.get("id")) {
-            Some(id) => sqlx::query(&format!(
-                "SELECT {COLLECTION_COLUMNS} FROM collection_keys WHERE id = $1 AND identity_key_id = $2"
-            ))
-            .bind(id)
-            .bind(key.id)
-            .fetch_optional(&mut *tx)
-            .await?,
-            None => None,
-        };
-        let grant = row
-            .as_ref()
-            .map(CollectionKey::from)
-            .transpose()?
-            .ok_or_else(ApiError::not_found)?;
+        let id = uuid_of(raw.get("id")).ok_or_else(ApiError::not_found)?;
+        let grant: CollectionKey = sqlx::query_as(&format!(
+            "SELECT {COLLECTION_COLUMNS} FROM collection_keys WHERE id = $1 AND identity_key_id = $2"
+        ))
+        .bind(id)
+        .bind(key.id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
         let signature = text(raw.get("signature"));
         let mut errors = Vec::new();
         if !well_formed(Some(&grant.wrapped_key)) {
@@ -1951,7 +1892,7 @@ async fn countersign(
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
-        let row = sqlx::query(&format!(
+        let grant: CollectionKey = sqlx::query_as(&format!(
             "UPDATE collection_keys SET signer_id = $2, signature = $3, updated_at = $4 WHERE id = $1 \
              RETURNING {COLLECTION_COLUMNS}"
         ))
@@ -1961,7 +1902,7 @@ async fn countersign(
         .bind(time::now())
         .fetch_one(&mut *tx)
         .await?;
-        signed.push(CollectionKey::from(&row)?.with_session());
+        signed.push(grant.with_session());
     }
     tx.commit().await?;
     Ok(Json(signed).into_response())

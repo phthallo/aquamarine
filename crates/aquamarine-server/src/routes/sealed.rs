@@ -7,12 +7,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::extension_records::{uuid_text, well_formed};
+pub(crate) use super::extensions::CORE;
 use super::pages::locked;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::{ApiError, preferences};
 
-pub(crate) const CORE: &str = "aquamarine";
 const MAX_CIPHERTEXT_BYTES: usize = 8 * 1024 * 1024;
 
 /// `core_key_version`: the collection's current key, or `None` while the

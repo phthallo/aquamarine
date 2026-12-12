@@ -33,12 +33,7 @@ const HOLDER_INFO: &str = "aquamarine workflow key holder v1";
 const SEAL_INFO: &str = "aquamarine workflow seal v1";
 
 fn primary() -> Result<String, ApiError> {
-    at_rest::setting(PRIMARY_KEY).map_err(|_| {
-        ApiError::new(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "internal error",
-        )
-    })
+    at_rest::setting(PRIMARY_KEY).map_err(|_| ApiError::internal())
 }
 
 /// The key pair the server holds workflow key copies with, derived from the
@@ -191,14 +186,12 @@ impl Keys {
             collection: collection.to_string(),
             keys: HashMap::new(),
         };
-        let row =
-            sqlx::query("SELECT public_key, encrypted_private_key FROM sessions WHERE id = $1")
+        let row: (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT public_key, encrypted_private_key FROM sessions WHERE id = $1")
                 .bind(session.id)
                 .fetch_one(&mut *conn)
                 .await?;
-        let public_key: Option<String> = row.try_get("public_key")?;
-        let sealed: Option<String> = row.try_get("encrypted_private_key")?;
-        let (Some(public_key), Some(sealed)) = (public_key, sealed) else {
+        let (Some(public_key), Some(sealed)) = row else {
             return Ok(Some(keys));
         };
         let token_key = crypto::token_key(&secret.0, &public_key);
@@ -212,7 +205,7 @@ impl Keys {
         let Ok(private_key) = crypto::from_pkcs8(&der) else {
             return Ok(Some(keys));
         };
-        let grants = sqlx::query(
+        let grants: Vec<(i32, String, String)> = sqlx::query_as(
             "SELECT key_version, ephemeral_public_key, wrapped_key FROM collection_keys \
              WHERE session_id = $1 AND extension_id = $2 AND collection = $3",
         )
@@ -221,10 +214,7 @@ impl Keys {
         .bind(collection)
         .fetch_all(&mut *conn)
         .await?;
-        for grant in grants {
-            let version: i32 = grant.try_get("key_version")?;
-            let ephemeral: String = grant.try_get("ephemeral_public_key")?;
-            let wrapped: String = grant.try_get("wrapped_key")?;
+        for (version, ephemeral, wrapped) in grants {
             let aad = messages::collection_grant_aad(
                 &public_key,
                 extension_id,
@@ -353,14 +343,9 @@ impl Keys {
 
     /// Text sealed for a record under `version`, which the ring must hold.
     pub fn seal(&self, record: Uuid, version: i32, text: &str) -> Result<String, ApiError> {
-        let internal = || {
-            ApiError::new(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error",
-            )
-        };
-        let key = self.keys.get(&version).ok_or_else(internal)?;
-        crypto::encrypt(key, text.as_bytes(), &self.aad(record, version)).map_err(|_| internal())
+        let key = self.keys.get(&version).ok_or_else(ApiError::internal)?;
+        crypto::encrypt(key, text.as_bytes(), &self.aad(record, version))
+            .map_err(|_| ApiError::internal())
     }
 }
 

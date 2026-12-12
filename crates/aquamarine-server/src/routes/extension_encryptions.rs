@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
 use super::keys::{self, Grants, refuse};
 use crate::auth::{Controller, Ctx, Rule};
@@ -60,8 +61,7 @@ pub fn router() -> Router<AppState> {
 /// re-key carries every record of the collection.
 const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 const PAGE: i64 = 500;
-/// `SealedRows::BATCH` and `MAX_STAMPS`.
-const BATCH: usize = 100;
+/// `SealedRows::MAX_STAMPS`.
 const MAX_STAMPS: i64 = 20_000;
 /// `ExtensionRecord::MAX_CIPHERTEXT_BYTES` and `Sealed::MAX_CIPHERTEXT_BYTES`.
 const RECORD_MAX_CIPHERTEXT_BYTES: usize = 256 * 1024 * 4 / 3 + 64;
@@ -131,12 +131,31 @@ fn conflict() -> ApiError {
     )
 }
 
-/// Ruby's `to_i` on a parameter.
-fn to_i(value: Option<&Value>) -> i64 {
-    match value {
-        Some(value @ (Value::Number(_) | Value::String(_))) => preferences::integer(value),
-        _ => 0,
+/// The objects of a re-key's list parameter by their `id`; 409 for an item
+/// that is not an object.
+fn sent_by_id(list: Option<&Value>) -> Result<HashMap<String, Map<String, Value>>, ApiError> {
+    let mut sent = HashMap::new();
+    for raw in keys::array(list) {
+        let Value::Object(raw) = raw else {
+            return Err(conflict());
+        };
+        sent.insert(text(&raw, "id"), raw);
     }
+    Ok(sent)
+}
+
+/// `raw[key].to_s`.
+fn text(raw: &Map<String, Value>, key: &str) -> String {
+    raw.get(key).map(params::to_s).unwrap_or_default()
+}
+
+/// 409 unless `raw` was read at `at`, to the millisecond.
+fn read_at(raw: &Map<String, Value>, at: NaiveDateTime) -> Result<(), ApiError> {
+    let read = parse_millis(&text(raw, "updated_at")).ok_or_else(conflict)?;
+    if read != at.and_utc().timestamp_millis() {
+        return Err(conflict());
+    }
+    Ok(())
 }
 
 /// `Time#iso8601(3)` in UTC, as the device echoes it back.
@@ -182,7 +201,7 @@ async fn core_for(pool: &PgPool, account: Uuid) -> Result<Install, ApiError> {
     .await?;
     extensions::find(&mut conn, account, CORE)
         .await?
-        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))
+        .ok_or_else(ApiError::internal)
 }
 
 /// `GET /extensions/aquamarine/encryption/:collection/records`: every page
@@ -223,17 +242,7 @@ async fn core_records(
         .bind(ctx.account.id)
         .fetch_all(&state.pool)
         .await?;
-        let stamps = rows
-            .iter()
-            .map(|row| {
-                let at: NaiveDateTime = row.try_get("updated_at")?;
-                Ok(json!({
-                    "id": row.try_get::<Uuid, _>("id")?.to_string(),
-                    "updated_at": at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
-                }))
-            })
-            .collect::<Result<Vec<_>, sqlx::Error>>()?;
-        return Ok(Json(Value::Array(stamps)));
+        return Ok(Json(records::stamps(&rows)?));
     }
 
     let columns = format!(
@@ -241,13 +250,7 @@ async fn core_records(
         core.fields.join(", ")
     );
     let rows = if params.has("ids") {
-        let text = params.text("ids");
-        let ids: Vec<Uuid> = text
-            .split(',')
-            .filter(|id| super::extension_records::uuid_text(id))
-            .take(BATCH)
-            .filter_map(|id| Uuid::parse_str(id).ok())
-            .collect();
+        let ids = records::batch_ids(&params.text("ids"));
         sqlx::query(&format!(
             "SELECT {columns} FROM {table} WHERE account_id = $1{scope} AND id = ANY($2) ORDER BY id"
         ))
@@ -256,7 +259,7 @@ async fn core_records(
         .fetch_all(&state.pool)
         .await?
     } else {
-        let offset = to_i(params.get("offset")).max(0);
+        let offset = params.get("offset").map_or(0, records::to_i).max(0);
         sqlx::query(&format!(
             "SELECT {columns} FROM {table} WHERE account_id = $1{scope} ORDER BY id LIMIT {PAGE} OFFSET $2"
         ))
@@ -325,12 +328,15 @@ impl FromRequestParts<AppState> for Target {
 }
 
 /// A member whose account key held the old key, or who gets the first.
+#[derive(sqlx::FromRow)]
 struct Person {
+    #[sqlx(rename = "id")]
     key_id: Uuid,
     name: String,
 }
 
 /// A member's key token that held the old key.
+#[derive(sqlx::FromRow)]
 struct Token {
     id: Uuid,
     name: Option<String>,
@@ -343,17 +349,6 @@ const MEMBER_IDENTITIES: &str = "SELECT u.identity_id FROM memberships m JOIN us
 const PERSON_COLUMNS: &str = "k.id, COALESCE(u.name, i.email_address) AS name FROM identity_keys k \
     JOIN identities i ON i.id = k.identity_id LEFT JOIN users u ON u.identity_id = i.id";
 
-fn people(rows: &[sqlx::postgres::PgRow]) -> Result<Vec<Person>, sqlx::Error> {
-    rows.iter()
-        .map(|row| {
-            Ok(Person {
-                key_id: row.try_get("id")?,
-                name: row.try_get("name")?,
-            })
-        })
-        .collect()
-}
-
 /// `previous_people`: members whose current account key held `version`.
 async fn previous_people(
     conn: &mut PgConnection,
@@ -362,7 +357,7 @@ async fn previous_people(
     collection: &str,
     version: i32,
 ) -> Result<Vec<Person>, ApiError> {
-    let rows = sqlx::query(&format!(
+    Ok(sqlx::query_as(&format!(
         "SELECT {PERSON_COLUMNS} WHERE k.retired_at IS NULL AND k.identity_id IN ({MEMBER_IDENTITIES}) \
          AND k.id IN (SELECT identity_key_id FROM collection_keys WHERE account_id = $1 \
          AND extension_id = $2 AND collection = $3 AND key_version = $4) ORDER BY k.created_at"
@@ -372,8 +367,7 @@ async fn previous_people(
     .bind(collection)
     .bind(version)
     .fetch_all(&mut *conn)
-    .await?;
-    Ok(people(&rows)?)
+    .await?)
 }
 
 /// `everyone`: every member's current account key; refused while a member
@@ -394,14 +388,13 @@ async fn everyone(conn: &mut PgConnection, account: Uuid) -> Result<Vec<Person>,
             names.join(", ")
         )));
     }
-    let rows = sqlx::query(&format!(
+    Ok(sqlx::query_as(&format!(
         "SELECT {PERSON_COLUMNS} WHERE k.retired_at IS NULL AND k.identity_id IN ({MEMBER_IDENTITIES}) \
          ORDER BY k.created_at"
     ))
     .bind(account)
     .fetch_all(&mut *conn)
-    .await?;
-    Ok(people(&rows)?)
+    .await?)
 }
 
 /// `previous_tokens`: members' key tokens that held `version`, less the
@@ -415,7 +408,7 @@ async fn previous_tokens(
     version: i32,
     revoked: &[Uuid],
 ) -> Result<Vec<Token>, ApiError> {
-    let rows = sqlx::query(&format!(
+    Ok(sqlx::query_as(&format!(
         "SELECT s.id, s.name FROM sessions s WHERE s.identity_id IN ({MEMBER_IDENTITIES}) \
          AND s.secret_digest IS NOT NULL AND s.public_key IS NOT NULL AND s.token_certificate IS NOT NULL \
          AND s.id IN (SELECT session_id FROM collection_keys WHERE account_id = $1 \
@@ -428,16 +421,7 @@ async fn previous_tokens(
     .bind(version)
     .bind(revoked)
     .fetch_all(&mut *conn)
-    .await?;
-    Ok(rows
-        .iter()
-        .map(|row| {
-            Ok(Token {
-                id: row.try_get("id")?,
-                name: row.try_get("name")?,
-            })
-        })
-        .collect::<Result<_, sqlx::Error>>()?)
+    .await?)
 }
 
 /// `PUT /extensions/:extension_id/encryption/:collection`.
@@ -495,7 +479,7 @@ async fn update(
         ));
     };
     let version = current.unwrap_or(0) + 1;
-    if to_i(params.get("key_version")) != version {
+    if params.get("key_version").map_or(0, records::to_i) != version {
         return Err(refuse(format!("key version must be {version}")));
     }
     let version_column =
@@ -517,21 +501,7 @@ async fn update(
         ));
     }
 
-    let asked: Vec<Uuid> = keys::array(params.get("revoke_session_ids"))
-        .iter()
-        .filter_map(|v| keys::uuid_of(Some(v)))
-        .collect();
-    let revoked: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM sessions WHERE identity_id = $1 AND id = ANY($2)")
-            .bind(identity)
-            .bind(&asked)
-            .fetch_all(&mut *tx)
-            .await?;
-    if revoked.contains(&ctx.session.id) {
-        return Err(refuse(
-            "the session making this change cannot revoke itself",
-        ));
-    }
+    let revoked = keys::revoked(&mut tx, &ctx, &params).await?;
     // Turning encryption on gives every member the key; a re-key keeps
     // everyone who held the old one, except revoked tokens.
     let (people, tokens) = match current {
@@ -684,6 +654,7 @@ async fn update(
 }
 
 /// One stored record of the collection, locked for the move.
+#[derive(sqlx::FromRow)]
 struct Stored {
     id: Uuid,
     updated_at: NaiveDateTime,
@@ -703,28 +674,20 @@ async fn rewrite_records(
     params: &Params,
     changes: &mut Changes,
 ) -> Result<(), ApiError> {
-    let mut sent: HashMap<String, Map<String, Value>> = HashMap::new();
-    for raw in keys::array(params.get("records")) {
-        let Value::Object(raw) = raw else {
-            return Err(conflict());
-        };
-        let id = raw.get("id").map(params::to_s).unwrap_or_default();
-        sent.insert(id, raw);
-    }
-
+    let sent = sent_by_id(params.get("records"))?;
     let core = if install.core() {
         core(collection)
     } else {
         None
     };
-    let rows = match core {
+    let stored: Vec<Stored> = match core {
         Some(core) => {
             let body = if core.table == "pages" {
                 "body <> ''"
             } else {
                 "false"
             };
-            sqlx::query(&format!(
+            sqlx::query_as(&format!(
                 "SELECT id, updated_at, {body} AS had_body FROM {} WHERE account_id = $1{} ORDER BY id FOR UPDATE",
                 core.table, core.scope
             ))
@@ -732,7 +695,7 @@ async fn rewrite_records(
             .fetch_all(&mut *tx)
             .await?
         }
-        None => sqlx::query(
+        None => sqlx::query_as(
             "SELECT id, updated_at, false AS had_body FROM extension_records WHERE account_id = $1 \
                  AND extension_id = $2 AND collection = $3 ORDER BY id FOR UPDATE",
         )
@@ -742,16 +705,6 @@ async fn rewrite_records(
         .fetch_all(&mut *tx)
         .await?,
     };
-    let stored = rows
-        .iter()
-        .map(|row| {
-            Ok(Stored {
-                id: row.try_get("id")?,
-                updated_at: row.try_get("updated_at")?,
-                had_body: row.try_get("had_body")?,
-            })
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
 
     let mut ids: Vec<String> = stored.iter().map(|r| r.id.to_string()).collect();
     ids.sort();
@@ -761,20 +714,12 @@ async fn rewrite_records(
         return Err(conflict());
     }
     for record in &stored {
-        let raw = &sent[&record.id.to_string()];
-        let at = parse_millis(&raw.get("updated_at").map(params::to_s).unwrap_or_default())
-            .ok_or_else(conflict)?;
-        if at != record.updated_at.and_utc().timestamp_millis() {
-            return Err(conflict());
-        }
+        read_at(&sent[&record.id.to_string()], record.updated_at)?;
     }
 
     let now = time::now();
     for record in &stored {
-        let ciphertext = sent[&record.id.to_string()]
-            .get("ciphertext")
-            .map(params::to_s)
-            .unwrap_or_default();
+        let ciphertext = text(&sent[&record.id.to_string()], "ciphertext");
         let (limit, too_large) = match core {
             Some(_) => (
                 SEALED_MAX_CIPHERTEXT_BYTES,
@@ -840,6 +785,15 @@ async fn rewrite_records(
 const ATTACHED: &[&str] = &["suggestion_decisions", "page_ai_comments"];
 const ATTACHED_MAX_CIPHERTEXT_BYTES: usize = 128 * 1024;
 
+fn attached_ciphertext(ciphertext: &str) -> Result<(), ApiError> {
+    if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(ciphertext) {
+        return Err(params::invalid(&[
+            "Ciphertext is not an encrypted value".into()
+        ]));
+    }
+    Ok(())
+}
+
 fn attached_union(columns: &str) -> String {
     ATTACHED
         .iter()
@@ -859,7 +813,7 @@ async fn core_attached(
     if ctx.session.runner() {
         return Err(ApiError::forbidden(RUNNER_REFUSED));
     }
-    let offset = to_i(params.get("offset")).max(0);
+    let offset = params.get("offset").map_or(0, records::to_i).max(0);
     let rows = sqlx::query(&format!(
         "SELECT * FROM ({}) a ORDER BY id LIMIT {PAGE} OFFSET $2",
         attached_union("id, updated_at, data, ciphertext, key_version")
@@ -896,14 +850,7 @@ async fn rewrite_attached(
     version: i32,
     params: &Params,
 ) -> Result<(), ApiError> {
-    let mut sent: HashMap<String, Map<String, Value>> = HashMap::new();
-    for raw in keys::array(params.get("attached")) {
-        let Value::Object(raw) = raw else {
-            return Err(conflict());
-        };
-        let id = raw.get("id").map(params::to_s).unwrap_or_default();
-        sent.insert(id, raw);
-    }
+    let sent = sent_by_id(params.get("attached"))?;
     for table in ATTACHED {
         sqlx::query(&format!(
             "SELECT id FROM {table} WHERE account_id = $1 ORDER BY id FOR UPDATE"
@@ -912,7 +859,7 @@ async fn rewrite_attached(
         .execute(&mut *tx)
         .await?;
     }
-    let rows = sqlx::query(&format!(
+    let rows: Vec<(Uuid, NaiveDateTime, String)> = sqlx::query_as(&format!(
         "SELECT * FROM ({}) a ORDER BY id",
         attached_union("id, updated_at, tableoid::regclass::text AS source")
     ))
@@ -923,22 +870,11 @@ async fn rewrite_attached(
         return Err(conflict());
     }
     let now = time::now();
-    for row in &rows {
-        let id: Uuid = row.try_get("id")?;
-        let at: NaiveDateTime = row.try_get("updated_at")?;
-        let source: String = row.try_get("source")?;
+    for (id, at, source) in rows {
         let raw = sent.get(&id.to_string()).ok_or_else(conflict)?;
-        let read = parse_millis(&raw.get("updated_at").map(params::to_s).unwrap_or_default())
-            .ok_or_else(conflict)?;
-        if read != at.and_utc().timestamp_millis() {
-            return Err(conflict());
-        }
-        let ciphertext = raw.get("ciphertext").map(params::to_s).unwrap_or_default();
-        if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(&ciphertext) {
-            return Err(params::invalid(&[
-                "Ciphertext is not an encrypted value".into()
-            ]));
-        }
+        read_at(raw, at)?;
+        let ciphertext = text(raw, "ciphertext");
+        attached_ciphertext(&ciphertext)?;
         let table = ATTACHED
             .iter()
             .find(|t| **t == source)
@@ -967,15 +903,7 @@ async fn rewrite_attachments(
     version: i32,
     params: &Params,
 ) -> Result<(), ApiError> {
-    let mut sent: HashMap<String, String> = HashMap::new();
-    for raw in keys::array(params.get("attachments")) {
-        let Value::Object(raw) = raw else {
-            return Err(conflict());
-        };
-        let id = raw.get("id").map(params::to_s).unwrap_or_default();
-        let ciphertext = raw.get("ciphertext").map(params::to_s).unwrap_or_default();
-        sent.insert(id, ciphertext);
-    }
+    let sent = sent_by_id(params.get("attachments"))?;
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM attachments WHERE account_id = $1 AND sealed ORDER BY id FOR UPDATE",
     )
@@ -986,15 +914,14 @@ async fn rewrite_attachments(
         return Err(conflict());
     }
     for id in ids {
-        let ciphertext = sent.get(&id.to_string()).ok_or_else(conflict)?;
-        if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(ciphertext) {
-            return Err(params::invalid(&[
-                "Ciphertext is not an encrypted value".into()
-            ]));
-        }
+        let ciphertext = text(
+            sent.get(&id.to_string()).ok_or_else(conflict)?,
+            "ciphertext",
+        );
+        attached_ciphertext(&ciphertext)?;
         sqlx::query("UPDATE attachments SET ciphertext = $2, key_version = $3 WHERE id = $1")
             .bind(id)
-            .bind(ciphertext)
+            .bind(&ciphertext)
             .bind(version)
             .execute(&mut *tx)
             .await?;
