@@ -11,21 +11,14 @@ const lecture = (extra: Partial<CalendarEvent> = {}) => ({
 }) as CalendarEvent;
 const starts = (events: CalendarEvent[]) => events.map((e) => e.starts_at);
 
-describe("repeat rules", () => {
-  it.each([
-    ["FREQ=WEEKLY;BYDAY=MO,WE", "FREQ=WEEKLY;BYDAY=MO,WE"],
-    ["freq=weekly;byday=we,mo;interval=2", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"],
-    ["RRULE:FREQ=DAILY;COUNT=5", "FREQ=DAILY;COUNT=5"],
-    ["FREQ=MONTHLY;UNTIL=20261212", "FREQ=MONTHLY;UNTIL=20261212"],
-    ["FREQ=WEEKLY;UNTIL=20261212T000000Z", "FREQ=WEEKLY;UNTIL=20261212"],
-    ["weekdays", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"],
-    ["yearly", "FREQ=YEARLY"]
-  ])("%s is written %s", (text, written) => {
-    expect(formatRule(parseRule(text)!)).toBe(written);
-  });
-
-  it.each(["", "sometimes", "FREQ=HOURLY", "FREQ=WEEKLY;BYDAY=XX", "FREQ=MONTHLY;BYDAY=MO", "FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;COUNT=3;UNTIL=20261212", "BYDAY=MO"])("“%s” is no rule", (text) => {
-    expect(parseRule(text)).toBeNull();
+// Rules and the days they meet on are tested in
+// crates/aquamarine-core/src/recurrence.rs; these test the clock and the
+// writes built on them here.
+describe("rules from the WebAssembly build", () => {
+  it("round-trip through JSON with an absent end left out", () => {
+    expect(parseRule("FREQ=WEEKLY;BYDAY=WE,MO;COUNT=4")).toEqual({ freq: "WEEKLY", interval: 1, days: [0, 2], count: 4 });
+    expect(parseRule("sometimes")).toBeNull();
+    expect(formatRule({ freq: "MONTHLY", interval: 2, days: [], until: "2026-12-12" })).toBe("FREQ=MONTHLY;INTERVAL=2;UNTIL=20261212");
   });
 });
 
