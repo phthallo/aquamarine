@@ -20,11 +20,23 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::mcp::{self, Client, Failure};
-use super::{decrypt, http_config, internal, oauth, require_ai_enabled, settings, text_param};
+use super::{
+    decrypt, http_config, internal, oauth, require_ai_enabled, set_secret, settings, text_param,
+};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
 use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, encryption, site, time, verifier};
+
+/// The secrets a server write sends.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SecretsPatch {
+    #[serde(deserialize_with = "super::scalar")]
+    header_value: Option<Value>,
+    #[serde(deserialize_with = "super::scalar")]
+    oauth_client_secret: Option<Value>,
+}
 
 /// What a server write may set, besides its secrets; nulls among the
 /// allowed tools are dropped.
@@ -324,6 +336,7 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<McpServer>), ApiError> {
+    let secrets: SecretsPatch = params.parse()?;
     let mut server = Stored {
         id: Uuid::nil(),
         name: None,
@@ -331,9 +344,9 @@ async fn create(
         enabled: true,
         auth_kind: Some("none".into()),
         header_name: None,
-        header_value: text_param(params.scalar("header_value")).flatten(),
+        header_value: text_param(secrets.header_value).flatten(),
         oauth_client_id: None,
-        oauth_client_secret: text_param(params.scalar("oauth_client_secret")).flatten(),
+        oauth_client_secret: text_param(secrets.oauth_client_secret).flatten(),
         oauth_tokens: None,
         oauth_client_information: None,
         tools: json!([]),
@@ -380,14 +393,9 @@ async fn update(
     let before = find(&mut tx, ctx.user.id, &id).await?;
     let mut server = before.clone();
     server.assign(&params)?;
-    for (key, field) in [
-        ("header_value", &mut server.header_value),
-        ("oauth_client_secret", &mut server.oauth_client_secret),
-    ] {
-        if let Some(value) = params.scalar(key).filter(|v| params::present(v)) {
-            *field = params::string(value);
-        }
-    }
+    let secrets: SecretsPatch = params.parse()?;
+    set_secret(secrets.header_value, &mut server.header_value);
+    set_secret(secrets.oauth_client_secret, &mut server.oauth_client_secret);
     server.validate().await?;
     let url_changed = server.url != before.url;
     if url_changed {

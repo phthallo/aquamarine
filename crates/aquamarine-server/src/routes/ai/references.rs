@@ -7,7 +7,7 @@ use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use crate::ApiError;
-use crate::params::{self, Params};
+use crate::params;
 
 pub(super) const MAX_CANDIDATES: usize = 20;
 const MAX_ID: usize = 100;
@@ -60,10 +60,10 @@ impl Candidate {
 /// `candidates`: at most 20, each with a unique id, a kind and a title; a
 /// `record` also names its collection.
 pub(super) fn candidates(
-    params: &Params,
+    sent: Option<&Value>,
     kinds: &[&'static str],
 ) -> Result<Vec<Candidate>, ApiError> {
-    let sent = match params.get("candidates") {
+    let sent = match sent {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(sent)) => sent,
         Some(_) => return Err(params::invalid(&["Candidates must be a list".into()])),

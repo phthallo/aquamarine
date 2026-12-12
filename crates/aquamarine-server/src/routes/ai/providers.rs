@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::{
     base_url, base_url_problem, decrypt, http_config, internal, key_hint, require_ai_enabled,
-    stream, stream_http_config, text_param,
+    set_secret, stream, stream_http_config, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule, Session};
 use crate::params::{self, Params, Patch};
@@ -35,6 +35,16 @@ struct ProviderPatch {
     base_url: Patch<String>,
     model: Patch<String>,
     selected: Patch<bool>,
+}
+
+/// What a provider write sends for the key.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct KeyPatch {
+    #[serde(deserialize_with = "super::scalar")]
+    api_key: Option<Value>,
+    #[serde(deserialize_with = "super::flag")]
+    clear_key: bool,
 }
 
 pub struct ProvidersController;
@@ -356,7 +366,7 @@ async fn create(
         kind: None,
         base_url: None,
         model: None,
-        api_key: text_param(params.scalar("api_key")).flatten(),
+        api_key: text_param(params.parse::<KeyPatch>()?.api_key).flatten(),
         selected: false,
         created_at: now,
     };
@@ -409,12 +419,9 @@ async fn update(
     let before = find(&mut tx, ctx.user.id, &id).await?;
     let mut provider = before.clone();
     provider.assign(&params)?;
-    if let Some(key) = params.scalar("api_key")
-        && params::present(key)
-    {
-        provider.api_key = params::string(key);
-    }
-    if params.get("clear_key").and_then(params::boolean) == Some(true) {
+    let key: KeyPatch = params.parse()?;
+    set_secret(key.api_key, &mut provider.api_key);
+    if key.clear_key {
         provider.api_key = None;
     }
     provider.validate().await?;

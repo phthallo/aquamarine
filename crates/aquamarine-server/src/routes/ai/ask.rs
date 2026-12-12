@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -87,8 +88,13 @@ async fn create(
     let Some(key) = key.filter(|k| enabled && !params::blank(k)) else {
         return Err(ApiError::forbidden("ask not set up"));
     };
-    let question =
-        params::strip(&params.get("question").map(params::to_s).unwrap_or_default()).to_string();
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        #[serde(deserialize_with = "super::stripped")]
+        question: String,
+    }
+    let question = params.parse::<Sent>()?.question;
     if question.is_empty() {
         return Ok(failed("Ask something first.", &[]));
     }

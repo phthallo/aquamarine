@@ -19,6 +19,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -292,8 +293,27 @@ impl Known {
     }
 }
 
-fn paragraphs(params: &Params) -> Result<Vec<Paragraph>, ApiError> {
-    let Some(Value::Array(sent)) = params.get("paragraphs") else {
+/// What a request for suggestions sends.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Sent {
+    paragraphs: Option<Value>,
+    anchor_date: Option<Value>,
+    note: Option<Value>,
+    candidates: Option<Value>,
+    known: Option<Value>,
+    /// For encrypted notes, this covers the decision model too: the app
+    /// names its host in the opt-in.
+    #[serde(deserialize_with = "super::flag")]
+    allow_sealed: bool,
+    #[serde(deserialize_with = "super::flag")]
+    checks: bool,
+    #[serde(deserialize_with = "super::flag")]
+    checks_only: bool,
+}
+
+fn paragraphs(sent: Option<&Value>) -> Result<Vec<Paragraph>, ApiError> {
+    let Some(Value::Array(sent)) = sent else {
         return Err(params::invalid(&["Paragraphs can't be blank".into()]));
     };
     if sent.len() > MAX_PARAGRAPHS {
@@ -334,8 +354,8 @@ fn paragraphs(params: &Params) -> Result<Vec<Paragraph>, ApiError> {
 
 /// `known`, each with a two-number `span`. One without a `paragraph_id`
 /// belongs to the only paragraph sent.
-fn known(params: &Params) -> Vec<Known> {
-    let Some(Value::Array(sent)) = params.get("known") else {
+fn known(sent: Option<&Value>) -> Vec<Known> {
+    let Some(Value::Array(sent)) = sent else {
         return Vec::new();
     };
     sent.iter()
@@ -369,8 +389,8 @@ fn refused(status: StatusCode, message: &str) -> ApiError {
 }
 
 /// `anchor_date`: the note's own day, which relative dates are read from.
-fn anchor_date(params: &Params) -> Result<Option<NaiveDate>, ApiError> {
-    match params.get("anchor_date").filter(|v| !v.is_null()) {
+fn anchor_date(sent: Option<&Value>) -> Result<Option<NaiveDate>, ApiError> {
+    match sent {
         None => Ok(None),
         Some(value) => NaiveDate::parse_from_str(&params::to_s(value), "%Y-%m-%d")
             .map(Some)
@@ -385,8 +405,8 @@ const MAX_LABEL: usize = 60;
 
 /// `note`: the note's title, tags and the kind the app guessed, as the
 /// one line the extract prompt reads, or `None` when it says nothing.
-fn about_note(params: &Params) -> Result<Option<String>, ApiError> {
-    let Some(Value::Object(note)) = params.get("note") else {
+fn about_note(sent: Option<&Value>) -> Result<Option<String>, ApiError> {
+    let Some(Value::Object(note)) = sent else {
         return Ok(None);
     };
     let title = note
@@ -465,18 +485,18 @@ async fn create(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     require_ai_enabled(&ctx.user)?;
-    let paragraphs = paragraphs(&params)?;
-    let anchor = anchor_date(&params)?;
-    let about = about_note(&params)?;
-    let candidates = references::candidates(&params, &CANDIDATE_KINDS)?;
-    let known = known(&params);
+    let sent: Sent = params.parse()?;
+    let paragraphs = paragraphs(sent.paragraphs.as_ref())?;
+    let anchor = anchor_date(sent.anchor_date.as_ref())?;
+    let about = about_note(sent.note.as_ref())?;
+    let candidates = references::candidates(sent.candidates.as_ref(), &CANDIDATE_KINDS)?;
+    let known = known(sent.known.as_ref());
     let values = values::spec(&params)?;
     let mut conn = state.pool.acquire().await?;
-    let allow_sealed = params.get("allow_sealed").and_then(params::boolean) == Some(true);
     let sealed = sealed::current_version(&mut conn, ctx.account.id, "pages")
         .await?
         .is_some();
-    if sealed && !allow_sealed {
+    if sealed && !sent.allow_sealed {
         return Err(refused(
             StatusCode::CONFLICT,
             "Notes in this workspace are encrypted, so they are not sent to a model.",
@@ -491,8 +511,6 @@ async fn create(
     let provider = providers::load(&mut conn, chosen)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    // For encrypted notes, `allow_sealed` covers the decision model too: the
-    // app names its host in the opt-in.
     let decision = Saved::load(&mut conn, ctx.user.id).await?.model_to_ask();
     drop(conn);
 
@@ -516,7 +534,7 @@ async fn create(
         anchor: anchor.unwrap_or(today),
         order,
     };
-    let want_checks = params.get("checks").and_then(params::boolean) == Some(true);
+    let want_checks = sent.checks;
     let request = format!(
         "{}\n{}\n{}\n{}",
         order.unwrap_or_default(),
@@ -553,8 +571,7 @@ async fn create(
         .collect();
     // A checks-only request never reads records: a paragraph not in memory
     // is only checked, and nothing is kept for it.
-    let checks_only =
-        want_checks && params.get("checks_only").and_then(params::boolean) == Some(true);
+    let checks_only = want_checks && sent.checks_only;
     let unread: Vec<bool> = found.iter().map(Option::is_none).collect();
     if checks_only {
         for each in found.iter_mut().filter(|f| f.is_none()) {

@@ -9,6 +9,7 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgQueryResult;
 use sqlx::{FromRow, PgConnection, Row};
@@ -71,7 +72,6 @@ const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remo
 /// The `kind` of the undo record that holds a note's earlier ciphertext.
 pub(crate) const SEALED_PAGE_UNDO: &str = "sealed_page";
 
-pub(super) struct Action {
 text_column! {
     /// Where a change an AI run or an MCP client made stands.
     ActionStatus {
@@ -85,6 +85,7 @@ text_column! {
 }
 
 #[derive(FromRow)]
+pub(super) struct Action {
     pub(super) id: Uuid,
     pub(super) user_id: Uuid,
     pub(super) remote_mcp_server_id: Option<Uuid>,
@@ -224,8 +225,16 @@ async fn index(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    let status = params.get("status").and_then(Value::as_str);
-    let waiting = params.get("auto_apply").and_then(params::boolean) == Some(true);
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        status: Option<Value>,
+        #[serde(deserialize_with = "super::flag")]
+        auto_apply: bool,
+    }
+    let sent: Sent = params.parse()?;
+    let status = sent.status.as_ref().and_then(Value::as_str);
+    let waiting = sent.auto_apply;
     if ctx.session.runner() && !waiting {
         return Err(ApiError::forbidden(RUNNER_ONLY));
     }
@@ -416,16 +425,16 @@ async fn apply(
 ) -> Result<Response, ApiError> {
     require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
     runner_may_decide(&ctx, &state, &id).await?;
-    if ctx.session.runner() && params.get("sealed").is_none_or(Value::is_null) {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        sealed: Option<Value>,
+    }
+    let sealed = params.parse::<Sent>()?.sealed;
+    if ctx.session.runner() && sealed.is_none() {
         return Err(ApiError::forbidden(RUNNER_ONLY));
     }
-    decide(
-        ctx,
-        state,
-        id,
-        Step::Apply(sealed_event(params.get("sealed"))),
-    )
-    .await
+    decide(ctx, state, id, Step::Apply(sealed_event(sealed.as_ref()))).await
 }
 
 async fn reject(
@@ -733,21 +742,28 @@ async fn batch(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
-    let decision = params.get("decision").and_then(Value::as_str).unwrap_or("");
-    let sent: Vec<String> = match params.get("ids") {
-        Some(Value::Array(ids)) => ids.iter().map(params::to_s).collect(),
-        _ => Vec::new(),
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        decision: Option<Value>,
+        ids: Option<Value>,
+        sealed: Option<Value>,
+    }
+    let sent: Sent = params.parse()?;
+    let decision = sent.decision.as_ref().and_then(Value::as_str).unwrap_or("");
+    let ids: Option<Vec<String>> = match &sent.ids {
+        Some(Value::Array(ids)) => Some(ids.iter().map(params::to_s).collect()),
+        _ => None,
     };
     if decision != "undo" {
-        require_ai(&ctx, &state, &sent).await?;
+        require_ai(&ctx, &state, ids.as_deref().unwrap_or_default()).await?;
     }
     let unprocessable = |message: &str| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
     if !["accept", "skip", "undo"].contains(&decision) {
         return Err(unprocessable("Decision must be accept, skip or undo."));
     }
-    let ids = match params.get("ids") {
-        Some(Value::Array(_)) => sent,
-        _ => return Err(unprocessable("Name the changes to decide.")),
+    let Some(ids) = ids else {
+        return Err(unprocessable("Name the changes to decide."));
     };
     if ids.is_empty() || ids.len() > BATCH_LIMIT {
         return Err(unprocessable(&format!(
@@ -757,7 +773,7 @@ async fn batch(
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
         let step = match decision {
-            "accept" => Step::Apply(sealed_event(params.get("sealed").and_then(|s| s.get(&id)))),
+            "accept" => Step::Apply(sealed_event(sent.sealed.as_ref().and_then(|s| s.get(&id)))),
             "skip" => Step::Reject,
             _ => Step::Undo,
         };
@@ -787,7 +803,12 @@ async fn edit(
 ) -> Result<Response, ApiError> {
     require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
     let unprocessable = |message: String| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
-    let Some(Value::Object(arguments)) = params.get("arguments") else {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        arguments: Option<Value>,
+    }
+    let Some(Value::Object(arguments)) = params.parse::<Sent>()?.arguments else {
         return Err(unprocessable("Arguments must be an object.".into()));
     };
     let mut tx = state.pool.begin().await?;
@@ -809,10 +830,10 @@ async fn edit(
     let Some(tool) = tool else {
         return Err(unprocessable("This change cannot be edited.".into()));
     };
-    if let Some(problem) = toolbox::argument_problem(&tool.input_schema, arguments) {
+    if let Some(problem) = toolbox::argument_problem(&tool.input_schema, &arguments) {
         return Err(unprocessable(problem));
     }
-    let args = tool.sent_args(&Value::Object(arguments.clone()));
+    let args = tool.sent_args(&Value::Object(arguments));
     let summary = toolbox::summary(
         &mut tx,
         &tool,

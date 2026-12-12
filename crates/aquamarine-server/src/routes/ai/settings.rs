@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::Value;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -149,7 +150,18 @@ async fn update(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<AiSettings>, ApiError> {
-    let instructions = params.scalar("ai_instructions").and_then(params::string);
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        #[serde(deserialize_with = "super::scalar")]
+        ai_instructions: Option<Value>,
+        #[serde(deserialize_with = "super::scalar")]
+        ai_about_me: Option<Value>,
+        #[serde(deserialize_with = "super::scalar")]
+        ai_enabled: Option<Value>,
+    }
+    let sent: Sent = params.parse()?;
+    let instructions = sent.ai_instructions.as_ref().and_then(params::string);
     if instructions
         .as_ref()
         .is_some_and(|text| text.chars().count() > INSTRUCTIONS_LIMIT)
@@ -159,7 +171,7 @@ async fn update(
             format!("Ai instructions is too long (maximum is {INSTRUCTIONS_LIMIT} characters)"),
         ));
     }
-    let about_me = params.scalar("ai_about_me").and_then(params::string);
+    let about_me = sent.ai_about_me.as_ref().and_then(params::string);
     if about_me
         .as_ref()
         .is_some_and(|text| text.chars().count() > ABOUT_ME_LIMIT)
@@ -188,7 +200,7 @@ async fn update(
     let mut enabled = ctx.user.ai_enabled;
     // A null or "" casts to nil, which the NOT NULL column refuses with a
     // 500 in Rails; here it changes nothing.
-    if let Some(value) = params.scalar("ai_enabled").and_then(params::boolean)
+    if let Some(value) = sent.ai_enabled.as_ref().and_then(params::boolean)
         && value != enabled
     {
         let mut tx = sqlx::Connection::begin(&mut *conn).await?;

@@ -11,6 +11,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
@@ -93,7 +94,6 @@ const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids", "quick_tas
 const COLUMNS: &str =
     "id, conversation_id, prompt, reply, status, error, question, context, blocks, created_at";
 
-struct AiRun {
 text_column! {
     /// Where an AI run stands.
     RunStatus {
@@ -105,6 +105,7 @@ text_column! {
 }
 
 #[derive(FromRow)]
+struct AiRun {
     id: Uuid,
     conversation_id: Uuid,
     prompt: String,
@@ -493,12 +494,23 @@ async fn finish(
         runner_drives(&mut conn, &ctx, run.id).await?;
         run
     };
-    let text = |key: &str| params.get(key).and_then(Value::as_str);
-    let failed = params
-        .get("failed")
-        .and_then(params::boolean)
-        .unwrap_or(false);
-    agent::device_finish(&state.pool, run.id, text("reply"), failed, text("error")).await?;
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        reply: Option<Value>,
+        #[serde(deserialize_with = "super::flag")]
+        failed: bool,
+        error: Option<Value>,
+    }
+    let sent: Sent = params.parse()?;
+    agent::device_finish(
+        &state.pool,
+        run.id,
+        sent.reply.as_ref().and_then(Value::as_str),
+        sent.failed,
+        sent.error.as_ref().and_then(Value::as_str),
+    )
+    .await?;
     let mut conn = state.pool.acquire().await?;
     let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
     let mut out = with_actions(&mut conn, std::slice::from_ref(&run), ctx.zone).await?;
@@ -686,21 +698,32 @@ async fn create(
             "Add an AI provider in Settings > Models and tools first.",
         ));
     };
-    let prompt =
-        params::strip(&params.get("prompt").map(params::to_s).unwrap_or_default()).to_string();
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        #[serde(deserialize_with = "super::stripped")]
+        prompt: String,
+        conversation_id: Option<Value>,
+        context: Option<Value>,
+    }
+    let Sent {
+        prompt,
+        conversation_id,
+        context,
+    } = params.parse()?;
     if prompt.is_empty() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Ask something first.",
         ));
     }
-    let conversation = match params.get("conversation_id").filter(|c| params::present(c)) {
+    let conversation = match conversation_id.filter(params::present) {
         Some(id) => {
-            Some(find_conversation(&mut tx, ctx.user.id, ctx.account.id, &params::to_s(id)).await?)
+            Some(find_conversation(&mut tx, ctx.user.id, ctx.account.id, &params::to_s(&id)).await?)
         }
         None => None,
     };
-    let mut context = permitted(params.get("context"));
+    let mut context = permitted(context.as_ref());
     if let Some(conversation) = &conversation {
         let (running, count): (bool, i64) = sqlx::query_as(
             "SELECT COALESCE(bool_or(status = 'running'), false), COUNT(*) FROM ai_runs \

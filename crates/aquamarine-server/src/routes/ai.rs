@@ -6,11 +6,11 @@
 use std::time::Duration;
 
 use axum::Router;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::{ApiError, AppState, encryption, outbound, params};
 
-pub mod actions;
 /// An enum for a text column with a fixed set of values: `as_str` to bind
 /// and answer it, `parse`, and a decode that fails on any other text.
 macro_rules! text_column {
@@ -57,6 +57,7 @@ macro_rules! text_column {
     };
 }
 
+pub mod actions;
 pub(crate) mod agent;
 pub mod ask;
 mod blocks;
@@ -149,10 +150,34 @@ async fn base_url_problem(base_url: Option<String>) -> Result<Option<String>, Ap
     Ok(problem.map(|p| format!("Base url {p}")))
 }
 
+/// A field `permit(:key)` lets through: a scalar or null. An array or an
+/// object counts as not sent.
+fn scalar<'de, D: Deserializer<'de>>(sent: D) -> Result<Option<Value>, D::Error> {
+    Ok(Some(Value::deserialize(sent)?).filter(|v| !v.is_array() && !v.is_object()))
+}
+
+/// A field `ActiveModel::Type::Boolean` casts: set only when the cast is
+/// true.
+fn flag<'de, D: Deserializer<'de>>(sent: D) -> Result<bool, D::Error> {
+    Ok(params::boolean(&Value::deserialize(sent)?) == Some(true))
+}
+
+/// A field as Ruby's `to_s.strip` reads it: "" when not sent.
+fn stripped<'de, D: Deserializer<'de>>(sent: D) -> Result<String, D::Error> {
+    Ok(params::strip(&params::to_s(&Value::deserialize(sent)?)).to_string())
+}
+
 /// `ActiveModel::Type::String` for a permitted parameter: `None` when it
 /// was not sent.
-fn text_param(value: Option<&Value>) -> Option<Option<String>> {
-    value.map(params::string)
+fn text_param(value: Option<Value>) -> Option<Option<String>> {
+    value.as_ref().map(params::string)
+}
+
+/// A secret as a write sends it: a blank one, or none, keeps the saved one.
+fn set_secret(sent: Option<Value>, saved: &mut Option<String>) {
+    if let Some(value) = sent.filter(params::present) {
+        *saved = params::string(&value);
+    }
 }
 
 fn internal(reason: &'static str) -> ApiError {

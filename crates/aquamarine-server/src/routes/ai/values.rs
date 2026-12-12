@@ -2,6 +2,7 @@
 //! number and unit for each paragraph, of what the note tracks (calories, a
 //! budget, time spent). The app shows them as estimates; totals are added up
 //! on the device from the values the person confirmed, never by the model.
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::providers::Stored as Provider;
@@ -68,7 +69,12 @@ impl Spec {
 
 /// `values: { preset, prompt, goal }`, or `None` when the request has none.
 pub(super) fn spec(params: &Params) -> Result<Option<Spec>, ApiError> {
-    let Some(sent) = params.get("values").filter(|v| !v.is_null()) else {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sent {
+        values: Option<Value>,
+    }
+    let Some(sent) = params.parse::<Sent>()?.values else {
         return Ok(None);
     };
     let Value::Object(sent) = sent else {

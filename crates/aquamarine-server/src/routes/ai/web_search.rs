@@ -10,13 +10,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{patch, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::{
     answer, base_url, base_url_problem, decrypt, http_config, internal, key_hint,
-    require_ai_enabled, text_param,
+    require_ai_enabled, set_secret, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -186,6 +187,17 @@ pub(crate) async fn host_and_seal(
     Ok(Some((host, search.seal()?)))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SearchPatch {
+    #[serde(deserialize_with = "super::scalar")]
+    kind: Option<Value>,
+    #[serde(deserialize_with = "super::scalar")]
+    base_url: Option<Value>,
+    #[serde(deserialize_with = "super::scalar")]
+    api_key: Option<Value>,
+}
+
 /// `PATCH` and `PUT /ai/web_search`: creates or replaces the search.
 async fn update(
     ctx: Ctx<WebSearchesController>,
@@ -200,23 +212,19 @@ async fn update(
         base_url: None,
         api_key: None,
     });
-    let kind = params.scalar("kind");
-    if let Some(kind) = kind.filter(|k| params::present(k))
+    let p: SearchPatch = params.parse()?;
+    if let Some(kind) = p.kind.as_ref().filter(|k| params::present(k))
         && params::string(kind) != search.kind
     {
         search.api_key = None;
     }
-    if let Some(kind) = text_param(kind) {
+    if let Some(kind) = text_param(p.kind) {
         search.kind = kind;
     }
-    if let Some(url) = text_param(params.scalar("base_url")) {
+    if let Some(url) = text_param(p.base_url) {
         search.base_url = url;
     }
-    if let Some(key) = params.scalar("api_key")
-        && params::present(key)
-    {
-        search.api_key = params::string(key);
-    }
+    set_secret(p.api_key, &mut search.api_key);
     search.validate().await?;
     let now = time::now();
     match before {

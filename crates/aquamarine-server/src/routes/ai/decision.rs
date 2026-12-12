@@ -17,6 +17,7 @@
 //! provider's key.
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -135,16 +136,27 @@ impl Saved {
         user: Uuid,
         params: &Params,
     ) -> Result<(), ApiError> {
-        let sent = |name: &str| {
-            params
-                .scalar(name)
-                .map(|v| params::string(v).unwrap_or_default())
-        };
-        let format = sent("decision_format");
-        let base_url = sent("decision_base_url");
-        let model = sent("decision_model");
-        let key = sent("decision_api_key").filter(|k| !params::blank(k));
-        let clear = params.get("clear_decision_key").and_then(params::boolean) == Some(true);
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Sent {
+            #[serde(deserialize_with = "super::scalar")]
+            decision_format: Option<Value>,
+            #[serde(deserialize_with = "super::scalar")]
+            decision_base_url: Option<Value>,
+            #[serde(deserialize_with = "super::scalar")]
+            decision_model: Option<Value>,
+            #[serde(deserialize_with = "super::scalar")]
+            decision_api_key: Option<Value>,
+            #[serde(deserialize_with = "super::flag")]
+            clear_decision_key: bool,
+        }
+        let p: Sent = params.parse()?;
+        let text = |sent: Option<Value>| sent.map(|v| params::string(&v).unwrap_or_default());
+        let format = text(p.decision_format);
+        let base_url = text(p.decision_base_url);
+        let model = text(p.decision_model);
+        let key = text(p.decision_api_key).filter(|k| !params::blank(k));
+        let clear = p.clear_decision_key;
         if format.is_none() && base_url.is_none() && model.is_none() && key.is_none() && !clear {
             return Ok(());
         }
