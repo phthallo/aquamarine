@@ -30,7 +30,7 @@ pub enum Target {
 
 /// The text kept when publishing: the note without comments outside kept
 /// code (`Publication.strip_comments`). Unlike [`super::parse`], a `%%` in
-/// the frontmatter opens a comment too. A column layout keeps its marker
+/// the frontmatter opens a comment too, which ends with the frontmatter. A column layout keeps its marker
 /// lines and loses the lines before its first column, which are not shown.
 pub fn snapshot(source: &str) -> String {
     let text = settle(source.to_string(), true, Settle::Comments, Kept::Published).0;
