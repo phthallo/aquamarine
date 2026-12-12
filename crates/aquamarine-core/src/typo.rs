@@ -1,6 +1,6 @@
-//! Typo tolerance for words people write quickly. The client's
-//! `clients/app/src/fuzzy.ts` and `typoDay` in `date_phrases.ts` read the
-//! same words the same way.
+//! Typo tolerance for words people write quickly. The client reads days
+//! with this code too (crates/aquamarine-wasm); its `fuzzy.ts` uses the
+//! same distance for names.
 
 pub const WEEKDAYS: [&str; 7] = [
     "monday",

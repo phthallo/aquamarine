@@ -67,6 +67,9 @@ jobs:
           cache-key: release-app
           packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2 file xdg-utils
 
+      - name: Set up wasm-bindgen
+        uses: ./.github/actions/wasm-bindgen
+
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -180,6 +183,14 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: client-wasm
+
+      - name: Set up wasm-bindgen
+        uses: ./.github/actions/wasm-bindgen
 
       - name: Build the client
         working-directory: clients/app

@@ -1,4 +1,6 @@
 [toolchain]
 channel = "1.95.0"
 components = ["clippy", "rustfmt"]
+# crates/aquamarine-wasm, the client's date parser.
+targets = ["wasm32-unknown-unknown"]
 profile = "minimal"

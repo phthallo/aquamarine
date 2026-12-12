@@ -1,0 +1,981 @@
+//! Day and time phrases in a line of text: the rules `parse_line` reads a
+//! task's day and time with, and the ones note suggestions find in notes,
+//! including the shorthand people write there ("fri", "tmrw", "3p",
+//! "2-4pm", "11/20"). Offsets are byte offsets into the text.
+//!
+//! The patterns follow JavaScript's ASCII-only `\b`, so the client reads
+//! the same phrases it did before this moved here; `regex` has no
+//! lookahead, so a rule's `after` checks the text after a match instead.
+use std::sync::LazyLock;
+
+use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime};
+use regex::{Captures, Regex};
+
+use crate::typo::{self, WEEKDAYS};
+
+/// The rule that named a phrase's day, which decides how sure a match is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DayKind {
+    Relative,
+    Today,
+    Weekday,
+    Week,
+    Iso,
+    MonthDay,
+}
+
+impl DayKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DayKind::Relative => "relative",
+            DayKind::Today => "today",
+            DayKind::Weekday => "weekday",
+            DayKind::Week => "week",
+            DayKind::Iso => "iso",
+            DayKind::MonthDay => "month_day",
+        }
+    }
+}
+
+/// How a numeric date like 11/20 is read: the user's date format when it
+/// names an order, else only when one part is over 12.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateOrder {
+    MonthDay,
+    DayMonth,
+}
+
+impl DateOrder {
+    /// The order a `date_format` preference names, if any.
+    pub fn of_format(format: &str) -> Option<DateOrder> {
+        match format {
+            "mdy" | "month_day" => Some(DateOrder::MonthDay),
+            "dmy" | "day_month" => Some(DateOrder::DayMonth),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatePhrase {
+    pub from: usize,
+    pub to: usize,
+    pub date: Option<NaiveDate>,
+    pub time: Option<NaiveTime>,
+    /// The end of a time range ("2-4pm").
+    pub end: Option<NaiveTime>,
+    pub day: Option<DayKind>,
+    /// The day was written with a typo ("fridy").
+    pub typo: bool,
+}
+
+/// What a rule reads from a match: the phrase without its place.
+#[derive(Default)]
+struct Read {
+    date: Option<NaiveDate>,
+    time: Option<NaiveTime>,
+    end: Option<NaiveTime>,
+    day: Option<DayKind>,
+    typo: bool,
+}
+
+fn on(date: NaiveDate, day: DayKind) -> Option<Read> {
+    Some(Read {
+        date: Some(date),
+        day: Some(day),
+        ..Read::default()
+    })
+}
+
+fn at(hour: u32, minute: u32) -> Option<Read> {
+    Some(Read {
+        time: Some(NaiveTime::from_hms_opt(hour, minute, 0)?),
+        ..Read::default()
+    })
+}
+
+struct Match<'t> {
+    caps: Captures<'t>,
+    text: &'t str,
+    today: NaiveDate,
+    order: Option<DateOrder>,
+}
+
+impl Match<'_> {
+    fn group(&self, i: usize) -> Option<&str> {
+        self.caps.get(i).map(|m| m.as_str())
+    }
+
+    fn number(&self, i: usize) -> Option<u32> {
+        self.group(i)?.parse().ok()
+    }
+
+    fn whole(&self) -> regex::Match<'_> {
+        self.caps.get(0).expect("group 0")
+    }
+
+    fn before(&self) -> &str {
+        &self.text[..self.whole().start()]
+    }
+
+    fn after(&self) -> &str {
+        &self.text[self.whole().end()..]
+    }
+}
+
+struct Rule {
+    pattern: Regex,
+    /// False when the text after a match rules it out, as a negative
+    /// lookahead would.
+    after: Option<fn(&str) -> bool>,
+    read: fn(&Match) -> Option<Read>,
+}
+
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+const MONTH_NAMES: &str = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+/// Day names with their short forms. "mon", "wed", "sat" and "sun" are also
+/// words, so they have a rule of their own.
+const DAY_NAMES: &str =
+    "monday|tuesday|wednesday|thursday|friday|saturday|sunday|tue|tues|weds|thu|thur|thurs|fri";
+const PART_OF_DAY: &str = r"(?:[\t ]+(?:am|pm|morning|afternoon|evening|night))?";
+/// Words before a day that make it a date: "on wed", "nxt sat", "b4 fri".
+const DAY_LEAD: &str = "on|next|nxt|this|by|due|before|b4|until|till";
+
+fn day_name(word: &str) -> Option<&'static str> {
+    let w = word.to_lowercase();
+    let full = match w.as_str() {
+        "tue" | "tues" => "tuesday",
+        "weds" => "wednesday",
+        "thu" | "thur" | "thurs" => "thursday",
+        "fri" => "friday",
+        "mon" => "monday",
+        "wed" => "wednesday",
+        "sat" => "saturday",
+        "sun" => "sunday",
+        other => other,
+    };
+    WEEKDAYS.iter().copied().find(|day| *day == full)
+}
+
+/// `\b`, `\d` as JavaScript reads them: ASCII only.
+fn re(pattern: &str) -> Regex {
+    let pattern = pattern.replace(r"\b", r"(?-u:\b)").replace(r"\d", "[0-9]");
+    Regex::new(&pattern).expect("a valid pattern")
+}
+
+/// `(?![<prefixes>]\d)`.
+fn no_digit_after(rest: &str, prefixes: &[char]) -> bool {
+    let mut chars = rest.chars();
+    match chars.next() {
+        Some(c) if prefixes.contains(&c) => !chars.next().is_some_and(|d| d.is_ascii_digit()),
+        _ => true,
+    }
+}
+
+/// An earlier rule claims its text first.
+static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
+    vec![
+        Rule {
+            pattern: re(r"\b(\d{4})-(\d{2})-(\d{2})\b"),
+            after: None,
+            read: |m| {
+                let date =
+                    NaiveDate::from_ymd_opt(m.group(1)?.parse().ok()?, m.number(2)?, m.number(3)?)?;
+                on(date, DayKind::Iso)
+            },
+        },
+        // "december 4th", "Dec 4", "dec 4, 2027".
+        Rule {
+            pattern: re(&format!(
+                r"(?i)\b({MONTH_NAMES})\.?[\t ]+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?[\t ]+(\d{{4}}))?\b"
+            )),
+            after: Some(|rest| no_digit_after(rest, &[':', '/', '.'])),
+            read: |m| {
+                if word_month(m) {
+                    return None;
+                }
+                month_day(m.today, m.group(1)?, m.number(2)?, m.group(3))
+            },
+        },
+        // "4th december", "4 dec", "the 4th of december".
+        Rule {
+            pattern: re(&format!(
+                r"(?i)\b(?:the[\t ]+)?(\d{{1,2}})(?:st|nd|rd|th)?[\t ]+(?:of[\t ]+)?({MONTH_NAMES})\b(?:,?[\t ]+(\d{{4}})\b)?"
+            )),
+            after: None,
+            read: |m| {
+                if word_month(m) {
+                    return None;
+                }
+                month_day(m.today, m.group(2)?, m.number(1)?, m.group(3))
+            },
+        },
+        // "2-4pm", "9–10:30", "11am-1pm". Without am/pm or minutes it may be
+        // anything ("pages 2-4"), so one of them must be there.
+        Rule {
+            pattern: re(
+                r"(?i)\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?[-–][\t ]?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?\b",
+            ),
+            after: None,
+            read: |m| {
+                let (start_ap, end_ap) = (m.group(3), m.group(6));
+                if start_ap.is_none()
+                    && end_ap.is_none()
+                    && m.group(2).is_none()
+                    && m.group(5).is_none()
+                {
+                    return None;
+                }
+                let end_hour = hour_of(m.number(4)?, end_ap)?;
+                // "2-4pm": the start takes the end's am or pm, unless that
+                // puts it after the end ("11-1pm").
+                let mut start_hour = hour_of(m.number(1)?, start_ap.or(end_ap))?;
+                if let (None, Some(end_ap)) = (start_ap, end_ap)
+                    && start_hour > end_hour
+                {
+                    let other = if end_ap.to_lowercase().starts_with('p') {
+                        "am"
+                    } else {
+                        "pm"
+                    };
+                    start_hour = hour_of(m.number(1)?, Some(other))?;
+                }
+                let (sm, em) = (m.number(2).unwrap_or(0), m.number(5).unwrap_or(0));
+                if !(start_hour <= 23 && end_hour <= 23 && sm <= 59 && em <= 59) {
+                    return None;
+                }
+                Some(Read {
+                    time: NaiveTime::from_hms_opt(start_hour, sm, 0),
+                    end: NaiveTime::from_hms_opt(end_hour, em, 0),
+                    ..Read::default()
+                })
+            },
+        },
+        // "5pm", "3p", "9:30a", "at 5pm", "@ 5pm". A bare "a" needs minutes
+        // ("flat 3a").
+        Rule {
+            pattern: re(
+                r"(?i)(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|p|a)\b",
+            ),
+            after: None,
+            read: |m| {
+                let meridiem = m.group(3)?;
+                if meridiem.eq_ignore_ascii_case("a") && m.group(2).is_none() {
+                    return None;
+                }
+                let hour = hour_of(m.number(1)?, Some(meridiem))?;
+                let minute = m.number(2).unwrap_or(0);
+                if hour > 23 || minute > 59 {
+                    return None;
+                }
+                at(hour, minute)
+            },
+        },
+        // "2:30" without am or pm: 1 to 6 is afternoon, as people mean it in
+        // a plan; "02:30" is as written.
+        Rule {
+            pattern: re(r"(?i)(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2}):(\d{2})\b"),
+            after: None,
+            read: |m| {
+                let (hour, minute) = (m.number(1)?, m.number(2)?);
+                let afternoon = m.group(1)?.len() == 1 && (1..=6).contains(&hour);
+                if hour > 23 || minute > 59 {
+                    return None;
+                }
+                at(if afternoon { hour + 12 } else { hour }, minute)
+            },
+        },
+        // "@ 5": 1 to 7 is afternoon or evening, 8 to 11 morning, as people
+        // mean it in a plan.
+        Rule {
+            pattern: re(r"@[\t ]*(\d{1,2})\b"),
+            after: Some(|rest| no_digit_after(rest, &[':', '.'])),
+            read: |m| {
+                let hour = m.number(1)?;
+                if !(1..=23).contains(&hour) {
+                    return None;
+                }
+                at(plan_hour(hour), 0)
+            },
+        },
+        // "3ish", "at 3ish": as "@ 5", 1 to 7 is afternoon or evening.
+        Rule {
+            pattern: re(r"(?i)(?:\bat[\t ]+)?\b(\d{1,2})[\t ]?ish\b"),
+            after: None,
+            read: |m| {
+                let hour = m.number(1)?;
+                if !(1..=12).contains(&hour) {
+                    return None;
+                }
+                at(plan_hour(hour), 0)
+            },
+        },
+        // "at 3" ending its clause or followed by a day: "drinks friday at
+        // 3", "meet at 3 tmrw", but not "at 3 tables".
+        Rule {
+            pattern: re(r"(?i)\bat[\t ]+(\d{1,2})\b"),
+            after: Some(|rest| {
+                let rest = rest.strip_prefix([':', '.']).unwrap_or(rest);
+                !rest.starts_with(|c: char| c.is_ascii_digit())
+            }),
+            read: |m| {
+                let hour = m.number(1)?;
+                let rest = m.after();
+                let ends = rest
+                    .trim_start_matches(['\t', ' '])
+                    .chars()
+                    .next()
+                    .is_none_or(|c| ",.;!?)]-".contains(c));
+                if !(1..=12).contains(&hour) || !(ends || day_word_ahead(rest)) {
+                    return None;
+                }
+                at(plan_hour(hour), 0)
+            },
+        },
+        Rule {
+            pattern: re(r"(?i)\b(?:at[\t ]+)?(noon|midday|midnight)\b"),
+            after: None,
+            read: |m| {
+                if m.group(1)?.eq_ignore_ascii_case("midnight") {
+                    at(0, 0)
+                } else {
+                    at(12, 0)
+                }
+            },
+        },
+        Rule {
+            pattern: re(r"(?i)\b(today|tdy|tomorrow|tmr|tmrw)\b"),
+            after: None,
+            read: |m| match m.group(1)?.to_lowercase().as_str() {
+                "today" | "tdy" => on(m.today, DayKind::Today),
+                _ => on(m.today + Days::new(1), DayKind::Relative),
+            },
+        },
+        Rule {
+            pattern: re(r"(?i)\b(?:by[\t ]+)?(eod|eow|eom|end of (?:the )?(?:day|week|month))\b"),
+            after: None,
+            read: |m| {
+                let what = m.group(1)?.to_lowercase();
+                // A deadline, unlike "today" in a sentence.
+                if what == "eod" || what.ends_with("day") {
+                    return on(m.today, DayKind::Relative);
+                }
+                if what == "eow" || what.ends_with("week") {
+                    return on(weekday_from(m.today, "friday", true)?, DayKind::Relative);
+                }
+                let first = m.today.with_day(1)?;
+                on((first + Months::new(1)).pred_opt()?, DayKind::Relative)
+            },
+        },
+        Rule {
+            pattern: re(&format!(
+                r"(?i)\b(?:on[\t ]+|next[\t ]+|nxt[\t ]+)?({DAY_NAMES})\b{PART_OF_DAY}"
+            )),
+            after: None,
+            read: |m| {
+                on(
+                    weekday_from(m.today, day_name(m.group(1)?)?, false)?,
+                    DayKind::Weekday,
+                )
+            },
+        },
+        // "mon", "wed", "sat" and "sun" are also words, so they count only
+        // after a word like "on" or "by", before a time ("wed 3pm"), written
+        // as an abbreviation ("wed."), or as a line's label ("mon: gym").
+        Rule {
+            pattern: re(&format!(
+                r"(?i)\b(?:({DAY_LEAD})[\t ]+)?(mon|wed|sat|sun)\b{PART_OF_DAY}"
+            )),
+            after: None,
+            read: |m| {
+                if m.group(1).is_none() && !date_context(m) {
+                    return None;
+                }
+                on(
+                    weekday_from(m.today, day_name(m.group(2)?)?, false)?,
+                    DayKind::Weekday,
+                )
+            },
+        },
+        // A day or "tomorrow" written with a typo: "fridy", "on saterday",
+        // "2moro".
+        Rule {
+            pattern: re(&format!(
+                r"(?i)\b(?:({DAY_LEAD})[\t ]+)?(2?[a-z]{{3,}})\b{PART_OF_DAY}"
+            )),
+            after: None,
+            read: |m| {
+                let mut read = match typo::day(&m.group(2)?.to_lowercase())? {
+                    "tomorrow" => on(m.today + Days::new(1), DayKind::Relative)?,
+                    day => on(weekday_from(m.today, day, false)?, DayKind::Weekday)?,
+                };
+                read.typo = true;
+                Some(read)
+            },
+        },
+        Rule {
+            pattern: re(r"(?i)\b(?:next|nxt)[\t ]+(?:week|wk)\b"),
+            after: None,
+            read: |m| {
+                let from_monday = m.today.weekday().num_days_from_monday();
+                on(
+                    m.today + Days::new(u64::from(7 - from_monday)),
+                    DayKind::Week,
+                )
+            },
+        },
+        Rule {
+            pattern: re(
+                r"(?i)\bin[\t ]+(\d{1,2}|a|an|one|two|three|four|five|six|seven)[\t ]+(days?|wks?|weeks?)\b",
+            ),
+            after: None,
+            read: |m| {
+                let count = m.group(1)?.to_lowercase();
+                let n: u64 = match count.as_str() {
+                    "a" | "an" | "one" => 1,
+                    "two" => 2,
+                    "three" => 3,
+                    "four" => 4,
+                    "five" => 5,
+                    "six" => 6,
+                    "seven" => 7,
+                    digits => digits.parse().ok()?,
+                };
+                let days = if m.group(2)?.to_lowercase().starts_with('d') {
+                    n
+                } else {
+                    n * 7
+                };
+                on(m.today + Days::new(days), DayKind::Relative)
+            },
+        },
+        // 11/20, 20/11/2026. The year, when left out, is the next time that
+        // day comes.
+        Rule {
+            pattern: re(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b"),
+            after: Some(|rest| !rest.starts_with('/')),
+            read: |m| {
+                let (a, b) = (m.number(1)?, m.number(2)?);
+                let year = m.group(3);
+                // "1/2 cup", "3/4 done".
+                if year.is_none() && a < b && a <= 3 && b <= 8 {
+                    return None;
+                }
+                let month_first = match m.order {
+                    Some(order) => order == DateOrder::MonthDay,
+                    None if a <= 12 && b > 12 => true,
+                    None if b <= 12 && a > 12 => false,
+                    None => return None,
+                };
+                let (month, day) = if month_first { (a, b) } else { (b, a) };
+                if let Some(year) = year {
+                    let y: i32 = year.parse().ok()?;
+                    let y = if year.len() == 2 { 2000 + y } else { y };
+                    return on(NaiveDate::from_ymd_opt(y, month, day)?, DayKind::Iso);
+                }
+                let this_year = m.today.year();
+                let date = NaiveDate::from_ymd_opt(this_year, month, day)?;
+                let date = if date < m.today {
+                    NaiveDate::from_ymd_opt(this_year + 1, month, day)?
+                } else {
+                    date
+                };
+                on(date, DayKind::Iso)
+            },
+        },
+        Rule {
+            pattern: re(r"(?i)\b(?:by|due)[\t ]+(?:the[\t ]+)?(\d{1,2})(?:st|nd|rd|th)?\b"),
+            after: Some(|rest| !rest.starts_with('/')),
+            read: |m| {
+                let day = m.number(1)?;
+                if !(1..=31).contains(&day) {
+                    return None;
+                }
+                on(super::day_of_month(m.today, day), DayKind::MonthDay)
+            },
+        },
+    ]
+});
+
+/// 1 to 7 is afternoon or evening, as people mean an hour in a plan.
+fn plan_hour(hour: u32) -> u32 {
+    if hour <= 7 { hour + 12 } else { hour }
+}
+
+/// An hour on the 24-hour clock; with "am"/"pm" (or "a"/"p") it must be on
+/// the dial.
+fn hour_of(hour: u32, meridiem: Option<&str>) -> Option<u32> {
+    let Some(meridiem) = meridiem else {
+        return Some(hour);
+    };
+    if !(1..=12).contains(&hour) {
+        return None;
+    }
+    let pm = meridiem.to_lowercase().starts_with('p');
+    Some(hour % 12 + if pm { 12 } else { 0 })
+}
+
+/// "may" and "march" are also words ("act 3 may be", "march 3 miles"): as
+/// months they need an ordinal, "of", a year, or "on", "by" or "due" before.
+fn word_month(m: &Match) -> bool {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:may|march|mar)\b"));
+    static SURE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\d(?:st|nd|rd|th)\b|\bof\b|\d{4}"));
+    static LEAD: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)\b(?:on|by|due|until|till|before)[\t ]+$"));
+    let text = m.whole().as_str();
+    WORD.is_match(text) && !SURE.is_match(text) && !LEAD.is_match(m.before())
+}
+
+/// A day of a named month, the next one from today unless a year is given.
+fn month_day(today: NaiveDate, month: &str, day: u32, year: Option<&str>) -> Option<Read> {
+    let prefix: String = month.chars().take(3).collect::<String>().to_lowercase();
+    let month = MONTHS.iter().position(|m| *m == prefix)? as u32 + 1;
+    let date = match year {
+        Some(year) => NaiveDate::from_ymd_opt(year.parse().ok()?, month, day)?,
+        None => {
+            let date = NaiveDate::from_ymd_opt(today.year(), month, day)?;
+            if date < today {
+                NaiveDate::from_ymd_opt(today.year() + 1, month, day)?
+            } else {
+                date
+            }
+        }
+    };
+    on(date, DayKind::MonthDay)
+}
+
+/// The next such weekday after today, a week on when it is today, or today
+/// itself when `or_today`.
+pub(super) fn weekday_from(today: NaiveDate, name: &str, or_today: bool) -> Option<NaiveDate> {
+    let target = WEEKDAYS.iter().position(|day| *day == name)? as u64;
+    let ahead = (target + 7 - u64::from(today.weekday().num_days_from_monday())) % 7;
+    let ahead = if ahead == 0 && !or_today { 7 } else { ahead };
+    Some(today + Days::new(ahead))
+}
+
+/// Whether a word that is also an ordinary word reads as a date where it is.
+fn date_context(m: &Match) -> bool {
+    static TIME_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)^[\t ]*(?:,[\t ]*)?(?:(?:at[\t ]+|@[\t ]*)\d{1,2}\b|\d{1,2}:\d{2}\b|\d{1,2}(?::\d{2})?[\t ]?(?:am|pm|a|p)\b)",
+        )
+    });
+    static LABEL_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:[-*+]\s+)?$"));
+    let rest = m.after();
+    let abbreviation = rest
+        .strip_prefix('.')
+        .is_some_and(|r| r.chars().next().is_none_or(char::is_whitespace));
+    TIME_AFTER.is_match(rest)
+        || abbreviation
+        || (rest.starts_with(':') && LABEL_HEAD.is_match(m.before()))
+}
+
+/// Whether the text starts with a word naming a day: "at 3 tmrw".
+fn day_word_ahead(rest: &str) -> bool {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^[\t ]+(?:on[\t ]+)?(2?[a-z]+)"));
+    let Some(word) = WORD.captures(rest).map(|c| c[1].to_lowercase()) else {
+        return false;
+    };
+    matches!(
+        word.as_str(),
+        "today" | "tdy" | "tonight" | "tomorrow" | "tmr" | "tmrw" | "next" | "nxt" | "this"
+    ) || day_name(&word).is_some()
+        || typo::day(&word).is_some()
+}
+
+/// Whether the word ending at `at` goes on with an apostrophe and a letter,
+/// as in "tomorrow's": part of a longer word, so not a day.
+pub(super) fn possessive(text: &str, at: usize) -> bool {
+    let mut rest = text[at..].chars();
+    matches!(rest.next(), Some('\'' | '’')) && rest.next().is_some_and(char::is_alphabetic)
+}
+
+/// Every rule's phrases, in text order, a day and a time right next to each
+/// other ("Friday 3pm", "3pm on Friday") read as one.
+pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -> Vec<DatePhrase> {
+    let mut found: Vec<DatePhrase> = Vec::new();
+    for rule in RULES.iter() {
+        let mut from = 0;
+        while let Some(caps) = rule.pattern.captures_at(text, from) {
+            let whole = caps.get(0).expect("group 0");
+            let (start, end) = (whole.start(), whole.end());
+            if rule.after.is_some_and(|after| !after(&text[end..])) {
+                from = start + text[start..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+            from = if end > start { end } else { end + 1 };
+            if found.iter().any(|f| start < f.to && end > f.from) || possessive(text, end) {
+                continue;
+            }
+            let m = Match {
+                caps,
+                text,
+                today,
+                order,
+            };
+            if let Some(read) = (rule.read)(&m) {
+                found.push(DatePhrase {
+                    from: start,
+                    to: end,
+                    date: read.date,
+                    time: read.time,
+                    end: read.end,
+                    day: read.day,
+                    typo: read.typo,
+                });
+            }
+            if from > text.len() {
+                break;
+            }
+        }
+    }
+    found.sort_by_key(|p| p.from);
+
+    // Text that may sit between a day and a time of one phrase: "Friday
+    // 3pm", "tomorrow at 15:00", "3pm on Friday", "Friday, 3pm".
+    static JOIN: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)^[\t ]*(?:,[\t ]*)?(?:at[\t ]+|on[\t ]+|@[\t ]*)?$"));
+    let mut joined: Vec<DatePhrase> = Vec::with_capacity(found.len());
+    for phrase in found {
+        match joined.last_mut() {
+            Some(last)
+                if JOIN.is_match(&text[last.to..phrase.from]) && complements(last, &phrase) =>
+            {
+                last.to = phrase.to;
+                last.date = last.date.or(phrase.date);
+                last.time = last.time.or(phrase.time);
+                last.end = last.end.or(phrase.end);
+                last.day = last.day.or(phrase.day);
+                last.typo = last.typo || phrase.typo;
+            }
+            _ => joined.push(phrase),
+        }
+    }
+    joined
+}
+
+/// One names only a day and the other only a time.
+fn complements(a: &DatePhrase, b: &DatePhrase) -> bool {
+    a.date.is_some() != b.date.is_some() && a.time.is_some() != b.time.is_some()
+}
+
+/// The phrases in `text`, in order, a day and a time next to each other
+/// read as one, and a day and a time a few words apart in one clause
+/// ("webinar 9am GMT fri", "mondy standup 9am") as one plan: the time goes
+/// with the day, and the phrase keeps the day's place.
+pub fn phrases(text: &str, today: NaiveDate, order: Option<DateOrder>) -> Vec<DatePhrase> {
+    let mut joined = adjacent(text, today, order);
+    let mut i = 0;
+    while i + 1 < joined.len() {
+        let (a, b) = (&joined[i], &joined[i + 1]);
+        let gap = &text[a.to..b.from];
+        if complements(a, b) && one_clause(gap) {
+            let (day, time) = if a.date.is_some() { (a, b) } else { (b, a) };
+            let merged = DatePhrase {
+                time: time.time,
+                end: time.end,
+                ..day.clone()
+            };
+            joined.splice(i..=i + 1, [merged]);
+        }
+        i += 1;
+    }
+    joined
+}
+
+/// Words between a day and a time of one plan: no sentence or item break
+/// and at most three words.
+fn one_clause(gap: &str) -> bool {
+    static BREAK_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:and|then|or)\b"));
+    if BREAK_WORD.is_match(gap) || gap.contains(['.', '!', '?', ';', ',', '+', '&', '\n']) {
+        return false;
+    }
+    let words = gap
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .count();
+    words <= 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TUESDAY: NaiveDate = NaiveDate::from_ymd_opt(2026, 11, 3).unwrap();
+
+    type Seen = (String, Option<String>, Option<String>);
+
+    /// Each phrase's text, date and time, read on Tuesday 3 Nov 2026.
+    fn read_in(text: &str, order: Option<DateOrder>) -> Vec<Seen> {
+        phrases(text, TUESDAY, order)
+            .into_iter()
+            .map(|p| {
+                (
+                    text[p.from..p.to].to_string(),
+                    p.date.map(|d| d.to_string()),
+                    p.time.map(|t| t.format("%H:%M").to_string()),
+                )
+            })
+            .collect()
+    }
+
+    fn read(text: &str) -> Vec<Seen> {
+        read_in(text, None)
+    }
+
+    fn one(text: &str, date: Option<&str>, time: Option<&str>) -> Vec<Seen> {
+        vec![(text.into(), date.map(Into::into), time.map(Into::into))]
+    }
+
+    #[test]
+    fn days_and_times_people_write() {
+        let cases = [
+            (
+                "Write the notes tomorrow",
+                "tomorrow",
+                Some("2026-11-04"),
+                None,
+            ),
+            ("Gym on friday", "on friday", Some("2026-11-06"), None),
+            ("Gym on tuesday", "on tuesday", Some("2026-11-10"), None),
+            (
+                "Call mum tomorrow at 5pm",
+                "tomorrow at 5pm",
+                Some("2026-11-04"),
+                Some("17:00"),
+            ),
+            ("Standup at 9:30", "at 9:30", None, Some("09:30")),
+            ("Lunch 12am", "12am", None, Some("00:00")),
+            ("Pay 2026-12-01", "2026-12-01", Some("2026-12-01"), None),
+            ("Rent due 1st", "due 1st", Some("2026-12-01"), None),
+            ("Rent by 31", "by 31", Some("2026-11-28"), None),
+            ("Plan next week", "next week", Some("2026-11-09"), None),
+            (
+                "Review next Tuesday",
+                "next Tuesday",
+                Some("2026-11-10"),
+                None,
+            ),
+            (
+                "Dinner Friday 3pm",
+                "Friday 3pm",
+                Some("2026-11-06"),
+                Some("15:00"),
+            ),
+            (
+                "Dinner 3:30 pm on Friday",
+                "3:30 pm on Friday",
+                Some("2026-11-06"),
+                Some("15:30"),
+            ),
+            ("CALL MUM TOMORROW", "TOMORROW", Some("2026-11-04"), None),
+            ("call mum tmrw", "tmrw", Some("2026-11-04"), None),
+            ("gym tdy", "tdy", Some("2026-11-03"), None),
+            ("review fri", "fri", Some("2026-11-06"), None),
+            (
+                "dentist thurs 3p",
+                "thurs 3p",
+                Some("2026-11-05"),
+                Some("15:00"),
+            ),
+            (
+                "standup weds @ 9:30",
+                "weds @ 9:30",
+                Some("2026-11-04"),
+                Some("09:30"),
+            ),
+            ("brunch on sat", "on sat", Some("2026-11-07"), None),
+            ("call fri pm", "fri pm", Some("2026-11-06"), None),
+            ("ship it next wk", "next wk", Some("2026-11-09"), None),
+            ("ship it nxt week", "nxt week", Some("2026-11-09"), None),
+            ("send it by eod", "by eod", Some("2026-11-03"), None),
+            ("report eow", "eow", Some("2026-11-06"), None),
+            (
+                "report by end of the week",
+                "by end of the week",
+                Some("2026-11-06"),
+                None,
+            ),
+            (
+                "invoice end of month",
+                "end of month",
+                Some("2026-11-30"),
+                None,
+            ),
+            ("follow up in 2 days", "in 2 days", Some("2026-11-05"), None),
+            ("follow up in a day", "in a day", Some("2026-11-04"), None),
+            ("check back in 3 wks", "in 3 wks", Some("2026-11-24"), None),
+            (
+                "check back in two weeks",
+                "in two weeks",
+                Some("2026-11-17"),
+                None,
+            ),
+            ("lunch at noon", "at noon", None, Some("12:00")),
+            ("deploy midnight", "midnight", None, Some("00:00")),
+            ("call 3:30p", "3:30p", None, Some("15:30")),
+            ("call at 2:30", "at 2:30", None, Some("14:30")),
+            ("call at 02:30", "at 02:30", None, Some("02:30")),
+            ("sync 15:00", "15:00", None, Some("15:00")),
+            ("drinks @ 5", "@ 5", None, Some("17:00")),
+            (
+                "drinks fri @ 5",
+                "fri @ 5",
+                Some("2026-11-06"),
+                Some("17:00"),
+            ),
+            ("coffee 3ish", "3ish", None, Some("15:00")),
+            (
+                "drinks friday at 3",
+                "friday at 3",
+                Some("2026-11-06"),
+                Some("15:00"),
+            ),
+            (
+                "meet at 3 tmrw",
+                "at 3 tmrw",
+                Some("2026-11-04"),
+                Some("15:00"),
+            ),
+            ("rent 11/20", "11/20", Some("2026-11-20"), None),
+            ("rent 20/11", "20/11", Some("2026-11-20"), None),
+            (
+                "party december 4th",
+                "december 4th",
+                Some("2026-12-04"),
+                None,
+            ),
+            ("party Dec 4, 2027", "Dec 4, 2027", Some("2027-12-04"), None),
+            (
+                "party the 4th of december",
+                "the 4th of december",
+                Some("2026-12-04"),
+                None,
+            ),
+            ("trip 3 jan", "3 jan", Some("2027-01-03"), None),
+            ("due on march 3", "march 3", Some("2027-03-03"), None),
+        ];
+        for (line, text, date, time) in cases {
+            assert_eq!(read(line), one(text, date, time), "{line}");
+        }
+    }
+
+    #[test]
+    fn misspelt_days_are_read() {
+        let cases = [
+            ("finish draft tomorow", "tomorow", "2026-11-04"),
+            ("call mum 2moro", "2moro", "2026-11-04"),
+            ("Gym on fridy", "on fridy", "2026-11-06"),
+            ("pay rent thrusday", "thrusday", "2026-11-05"),
+            ("brunch saterday", "saterday", "2026-11-07"),
+            ("dentist wensday", "wensday", "2026-11-04"),
+            ("demo FIRDAY", "FIRDAY", "2026-11-06"),
+        ];
+        for (line, text, date) in cases {
+            assert_eq!(read(line), one(text, Some(date), None), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_numeric_date_follows_the_users_order_and_rolls_to_next_year() {
+        let cases = [
+            (Some(DateOrder::MonthDay), "4/5", Some("2027-04-05")),
+            (Some(DateOrder::DayMonth), "4/5", Some("2027-05-04")),
+            (Some(DateOrder::MonthDay), "12/24", Some("2026-12-24")),
+            (Some(DateOrder::DayMonth), "24/12/27", Some("2027-12-24")),
+            (None, "4/5", None),
+            (None, "3/1/2027", None),
+        ];
+        for (order, text, date) in cases {
+            let dates: Vec<_> = read_in(text, order).into_iter().map(|p| p.1).collect();
+            let want: Vec<Option<String>> = date.into_iter().map(|d| Some(d.into())).collect();
+            assert_eq!(dates, want, "{text} {order:?}");
+        }
+    }
+
+    #[test]
+    fn time_ranges_give_a_start_and_an_end() {
+        let cases = [
+            ("workshop 2-4pm", "14:00", "16:00"),
+            ("class 9–10:30", "09:00", "10:30"),
+            ("lunch 11-1pm", "11:00", "13:00"),
+            ("call 11am-12:30pm", "11:00", "12:30"),
+            ("call 11am - 12:30pm", "11:00", "12:30"),
+        ];
+        for (line, start, end) in cases {
+            let found = phrases(line, TUESDAY, None);
+            let times: Vec<_> = found
+                .iter()
+                .map(|p| {
+                    (
+                        p.time.map(|t| t.format("%H:%M").to_string()),
+                        p.end.map(|t| t.format("%H:%M").to_string()),
+                    )
+                })
+                .collect();
+            assert_eq!(times, [(Some(start.into()), Some(end.into()))], "{line}");
+        }
+    }
+
+    #[test]
+    fn words_fractions_and_impossible_dates_are_left_alone() {
+        let lines = [
+            "the sun was out, wed in may, mon ami, pages 2-4, 1/2 cup, flat 3a, a tom and jerry",
+            "Pay 2026-02-30, late at 24:30, 13pm, Fridays-ish sundaymorning",
+            "sundae on fridays, Frida's sundry list",
+            "act 3 may be long, march 3 miles",
+            "seats at 3 tables",
+        ];
+        for line in lines {
+            assert_eq!(read(line), [], "{line}");
+        }
+    }
+
+    #[test]
+    fn a_possessive_is_not_a_day_but_punctuation_does_not_hide_one() {
+        for line in [
+            "Review tomorrow's plan",
+            "Review tomorrow’s plan",
+            "Fix today's build",
+            "Prep Friday's standup",
+            "Read next week's agenda",
+            "Ask about tmrw's list",
+        ] {
+            assert_eq!(read(line), [], "{line}");
+        }
+        for line in [
+            "Call mum tomorrow.",
+            "Call mum (tomorrow)",
+            "'call mum tomorrow'",
+            "tomorrow, call mum",
+        ] {
+            assert_eq!(
+                read(line),
+                one("tomorrow", Some("2026-11-04"), None),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_day_and_a_time_in_one_clause_are_one_plan() {
+        assert_eq!(
+            read("mondy standup 9am"),
+            one("mondy", Some("2026-11-09"), Some("09:00"))
+        );
+        assert_eq!(
+            read("webinar 9am GMT fri"),
+            one("fri", Some("2026-11-06"), Some("09:00"))
+        );
+        assert_eq!(
+            read("Friday we meet, 3pm"),
+            [
+                ("Friday".into(), Some("2026-11-06".into()), None),
+                ("3pm".into(), None, Some("15:00".into())),
+            ]
+        );
+        assert_eq!(read("gym friday and then call at 5pm").len(), 2);
+    }
+}

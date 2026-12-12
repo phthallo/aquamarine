@@ -144,6 +144,7 @@ dependencies = [
  "hkdf 0.12.4",
  "p256",
  "proptest",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -210,6 +211,17 @@ dependencies = [
  "uuid",
  "webauthn-rs-core",
  "zip",
+]
+
+[[package]]
+name = "aquamarine-wasm"
+version = "0.1.0"
+dependencies = [
+ "aquamarine-core",
+ "chrono",
+ "getrandom 0.4.3",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
