@@ -1,8 +1,10 @@
-//! The date phrase parser for clients/app/src/date_phrases.ts. Notes are
-//! parsed on the device, so their text never goes to the server for this.
-//! Offsets in and out are UTF-16 code units, as JavaScript strings count.
+//! The date phrase parser for clients/app/src/date_phrases.ts and the
+//! repeat rules for clients/app/src/recurrence.ts. Notes are parsed on the
+//! device, so their text never goes to the server for this. Offsets in and
+//! out are UTF-16 code units, as JavaScript strings count.
 use aquamarine_core::dates::{DateOrder, DatePhrase, phrases};
-use chrono::NaiveDate;
+use aquamarine_core::recurrence::{Freq, Rule};
+use chrono::{NaiveDate, Weekday};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -39,6 +41,173 @@ fn to_json(p: &DatePhrase, units: &Utf16Offsets) -> Value {
         out["end"] = json!(clock(end));
     }
     out
+}
+
+/// The rule `text` holds as a JSON `Rule` (recurrence.ts), or `null`.
+#[wasm_bindgen]
+pub fn recurrence_parse(text: &str) -> String {
+    Rule::parse(text)
+        .map_or(Value::Null, |r| rule_json(&r))
+        .to_string()
+}
+
+// The functions below take a `Rule` (recurrence.ts) as its fields: `freq`,
+// `interval`, `days` (0 for Monday), `until` (YYYY-MM-DD or empty) and
+// `count` (0 for none). Reading JSON here instead would add serde_json's
+// parser to the build.
+
+/// The rule as RRULE text, or empty when it is no rule.
+#[wasm_bindgen]
+pub fn recurrence_format(
+    freq: &str,
+    interval: u32,
+    days: &[u8],
+    until: &str,
+    count: u32,
+) -> String {
+    rule_of(freq, interval, days, until, count)
+        .map(|r| r.to_string())
+        .unwrap_or_default()
+}
+
+/// The YYYY-MM-DD days a series from `first` meets on from `near` to
+/// `last`, as a JSON array.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn recurrence_dates(
+    freq: &str,
+    interval: u32,
+    days: &[u8],
+    until: &str,
+    count: u32,
+    first: &str,
+    near: &str,
+    last: &str,
+) -> String {
+    let (Some(rule), Some(first), Some(near), Some(last)) = (
+        rule_of(freq, interval, days, until, count),
+        day(first),
+        day(near),
+        day(last),
+    ) else {
+        return "[]".into();
+    };
+    let found: Vec<Value> = rule
+        .dates(first, near, last)
+        .map(|d| json!(ymd(d)))
+        .collect();
+    Value::Array(found).to_string()
+}
+
+/// How many occurrences of a series from `first` start before `date`.
+#[wasm_bindgen]
+pub fn recurrence_count_before(
+    freq: &str,
+    interval: u32,
+    days: &[u8],
+    until: &str,
+    count: u32,
+    first: &str,
+    date: &str,
+) -> u32 {
+    match (
+        rule_of(freq, interval, days, until, count),
+        day(first),
+        day(date),
+    ) {
+        (Some(rule), Some(first), Some(date)) => {
+            u32::try_from(rule.count_before(first, date)).unwrap_or(u32::MAX)
+        }
+        _ => 0,
+    }
+}
+
+/// The rule cut short before `date`, as RRULE text.
+#[wasm_bindgen]
+pub fn recurrence_ended_before(
+    freq: &str,
+    interval: u32,
+    days: &[u8],
+    until: &str,
+    count: u32,
+    date: &str,
+) -> String {
+    match (rule_of(freq, interval, days, until, count), day(date)) {
+        (Some(rule), Some(date)) => rule.ended_before(date).to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The first day from `date` on that the rule meets on, YYYY-MM-DD.
+#[wasm_bindgen]
+pub fn recurrence_aligned_day(
+    freq: &str,
+    interval: u32,
+    days: &[u8],
+    until: &str,
+    count: u32,
+    date: &str,
+) -> String {
+    match (rule_of(freq, interval, days, until, count), day(date)) {
+        (Some(rule), Some(d)) => ymd(rule.aligned_day(d)),
+        _ => date.into(),
+    }
+}
+
+/// The rule moved `by` days, as a JSON `Rule`.
+#[wasm_bindgen]
+pub fn recurrence_shifted(
+    freq: &str,
+    interval: u32,
+    days: &[u8],
+    until: &str,
+    count: u32,
+    by: i32,
+) -> String {
+    rule_of(freq, interval, days, until, count)
+        .map_or(Value::Null, |r| rule_json(&r.shifted(by.into())))
+        .to_string()
+}
+
+fn day(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
+}
+
+fn ymd(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
+}
+
+/// `{freq, interval, days, until?, count?}`: days 0 for Monday, until
+/// YYYY-MM-DD. An absent end is left out rather than null.
+fn rule_json(rule: &Rule) -> Value {
+    let mut out = json!({
+        "freq": rule.freq.as_str(),
+        "interval": rule.interval,
+        "days": rule.days.iter().map(Weekday::num_days_from_monday).collect::<Vec<_>>(),
+    });
+    if let Some(until) = rule.until {
+        out["until"] = json!(ymd(until));
+    }
+    if let Some(count) = rule.count {
+        out["count"] = json!(count);
+    }
+    out
+}
+
+fn rule_of(freq: &str, interval: u32, days: &[u8], until: &str, count: u32) -> Option<Rule> {
+    let mut days = days
+        .iter()
+        .map(|d| Weekday::try_from(*d).ok())
+        .collect::<Option<Vec<_>>>()?;
+    days.sort_by_key(Weekday::num_days_from_monday);
+    days.dedup();
+    Some(Rule {
+        freq: Freq::parse(freq)?,
+        interval,
+        days,
+        until: day(until),
+        count: Some(count).filter(|n| *n > 0),
+    })
 }
 
 /// UTF-16 offsets of a string's byte offsets.
