@@ -1,6 +1,7 @@
 //! `Ai::Executor`: applies, and undoes, a change the assistant proposed. A
 //! workspace change records what it replaced before it runs, so undo puts
 //! that back; a third-party server's change cannot be undone from here.
+use aquamarine_core::api::tasks::Status;
 use axum::http::StatusCode;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
@@ -1361,7 +1362,7 @@ fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
     f.page_id = id("page_id");
     f.source_anchor = text("source_anchor");
     f.parent_id = id("parent_id");
-    if let Some(status) = text("status") {
+    if let Some(status) = text("status").as_deref().and_then(Status::parse) {
         f.status = status;
     }
     f.completed_at = at("completed_at");

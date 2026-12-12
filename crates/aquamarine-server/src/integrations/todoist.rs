@@ -1,5 +1,6 @@
 //! Todoist API v1 (`Integrations::Todoist::Client` and `Sync`): tasks and
 //! projects both ways through the sync endpoint.
+use aquamarine_core::api::tasks::Status;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -266,16 +267,11 @@ async fn apply_item(
     }
     let checked = truthy(remote.get("checked"));
     if checked && !task.done() {
-        task.f.status = "done".into();
+        task.f.status = Status::Done;
         task.f.completed_at = Some(time::now());
         task.f.board_column = Some(3);
     } else if !checked && task.done() {
-        task.f.status = if task.f.scheduled_at.is_some() {
-            "planned"
-        } else {
-            "inbox"
-        }
-        .into();
+        task.f.status = Status::open(task.f.scheduled_at.is_some());
         task.f.completed_at = None;
         task.f.board_column = Some(0);
     }

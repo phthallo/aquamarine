@@ -5,6 +5,7 @@
 //! `extension_tools.rs`.
 use std::collections::HashMap;
 
+use aquamarine_core::api::tasks::Status;
 #[cfg(test)]
 use aquamarine_core::note_write::NoSection;
 pub(super) use aquamarine_core::note_write::with_section;
@@ -1484,7 +1485,7 @@ async fn result(
                 "tasks_resume" => task.f.paused_at = None,
                 _ => {
                     task.f.scheduled_at = None;
-                    task.f.status = "inbox".into();
+                    task.f.status = Status::Inbox;
                 }
             }
             let task = tasks::save(conn, &mut writes.changes, ws, &before, task, None).await?;

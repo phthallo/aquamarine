@@ -3,7 +3,7 @@
 //! the same callbacks are not ported yet (see docs/server-routes.md).
 use std::collections::{HashMap, HashSet};
 
-use aquamarine_core::api::tasks::{Task, TaskDetail};
+use aquamarine_core::api::tasks::{Status, Task, TaskDetail};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -139,7 +139,7 @@ pub(crate) struct Fields {
     pub(crate) page_id: Option<Uuid>,
     pub(crate) title: Option<String>,
     pub(crate) notes: Option<String>,
-    pub(crate) status: String,
+    pub(crate) status: Status,
     pub(crate) priority: Option<i64>,
     pub(crate) duration_minutes: Option<i64>,
     pub(crate) due_on: Option<NaiveDate>,
@@ -184,7 +184,7 @@ impl Default for Fields {
             page_id: None,
             title: None,
             notes: Some(String::new()),
-            status: "inbox".into(),
+            status: Status::Inbox,
             priority: Some(0),
             duration_minutes: None,
             due_on: None,
@@ -235,7 +235,12 @@ impl Stored {
                 page_id: row.try_get("page_id")?,
                 title: row.try_get("title")?,
                 notes: row.try_get("notes")?,
-                status: row.try_get("status")?,
+                status: Status::parse(row.try_get("status")?).ok_or_else(|| {
+                    sqlx::Error::ColumnDecode {
+                        index: "status".into(),
+                        source: "not a task status".into(),
+                    }
+                })?,
                 priority: int("priority")?,
                 duration_minutes: int("duration_minutes")?,
                 due_on: row.try_get("due_on")?,
@@ -276,7 +281,7 @@ impl Stored {
     }
 
     pub(crate) fn done(&self) -> bool {
-        self.f.status == "done"
+        self.f.status == Status::Done
     }
 
     pub(crate) fn effective_duration(&self, ws: &Ws) -> i64 {
@@ -302,7 +307,7 @@ impl Stored {
             id: self.id.to_string(),
             title: f.title.clone().unwrap_or_default(),
             notes: f.notes.clone().unwrap_or_default(),
-            status: f.status.clone(),
+            status: f.status,
             priority: f.priority.unwrap_or(0),
             duration_minutes: f.duration_minutes,
             due_on: f.due_on.map(|d| d.to_string()),
@@ -348,9 +353,6 @@ impl Stored {
             errors.push(format!(
                 "Record refs must be at most {REF_LIMIT} \"<extension>/<record id>\" links"
             ));
-        }
-        if !["inbox", "planned", "done"].contains(&f.status.as_str()) {
-            errors.push("Status is not included in the list".to_string());
         }
         if !f.priority.is_some_and(|p| (0..=3).contains(&p)) {
             errors.push("Priority is not included in the list".to_string());
@@ -399,12 +401,7 @@ impl Stored {
 
     fn before_save(&mut self, before: Option<&Fields>) {
         if !self.done() {
-            self.f.status = if self.f.scheduled_at.is_some() {
-                "planned"
-            } else {
-                "inbox"
-            }
-            .into();
+            self.f.status = Status::open(self.f.scheduled_at.is_some());
         }
         let resized = before.map_or(self.f.duration_minutes.is_some(), |b| {
             b.duration_minutes != self.f.duration_minutes
@@ -665,7 +662,7 @@ pub(crate) async fn insert(
     .bind(f.page_id)
     .bind(&f.title)
     .bind(&f.notes)
-    .bind(&f.status)
+    .bind(f.status.as_str())
     .bind(int4(f.priority))
     .bind(int4(f.duration_minutes))
     .bind(f.due_on)
@@ -805,7 +802,7 @@ pub(crate) async fn save(
     .bind(f.page_id)
     .bind(&f.title)
     .bind(&f.notes)
-    .bind(&f.status)
+    .bind(f.status.as_str())
     .bind(int4(f.priority))
     .bind(int4(f.duration_minutes))
     .bind(f.due_on)
@@ -849,7 +846,7 @@ pub(crate) async fn complete_task(
         return find(conn, ws, &before.id.to_string()).await;
     }
     let mut task = before.clone();
-    task.f.status = "done".into();
+    task.f.status = Status::Done;
     task.f.completed_at = Some(time::now());
     task.f.paused_at = None;
     task.f.board_column = Some(DONE_COLUMN);
@@ -868,12 +865,7 @@ pub(crate) async fn reopen_task(
     before: &Stored,
 ) -> Result<Stored, ApiError> {
     let mut task = before.clone();
-    task.f.status = if task.f.scheduled_at.is_some() {
-        "planned"
-    } else {
-        "inbox"
-    }
-    .into();
+    task.f.status = Status::open(task.f.scheduled_at.is_some());
     task.f.completed_at = None;
     task.f.board_column = task.f.board_column.map(|c| c.min(2));
     save(conn, changes, ws, before, task, None).await
@@ -1380,13 +1372,7 @@ async fn act(
             match action {
                 Action::Pause => task.f.paused_at = Some(time::now()),
                 Action::Resume => task.f.paused_at = None,
-                _ => {
-                    task.f.scheduled_at = None;
-                    // A done task stays done, with its completion time.
-                    if !task.done() {
-                        task.f.status = "inbox".into();
-                    }
-                }
+                _ => task.f.scheduled_at = None,
             }
             save(&mut tx, &mut changes, &ws, &before, task, None).await?
         }
@@ -1596,7 +1582,6 @@ async fn autoplan(
             let mut task = before.clone();
             task.f.scheduled_at = Some(*slot);
             task.f.duration_minutes = Some(before.effective_duration(&ws));
-            task.f.status = "planned".into();
             save(&mut tx, &mut changes, &ws, before, task, None).await?;
         }
         let events = changes.save(&mut tx).await?;

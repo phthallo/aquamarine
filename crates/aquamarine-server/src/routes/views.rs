@@ -378,7 +378,7 @@ async fn today(
     .await?;
     let now = time::now();
     let next = scheduled.iter().position(|t| {
-        t.f.status != "done"
+        !t.done()
             && t.f
                 .scheduled_at
                 .is_some_and(|at| at + TimeDelta::minutes(t.effective_duration(&ws)) > now)

@@ -1,14 +1,50 @@
 //! /tasks and /captures.
 use serde::{Deserialize, Serialize};
 
+/// Where a task stands. An open task is planned once it has a time.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Inbox,
+    Planned,
+    Done,
+}
+
+impl Status {
+    /// The status of an open task.
+    pub fn open(scheduled: bool) -> Self {
+        if scheduled {
+            Self::Planned
+        } else {
+            Self::Inbox
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Planned => "planned",
+            Self::Done => "done",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "inbox" => Some(Self::Inbox),
+            "planned" => Some(Self::Planned),
+            "done" => Some(Self::Done),
+            _ => None,
+        }
+    }
+}
+
 /// A task as the server sends it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Task {
     pub id: String,
     pub title: String,
     pub notes: String,
-    /// "inbox", "planned" or "done".
-    pub status: String,
+    pub status: Status,
     pub priority: i64,
     pub duration_minutes: Option<i64>,
     pub due_on: Option<String>,
