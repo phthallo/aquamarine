@@ -4,12 +4,22 @@
 use chrono::offset::LocalResult;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use chrono_tz::{OffsetName, Tz};
+use serde_json::Value;
 
-use crate::zones;
+use crate::{preferences, zones};
 
 /// The zone a `timezone` preference names; UTC for one chrono-tz lacks.
 pub fn zone(name: &str) -> Tz {
     zones::iana(name).parse().unwrap_or(Tz::UTC)
+}
+
+/// The zone of a workspace's preferences.
+pub fn zone_of(preferences: &Value) -> Tz {
+    zone(
+        preferences::get(preferences, "timezone")
+            .as_str()
+            .unwrap_or("UTC"),
+    )
 }
 
 /// A `timestamp without time zone` column, which Rails writes in UTC.

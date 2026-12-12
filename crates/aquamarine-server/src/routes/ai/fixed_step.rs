@@ -11,7 +11,7 @@ use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Wrong};
 use super::{actions, agent, servers};
 use crate::routes::tasks::Ws;
-use crate::{ApiError, params, preferences, time};
+use crate::{ApiError, params, time};
 
 /// A fixed step that an error of the server's own stopped.
 pub(super) const BROKEN: &str = "The step could not be run. Try again.";
@@ -524,8 +524,7 @@ pub(super) async fn run(
         )));
     }
     let workspace = agent::account(&mut conn, account).await?;
-    let zone = preferences::get(&workspace.preferences, "timezone");
-    let ws = Ws::new(&workspace, time::zone(zone.as_str().unwrap_or("UTC")));
+    let ws = Ws::new(&workspace, time::zone_of(&workspace.preferences));
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
         return Ok(Err(format!("The step could not be run: {message}.")));

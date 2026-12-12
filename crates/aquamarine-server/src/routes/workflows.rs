@@ -2750,7 +2750,7 @@ pub(crate) async fn redeclare(
         };
         before.starts = workflow_starts::of_one(conn, before.id).await?;
         let mut after = redeclared(&before, &declared);
-        let zone = workflow_starts::zone_of(&row.try_get("preferences")?);
+        let zone = time::zone_of(&row.try_get("preferences")?);
         sqlx::query(
             "UPDATE workflows SET name = $2, instructions = $3, runs_on = $4, updated_at = $5 \
              WHERE id = $1",
@@ -3145,7 +3145,7 @@ async fn begin(
             )),
         };
     };
-    let zone = workflow_starts::zone_of(&row.try_get("preferences")?);
+    let zone = time::zone_of(&row.try_get("preferences")?);
     let clock = conditions.as_ref().map_or(&[][..], |c| c.clock.as_slice());
     let held = match trigger {
         Trigger::Due | Trigger::Fallback => !allows_any(clock, &due_at, zone),
@@ -5080,7 +5080,7 @@ pub(crate) async fn started_by_write(
         .bind(account)
         .fetch_one(&mut *conn)
         .await?;
-    let zone = workflow_starts::zone_of(&preferences);
+    let zone = time::zone_of(&preferences);
     let now = time::now();
     let mut written: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
     for (kind, _, id) in changed {

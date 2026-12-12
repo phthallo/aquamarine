@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::extensions::{self, CORE};
 use super::workflow_conditions::{self, Clock};
 use crate::changes::EXTENSION_RECORD;
-use crate::{ApiError, preferences, time};
+use crate::{ApiError, time};
 
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
 /// `manual` is a workflow with no start.
@@ -382,15 +382,6 @@ fn timed_of(row: &PgRow) -> Result<Start, sqlx::Error> {
     })
 }
 
-/// The time zone a workspace's `preferences` name.
-pub(crate) fn zone_of(preferences: &Value) -> Tz {
-    time::zone(
-        preferences::get(preferences, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    )
-}
-
 /// Why the starts can't be saved in the workspace: a start on an extension
 /// collection that no installed extension declares.
 pub(crate) async fn problems(
@@ -571,7 +562,7 @@ async fn reschedule(
     .await?;
     for row in rows {
         let start = timed_of(&row)?;
-        let zone = zone_of(&row.try_get("preferences")?);
+        let zone = time::zone_of(&row.try_get("preferences")?);
         // Unreadable conditions hold nothing back here: such a workflow does
         // not start anyway (`begin`).
         let clock = workflow_conditions::of_row(&row)?

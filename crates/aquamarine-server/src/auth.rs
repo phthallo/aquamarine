@@ -568,11 +568,7 @@ impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
             refuse_plain_copy::<C>(&state.pool, &session, account.id).await?;
         }
 
-        let zone = time::zone(
-            preferences::get(&account.preferences, "timezone")
-                .as_str()
-                .unwrap_or("UTC"),
-        );
+        let zone = time::zone_of(&account.preferences);
         Ok(Self {
             session,
             email_address,

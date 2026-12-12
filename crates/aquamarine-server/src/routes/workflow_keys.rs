@@ -726,7 +726,7 @@ pub(crate) async fn expire(conn: &mut PgConnection) -> Result<(), ApiError> {
         .await?;
         let account: Uuid = row.try_get("account_id")?;
         let name: String = row.try_get("name")?;
-        let zone = super::workflow_starts::zone_of(&row.try_get("preferences")?);
+        let zone = time::zone_of(&row.try_get("preferences")?);
         notifications::notify_member(
             conn,
             ForMember {

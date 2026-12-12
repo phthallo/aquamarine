@@ -328,11 +328,7 @@ async fn sign_in(parts: &Parts, state: AppState) -> Result<Caller, ApiError> {
             .bind(session.id)
             .fetch_one(&state.pool)
             .await?;
-    let zone = time::zone(
-        preferences::get(&account.preferences, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    );
+    let zone = time::zone_of(&account.preferences);
     Ok(Caller {
         state,
         session,
