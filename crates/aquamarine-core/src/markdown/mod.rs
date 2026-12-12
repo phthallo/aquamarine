@@ -328,8 +328,18 @@ pub(crate) fn settle(
                 } else {
                     published_code
                 };
-                let mut comments = comments_outside(&text, &code);
-                comments.extend(comments_outside(&text, &all_code));
+                // A comment opened in the frontmatter ends with it: past the
+                // closing `---` the frontmatter would be published as text.
+                let fm = frontmatter.then(|| scan::frontmatter_len(&text)).flatten();
+                let body = |code: &[Range<usize>]| {
+                    scan::merge(code.iter().cloned().chain(fm.map(|len| 0..len)).collect())
+                };
+                let mut comments = comments_outside(&text, &body(&code));
+                comments.extend(comments_outside(&text, &body(&all_code)));
+                if let Some(len) = fm {
+                    let close = text[..len].rfind("\n---").unwrap_or(len);
+                    comments.extend(comments_outside(&text[..close], &[]));
+                }
                 // A published note keeps its column layouts.
                 let comments = scan::merge(comments)
                     .into_iter()

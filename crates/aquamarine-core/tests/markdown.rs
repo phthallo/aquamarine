@@ -98,14 +98,15 @@ fn differing(differs: impl Fn(&Case) -> bool) -> Vec<String> {
 }
 
 #[test]
-fn snapshot_matches_the_server_everywhere() {
+fn snapshot_matches_the_server_except_for_a_comment_after_frontmatter() {
     for case in cases() {
-        assert_eq!(
-            publish::snapshot(&case.source),
-            case.server["snapshot"].as_str().unwrap(),
-            "{}",
-            case.name
-        );
+        // The server paired a `%%` in the frontmatter with the next one, so
+        // the frontmatter and ` x `, a comment in the app, were published.
+        let expected = match case.name.as_str() {
+            "comment in frontmatter" => "---\nnote: 50\n---\nbody  visible",
+            _ => case.server["snapshot"].as_str().unwrap(),
+        };
+        assert_eq!(publish::snapshot(&case.source), expected, "{}", case.name);
     }
 }
 
@@ -115,7 +116,8 @@ fn view_matches_the_server_except_for_escaped_link_text() {
     // `%` and `` ` `` in muted spans and `%`, `` ` `` and `<` in link text, so
     // the text cannot open a comment, code span or wikilink when rendered.
     let differ = differing(|c| {
-        publish::view(&publish::snapshot(&c.source), resolve) != c.server["view"].as_str().unwrap()
+        publish::view(c.server["snapshot"].as_str().unwrap(), resolve)
+            != c.server["view"].as_str().unwrap()
     });
     assert_eq!(
         differ,
@@ -470,8 +472,12 @@ fn a_wikilink_that_runs_into_code_is_text() {
 fn a_comment_the_app_hides_is_not_published() {
     // Publishing does not keep code spans, so the `%%` in one pairs with the
     // next `%%` and `secret` falls between two comments.
-    let html = publish::render(&publish::snapshot("`%%` a %%secret%%"), |_| Target::Missing);
-    assert!(!html.contains("secret"), "{html}");
+    // A `%%` in the frontmatter opens no comment in the app, so the second
+    // `%%` opens one there that runs to the end.
+    for source in ["`%%` a %%secret%%", "---\n%%\n---\na%%secret"] {
+        let html = publish::render(&publish::snapshot(source), |_| Target::Missing);
+        assert!(!html.contains("secret"), "{source:?}: {html}");
+    }
 }
 
 #[test]
