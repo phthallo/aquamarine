@@ -353,29 +353,42 @@ pub(crate) async fn of(
         out.entry(row.try_get("workflow_id")?)
             .or_default()
             .push(Start {
-                id: row.try_get("id")?,
-                kind: kind_of(&row)?,
-                days: row.try_get("days")?,
-                run_at: row
-                    .try_get::<Option<NaiveTime>, _>("run_at")?
-                    .map(|at| at.format("%H:%M").to_string()),
-                every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
                 on_record: row.try_get("on_record")?,
                 on_action: row.try_get("on_action")?,
                 extension_id: row.try_get("extension_id")?,
                 collection: row.try_get("collection")?,
                 next_run_at: row.try_get("next_run_at")?,
                 missing: row.try_get("missing")?,
+                ..timed_of(&row)?
             });
     }
     Ok(out)
 }
 
-fn kind_of(row: &PgRow) -> Result<Kind, sqlx::Error> {
-    Kind::parse(row.try_get("kind")?).ok_or_else(|| sqlx::Error::ColumnDecode {
+/// A row's start with its id, kind and timing columns only.
+fn timed_of(row: &PgRow) -> Result<Start, sqlx::Error> {
+    let kind = Kind::parse(row.try_get("kind")?).ok_or_else(|| sqlx::Error::ColumnDecode {
         index: "kind".into(),
         source: "not a start kind".into(),
+    })?;
+    Ok(Start {
+        id: row.try_get("id")?,
+        days: row.try_get("days")?,
+        run_at: row
+            .try_get::<Option<NaiveTime>, _>("run_at")?
+            .map(|at| at.format("%H:%M").to_string()),
+        every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
+        ..Start::of_kind(kind)
     })
+}
+
+/// The time zone a workspace's `preferences` name.
+pub(crate) fn zone_of(preferences: &Value) -> Tz {
+    time::zone(
+        preferences::get(preferences, "timezone")
+            .as_str()
+            .unwrap_or("UTC"),
+    )
 }
 
 /// Why the starts can't be saved in the workspace: a start on an extension
@@ -557,20 +570,8 @@ async fn reschedule(
     .fetch_all(&mut *conn)
     .await?;
     for row in rows {
-        let start = Start {
-            id: row.try_get("id")?,
-            days: row.try_get("days")?,
-            run_at: row
-                .try_get::<Option<NaiveTime>, _>("run_at")?
-                .map(|at| at.format("%H:%M").to_string()),
-            every_hours: row.try_get::<Option<i32>, _>("every_hours")?.map(i64::from),
-            ..Start::of_kind(kind_of(&row)?)
-        };
-        let zone = time::zone(
-            preferences::get(&row.try_get("preferences")?, "timezone")
-                .as_str()
-                .unwrap_or("UTC"),
-        );
+        let start = timed_of(&row)?;
+        let zone = zone_of(&row.try_get("preferences")?);
         // Unreadable conditions hold nothing back here: such a workflow does
         // not start anyway (`begin`).
         let clock = workflow_conditions::of_row(&row)?

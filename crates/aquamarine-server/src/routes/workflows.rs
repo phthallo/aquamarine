@@ -30,7 +30,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::{Changes, EXTENSION_RECORD};
 use crate::params::{self, Params, Patch};
 use crate::queue::Failure;
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, time};
 
 pub struct WorkflowsController;
 
@@ -695,17 +695,8 @@ impl Workflow {
             self.save_after_read = save;
         }
         if let Some(ids) = p.remote_server_ids {
-            let mut servers = Vec::new();
-            for id in &ids {
-                let id = id
-                    .as_str()
-                    .and_then(|id| Uuid::parse_str(id).ok())
-                    .ok_or_else(|| params::invalid(&[NOT_OWN_SERVER.to_string()]))?;
-                if !servers.contains(&id) {
-                    servers.push(id);
-                }
-            }
-            self.remote_server_ids = servers;
+            self.remote_server_ids =
+                unique_ids(&ids).ok_or_else(|| params::invalid(&[NOT_OWN_SERVER.to_string()]))?;
         }
         Ok(())
     }
@@ -999,18 +990,21 @@ fn listable(session: &crate::auth::Session, workflow: &Workflow) -> Result<(), A
 
 /// The ids `full_access_clients` sends, once each.
 fn client_ids(sent: &Value) -> Result<Vec<Uuid>, ApiError> {
-    let refused = || params::invalid(&[NOT_OWN_CLIENT.to_string()]);
+    sent.as_array()
+        .and_then(|ids| unique_ids(ids))
+        .ok_or_else(|| params::invalid(&[NOT_OWN_CLIENT.to_string()]))
+}
+
+/// A list of id strings, once each; `None` when one is not an id.
+fn unique_ids(sent: &[Value]) -> Option<Vec<Uuid>> {
     let mut ids = Vec::new();
-    for id in sent.as_array().ok_or_else(refused)? {
-        let id = id
-            .as_str()
-            .and_then(|id| Uuid::parse_str(id).ok())
-            .ok_or_else(refused)?;
+    for id in sent {
+        let id = Uuid::parse_str(id.as_str()?).ok()?;
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
-    Ok(ids)
+    Some(ids)
 }
 
 /// Makes `ids` the workflow's full access clients. A client taken off the
@@ -1213,12 +1207,18 @@ fn for_proposer(out: &mut Value) {
 }
 
 /// The member's own workflows in the workspace and their waiting
-/// proposals. Those an extension set up count toward neither.
+/// proposals. Those an extension set up count toward neither. Holds the
+/// member's lock until the transaction ends: two creates at once would each
+/// count 19 and each add one.
 async fn counts(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
 ) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(format!("workflows:{account}:{user}"))
+        .execute(&mut *conn)
+        .await?;
     sqlx::query_as(
         "SELECT COUNT(*) FILTER (WHERE proposed_by IS NULL), \
          COUNT(*) FILTER (WHERE proposed_by IS NOT NULL) FROM workflows \
@@ -1252,11 +1252,6 @@ async fn add(
     let lookups = workflow.proposal.is_none();
     workflow
         .validate(&mut tx, account, user, lookups, lookups)
-        .await?;
-    // Two creates at once would each count 19 and each add one.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(format!("workflows:{account}:{user}"))
-        .execute(&mut *tx)
         .await?;
     let (own, proposed) = counts(&mut tx, account, user).await?;
     match &workflow.proposal {
@@ -1461,10 +1456,6 @@ async fn update_once<C>(
         .await?;
     if review {
         // Reviewed, a proposal becomes one of the member's own workflows.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-            .bind(format!("workflows:{}:{}", ctx.account.id, ctx.user.id))
-            .execute(&mut *tx)
-            .await?;
         if counts(&mut tx, ctx.account.id, ctx.user.id).await?.0 >= MAX_WORKFLOWS {
             return Err(too_many_workflows());
         }
@@ -2759,11 +2750,7 @@ pub(crate) async fn redeclare(
         };
         before.starts = workflow_starts::of_one(conn, before.id).await?;
         let mut after = redeclared(&before, &declared);
-        let zone = time::zone(
-            preferences::get(&row.try_get("preferences")?, "timezone")
-                .as_str()
-                .unwrap_or("UTC"),
-        );
+        let zone = workflow_starts::zone_of(&row.try_get("preferences")?);
         sqlx::query(
             "UPDATE workflows SET name = $2, instructions = $3, runs_on = $4, updated_at = $5 \
              WHERE id = $1",
@@ -3158,11 +3145,7 @@ async fn begin(
             )),
         };
     };
-    let zone = time::zone(
-        preferences::get(&row.try_get("preferences")?, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    );
+    let zone = workflow_starts::zone_of(&row.try_get("preferences")?);
     let clock = conditions.as_ref().map_or(&[][..], |c| c.clock.as_slice());
     let held = match trigger {
         Trigger::Due | Trigger::Fallback => !allows_any(clock, &due_at, zone),
@@ -5097,11 +5080,7 @@ pub(crate) async fn started_by_write(
         .bind(account)
         .fetch_one(&mut *conn)
         .await?;
-    let zone = time::zone(
-        preferences::get(&preferences, "timezone")
-            .as_str()
-            .unwrap_or("UTC"),
-    );
+    let zone = workflow_starts::zone_of(&preferences);
     let now = time::now();
     let mut written: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
     for (kind, _, id) in changed {
