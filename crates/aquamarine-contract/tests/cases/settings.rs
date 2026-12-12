@@ -1837,8 +1837,24 @@ fn import_one_at_a_time(env: &Env) -> Outcome {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     };
-    let first = partial_import(&ws, 1_000, b"--contract\r\n")?;
-    wait_for(409)?.refused(
+    let mut first = partial_import(&ws, 1_000, b"--contract\r\n")?;
+    let held = wait_for(409)?;
+    if held.status != 409 {
+        // The held upload never took the lock: say what became of it, which
+        // CI has otherwise only shown as the next request's 422.
+        use std::io::Read;
+        first
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .map_err(|e| e.to_string())?;
+        let mut answer = vec![0u8; 512];
+        let fate = match first.read(&mut answer) {
+            Ok(0) => "was closed without an answer".to_string(),
+            Ok(n) => format!("was answered {}", String::from_utf8_lossy(&answer[..n])),
+            Err(e) => format!("got no answer ({e})"),
+        };
+        return Err(format!("no 409 in 15 s; the held upload {fate}"));
+    }
+    held.refused(
         409,
         "An import is already running in this workspace. Try again when it finishes.",
     )?;
