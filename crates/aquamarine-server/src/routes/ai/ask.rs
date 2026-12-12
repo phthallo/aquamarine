@@ -10,7 +10,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::{answer, http_config, internal};
@@ -43,6 +43,7 @@ If the notes do not cover the question, say so in one sentence.
 Keep answers short and plain.
 ";
 
+#[derive(FromRow)]
 struct Note {
     id: Uuid,
     title: Option<String>,
@@ -142,7 +143,7 @@ async fn pick(
     const VECTOR: &str = "to_tsvector('english', title || ' ' || body)";
     let base = "SELECT id, title, icon, body FROM pages \
                 WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page'";
-    let rows = sqlx::query(&format!(
+    sqlx::query_as(&format!(
         "{base} AND {VECTOR} @@ plainto_tsquery('english', $2) \
          ORDER BY ts_rank({VECTOR}, plainto_tsquery('english', $2)) DESC LIMIT $3"
     ))
@@ -150,17 +151,7 @@ async fn pick(
     .bind(question)
     .bind(NOTE_LIMIT)
     .fetch_all(&mut *conn)
-    .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(Note {
-                id: row.try_get("id")?,
-                title: row.try_get("title")?,
-                icon: row.try_get("icon")?,
-                body: row.try_get("body")?,
-            })
-        })
-        .collect()
+    .await
 }
 
 fn prompt(question: &str, notes: &[Note]) -> String {
