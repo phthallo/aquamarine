@@ -430,10 +430,7 @@ impl Publication {
                 // `has_secure_password` calls `empty?` on what it is given,
                 // which only a string has.
                 let Value::String(password) = value else {
-                    return Err(ApiError::new(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "internal error",
-                    ));
+                    return Err(ApiError::internal());
                 };
                 self.row.password_digest = Some(digest(password.clone()).await?);
                 self.password = Some(password.clone());
@@ -873,7 +870,7 @@ impl Publication {
         };
         let failed = || {
             tracing::error!("a publication password could not be checked");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+            ApiError::internal()
         };
         tokio::task::spawn_blocking(move || bcrypt::verify(password, &stored))
             .await
@@ -886,7 +883,7 @@ impl Publication {
 async fn digest(password: String) -> Result<String, ApiError> {
     let failed = || {
         tracing::error!("a publication password could not be hashed");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        ApiError::internal()
     };
     tokio::task::spawn_blocking(move || bcrypt::hash(password, bcrypt::DEFAULT_COST))
         .await

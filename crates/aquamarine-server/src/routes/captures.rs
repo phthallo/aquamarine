@@ -113,10 +113,6 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
     }
 });
 
-fn internal() -> ApiError {
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-}
-
 /// `String#gsub` with a block that removes each match it takes. `take`
 /// answers false to pass a match over, as a failed lookahead would; the
 /// search then goes on from the next character.
@@ -353,10 +349,12 @@ fn parse_line(
         let at = match (hour, minute) {
             (24, 0) => day
                 .succ_opt()
-                .ok_or_else(internal)?
+                .ok_or_else(ApiError::internal)?
                 .and_time(NaiveTime::MIN),
-            (0..=23, 0..=59) => day.and_hms_opt(hour, minute, 0).ok_or_else(internal)?,
-            _ => return Err(internal()),
+            (0..=23, 0..=59) => day
+                .and_hms_opt(hour, minute, 0)
+                .ok_or_else(ApiError::internal)?,
+            _ => return Err(ApiError::internal()),
         };
         r.scheduled_at = Some(time::local(zone, at));
     }
@@ -503,7 +501,7 @@ fn next_weekday(today: NaiveDate, name: &str) -> Result<NaiveDate, ApiError> {
     let target = WEEKDAYS
         .iter()
         .position(|day| *day == name)
-        .ok_or_else(internal)? as i64;
+        .ok_or_else(ApiError::internal)? as i64;
     let wday = i64::from(today.weekday().num_days_from_sunday());
     let offset = match (target - (wday - 1).rem_euclid(7)).rem_euclid(7) {
         0 => 7,

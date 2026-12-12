@@ -74,17 +74,12 @@ pub async fn export_zip(
         let created = time::date_in(*created_at, zone);
         let updated = time::date_in(page.updated_at, zone);
         let markdown = markdown_for(page, &tags, created, updated);
-        zip.start_file(path, options).map_err(|_| internal())?;
-        zip.write_all(markdown.as_bytes()).map_err(|_| internal())?;
+        zip.start_file(path, options)
+            .map_err(|_| ApiError::internal())?;
+        zip.write_all(markdown.as_bytes())
+            .map_err(|_| ApiError::internal())?;
     }
-    Ok(zip.finish().map_err(|_| internal())?.into_inner())
-}
-
-fn internal() -> ApiError {
-    ApiError::new(
-        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-        "internal error",
-    )
+    Ok(zip.finish().map_err(|_| ApiError::internal())?.into_inner())
 }
 
 /// `VaultExport#path_for`: the non-section ancestors, root first, as

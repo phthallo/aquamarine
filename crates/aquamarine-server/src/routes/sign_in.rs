@@ -81,7 +81,7 @@ async fn user(state: &AppState, identity: Uuid) -> Result<Result<auth::User, Res
 /// missing method on.
 fn crash(why: &str) -> ApiError {
     tracing::error!("browser sign-in raised: {why}");
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+    ApiError::internal()
 }
 
 fn local_path(path: &str) -> bool {

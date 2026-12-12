@@ -70,10 +70,6 @@ pub fn router() -> Router<AppState> {
         .route("/report", get(report))
 }
 
-fn internal() -> ApiError {
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-}
-
 fn bad_date() -> ApiError {
     ApiError::with(
         StatusCode::BAD_REQUEST,
@@ -211,7 +207,7 @@ async fn changes(
         // Rails' `constantize` raises for a type it has no class for.
         let records = records::by_ids(&mut conn, &ws, Some(ctx.user.id), record_type, &list)
             .await?
-            .ok_or_else(internal)?;
+            .ok_or_else(ApiError::internal)?;
         found.insert(record_type, records);
     }
     let entries: Vec<Value> = visible

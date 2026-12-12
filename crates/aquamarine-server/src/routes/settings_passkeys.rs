@@ -122,7 +122,7 @@ async fn options(
     let rp = RelyingParty::current();
     let challenge = webauthn::new_challenge().map_err(|_| {
         tracing::error!("no system randomness for a passkey challenge");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        ApiError::internal()
     })?;
     let token =
         Verifier::new(PURPOSE).generate(Value::String(challenge.clone()), CHALLENGE_LIFETIME);
@@ -165,19 +165,13 @@ async fn create(
         Some(Value::String(challenge)) => challenge,
         Some(_) => {
             tracing::error!("a signed passkey challenge is not a string");
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal error",
-            ));
+            return Err(ApiError::internal());
         }
     };
     let credential = params.require("credential")?;
     if !credential.is_object() {
         tracing::error!("a passkey credential is not an object");
-        return Err(ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal error",
-        ));
+        return Err(ApiError::internal());
     }
     let registered = webauthn::register(&RelyingParty::current(), credential, &challenge).map_err(
         |refusal| match refusal {
@@ -187,7 +181,7 @@ async fn create(
             ),
             Refusal::Crash(why) => {
                 tracing::error!("passkey registration raised: {why}");
-                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+                ApiError::internal()
             }
         },
     )?;

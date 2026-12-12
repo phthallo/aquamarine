@@ -2,8 +2,6 @@
 //! outside `AppState`: the same [`at_rest::Key`] the server loads at start.
 use std::sync::OnceLock;
 
-use axum::http::StatusCode;
-
 use crate::ApiError;
 use crate::at_rest::Key;
 
@@ -23,7 +21,7 @@ impl From<Error> for ApiError {
             ),
             Error::Decryption => tracing::error!("an encrypted column did not decrypt"),
         }
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        ApiError::internal()
     }
 }
 

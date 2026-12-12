@@ -6,7 +6,6 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::StatusCode;
 use serde_json::Value;
 
 use crate::{ApiError, AppState, encryption, outbound, params};
@@ -112,7 +111,7 @@ fn text_param(value: Option<&Value>) -> Option<Option<String>> {
 
 fn internal(reason: &'static str) -> ApiError {
     tracing::error!(reason, "ai route failed");
-    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+    ApiError::internal()
 }
 
 /// An agent config for a user's endpoint: no redirects followed, any

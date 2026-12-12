@@ -1,5 +1,3 @@
-use axum::http::StatusCode;
-
 use crate::ApiError;
 
 const BASE58: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -32,7 +30,7 @@ fn random_from(alphabet: &[u8], length: usize) -> Result<String, ApiError> {
     while out.len() < length {
         getrandom::getrandom(&mut buf).map_err(|_| {
             tracing::error!("no system randomness for a secure token");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+            ApiError::internal()
         })?;
         for b in buf.iter().filter(|&&b| usize::from(b) < limit) {
             if out.len() == length {

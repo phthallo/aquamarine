@@ -311,7 +311,7 @@ async fn update(
     let mut connection = find(&state, ctx.account.id, &key).await?;
     let provider = provider(&key).ok_or_else(|| {
         tracing::error!("a stored connection names an unknown provider");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        ApiError::internal()
     })?;
     let sent = match params.get("settings") {
         None => Map::new(),
