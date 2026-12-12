@@ -4,9 +4,10 @@
 //! Markdown files. comrak renders them as Commonmarker does; Commonmarker
 //! wraps it.
 //!
-//! The REST and MCP reference lists come from `docs/reference.json`, which
+//! The REST reference and the scopes come from `docs/reference.json`, which
 //! was written from Rails' `ApiDocs` (the route table and
-//! config/api_docs.yml), `ApiScope` and `McpWorkspace`.
+//! config/api_docs.yml) and `ApiScope`. The MCP tools and resources come
+//! from the served definitions (`ai::endpoint::reference`).
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -170,8 +171,12 @@ fn inline_code(text: &str) -> String {
 fn reference() -> &'static Value {
     static REFERENCE: OnceLock<Value> = OnceLock::new();
     REFERENCE.get_or_init(|| {
-        serde_json::from_str(include_str!("docs/reference.json"))
-            .expect("docs/reference.json is JSON")
+        let mut reference: Value = serde_json::from_str(include_str!("docs/reference.json"))
+            .expect("docs/reference.json is JSON");
+        let (tools, resources) = super::ai::endpoint::reference();
+        reference["mcp_tools"] = Value::Array(tools);
+        reference["mcp_resources"] = Value::Array(resources);
+        reference
     })
 }
 

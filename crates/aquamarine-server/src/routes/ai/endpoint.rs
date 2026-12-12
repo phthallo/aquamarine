@@ -1179,6 +1179,87 @@ async fn publication(
     workspace::publication(&caller.state.pool, &by, name, args).await
 }
 
+/// The MCP tools and resources as /docs/mcp lists them, built from the
+/// served definitions. Required arguments come first.
+pub(crate) fn reference() -> (Vec<Value>, Vec<Value>) {
+    let tools = workspace::tools()
+        .into_iter()
+        .filter(|t| !AI_TOOLS.contains(&t.name))
+        .map(|tool| {
+            let schema = &tool.input_schema;
+            let required = schema["required"].as_array().cloned().unwrap_or_default();
+            let mut arguments: Vec<(bool, Value)> = schema["properties"]
+                .as_object()
+                .map(|properties| {
+                    properties
+                        .iter()
+                        .map(|(name, property)| {
+                            let needed = required.contains(&json!(name));
+                            let argument = json!({
+                                "name": name,
+                                "type": schema_type(property),
+                                "required": needed,
+                                "description": property["description"],
+                            });
+                            (needed, argument)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            arguments.sort_by_key(|(needed, _)| !needed);
+            let scope = match tool.scope {
+                ANY_READ => "any_read",
+                ANY_WRITE => "any_write",
+                scope => scope,
+            };
+            json!({
+                "name": tool.name,
+                "scope": scope,
+                "description": tool.description,
+                "arguments": arguments.into_iter().map(|(_, a)| a).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let resources = RESOURCES
+        .iter()
+        .map(|(family, _, _, scope)| {
+            json!({
+                "uri": format!("{URI_PREFIX}{family}/{{id}}"),
+                "singular": family.trim_end_matches('s'),
+                "scope": scope,
+            })
+        })
+        .collect();
+    (tools, resources)
+}
+
+/// `DocsHelper#schema_type`.
+fn schema_type(schema: &Value) -> String {
+    if let Some(values) = schema["enum"].as_array() {
+        let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+        return format!("one of {}", values.join(", "));
+    }
+    // A nullable argument's type is `[type, "null"]`.
+    let mut kind = match &schema["type"] {
+        Value::Array(types) => types
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|t| *t != "null")
+            .unwrap_or_default(),
+        other => other.as_str().unwrap_or_default(),
+    }
+    .to_string();
+    if kind == "array"
+        && let Some(items) = schema["items"]["type"].as_str()
+    {
+        kind = format!("array of {items}");
+    }
+    if let (Some(min), Some(max)) = (schema["minimum"].as_i64(), schema["maximum"].as_i64()) {
+        kind = format!("{kind} {min}\u{2013}{max}");
+    }
+    kind
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1214,97 +1295,5 @@ mod tests {
                 "{name} {args}"
             );
         }
-    }
-
-    /// `DocsHelper#schema_type`.
-    fn schema_type(schema: &Value) -> String {
-        if let Some(values) = schema["enum"].as_array() {
-            let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
-            return format!("one of {}", values.join(", "));
-        }
-        // A nullable argument's type is `[type, "null"]`.
-        let mut kind = match &schema["type"] {
-            Value::Array(types) => types
-                .iter()
-                .filter_map(Value::as_str)
-                .find(|t| *t != "null")
-                .unwrap_or_default(),
-            other => other.as_str().unwrap_or_default(),
-        }
-        .to_string();
-        if kind == "array"
-            && let Some(items) = schema["items"]["type"].as_str()
-        {
-            kind = format!("array of {items}");
-        }
-        if let (Some(min), Some(max)) = (schema["minimum"].as_i64(), schema["maximum"].as_i64()) {
-            kind = format!("{kind} {min}\u{2013}{max}");
-        }
-        kind
-    }
-
-    /// /docs/mcp renders the Rails export in `reference.json`, which keeps
-    /// each tool's argument order; it must still describe the served tools.
-    #[test]
-    fn the_docs_reference_matches_the_served_tools() {
-        let reference: Value =
-            serde_json::from_str(include_str!("../docs/reference.json")).unwrap();
-        let documented: Vec<Value> = reference["mcp_tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| {
-                let mut arguments = tool["arguments"].as_array().unwrap().clone();
-                arguments.sort_by_key(|a| a["name"].as_str().unwrap().to_string());
-                let mut tool = tool.clone();
-                tool["arguments"] = json!(arguments);
-                tool
-            })
-            .collect();
-        let served: Vec<Value> = workspace::tools()
-            .into_iter()
-            .filter(|t| !AI_TOOLS.contains(&t.name))
-            .map(|tool| {
-                let schema = &tool.input_schema;
-                let required = schema["required"].as_array().cloned().unwrap_or_default();
-                let arguments: Vec<Value> = schema["properties"]
-                    .as_object()
-                    .unwrap()
-                    .iter()
-                    .map(|(name, property)| {
-                        json!({
-                            "name": name,
-                            "type": schema_type(property),
-                            "required": required.contains(&json!(name)),
-                            "description": property["description"],
-                        })
-                    })
-                    .collect();
-                let scope = match tool.scope {
-                    ANY_READ => "any_read",
-                    ANY_WRITE => "any_write",
-                    scope => scope,
-                };
-                json!({
-                    "name": tool.name,
-                    "scope": scope,
-                    "description": tool.description,
-                    "arguments": arguments,
-                })
-            })
-            .collect();
-        assert_eq!(served, documented);
-
-        let resources: Vec<Value> = RESOURCES
-            .iter()
-            .map(|(family, _, _, scope)| {
-                json!({
-                    "uri": format!("{URI_PREFIX}{family}/{{id}}"),
-                    "singular": family.trim_end_matches('s'),
-                    "scope": scope,
-                })
-            })
-            .collect();
-        assert_eq!(json!(resources), reference["mcp_resources"]);
     }
 }
