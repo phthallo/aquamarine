@@ -107,6 +107,11 @@ describe("AI changes in place", () => {
     expect(content().querySelector(".ai-diff")).toBeNull();
     expect(content().textContent).toContain("Buy milk today");
     expect(content().querySelector(".ai-proposal-bar.applied")!.textContent).toContain("Edited");
+
+    // The server refuses Undo after a later edit, so the bar goes.
+    void store.updatePage("p1", { body: "Buy milk today and bread" });
+    await wait(60);
+    expect(content().querySelector(".ai-proposal-bar.applied")).toBeNull();
     store.stop();
   });
 
