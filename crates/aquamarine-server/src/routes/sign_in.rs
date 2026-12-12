@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::accounts;
@@ -739,63 +739,68 @@ async fn passkey_create(
     State(state): State<AppState>,
     params: Result<Params, ApiError>,
 ) -> Response {
-    let r =
-        async {
-            let params = params?;
-            if let Some(refused) = b.csrf_refusal(Some(&params)) {
-                return Ok(refused);
-            }
-            if let Some(refused) = limited(&state, &b, PASSKEYS) {
-                return Ok(refused);
-            }
-            let credential = params.require("credential")?;
-            if !credential.is_object() {
-                return Err(crash("a passkey credential is not an object"));
-            }
-            let challenge = b.take("webauthn_challenge").unwrap_or_default();
-            let refused = || {
-                (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({ "error": DID_NOT_VERIFY })),
-                )
-                    .into_response()
-            };
-            let mut tx = state.pool.begin().await?;
-            let Some(passkey) = sqlx::query(
-            "SELECT id, identity_id, public_key, sign_count FROM passkeys WHERE external_id = $1",
-        )
-        .bind(credential.get("id").filter(|v| !v.is_null()).map(params::to_s))
-        .fetch_optional(&mut *tx)
-        .await?
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        if let Some(refused) = limited(&state, &b, PASSKEYS) {
+            return Ok(refused);
+        }
+        let credential = params.require("credential")?;
+        if !credential.is_object() {
+            return Err(crash("a passkey credential is not an object"));
+        }
+        let challenge = b.take("webauthn_challenge").unwrap_or_default();
+        let refused = || {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "error": DID_NOT_VERIFY })),
+            )
+                .into_response()
+        };
+        let mut tx = state.pool.begin().await?;
+        let Some((id, identity, public_key, stored_count)) =
+            sqlx::query_as::<_, (Uuid, Uuid, String, i64)>(
+                "SELECT id, identity_id, public_key, sign_count FROM passkeys \
+                     WHERE external_id = $1",
+            )
+            .bind(
+                credential
+                    .get("id")
+                    .filter(|v| !v.is_null())
+                    .map(params::to_s),
+            )
+            .fetch_optional(&mut *tx)
+            .await?
         else {
             return Ok(refused());
         };
-            let sign_count = match webauthn::authenticate(
-                &RelyingParty::current(),
-                credential,
-                &challenge,
-                &passkey.try_get::<String, _>("public_key")?,
-                passkey.try_get("sign_count")?,
-            ) {
-                Ok(count) => count,
-                Err(Refusal::Error(_)) => return Ok(refused()),
-                Err(Refusal::Crash(why)) => return Err(crash(why)),
-            };
-            sqlx::query(
-                "UPDATE passkeys SET sign_count = $2, updated_at = $3 \
+        let sign_count = match webauthn::authenticate(
+            &RelyingParty::current(),
+            credential,
+            &challenge,
+            &public_key,
+            stored_count,
+        ) {
+            Ok(count) => count,
+            Err(Refusal::Error(_)) => return Ok(refused()),
+            Err(Refusal::Crash(why)) => return Err(crash(why)),
+        };
+        sqlx::query(
+            "UPDATE passkeys SET sign_count = $2, updated_at = $3 \
              WHERE id = $1 AND sign_count IS DISTINCT FROM $2",
-            )
-            .bind(passkey.try_get::<Uuid, _>("id")?)
-            .bind(sign_count)
-            .bind(time::now())
-            .execute(&mut *tx)
-            .await?;
-            b.start_session(&mut tx, passkey.try_get("identity_id")?)
-                .await?;
-            tx.commit().await?;
-            Ok(Json(json!({ "redirect": b.after_sign_in_path() })).into_response())
-        }
-        .await;
+        )
+        .bind(id)
+        .bind(sign_count)
+        .bind(time::now())
+        .execute(&mut *tx)
+        .await?;
+        b.start_session(&mut tx, identity).await?;
+        tx.commit().await?;
+        Ok(Json(json!({ "redirect": b.after_sign_in_path() })).into_response())
+    }
+    .await;
     b.finish(r)
 }
 
