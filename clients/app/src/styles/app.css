@@ -1142,6 +1142,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .autoplan-sheet .plan-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .autoplan-sheet .plan-list .t { flex: none; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .autoplan-sheet .plan-list .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.autoplan-sheet .plan-list .due { flex: none; margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); }
 .autoplan-sheet .plan-list label.dropped .n { color: var(--ink-3); text-decoration: line-through; }
 .autoplan-sheet .form-actions { flex-wrap: wrap; margin-top: 4px; }
 
