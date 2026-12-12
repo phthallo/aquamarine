@@ -599,6 +599,40 @@ struct WorkflowPatch {
     runs_on: Patch<String>,
     save_after_read: Patch<bool>,
     remote_server_ids: Option<Vec<Value>>,
+    starts: Patch<Value>,
+    conditions: Patch<Value>,
+}
+
+/// What a write sends, as sent, for the checks that answer their own
+/// message whatever the type: a proposal's refusals, a review, a key copy
+/// and the full access clients.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Sent {
+    name: Patch<Value>,
+    instructions: Option<Value>,
+    tool: Patch<Value>,
+    tool_arguments: Patch<Value>,
+    saves: Patch<Value>,
+    fetches: Patch<Value>,
+    starts: Patch<Value>,
+    conditions: Patch<Value>,
+    remote_server_ids: Patch<Value>,
+    runs_on: Patch<Value>,
+    save_after_read: Option<Value>,
+    key: Option<Value>,
+    /// The member's clients whose changes start full runs.
+    full_access_clients: Patch<Value>,
+}
+
+/// A field as sent: `None` when left out, null when sent as null.
+fn raw(field: &Patch<Value>) -> Option<&Value> {
+    static NULL: Value = Value::Null;
+    match field {
+        Patch::Keep => None,
+        Patch::Clear => Some(&NULL),
+        Patch::Set(value) => Some(value),
+    }
 }
 
 impl Workflow {
@@ -612,16 +646,16 @@ impl Workflow {
     fn assign(&mut self, params: &Params) -> Result<(), ApiError> {
         if workflow_starts::OLD_FIELD_NAMES
             .iter()
-            .any(|field| params.get(field).is_some())
+            .any(|field| params.has(field))
         {
             return Err(params::invalid(&[workflow_starts::OLD_FIELDS.to_string()]));
         }
         let p: WorkflowPatch = params.parse()?;
-        if let Some(sent) = params.get("starts") {
+        if let Some(sent) = raw(&p.starts) {
             self.starts =
                 workflow_starts::parse(sent).map_err(|errors| params::invalid(&errors))?;
         }
-        if let Some(sent) = params.get("conditions") {
+        if let Some(sent) = raw(&p.conditions) {
             self.conditions =
                 workflow_conditions::parse(sent).map_err(|errors| params::invalid(&errors))?;
             self.unreadable = false;
@@ -886,34 +920,28 @@ const REVIEW_EVERY_SETTING: &str = "A proposed workflow is turned on only by a s
 /// What a proposal may not ask for, as full messages: remote servers, a key
 /// copy, or running on a device. The member adds what they want when they
 /// review it.
-fn proposal_refusals(params: &Params) -> Vec<String> {
+fn proposal_refusals(sent: &Sent) -> Vec<String> {
     let mut errors = Vec::new();
-    if params
-        .get("remote_server_ids")
+    if raw(&sent.remote_server_ids)
         .is_some_and(|ids| ids.as_array().is_none_or(|ids| !ids.is_empty()))
     {
         errors.push("A proposed workflow can't use remote servers".to_string());
     }
-    if params.get("key").is_some_and(|key| !key.is_null()) {
+    if sent.key.is_some() {
         errors.push("A proposed workflow can't hold a key copy".to_string());
     }
-    if params
-        .get("runs_on")
-        .is_some_and(|runs_on| runs_on.as_str() != Some("server"))
-    {
+    if raw(&sent.runs_on).is_some_and(|runs_on| runs_on.as_str() != Some("server")) {
         errors.push("A proposed workflow runs on the server".to_string());
     }
-    if params.get("save_after_read").and_then(params::boolean) == Some(true) {
+    if sent.save_after_read.as_ref().and_then(params::boolean) == Some(true) {
         errors.push("A proposed workflow can't save after reading encrypted data".to_string());
     }
-    if params.get(FULL_ACCESS_CLIENTS).is_some() {
+    if raw(&sent.full_access_clients).is_some() {
         errors.push("A proposed workflow can't give any client full access".to_string());
     }
     errors
 }
 
-/// The field that lists the member's clients whose changes start full runs.
-const FULL_ACCESS_CLIENTS: &str = "full_access_clients";
 const NOT_OWN_CLIENT: &str = "Full access clients can only name your own clients that are \
     limited to scopes";
 const NOT_LISTABLE: &str = "An extension's token or a token that carries keys can't start this \
@@ -1007,8 +1035,7 @@ async fn set_full_access(
 
 /// Whether a client's changes, or a provider's sync, start a full run of a
 /// workflow or a limited one.
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy)]
 enum Access {
     Full,
     Limited,
@@ -1027,24 +1054,21 @@ impl Access {
         #[derive(Deserialize, Default)]
         #[serde(default)]
         struct Sent {
-            #[serde(deserialize_with = "lenient")]
-            access: Option<Access>,
+            access: Option<Value>,
         }
-        params
+        match params
             .parse::<Sent>()?
             .access
-            .ok_or_else(|| params::invalid(&["Access must be full or limited".to_string()]))
+            .as_ref()
+            .and_then(Value::as_str)
+        {
+            Some("full") => Ok(Self::Full),
+            Some("limited") => Ok(Self::Limited),
+            _ => Err(params::invalid(&[
+                "Access must be full or limited".to_string()
+            ])),
+        }
     }
-}
-
-/// A `T`, or `None` for any other value, which the caller refuses with its
-/// own message rather than as a field of the wrong type.
-fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::de::DeserializeOwned,
-{
-    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
 
 async fn set_access(
@@ -1069,23 +1093,24 @@ async fn set_access(
 
 /// Whether a member's save of a proposal sends every setting, so that they
 /// have seen each one: only such a save clears the mark.
-fn reviewed(params: &Params, after: &Workflow) -> bool {
+fn reviewed(sent: &Sent, after: &Workflow) -> bool {
     [
-        "name",
-        "starts",
-        "conditions",
-        "saves",
-        "fetches",
-        "remote_server_ids",
+        &sent.name,
+        &sent.starts,
+        &sent.conditions,
+        &sent.saves,
+        &sent.fetches,
+        &sent.remote_server_ids,
     ]
     .iter()
-    .all(|field| params.get(field).is_some())
+    .all(|field| raw(field).is_some())
         // Decided from the workflow the save leaves, so that the step it
         // ends with was sent by the member and not kept from the proposal.
         && match &after.tool {
-            Some(_) => params.get("tool").is_some() && params.get("tool_arguments").is_some(),
-            None => params
-                .get("instructions")
+            Some(_) => raw(&sent.tool).is_some() && raw(&sent.tool_arguments).is_some(),
+            None => sent
+                .instructions
+                .as_ref()
                 .and_then(Value::as_str)
                 .is_some_and(|text| !params::strip(text).is_empty()),
         }
@@ -1113,7 +1138,7 @@ pub(crate) async fn propose(
         ));
     }
     count_attempt(pool, session.id).await?;
-    let refused = proposal_refusals(params);
+    let refused = proposal_refusals(&params.parse()?);
     if !refused.is_empty() {
         return Err(params::invalid(&refused));
     }
@@ -1350,14 +1375,15 @@ async fn update_once<C>(
     params: &Params,
 ) -> Result<Json<Value>, ApiError> {
     let proposer = !ctx.session.full();
+    let sent: Sent = params.parse()?;
     if proposer {
-        let refused = proposal_refusals(params);
+        let refused = proposal_refusals(&sent);
         if !refused.is_empty() {
             return Err(params::invalid(&refused));
         }
     }
     let mut tx = state.pool.begin().await?;
-    let grant = params.get("key").filter(|key| !key.is_null());
+    let grant = sent.key.as_ref();
     if grant.is_some() {
         // A grant takes the workspace before the workflow, as a re-key and
         // a member's removal do.
@@ -1383,9 +1409,9 @@ async fn update_once<C>(
     if let Some(error) = extension_refusal(&before, &workflow) {
         return Err(params::invalid(&[error]));
     }
-    if let Some(sent) = params.get(FULL_ACCESS_CLIENTS) {
+    if let Some(clients) = raw(&sent.full_access_clients) {
         listable(&ctx.session, &before)?;
-        let ids = client_ids(sent)?;
+        let ids = client_ids(clients)?;
         own_clients(&mut tx, ctx.session.identity_id, ctx.account.id, &ids).await?;
         set_full_access(&mut tx, workflow.id, &ids).await?;
     }
@@ -1398,7 +1424,7 @@ async fn update_once<C>(
         workflow.fetches = false;
         workflow.enabled = false;
     } else if before.proposal.is_some() {
-        if reviewed(params, &workflow) {
+        if reviewed(&sent, &workflow) {
             workflow.proposal = None;
         } else if workflow.enabled {
             return Err(params::invalid(&[REVIEW_EVERY_SETTING.to_string()]));
@@ -1801,8 +1827,9 @@ async fn run_now(
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    let sent: RunSent = params.parse()?;
     if !ctx.session.full() && !ctx.session.runner() {
-        let input = call_input(params.get("input"))?;
+        let input = call_input(raw(&sent.input))?;
         runs::rate_limited(&state, ctx.user.id)?;
         let run = ask(
             &state.pool,
@@ -1819,13 +1846,13 @@ async fn run_now(
         )
             .into_response());
     }
-    if params.get("input").is_some() {
+    if raw(&sent.input).is_some() {
         return Err(params::invalid(&[
             "Only an outside client's ask takes input".to_string(),
         ]));
     }
-    let mut notes = DeviceNotes::parse(&params, ctx.zone)?;
-    let mut driven = DeviceLoop::parse(&params, ctx.zone)?;
+    let mut notes = DeviceNotes::parse(&sent, ctx.zone)?;
+    let mut driven = DeviceLoop::parse(&sent, ctx.zone)?;
     if driven.is_some() && notes.is_some() {
         return Err(params::invalid(&[
             "A run its device drives is sent no notes".to_string(),
@@ -1977,17 +2004,53 @@ pub(crate) struct DeviceLoop {
     context: Option<DeviceContext>,
 }
 
+/// What `POST /workflows/:id/run` sends, as sent: each reader answers its
+/// own message whatever the type.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RunSent {
+    input: Patch<Value>,
+    notes: Patch<Value>,
+    r#loop: Option<Value>,
+    memory_notes: Option<Value>,
+    since: Option<Value>,
+    through: Option<Value>,
+    more: Option<Value>,
+    context: Option<Value>,
+}
+
+impl RunSent {
+    fn more(&self) -> bool {
+        self.more
+            .as_ref()
+            .and_then(params::boolean)
+            .unwrap_or(false)
+    }
+}
+
+/// A time a device sends, as the API answers times.
+fn stamp(value: Option<&Value>, zone: Tz) -> Result<Option<String>, ApiError> {
+    let refused = || params::invalid(&["Times must be ISO 8601".to_string()]);
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => time::parse_time(text, zone)
+            .map(|at| Some(time::json(at, zone)))
+            .ok_or_else(refused),
+        Some(_) => Err(refused()),
+    }
+}
+
 impl DeviceLoop {
     /// `None` when the request does not ask for one.
-    fn parse(params: &Params, zone: Tz) -> Result<Option<Self>, ApiError> {
+    fn parse(sent: &RunSent, zone: Tz) -> Result<Option<Self>, ApiError> {
         let refused = |message: &str| params::invalid(&[message.to_string()]);
-        match params.get("loop") {
-            None | Some(Value::Null) => return Ok(None),
+        match &sent.r#loop {
+            None => return Ok(None),
             Some(Value::String(place)) if place == "device" => {}
             Some(_) => return Err(refused("Loop must be device")),
         }
-        let memory_notes = match params.get("memory_notes") {
-            None | Some(Value::Null) => Vec::new(),
+        let memory_notes = match &sent.memory_notes {
+            None => Vec::new(),
             Some(Value::Array(ids)) if ids.len() <= MAX_NOTES => ids
                 .iter()
                 .map(|id| id.as_str().and_then(|id| Uuid::parse_str(id).ok()))
@@ -1999,23 +2062,11 @@ impl DeviceLoop {
                 )));
             }
         };
-        let through = match params.get("through") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(text)) => Some(
-                time::parse_time(text, zone)
-                    .map(|at| time::json(at, zone))
-                    .ok_or_else(|| refused("Times must be ISO 8601"))?,
-            ),
-            Some(_) => return Err(refused("Times must be ISO 8601")),
-        };
         Ok(Some(Self {
             memory_notes,
-            through,
-            more: params
-                .get("more")
-                .and_then(params::boolean)
-                .unwrap_or(false),
-            context: DeviceContext::parse_ids(params.get("context"), zone)?,
+            through: stamp(sent.through.as_ref(), zone)?,
+            more: sent.more(),
+            context: DeviceContext::parse_ids(sent.context.as_ref(), zone)?,
         }))
     }
 }
@@ -2045,8 +2096,8 @@ struct DeviceNote {
 
 impl DeviceNotes {
     /// `None` when the request sends no `notes`.
-    fn parse(params: &Params, zone: Tz) -> Result<Option<Self>, ApiError> {
-        let Some(list) = params.get("notes") else {
+    fn parse(sent: &RunSent, zone: Tz) -> Result<Option<Self>, ApiError> {
+        let Some(list) = raw(&sent.notes) else {
             return Ok(None);
         };
         let refused = |message: &str| params::invalid(&[message.to_string()]);
@@ -2058,15 +2109,6 @@ impl DeviceNotes {
                 "Send at most {MAX_NOTES} notes in one run"
             )));
         }
-        let stamp = |value: Option<&Value>| -> Result<Option<String>, ApiError> {
-            match value {
-                None | Some(Value::Null) => Ok(None),
-                Some(Value::String(text)) => time::parse_time(text, zone)
-                    .map(|at| Some(time::json(at, zone)))
-                    .ok_or_else(|| refused("Times must be ISO 8601")),
-                Some(_) => Err(refused("Times must be ISO 8601")),
-            }
-        };
         fn text<'a>(note: &'a Value, key: &str) -> &'a str {
             note.get(key).and_then(Value::as_str).unwrap_or("")
         }
@@ -2082,7 +2124,7 @@ impl DeviceNotes {
                 id,
                 title,
                 body,
-                updated_at: stamp(note.get("updated_at"))?,
+                updated_at: stamp(note.get("updated_at"), zone)?,
             });
         }
         if total > NOTES_CHARS {
@@ -2093,13 +2135,10 @@ impl DeviceNotes {
         }
         Ok(Some(Self {
             notes,
-            since: stamp(params.get("since"))?,
-            through: stamp(params.get("through"))?,
-            more: params
-                .get("more")
-                .and_then(params::boolean)
-                .unwrap_or(false),
-            context: DeviceContext::parse(params.get("context"), zone)?,
+            since: stamp(sent.since.as_ref(), zone)?,
+            through: stamp(sent.through.as_ref(), zone)?,
+            more: sent.more(),
+            context: DeviceContext::parse(sent.context.as_ref(), zone)?,
         }))
     }
 
@@ -2503,7 +2542,8 @@ async fn ensure(
     let install = super::extensions::find(&mut tx, ctx.account.id, &extension_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let scopes = member_scopes(&params, &install.declaration)?;
+    let sent: ExtensionSent = params.parse()?;
+    let scopes = member_scopes(raw(&sent.scopes), &install.declaration)?;
     let mut workflow = declared(&install.declaration, &key).ok_or_else(ApiError::not_found)?;
     let now = time::now();
     let made: Option<Uuid> = sqlx::query_scalar(
@@ -2603,12 +2643,13 @@ async fn pause_extension(
     Path(extension_id): Path<String>,
     params: Params,
 ) -> Result<StatusCode, ApiError> {
-    if params.get("scopes").is_some() {
+    let sent: ExtensionSent = params.parse()?;
+    if let Some(asked) = raw(&sent.scopes) {
         let mut conn = state.pool.acquire().await?;
         let install = super::extensions::find(&mut conn, ctx.account.id, &extension_id)
             .await?
             .ok_or_else(ApiError::not_found)?;
-        let scopes = member_scopes(&params, &install.declaration)?;
+        let scopes = member_scopes(Some(asked), &install.declaration)?;
         sqlx::query(
             "UPDATE workflows SET extension_scopes = $4, updated_at = $5 \
              WHERE account_id = $1 AND user_id = $2 AND extension_id = $3",
@@ -2620,11 +2661,11 @@ async fn pause_extension(
         .bind(time::now())
         .execute(&state.pool)
         .await?;
-        if params.get("enabled").is_none() {
+        if raw(&sent.enabled).is_none() {
             return Ok(StatusCode::NO_CONTENT);
         }
     }
-    if params.get("enabled").and_then(params::boolean) != Some(false) {
+    if raw(&sent.enabled).and_then(params::boolean) != Some(false) {
         return Err(params::invalid(&[
             "Enabled must be false: an extension resumes its own workflows".to_string(),
         ]));
@@ -2643,11 +2684,19 @@ async fn pause_extension(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What the member's app sends about an extension's workflows, as sent.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ExtensionSent {
+    scopes: Patch<Value>,
+    enabled: Patch<Value>,
+}
+
 /// `scopes`, when sent, stored as sent: the scopes of one of the scope
 /// options `declaration` lists, or its own scopes when it lists none. A
 /// declaration saved before it listed them takes any known scopes.
-fn member_scopes(params: &Params, declaration: &Value) -> Result<Option<Value>, ApiError> {
-    let Some(scopes) = params.get("scopes") else {
+fn member_scopes(scopes: Option<&Value>, declaration: &Value) -> Result<Option<Value>, ApiError> {
+    let Some(scopes) = scopes else {
         return Ok(None);
     };
     if !super::extensions::known_scopes(scopes) {
@@ -5823,7 +5872,7 @@ mod tests {
         let id = "0b9c6a52-8d0e-4a35-9a39-2f0c4f3e7c11";
         let note = |body: String| json!({ "id": id, "title": "Diary \"May\"", "body": body, "updated_at": "2026-12-01T09:00:00Z" });
         let parse = |fields: Value| {
-            DeviceNotes::parse(&Params(fields.as_object().unwrap().clone()), chrono_tz::UTC)
+            DeviceNotes::parse(&serde_json::from_value(fields).unwrap(), chrono_tz::UTC)
         };
 
         assert!(parse(json!({})).unwrap().is_none());

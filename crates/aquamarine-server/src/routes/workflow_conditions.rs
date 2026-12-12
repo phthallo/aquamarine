@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use aquamarine_core::api::ai::{WorkflowCondition, WorkflowConditionField, WorkflowRecordField};
+use aquamarine_core::api::tasks::Status;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
@@ -1356,7 +1357,7 @@ pub(crate) async fn load(
             "Task" => Fields::Task {
                 project_id: row.try_get("project_id")?,
                 priority: row.try_get("priority")?,
-                completed: row.try_get::<String, _>("status")? == "done",
+                completed: Status::parse(row.try_get("status")?) == Some(Status::Done),
                 due_on: row.try_get("due_on")?,
                 title,
             },
