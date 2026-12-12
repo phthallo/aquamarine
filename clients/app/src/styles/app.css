@@ -2272,7 +2272,7 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .erow .field { flex: 0 1 auto; min-width: 0; }
 .erow .field:has(.pick, textarea, input[type="url"], #task-subtask) { flex: 1 1 180px; }
 .erow .field:not(.shown) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.erow .field.shown { flex-direction: row; align-items: center; gap: 0; }
+.erow .field.shown { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0; }
 .erow .field.shown > label { padding-left: 11px; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .erow :is(input[type="date"], input[type="datetime-local"]) { width: auto; min-width: 0; max-width: 100%; }
 .erow :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-fields-wrapper { color: inherit; }
