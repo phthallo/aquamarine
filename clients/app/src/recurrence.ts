@@ -1,12 +1,18 @@
 import type { CalendarEvent } from "./types";
 import { dayOf, instant, validTimezone, wallClock } from "./zone";
-import { addCycle } from "./calendar";
+import init, {
+  recurrence_aligned_day, recurrence_count_before, recurrence_dates, recurrence_ended_before,
+  recurrence_format, recurrence_parse, recurrence_shifted
+} from "./wasm/aquamarine_wasm.js";
+import wasmUrl from "./wasm/aquamarine_wasm_bg.wasm?url";
 
 // Repeating calendar events on this device: the rule in an event's
 // `recurrence`, the occurrences it gives, and the writes that change one
-// occurrence, the ones from it on, or all of them. The rule and its
-// occurrences follow the server's (crates/aquamarine-server/src/recurrence.rs),
-// so a write still waiting to be sent is drawn as the server will answer it.
+// occurrence, the ones from it on, or all of them. Rules and the days they
+// meet on are the server's (crates/aquamarine-core/src/recurrence.rs) built
+// as WebAssembly, so a write still waiting to be sent is drawn as the server
+// will answer it. Placing those days on the event's clock is done here.
+await init({ module_or_path: wasmUrl });
 
 export type Freq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 
@@ -21,62 +27,14 @@ export interface Rule {
   count?: number;
 }
 
-const CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-const WORDS: Record<string, Rule> = {
-  daily: { freq: "DAILY", interval: 1, days: [] },
-  weekdays: { freq: "WEEKLY", interval: 1, days: [0, 1, 2, 3, 4] },
-  weekly: { freq: "WEEKLY", interval: 1, days: [] },
-  monthly: { freq: "MONTHLY", interval: 1, days: [] },
-  yearly: { freq: "YEARLY", interval: 1, days: [] }
-};
-const MAX_PERIODS = 100000;
+// A rule as the WebAssembly functions take it.
+const fields = (r: Rule) => [r.freq, r.interval, Uint8Array.from(r.days), r.until ?? "", r.count ?? 0] as const;
 
 export function parseRule(text?: string | null): Rule | null {
-  if (!text) return null;
-  const word = WORDS[text.trim().toLowerCase()];
-  if (word) return { ...word, days: [...word.days] };
-  const rule: Rule = { freq: "DAILY", interval: 1, days: [] };
-  let freq: Freq | undefined;
-  for (const part of text.trim().replace(/^rrule:/i, "").split(";").filter(Boolean)) {
-    const at = part.indexOf("=");
-    if (at < 0) return null;
-    const key = part.slice(0, at).trim().toUpperCase();
-    const value = part.slice(at + 1).trim().toUpperCase();
-    if (key === "FREQ") {
-      if (!["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(value)) return null;
-      freq = value as Freq;
-    } else if (key === "INTERVAL") {
-      if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 99) return null;
-      rule.interval = Number(value);
-    } else if (key === "BYDAY") {
-      for (const code of value.split(",")) {
-        const day = CODES.indexOf(code.trim());
-        if (day < 0) return null;
-        rule.days.push(day);
-      }
-    } else if (key === "UNTIL") {
-      const m = /^(\d{4})-?(\d{2})-?(\d{2})(T.*)?$/.exec(value);
-      if (!m) return null;
-      rule.until = `${m[1]}-${m[2]}-${m[3]}`;
-    } else if (key === "COUNT") {
-      if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 999) return null;
-      rule.count = Number(value);
-    } else if (!(key === "WKST" && value === "MO")) return null;
-  }
-  if (!freq || (freq !== "WEEKLY" && rule.days.length) || (rule.until && rule.count)) return null;
-  rule.freq = freq;
-  rule.days = [...new Set(rule.days)].sort((a, b) => a - b);
-  return rule;
+  return text ? JSON.parse(recurrence_parse(text)) : null;
 }
 
-export function formatRule(rule: Rule): string {
-  let out = `FREQ=${rule.freq}`;
-  if (rule.interval !== 1) out += `;INTERVAL=${rule.interval}`;
-  if (rule.freq === "WEEKLY" && rule.days.length) out += `;BYDAY=${[...rule.days].sort((a, b) => a - b).map((d) => CODES[d]).join(",")}`;
-  if (rule.until) out += `;UNTIL=${rule.until.replaceAll("-", "")}`;
-  else if (rule.count) out += `;COUNT=${rule.count}`;
-  return out;
-}
+export const formatRule = (rule: Rule): string => recurrence_format(...fields(rule));
 
 // Days since 1970 of a YYYY-MM-DD, and back.
 const dayNumber = (ymd: string) => {
@@ -88,36 +46,9 @@ export const shiftDay = (ymd: string, by: number) => ymdOf(dayNumber(ymd) + by);
 // 0 is Monday.
 export const weekdayOf = (ymd: string) => (new Date(dayNumber(ymd) * 86400000).getUTCDay() + 6) % 7;
 
-// The days occurrences start on from `first`, in order, each with its place
-// in the series, up to `last`. Without a count the days may begin at the
-// period holding `near` instead of at `first`.
-function ruleDays(rule: Rule, first: string, near: string, last: string): { index: number; date: string }[] {
-  const start = dayNumber(first);
-  const week = start - weekdayOf(first);
-  const days = rule.days.length ? rule.days : [weekdayOf(first)];
-  const step = rule.interval;
-  const gap = dayNumber(near) - start;
-  const [fy, fm] = first.split("-").map(Number);
-  const [ny, nm] = near.split("-").map(Number);
-  const months = (ny - fy) * 12 + nm - fm;
-  const before = rule.freq === "DAILY" ? gap / step
-    : rule.freq === "WEEKLY" ? (dayNumber(near) - week) / (7 * step)
-      : rule.freq === "MONTHLY" ? months / step : months / (12 * step);
-  const skip = rule.count ? 0 : Math.max(0, Math.floor(before) - 1);
-  const end = rule.until && rule.until < last ? rule.until : last;
-  const out: { index: number; date: string }[] = [];
-  let index = 0;
-  for (let k = skip; k < skip + MAX_PERIODS; k++) {
-    const period = rule.freq === "DAILY" ? [ymdOf(start + k * step)]
-      : rule.freq === "WEEKLY" ? days.map((d) => ymdOf(week + 7 * k * step + d)).filter((d) => d >= first)
-        : [addCycle(first, { every: k * step, unit: rule.freq === "MONTHLY" ? "month" : "year" })];
-    for (const date of period) {
-      if (date > end || (rule.count != null && index >= rule.count)) return out;
-      out.push({ index: index++, date });
-    }
-  }
-  return out;
-}
+// The days a series from `first` meets on from `near` to `last`, in order.
+const ruleDays = (rule: Rule, first: string, near: string, last: string): string[] =>
+  JSON.parse(recurrence_dates(...fields(rule), first, near, last));
 
 // The event's own start and end: an occurrence carries them beside its own.
 export const seriesStart = (event: CalendarEvent) => event.series_starts_at ?? event.starts_at;
@@ -148,8 +79,8 @@ export function occurrencesIn(event: CalendarEvent, from: string, to: string): C
   const skipped = new Set(event.excluded_dates || []);
   const near = shiftDay(from, -reach);
   return ruleDays(rule, first, near, shiftDay(to, 1))
-    .filter(({ date }) => date >= near && !skipped.has(date))
-    .map(({ date }) => ({
+    .filter((date) => !skipped.has(date))
+    .map((date) => ({
       ...event,
       starts_at: instant(date, clock.hour, clock.minute, tz).toISOString(),
       ends_at: instant(date, clock.hour, clock.minute + length, tz).toISOString(),
@@ -172,11 +103,7 @@ export function writtenEvent(known: CalendarEvent, attrs: Partial<CalendarEvent>
 
 // The first day from `ymd` on that a weekly rule with named weekdays
 // meets on; `ymd` itself for any other rule.
-export function alignedDay(rule: Rule | null, ymd: string): string {
-  if (!rule || rule.freq !== "WEEKLY" || !rule.days.length) return ymd;
-  for (let by = 0; by < 7; by++) if (rule.days.includes(weekdayOf(shiftDay(ymd, by)))) return shiftDay(ymd, by);
-  return ymd;
-}
+export const alignedDay = (rule: Rule | null, ymd: string): string => (rule ? recurrence_aligned_day(...fields(rule), ymd) : ymd);
 
 // `start`..`end` moved to the first day the rule meets on, at the same
 // time of day on the clock in `tz`.
@@ -219,25 +146,14 @@ function copied(occurrence: CalendarEvent): Partial<CalendarEvent> {
 const withDate = (event: CalendarEvent, date: string) => [...new Set([...(event.excluded_dates || []), date])].sort();
 
 // The rule cut short so its last occurrence is before `date`.
-function endedBefore(rule: Rule, date: string): string {
-  return formatRule({ ...rule, count: undefined, until: shiftDay(date, -1) });
-}
+const endedBefore = (rule: Rule, date: string): string => recurrence_ended_before(...fields(rule), date);
 
 // How many occurrences of the event start before `date`, skipped ones included.
-function countBefore(rule: Rule, first: string, date: string): number {
-  return ruleDays(rule, first, first, shiftDay(date, -1)).length;
-}
+const countBefore = (rule: Rule, first: string, date: string): number => recurrence_count_before(...fields(rule), first, date);
 
 // A rule moved `by` days with its event: the weekdays it names and its
 // last day move too.
-function shiftedRule(rule: Rule, by: number): Rule {
-  if (!by) return rule;
-  return {
-    ...rule,
-    days: rule.days.map((d) => (((d + by) % 7) + 7) % 7).sort((a, b) => a - b),
-    until: rule.until && shiftDay(rule.until, by)
-  };
-}
+const shiftedRule = (rule: Rule, by: number): Rule => (by ? JSON.parse(recurrence_shifted(...fields(rule), by)) : rule);
 
 // Saves `attrs`, edited on the occurrence `occurrence`, to that occurrence
 // alone, to it and the later ones, or to the whole event. `attrs.starts_at`
