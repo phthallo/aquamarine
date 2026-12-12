@@ -8,8 +8,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::pages::link;
@@ -130,15 +131,23 @@ async fn create_profile(
             "profile already set up",
         ));
     }
-    let name = params.text("name");
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct NewProfile {
+        name: Option<String>,
+        timezone: Option<String>,
+        workspace: Option<String>,
+    }
+    let p: NewProfile = params.parse()?;
+    let name = p.name.unwrap_or_default();
     let mut tx = state.pool.begin().await?;
     let user = set_up(
         &mut tx,
         ctx.session.identity_id,
         &ctx.email_address,
         &name,
-        &params.text("timezone"),
-        &params.text("workspace"),
+        &p.timezone.unwrap_or_default(),
+        &p.workspace.unwrap_or_default(),
     )
     .await?
     .map_err(|errors| params::invalid(&errors))?;
@@ -164,12 +173,19 @@ async fn create(
     let user = ctx
         .user
         .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct NewAccount {
+        name: Option<String>,
+    }
+    let p: NewAccount = params.parse()?;
     let mut tx = state.pool.begin().await?;
     let timezone: String = sqlx::query_scalar("SELECT timezone FROM users WHERE id = $1")
         .bind(user.id)
         .fetch_one(&mut *tx)
         .await?;
-    let account = create_account(&mut tx, &params.text("name"), &timezone, user.id)
+    let name = p.name.unwrap_or_default();
+    let account = create_account(&mut tx, &name, &timezone, user.id)
         .await?
         .map_err(|errors| params::invalid(&errors))?;
     tx.commit().await?;
@@ -526,7 +542,8 @@ const REVOKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// `Publication.guard!(account.publications.to_a, confirm_takedown)`.
 async fn guard(conn: &mut PgConnection, account: Uuid, confirmed: bool) -> Result<(), ApiError> {
     let now = time::now();
-    let live = sqlx::query(
+    type Live = (Uuid, Option<Uuid>, String, String, Option<String>);
+    let live: Vec<Live> = sqlx::query_as(
         "SELECT p.id, p.page_id, p.slug, p.title, d.host FROM publications p \
          LEFT JOIN publishing_domains d ON d.id = p.domain_id \
          WHERE p.account_id = $1 AND p.taken_down_at IS NULL \
@@ -542,19 +559,12 @@ async fn guard(conn: &mut PgConnection, account: Uuid, confirmed: bool) -> Resul
     let mut ids = Vec::new();
     let mut page_ids = Vec::new();
     let mut publications = Vec::new();
-    for row in &live {
-        let host: Option<String> = row.try_get("host")?;
-        ids.push(row.try_get::<Uuid, _>("id")?);
-        if let Some(page) = row.try_get::<Option<Uuid>, _>("page_id")? {
-            page_ids.push(page);
-        }
-        publications.push(link(
-            row.try_get("title")?,
-            row.try_get("slug")?,
-            host.as_deref(),
-        ));
+    for (id, page, slug, title, host) in &live {
+        ids.push(*id);
+        page_ids.extend(*page);
+        publications.push(link(title, slug, host.as_deref()));
     }
-    let rows = sqlx::query(
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT p.slug, p.title, d.host FROM publications p \
          LEFT JOIN publishing_domains d ON d.id = p.domain_id \
          WHERE p.taken_down_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > $1) \
@@ -565,15 +575,10 @@ async fn guard(conn: &mut PgConnection, account: Uuid, confirmed: bool) -> Resul
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
-    let mut linked_from = Vec::new();
-    for row in rows {
-        let host: Option<String> = row.try_get("host")?;
-        linked_from.push(link(
-            row.try_get("title")?,
-            row.try_get("slug")?,
-            host.as_deref(),
-        ));
-    }
+    let linked_from: Vec<Value> = rows
+        .iter()
+        .map(|(slug, title, host)| link(title, slug, host.as_deref()))
+        .collect();
     let pages = match live.len() {
         1 => "a published page".to_string(),
         n => format!("{n} published pages"),

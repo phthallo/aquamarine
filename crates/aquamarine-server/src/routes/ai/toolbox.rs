@@ -1391,19 +1391,11 @@ pub(super) async fn summary(
             "Take {} off the web",
             page(conn, account, &arg("id")).await?
         ),
-        "tasks_create" => {
-            let when = if has("due_on") {
-                let due = arg("due_on");
-                let day = chrono::NaiveDate::parse_from_str(&due, "%Y-%m-%d")
-                    .map_or(due, |day| day.format("%-d %b").to_string());
-                format!(" on {day}")
-            } else if has("scheduled_at") {
-                format!(" at {}", moment(&arg("scheduled_at"), zone))
-            } else {
-                String::new()
-            };
-            format!("Create task {}{when}", quoted(&arg("title")))
-        }
+        "tasks_create" => format!(
+            "Create task {}{}",
+            quoted(&arg("title")),
+            task_when(args, zone)
+        ),
         "tasks_update" => format!(
             "Change task {}: {}",
             named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?,
@@ -1569,6 +1561,25 @@ fn body_change(before: &str, after: &str) -> String {
 }
 
 /// `time`: a time the model gave, in the workspace's zone.
+/// When a new task is, for its summary: the planned time if it has one,
+/// else the due day, so the two never read alike.
+fn task_when(args: &Map<String, Value>, zone: Tz) -> String {
+    let sent = |key: &str| {
+        args.get(key)
+            .filter(|v| params::present(v))
+            .map(params::to_s)
+    };
+    if let Some(at) = sent("scheduled_at") {
+        format!(" at {}", moment(&at, zone))
+    } else if let Some(due) = sent("due_on") {
+        let day = chrono::NaiveDate::parse_from_str(&due, "%Y-%m-%d")
+            .map_or(due, |day| day.format("%a %-d %b").to_string());
+        format!(" due {day}")
+    } else {
+        String::new()
+    }
+}
+
 fn moment(text: &str, zone: Tz) -> String {
     match time::parse_time(text, zone) {
         Some(at) => {
@@ -1702,6 +1713,33 @@ mod tests {
         let long = "a".repeat(81);
         assert_eq!(quoted(&long), format!("“{}...”", "a".repeat(77)));
         assert_eq!(quoted(&"a".repeat(80)), format!("“{}”", "a".repeat(80)));
+    }
+
+    #[test]
+    fn a_new_tasks_summary_tells_a_due_day_from_a_planned_time() {
+        let zone: Tz = "Australia/Sydney".parse().unwrap();
+        let at = "2026-12-13T18:00:00+11:00";
+        let cases = [
+            (
+                serde_json::json!({ "due_on": "2026-12-13" }),
+                " due Sun 13 Dec",
+            ),
+            (
+                serde_json::json!({ "scheduled_at": at }),
+                " at Sun 13 Dec 18:00",
+            ),
+            (
+                serde_json::json!({ "due_on": "2026-12-20", "scheduled_at": at }),
+                " at Sun 13 Dec 18:00",
+            ),
+            (serde_json::json!({ "due_on": "" }), ""),
+        ];
+        for (args, want) in cases {
+            let Value::Object(args) = args else {
+                unreachable!()
+            };
+            assert_eq!(task_when(&args, zone), want, "{args:?}");
+        }
     }
 
     #[test]

@@ -14,15 +14,15 @@ use axum::response::Response;
 use axum::routing::{get, patch};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::pages::json_response;
 use super::sealed;
 use crate::auth::{Controller, Ctx, Rule, Storage};
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, time};
 
 pub struct SuggestionDecisionsController;
@@ -74,6 +74,7 @@ const LIMIT: i64 = 200;
 const COLUMNS: &str =
     "id, page_id, kind, decision, data, ciphertext, key_version, created_at, updated_at";
 
+#[derive(sqlx::FromRow)]
 struct Decision {
     id: Uuid,
     page_id: Uuid,
@@ -87,20 +88,6 @@ struct Decision {
 }
 
 impl Decision {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            page_id: row.try_get("page_id")?,
-            kind: row.try_get("kind")?,
-            decision: row.try_get("decision")?,
-            data: row.try_get("data")?,
-            ciphertext: row.try_get("ciphertext")?,
-            key_version: row.try_get("key_version")?,
-            created_at: row.try_get("created_at")?,
-            updated_at: row.try_get("updated_at")?,
-        })
-    }
-
     fn json(&self, zone: Tz) -> Value {
         json!({
             "id": self.id.to_string(),
@@ -146,7 +133,7 @@ pub(super) async fn owner(
 
 async fn find(conn: &mut PgConnection, owner: &Owner, id: &str) -> Result<Decision, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    let row = sqlx::query(&format!(
+    sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM suggestion_decisions \
          WHERE id = $1 AND account_id = $2 AND user_id = $3 AND page_id = $4 FOR UPDATE"
     ))
@@ -156,8 +143,7 @@ async fn find(conn: &mut PgConnection, owner: &Owner, id: &str) -> Result<Decisi
     .bind(owner.page)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(ApiError::not_found)?;
-    Ok(Decision::from_row(&row)?)
+    .ok_or_else(ApiError::not_found)
 }
 
 /// The sealed or plain suggestion a write sends, checked against whether
@@ -204,15 +190,23 @@ pub(super) fn payload(
     Ok(Some(Payload::Plain(data.clone())))
 }
 
+/// What a create sends besides the suggestion, which `payload` reads.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Sent {
+    id: Patch<Value>,
+    ciphertext: Option<Value>,
+    kind: Option<String>,
+    decision: Patch<String>,
+}
+
 /// The `kind` or `decision` sent, which must be one of `allowed`.
-fn choice(params: &Params, key: &str, label: &str, allowed: &[&str]) -> Result<String, ApiError> {
-    let value = params.text(key);
-    if allowed.contains(&value.as_str()) {
-        Ok(value)
-    } else {
-        Err(params::invalid(&[format!(
+fn choice(sent: Option<String>, label: &str, allowed: &[&str]) -> Result<String, ApiError> {
+    match sent {
+        Some(value) if allowed.contains(&value.as_str()) => Ok(value),
+        _ => Err(params::invalid(&[format!(
             "{label} is not included in the list"
-        )]))
+        )])),
     }
 }
 
@@ -225,7 +219,7 @@ async fn index(
 ) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let owner = owner(&mut conn, ctx.account.id, ctx.user.id, &page).await?;
-    let rows = sqlx::query(&format!(
+    let rows: Vec<Decision> = sqlx::query_as(&format!(
         "(SELECT {COLUMNS} FROM suggestion_decisions \
           WHERE account_id = $1 AND user_id = $2 AND page_id = $3 AND kind <> $4 \
           ORDER BY created_at DESC, id DESC LIMIT {LIMIT}) \
@@ -241,10 +235,7 @@ async fn index(
     .bind(VALUE)
     .fetch_all(&mut *conn)
     .await?;
-    let out = rows
-        .iter()
-        .map(|row| Ok(Decision::from_row(row)?.json(ctx.zone)))
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let out = rows.iter().map(|row| row.json(ctx.zone)).collect();
     Ok(json_response(StatusCode::OK, Value::Array(out)))
 }
 
@@ -258,13 +249,14 @@ async fn create(
 ) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
     let owner = owner(&mut tx, ctx.account.id, ctx.user.id, &page).await?;
-    let id = if params.has("id") || params.present("ciphertext") {
+    let p: Sent = params.parse()?;
+    let id = if !matches!(p.id, Patch::Keep) || p.ciphertext.as_ref().is_some_and(params::present) {
         sealed::client_id(&params)?
     } else {
         Uuid::new_v4()
     };
-    let kind = choice(&params, "kind", "Kind", KINDS)?;
-    let decision = choice(&params, "decision", "Decision", DECISIONS)?;
+    let kind = choice(p.kind, "Kind", KINDS)?;
+    let decision = choice(p.decision.sent().flatten(), "Decision", DECISIONS)?;
     let current = sealed::current_version(&mut tx, owner.account, SEALED).await?;
     let (data, ciphertext, key_version) = match payload(&params, current, MAX_DATA_BYTES)? {
         Some(Payload::Plain(data)) => (Some(data), None, None),
@@ -286,7 +278,7 @@ async fn create(
     )
     .await?;
     let stamp = time::now();
-    let row = sqlx::query(&format!(
+    let saved: Decision = sqlx::query_as(&format!(
         "INSERT INTO suggestion_decisions (id, account_id, user_id, page_id, kind, decision, \
          data, ciphertext, key_version, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) \
@@ -305,7 +297,6 @@ async fn create(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| params::invalid(&["Id has already been taken".into()]))?;
-    let saved = Decision::from_row(&row)?;
     let (same, keep) = if kind == VALUE {
         ("=", VALUE_LIMIT)
     } else {
@@ -337,8 +328,14 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     let owner = owner(&mut tx, ctx.account.id, ctx.user.id, &page).await?;
     let mut row = find(&mut tx, &owner, &id).await?;
-    if params.has("decision") {
-        row.decision = choice(&params, "decision", "Decision", DECISIONS)?;
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Change {
+        decision: Patch<String>,
+    }
+    let p: Change = params.parse()?;
+    if let Some(sent) = p.decision.sent() {
+        row.decision = choice(sent, "Decision", DECISIONS)?;
     }
     let current = sealed::current_version(&mut tx, owner.account, SEALED).await?;
     if let Some(payload) = payload(&params, current, MAX_DATA_BYTES)? {

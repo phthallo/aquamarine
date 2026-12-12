@@ -17,9 +17,11 @@ use axum::routing::{get, post};
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use regex::Regex;
+use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::error::BoxDynError;
+use sqlx::postgres::{PgTypeInfo, PgValueRef};
+use sqlx::{PgConnection, PgPool, Postgres, Row};
 use uuid::Uuid;
 
 use super::pages::publications::{self, Publication};
@@ -58,11 +60,56 @@ const TAKEN: &str = "Another workspace already uses this domain.";
 
 const COLUMNS: &str = "id, host, token, status, failure, checked_at, verified_at, created_at";
 
+/// Where a domain's TXT record check stands.
+#[derive(Clone, Copy, PartialEq)]
+enum DomainStatus {
+    Pending,
+    Verified,
+    Failed,
+}
+
+impl DomainStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Verified => "verified",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "pending" => Some(Self::Pending),
+            "verified" => Some(Self::Verified),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+impl sqlx::Type<Postgres> for DomainStatus {
+    fn type_info() -> PgTypeInfo {
+        <&str as sqlx::Type<Postgres>>::type_info()
+    }
+
+    fn compatible(ty: &PgTypeInfo) -> bool {
+        <&str as sqlx::Type<Postgres>>::compatible(ty)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, Postgres> for DomainStatus {
+    fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
+        let text = <&str as sqlx::Decode<Postgres>>::decode(value)?;
+        Ok(Self::parse(text).ok_or("not a domain status")?)
+    }
+}
+
+#[derive(sqlx::FromRow)]
 struct Domain {
     id: Uuid,
     host: String,
     token: String,
-    status: String,
+    status: DomainStatus,
     failure: Option<String>,
     checked_at: Option<NaiveDateTime>,
     verified_at: Option<NaiveDateTime>,
@@ -70,25 +117,12 @@ struct Domain {
 }
 
 impl Domain {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            host: row.try_get("host")?,
-            token: row.try_get("token")?,
-            status: row.try_get("status")?,
-            failure: row.try_get("failure")?,
-            checked_at: row.try_get("checked_at")?,
-            verified_at: row.try_get("verified_at")?,
-            created_at: row.try_get("created_at")?,
-        })
-    }
-
     fn record_name(&self) -> String {
         format!("_aquamarine.{}", self.host)
     }
 
     fn verified(&self) -> bool {
-        self.status == "verified"
+        self.status == DomainStatus::Verified
     }
 
     async fn serialize(&self, conn: &mut PgConnection, zone: Tz) -> Result<Value, ApiError> {
@@ -118,7 +152,7 @@ impl Domain {
         Ok(json!({
             "id": self.id.to_string(),
             "host": self.host,
-            "status": self.status,
+            "status": self.status.as_str(),
             "failure": self.failure,
             "checked_at": at(self.checked_at),
             "verified_at": at(self.verified_at),
@@ -182,33 +216,28 @@ fn valid_host(host: &str) -> bool {
 
 async fn find(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Domain, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    let row = sqlx::query(&format!(
+    sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM publishing_domains WHERE account_id = $1 AND id = $2"
     ))
     .bind(account)
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(ApiError::not_found)?;
-    Ok(Domain::from_row(&row)?)
+    .ok_or_else(ApiError::not_found)
 }
 
 /// `GET /publishing_domains`.
 async fn index(ctx: DomainCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let rows = sqlx::query(&format!(
+    let domains: Vec<Domain> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM publishing_domains WHERE account_id = $1 ORDER BY created_at"
     ))
     .bind(ctx.account.id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        out.push(
-            Domain::from_row(&row)?
-                .serialize(&mut conn, ctx.zone)
-                .await?,
-        );
+    let mut out = Vec::with_capacity(domains.len());
+    for domain in domains {
+        out.push(domain.serialize(&mut conn, ctx.zone).await?);
     }
     Ok(json_response(StatusCode::OK, Value::Array(out)))
 }
@@ -234,14 +263,15 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct NewDomain {
+        host: Option<String>,
+    }
+    let p: NewDomain = params.parse()?;
     // `params.require(:host)`.
-    let Some(sent) = params.get("host").filter(|v| params::present(v)) else {
-        return Err(ApiError::with(
-            StatusCode::BAD_REQUEST,
-            json!({ "status": 400, "error": "Bad Request" }),
-        ));
-    };
-    let host = params::strip(&params::to_s(sent)).to_lowercase();
+    let sent = params::filled(p.host).ok_or_else(params::bad_request)?;
+    let host = params::strip(&sent).to_lowercase();
     let host = host.strip_suffix('.').unwrap_or(&host).to_string();
     let mut tx = state.pool.begin().await?;
     // Serializes creates in one workspace, so two cannot both pass the cap.
@@ -287,7 +317,7 @@ async fn create(
     }
     let token = format!("aquamarine-verify={}", crate::token::alphanumeric(32)?);
     let now = time::now();
-    let row = sqlx::query(&format!(
+    let domain: Domain = sqlx::query_as(&format!(
         "INSERT INTO publishing_domains (account_id, host, token, status, created_at, updated_at) \
          VALUES ($1, $2, $3, 'pending', $4, $4) RETURNING {COLUMNS}"
     ))
@@ -297,7 +327,6 @@ async fn create(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    let domain = Domain::from_row(&row)?;
     let body = domain.serialize(&mut tx, ctx.zone).await?;
     queue::enqueue(&mut tx, check_job(domain.id, now)).await?;
     tx.commit().await?;
@@ -332,14 +361,12 @@ pub(crate) async fn perform_check(pool: &PgPool, args: &Value) -> Result<(), Fai
 }
 
 async fn load(pool: &PgPool, id: Uuid) -> Result<Option<Domain>, sqlx::Error> {
-    sqlx::query(&format!(
+    sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM publishing_domains WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(pool)
-    .await?
-    .map(|row| Domain::from_row(&row))
-    .transpose()
+    .await
 }
 
 /// `PublishingDomain#check!`: looks the TXT record up now. Whether more
@@ -364,10 +391,11 @@ async fn check_now(pool: &PgPool, domain: &Domain) -> Result<bool, sqlx::Error> 
         .fetch_one(pool)
         .await?;
         if taken {
-            record(pool, domain, "failed", Some(TAKEN), domain.verified_at, now).await?;
+            let failed = DomainStatus::Failed;
+            record(pool, domain, failed, Some(TAKEN), domain.verified_at, now).await?;
             return Ok(false);
         }
-        let verified = record(pool, domain, "verified", None, Some(now), now).await;
+        let verified = record(pool, domain, DomainStatus::Verified, None, Some(now), now).await;
         match verified {
             Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
                 // `update_columns`: updated_at stays.
@@ -393,9 +421,9 @@ async fn check_now(pool: &PgPool, domain: &Domain) -> Result<bool, sqlx::Error> 
         format!("{name} has {}, not the token.", quoted.join(", "))
     };
     let status = if found.is_empty() && !giving_up {
-        "pending"
+        DomainStatus::Pending
     } else {
-        "failed"
+        DomainStatus::Failed
     };
     record(
         pool,
@@ -414,7 +442,7 @@ async fn check_now(pool: &PgPool, domain: &Domain) -> Result<bool, sqlx::Error> 
 async fn record(
     pool: &PgPool,
     domain: &Domain,
-    status: &str,
+    status: DomainStatus,
     failure: Option<&str>,
     verified_at: Option<NaiveDateTime>,
     checked_at: NaiveDateTime,
@@ -425,7 +453,7 @@ async fn record(
          OR failure IS DISTINCT FROM $2 OR verified_at IS DISTINCT FROM $3 \
          OR checked_at IS DISTINCT FROM $4 THEN $4 ELSE updated_at END WHERE id = $5",
     )
-    .bind(status)
+    .bind(status.as_str())
     .bind(failure)
     .bind(verified_at)
     .bind(checked_at)

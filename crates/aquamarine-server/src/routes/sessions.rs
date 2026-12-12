@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use chrono::TimeDelta;
 use regex::Regex;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::{self, Controller, Rule, Signed, Visitor};
@@ -557,17 +557,15 @@ async fn render_device_token(
     identity: Uuid,
     token: String,
 ) -> Result<Response, ApiError> {
-    let row = sqlx::query("SELECT id, name FROM users WHERE identity_id = $1")
-        .bind(identity)
-        .fetch_optional(&mut *conn)
-        .await?;
-    let user = match row {
-        Some(row) => Some(UserRef {
-            id: row.try_get::<Uuid, _>("id")?.to_string(),
-            name: row.try_get("name")?,
-        }),
-        None => None,
-    };
+    let user =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM users WHERE identity_id = $1")
+            .bind(identity)
+            .fetch_optional(&mut *conn)
+            .await?
+            .map(|(id, name)| UserRef {
+                id: id.to_string(),
+                name,
+            });
     let accounts = match &user {
         Some(user) => accounts_of(conn, &user.id).await?,
         None => Vec::new(),
@@ -586,22 +584,20 @@ pub(crate) async fn accounts_of(
     user: &str,
 ) -> Result<Vec<AccountRef>, ApiError> {
     let user = Uuid::parse_str(user).map_err(|_| ApiError::not_found())?;
-    let rows = sqlx::query(
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT a.id, a.name FROM accounts a JOIN memberships m ON m.account_id = a.id \
          WHERE m.user_id = $1 ORDER BY a.created_at",
     )
     .bind(user)
     .fetch_all(&mut *conn)
     .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(AccountRef {
-                id: row.try_get::<Uuid, _>("id")?.to_string(),
-                name: row.try_get("name")?,
-            })
+    Ok(rows
+        .into_iter()
+        .map(|(id, name)| AccountRef {
+            id: id.to_string(),
+            name,
         })
-        .collect::<Result<_, sqlx::Error>>()
-        .map_err(ApiError::from)
+        .collect())
 }
 
 /// `DELETE /session`: signs this token out. Any scope may. The web app's
@@ -712,7 +708,8 @@ async fn github_web_token(
     let params = params?;
     let code = params::to_s(params.require("code")?);
     let mut tx = state.pool.begin().await?;
-    let row = sqlx::query(
+    type Pending = (Uuid, Option<Uuid>, Option<String>, Option<String>);
+    let (id, identity, name, error): Pending = sqlx::query_as(
         "SELECT id, identity_id, device_name, error FROM pending_sign_ins \
          WHERE code = $1 AND expires_at > $2 FOR UPDATE",
     )
@@ -726,9 +723,6 @@ async fn github_web_token(
             "That sign-in has expired. Try again.",
         )
     })?;
-    let id: Uuid = row.try_get("id")?;
-    let identity: Option<Uuid> = row.try_get("identity_id")?;
-    let error: Option<String> = row.try_get("error")?;
     let finished = error.as_deref().is_some_and(|e| !params::blank(e)) || identity.is_some();
     if finished {
         sqlx::query("DELETE FROM pending_sign_ins WHERE id = $1")
@@ -743,7 +737,6 @@ async fn github_web_token(
         }
         (_, None) => pending("pending"),
         (_, Some(identity)) => {
-            let name: Option<String> = row.try_get("device_name")?;
             // Cleaned again: a sign-in started before names were checked
             // holds its name as sent.
             let name = name
@@ -816,7 +809,8 @@ pub(crate) async fn identity_for(
     conn: &mut PgConnection,
     account: &github::Account,
 ) -> Result<Result<Uuid, String>, ApiError> {
-    let linked = sqlx::query(
+    type Found = (Uuid, String, Option<String>, Option<String>);
+    let linked: Option<Found> = sqlx::query_as(
         "SELECT id, email_address, github_id, github_login FROM identities WHERE github_id = $1",
     )
     .bind(&account.id)
@@ -826,14 +820,14 @@ pub(crate) async fn identity_for(
     let row = match linked {
         Some(row) => Some(row),
         None => {
-            sqlx::query("SELECT id, email_address, github_id, github_login FROM identities WHERE email_address = $1")
+            sqlx::query_as("SELECT id, email_address, github_id, github_login FROM identities WHERE email_address = $1")
                 .bind(&email)
                 .fetch_optional(&mut *conn)
                 .await?
         }
     };
     let now = time::now();
-    let Some(row) = row else {
+    let Some((id, address, github_id, github_login)) = row else {
         let mut errors = Vec::new();
         if params::blank(&email) {
             errors.push("Email address can't be blank".to_string());
@@ -864,10 +858,6 @@ pub(crate) async fn identity_for(
         .fetch_one(&mut *conn)
         .await?));
     };
-    let id: Uuid = row.try_get("id")?;
-    let address: String = row.try_get("email_address")?;
-    let github_id: Option<String> = row.try_get("github_id")?;
-    let github_login: Option<String> = row.try_get("github_login")?;
     if let Some(linked) = github_id.as_deref().filter(|g| !params::blank(g))
         && linked != account.id
     {

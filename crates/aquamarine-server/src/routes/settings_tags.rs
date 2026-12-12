@@ -5,6 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
+use serde::Deserialize;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -12,7 +13,7 @@ use super::pages::{like_escape, text};
 use super::projects::COLORS;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, time};
 
 pub struct TagsController;
@@ -96,6 +97,13 @@ fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
     }
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TagPatch {
+    name: Patch<String>,
+    color: Patch<String>,
+}
+
 async fn update_once(
     ctx: &Ctx<TagsController>,
     state: &AppState,
@@ -104,17 +112,14 @@ async fn update_once(
 ) -> Result<Json<TagUse>, ApiError> {
     let mut tx = state.pool.begin().await?;
     let (tag_id, before) = find(&mut tx, ctx.account.id, id).await?;
+    let p: TagPatch = params.parse()?;
     // `normalizes :name` skips nil.
-    let name = match params.scalar("name") {
-        Some(value) => {
-            params::string(value).map(|name| params::strip(&name).to_lowercase().replace(' ', "-"))
-        }
+    let name = match p.name.sent() {
+        Some(sent) => sent.map(|name| params::strip(&name).to_lowercase().replace(' ', "-")),
         None => Some(before.name.clone()),
     };
-    let color = match params.scalar("color") {
-        Some(value) => params::string(value),
-        None => Some(before.color.clone()),
-    };
+    let mut color = Some(before.color.clone());
+    p.color.set(&mut color);
     let mut errors = Vec::new();
     match &name {
         None => errors.push("Name can't be blank".to_string()),
