@@ -8,7 +8,7 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
+import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
 import { wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
@@ -827,7 +827,7 @@ function RecentWidget(props: WidgetProps) {
     <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />
       <For each={pages()} fallback={<WidgetEmpty text="No notes yet" />}>{(p) => (
-        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title || "Untitled")}><span>{p.title || "Untitled"}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
+        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title || "Untitled")}><span>{p.title || "Untitled"}</span><span class="when">{fmtRelative(editedAt(p))}</span></a>
       )}</For>
     </WidgetBody>
   );

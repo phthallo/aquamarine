@@ -16,7 +16,7 @@ import { RoutineIcon } from "./routines";
 import { Segmented } from "~/ui/segmented";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
-import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
+import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
@@ -599,7 +599,7 @@ function PageEditor(props: PageViewProps) {
       />
       <div class="toolbar">
         <span class="save-state">{shownState()}</span>
-        <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
+        <Show when={page() && editedAt(page()!)}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         <span class="spacer" />
         <Segmented

@@ -109,6 +109,10 @@ export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date()), form
   return fmtDayMonth(new Date(y, m - 1, d), format);
 }
 
+// When a note's content last changed; a page from before edited_at existed
+// has only updated_at.
+export const editedAt = (page: { edited_at?: string; updated_at?: string }) => page.edited_at ?? page.updated_at;
+
 export function fmtRelative(iso: string | null | undefined) {
   const d = parseTime(iso);
   if (!d) return "";
