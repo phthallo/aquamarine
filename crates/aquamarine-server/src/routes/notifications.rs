@@ -8,13 +8,15 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
+use serde::Deserialize;
+use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::{ApiError, AppState, time};
 
 pub struct NotificationsController;
@@ -68,24 +70,18 @@ pub(crate) struct ForMember<'a> {
 /// transaction.
 pub(crate) async fn notify_member(
     conn: &mut PgConnection,
-    notification: ForMember<'_>,
+    n: ForMember<'_>,
 ) -> Result<Uuid, sqlx::Error> {
-    let cut = |text: &str| text.chars().take(200).collect::<String>();
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
-         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
+    insert(
+        conn,
+        n.account,
+        Some(n.user),
+        n.kind,
+        n.title,
+        n.body,
+        n.path,
     )
-    .bind(notification.account)
-    .bind(notification.user)
-    .bind(notification.kind)
-    .bind(cut(notification.title))
-    .bind(notification.body.map(cut))
-    .bind(notification.path)
-    .bind(time::now())
-    .fetch_one(&mut *conn)
-    .await?;
-    logged(conn, notification.account, id).await?;
-    Ok(id)
+    .await
 }
 
 /// Saves a notification every member of `account` sees. Call it in a
@@ -98,12 +94,29 @@ pub(crate) async fn notify_all(
     body: Option<&str>,
     path: &str,
 ) -> Result<Uuid, sqlx::Error> {
-    let cut = |text: &str| text.chars().take(200).collect::<String>();
+    insert(conn, account, None, kind, title, body, path).await
+}
+
+/// The first 200 characters, as many as a title or body holds.
+fn cut(text: &str) -> String {
+    text.chars().take(200).collect()
+}
+
+async fn insert(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Option<Uuid>,
+    kind: &str,
+    title: &str,
+    body: Option<&str>,
+    path: &str,
+) -> Result<Uuid, sqlx::Error> {
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO notifications (account_id, kind, title, body, path, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id",
+        "INSERT INTO notifications (account_id, user_id, kind, title, body, path, created_at, \
+         updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
     )
     .bind(account)
+    .bind(user)
     .bind(kind)
     .bind(cut(title))
     .bind(body.map(cut))
@@ -122,10 +135,9 @@ pub(crate) async fn retitle(
     id: Uuid,
     title: &str,
 ) -> Result<(), sqlx::Error> {
-    let title: String = title.chars().take(200).collect();
     sqlx::query("UPDATE notifications SET title = $2, updated_at = $3 WHERE id = $1")
         .bind(id)
-        .bind(title)
+        .bind(cut(title))
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
@@ -275,6 +287,13 @@ async fn find(
         .await
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct UpdateParams {
+    /// Cast like a boolean column, so "0" and "false" count.
+    read: Patch<Value>,
+}
+
 /// `PATCH` and `PUT /notifications/:id`: marks it read, or unread again
 /// with `read: false`.
 async fn update(
@@ -290,9 +309,10 @@ async fn update(
         .ok_or_else(ApiError::not_found)?;
     // `params.fetch(:read, true)`: a key sent as null reads as false.
     let read = params
-        .get("read")
-        .map_or(Some(true), params::boolean)
-        .unwrap_or(false);
+        .parse::<UpdateParams>()?
+        .read
+        .sent()
+        .is_none_or(|read| read.as_ref().and_then(params::boolean) == Some(true));
     let read_at = if read {
         Some(
             row.try_get::<Option<NaiveDateTime>, _>("read_at")?
