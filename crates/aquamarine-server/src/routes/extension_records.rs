@@ -21,7 +21,7 @@ use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
-use sqlx::{PgConnection, Postgres, Row};
+use sqlx::{FromRow, PgConnection, Postgres, Row};
 use uuid::Uuid;
 
 use super::extensions::{self, Install};
@@ -268,13 +268,39 @@ pub(crate) fn uuid_text(text: &str) -> bool {
 }
 
 /// Ruby's `to_i` on a parameter.
-fn to_i(value: &Value) -> i64 {
+pub(crate) fn to_i(value: &Value) -> i64 {
     match value {
         Value::Number(_) | Value::String(_) => preferences::integer(value),
         _ => 0,
     }
 }
 
+/// The first `BATCH` well-formed ids of a comma-separated list.
+pub(crate) fn batch_ids(text: &str) -> Vec<Uuid> {
+    text.split(',')
+        .filter(|id| uuid_text(id))
+        .take(BATCH)
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect()
+}
+
+/// Each row's id and `updated_at` to the microsecond, as `stamps` lists
+/// sealed rows.
+pub(crate) fn stamps(rows: &[PgRow]) -> Result<Value, sqlx::Error> {
+    let stamps = rows
+        .iter()
+        .map(|row| {
+            let at: NaiveDateTime = row.try_get("updated_at")?;
+            Ok(json!({
+                "id": row.try_get::<Uuid, _>("id")?.to_string(),
+                "updated_at": at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
+            }))
+        })
+        .collect::<Result<_, sqlx::Error>>()?;
+    Ok(Value::Array(stamps))
+}
+
+#[derive(sqlx::FromRow)]
 pub(crate) struct Record {
     pub(crate) id: Uuid,
     pub(crate) extension_id: String,
@@ -288,20 +314,6 @@ pub(crate) struct Record {
 }
 
 impl Record {
-    pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            extension_id: row.try_get("extension_id")?,
-            collection: row.try_get("collection")?,
-            data: row.try_get("data")?,
-            ciphertext: row.try_get("ciphertext")?,
-            key_version: row.try_get("key_version")?,
-            created_at: row.try_get("created_at")?,
-            updated_at: row.try_get("updated_at")?,
-            tags: row.try_get("tags")?,
-        })
-    }
-
     pub(crate) fn sealed(&self) -> bool {
         self.ciphertext.as_deref().is_some_and(|c| !c.is_empty())
     }
@@ -326,19 +338,18 @@ impl Record {
             let Some(clear) = clear else {
                 return Err(locked(records));
             };
-            return serde_json::from_str(&clear)
-                .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"));
+            return serde_json::from_str(&clear).map_err(|_| ApiError::internal());
         }
         let Some(stored) = self.data.as_deref().filter(|d| !d.is_empty()) else {
             return Ok(Value::Object(Map::new()));
         };
         let clear = records.at_rest.decrypt(stored).map_err(|_| {
             tracing::error!(record = %self.id, "extension record data does not decrypt");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+            ApiError::internal()
         })?;
         serde_json::from_str(&clear).map_err(|_| {
             tracing::error!(record = %self.id, "extension record data is not JSON");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+            ApiError::internal()
         })
     }
 
@@ -368,7 +379,7 @@ impl Record {
 
 fn many(rows: &[PgRow], records: &Records) -> Result<Vec<Value>, ApiError> {
     rows.iter()
-        .map(|row| Record::from(row)?.json(records))
+        .map(|row| Record::from_row(row)?.json(records))
         .collect()
 }
 
@@ -390,7 +401,7 @@ pub(crate) async fn find(
         .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    Ok(Record::from(&row)?)
+    Ok(Record::from_row(&row)?)
 }
 
 /// What `search` keeps: text any field or tag contains, lowercased, data
@@ -441,7 +452,7 @@ pub(crate) async fn search(
     let mut found = Vec::new();
     let mut skipped = 0;
     for row in &rows {
-        let record = Record::from(row)?;
+        let record = Record::from_row(row)?;
         let payload = record.payload(records)?;
         if filter.as_ref().is_some_and(|w| !contains(&payload, w)) {
             continue;
@@ -484,26 +495,10 @@ async fn index(
             ))
             .fetch_all(&state.pool)
             .await?;
-        let stamps = rows
-            .iter()
-            .map(|row| {
-                let at: NaiveDateTime = row.try_get("updated_at")?;
-                Ok(json!({
-                    "id": row.try_get::<Uuid, _>("id")?.to_string(),
-                    "updated_at": at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
-                }))
-            })
-            .collect::<Result<Vec<_>, sqlx::Error>>()?;
-        return Ok(Json(Value::Array(stamps)));
+        return Ok(Json(stamps(&rows)?));
     }
     if params.has("ids") {
-        let text = params.get("ids").map(ruby_to_s).unwrap_or_default();
-        let ids: Vec<Uuid> = text
-            .split(',')
-            .filter(|id| uuid_text(id))
-            .take(BATCH)
-            .filter_map(|id| Uuid::parse_str(id).ok())
-            .collect();
+        let ids = batch_ids(&params.get("ids").map(ruby_to_s).unwrap_or_default());
         let rows = records
             .scoped(&format!("SELECT {COLUMNS} {SCOPE} AND id = ANY($4)"))
             .bind(&ids)
@@ -760,13 +755,25 @@ pub(crate) async fn create(
         Some(version) => (
             None,
             Some(seal(records, id, version, &payload)?),
-            Some(version),
+            Some(i64::from(version)),
         ),
         None => (Some(records.at_rest.encrypt(&payload)), None, None),
     };
-    match_current_key(conn, records, key_version.map(i64::from)).await?;
-    let now = time::now();
-    let row = sqlx::query(&format!(
+    insert(conn, records, changes, id, data, ciphertext, key_version).await
+}
+
+/// Stores a new record once the collection's key still matches `key_version`.
+async fn insert(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    id: Uuid,
+    data: Option<String>,
+    ciphertext: Option<String>,
+    key_version: Option<i64>,
+) -> Result<Record, ApiError> {
+    match_current_key(conn, records, key_version).await?;
+    let record: Record = sqlx::query_as(&format!(
         "INSERT INTO extension_records (id, account_id, extension_id, collection, data, \
          ciphertext, key_version, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) \
@@ -778,12 +785,11 @@ pub(crate) async fn create(
     .bind(&records.collection)
     .bind(data)
     .bind(ciphertext)
-    .bind(key_version)
-    .bind(now)
+    .bind(key_version.map(key_version_column).transpose()?)
+    .bind(time::now())
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "a record with that id already exists"))?;
-    let record = Record::from(&row)?;
     changes.created(RECORD, record.id);
     Ok(record)
 }
@@ -805,26 +811,17 @@ pub(crate) async fn create_sealed(
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
-    match_current_key(conn, records, Some(key_version)).await?;
-    let now = time::now();
-    let row = sqlx::query(&format!(
-        "INSERT INTO extension_records (id, account_id, extension_id, collection, ciphertext, \
-         key_version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
-         ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
-    ))
-    .bind(id)
-    .bind(records.account_id)
-    .bind(&records.install.extension_id)
-    .bind(&records.collection)
-    .bind(ciphertext)
-    .bind(key_version_column(key_version)?)
-    .bind(now)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "a record with that id already exists"))?;
-    let record = Record::from(&row)?;
-    changes.created(RECORD, record.id);
-    Ok(record)
+    let ciphertext = Some(ciphertext.to_string());
+    insert(
+        conn,
+        records,
+        changes,
+        id,
+        None,
+        ciphertext,
+        Some(key_version),
+    )
+    .await
 }
 
 /// Replaces `record`'s data with a ciphertext a device sealed under the
@@ -849,7 +846,7 @@ pub(crate) async fn save_sealed(
         record
     } else {
         match_current_key(conn, records, Some(key_version)).await?;
-        let row = sqlx::query(&format!(
+        sqlx::query_as(&format!(
             "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
              updated_at = $4 WHERE id = $1 AND ($5::timestamp IS NULL \
              OR date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $5::timestamp)) \
@@ -867,8 +864,7 @@ pub(crate) async fn save_sealed(
                 StatusCode::CONFLICT,
                 "This record changed since your device read it. Read it again and retry.",
             )
-        })?;
-        Record::from(&row)?
+        })?
     };
     changes.updated(RECORD, record.id);
     Ok(record)
@@ -891,12 +887,12 @@ pub(crate) async fn save(
     }
     let payload = Value::Object(payload);
     let now = time::now();
-    let row = if let Some(version) = sealing {
+    let saved = if let Some(version) = sealing {
         // Sealed data is saved again under a fresh IV, changed or not.
         let ciphertext = seal(records, record.id, version, &payload.to_string())?;
         match_current_key(conn, records, Some(i64::from(version))).await?;
         Some(
-            sqlx::query(&format!(
+            sqlx::query_as(&format!(
                 "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
                  updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
             ))
@@ -912,7 +908,7 @@ pub(crate) async fn save(
     } else {
         match_current_key(conn, records, None).await?;
         Some(
-            sqlx::query(&format!(
+            sqlx::query_as(&format!(
                 "UPDATE extension_records SET data = $2, updated_at = $3 WHERE id = $1 \
                  RETURNING {COLUMNS}"
             ))
@@ -923,10 +919,7 @@ pub(crate) async fn save(
             .await?,
         )
     };
-    let record = match row {
-        Some(row) => Record::from(&row)?,
-        None => record,
-    };
+    let record = saved.unwrap_or(record);
     changes.updated(RECORD, record.id);
     Ok(record)
 }
