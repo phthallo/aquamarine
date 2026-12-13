@@ -304,7 +304,7 @@ function listPage(everyone, interactions, ideas) {
   const favoritesHtml = favorites.length
     ? `<section class="section"><h2>Favorites</h2><ul class="ext-rows">${favorites.map((p) => row(p, escape(work(p.data)), tagsOf(p))).join("")}</ul></section>`
     : "";
-  const detail = list.filter("show") === "close" ? (p) => closeLine(p.data.close) : (p) => escape(work(p.data));
+  const detail = list.filter("show") === "close" ? (p) => closeLine(p.data.close) : (p) => [escape(work(p.data)), fact(p, last)].filter(Boolean).join(" · ");
   const all = shown.length
     ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
     : filtering
@@ -314,7 +314,20 @@ function listPage(everyone, interactions, ideas) {
         : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn-primary" data-go="new">Add your first person</button></div>`;
   const actions = aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }]);
   return `<header><h1>People</h1><div class="actions">${actions}</div></header>` +
-    (everyone.length ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
+    (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
+}
+
+// Below this many people the whole list fits on screen, so search and the
+// filters are left out. A filter already on keeps them, to turn it off.
+const SEARCH_FROM = 10;
+
+// One thing to know about a person at a glance: a birthday this month,
+// else when you last talked.
+function fact(p, last) {
+  const birthday = nextOccurrence(p.data.birthday);
+  if (birthday && birthday.days <= 30) return `Birthday ${whenText(birthday.days).toLowerCase()}`;
+  const talked = last.get(p.id);
+  return talked ? `Talked ${ago(talked)}` : "";
 }
 
 function deleteLink(action, id, what) {
