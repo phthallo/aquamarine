@@ -24,7 +24,7 @@ import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, MessageSquare, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -604,7 +604,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           >
             <div class="head" />
             <For each={dates()}>{(date) => (
-              <div class={`head${date === today() ? " today" : ""}`}>
+              <div class={`head${date === today() ? " today" : ""}`} data-ref={`day:${date}`}>
                 {fmtWeekday(localDate(date))}<small>{Number(date.slice(8))}</small>
                 <Show when={notes().get(date)}>{(p) => (
                   <button type="button" class="day-note" aria-label={`Daily note for ${fmtFullDate(localDate(date))}`} title="Open the daily note" onClick={() => props.nav.page(p().id)}>
@@ -1193,6 +1193,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           <DropdownMenu>
             <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent>
+              <Show when={props.store.aiEnabled}>
+                <DropdownMenuItem onSelect={() => { props.onClose(false); setTimeout(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={14} /> Ask about this</DropdownMenuItem>
+              </Show>
               <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
             </DropdownMenuContent>
           </DropdownMenu>

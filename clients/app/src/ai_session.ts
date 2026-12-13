@@ -42,14 +42,18 @@ export interface Thread {
   stopAsked?: boolean;
   context?: AiContext | undefined;
   label?: string | undefined;
+  // What sort of record the label names, such as "Calendar".
+  kind?: string | undefined;
   anchor?: string | undefined;
+  // Selectors of the other records asked about along with the anchor.
+  also?: string[] | undefined;
   route?: string | undefined;
   parent?: string | undefined;
 }
 
 export interface Queued { id: string; prompt: string; context: AiContext }
 
-export interface Branch { context?: AiContext | undefined; label?: string | undefined; anchor?: string | undefined; route?: string | undefined; parent?: string | undefined }
+export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "route" | "parent">;
 
 let threadCount = 0;
 let queuedCount = 0;
@@ -107,6 +111,17 @@ export class AiSession {
     this.active = thread.id;
     this.store.changed();
     return thread;
+  }
+
+  // "Ask about this" in a record's menu: the shell opens the AI about the
+  // record with the `data-ref` given, beside it when it shows.
+  private about: ((ref: string, label: string) => void) | null = null;
+  onAskAbout(handler: (ref: string, label: string) => void) {
+    this.about = handler;
+    return () => { if (this.about === handler) this.about = null; };
+  }
+  askAbout(ref: string, label: string) {
+    this.about?.(ref, label);
   }
 
   focus(id: string) {

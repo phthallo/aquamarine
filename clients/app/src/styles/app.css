@@ -2011,6 +2011,7 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 @keyframes ai-card-in { from { opacity: 0; } }
 .ai-card-head { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
 .ai-card-head .ctx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-2); }
+.ai-card-head .ai-more { flex: none; color: var(--ink-3); }
 .ai-card-head .away { display: none; padding: 0; text-decoration: none; color: var(--accent-text); }
 .ai-card[data-away] .ai-card-head .away { display: inline; }
 .ai-card-head .x { width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font-size: var(--text-lg); line-height: 1; cursor: pointer; }

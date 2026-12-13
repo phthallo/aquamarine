@@ -8,6 +8,8 @@ import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
 import { DayTray } from "./today_tray";
 import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
+import { pointedRef, pointTargets, trackPointer, type Pointed } from "../point_context";
+import { mergeContext } from "../ai_session";
 import { ProposalBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
@@ -167,11 +169,30 @@ export function Shell(props: { store: Store }) {
   const opens = () => aiLayout() === "docked" || aiLayout() === "command";
   let focusAi: (() => void) | undefined;
   let focusBar: (() => void) | undefined;
+  // Only the layout with cards beside records offers this.
+  let point: ((targets: Pointed[]) => void) | undefined;
+  const pointAi = () => (s.aiEnabled && aiLayout() === "anchored" ? point : undefined);
+  const registerAi = (focus: () => void, given?: (targets: Pointed[]) => void) => { focusAi = focus; point = given; };
   const openAi = () => {
     if (aiOpen() && aiLayout() === "anchored") focusBar?.();
     else if (aiOpen() || !opens()) focusAi?.();
     else setAiOpen(true);
   };
+  // Other layouts ask in a new thread of their own about the records.
+  const askAbout = (targets: Pointed[]) => {
+    const point = pointAi();
+    if (point) return point(targets);
+    const [first, ...rest] = targets;
+    if (!first) return;
+    s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route });
+    openAi();
+  };
+  onCleanup(s.ai.onAskAbout((ref, label) => {
+    const pointed = pointedRef(ref, label, route());
+    if (pointed) askAbout([pointed]);
+  }));
+  const pointer = trackPointer();
+  onCleanup(pointer.stop);
   // The thread a card was opened in full on; the bar closes with it.
   const [expanded, setExpanded] = createSignal<string>();
   const expand = (id: string) => { setExpanded(id); setAiOpen(true); };
@@ -334,8 +355,14 @@ export function Shell(props: { store: Store }) {
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
-      if (aiOpen() && (e.target as Element | null)?.closest?.("[data-ai-ui]")) setAiOpen(false);
-      else openAi();
+      const fromAi = inAi(e.target);
+      if (aiOpen() && fromAi) setAiOpen(false);
+      else {
+        // A frame relays its keys from its iframe element, which has focus.
+        const targets = !fromAi && pointAi() ? pointTargets({ picked: [], under: pointer.element(), focused: document.activeElement, route: route() }) : [];
+        if (targets.length) askAbout(targets);
+        else openAi();
+      }
       return;
     }
     // Typing to the AI is not a screen shortcut.
@@ -687,13 +714,13 @@ export function Shell(props: { store: Store }) {
       {/* Docked, or a card opened in full from the beside-changes layout. */}
       <Show when={aiOpen() && store().aiEnabled && (aiLayout() === "docked" || aiLayout() === "anchored")}>
         <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={aiLayout() === "anchored" ? expanded() : undefined}
-          register={(focus) => { if (aiLayout() === "docked") focusAi = focus; else focusBar = focus; }} />
+          register={(focus) => { if (aiLayout() === "docked") registerAi(focus); else focusBar = focus; }} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-        <AnchoredAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} onExpand={expand} chatOpen={aiOpen()} />
+        <AnchoredAi store={s} nav={nav} route={route} register={registerAi} onExpand={expand} chatOpen={aiOpen()} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "command"}>
-        <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
+        <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={registerAi} />
       </Show>
       <Show when={!narrow()}>
       <footer class="status">
@@ -707,7 +734,7 @@ export function Shell(props: { store: Store }) {
         </Show>
         <span class="spacer" />
         <Show when={store().aiEnabled && aiLayout() === "inplace"}>
-          <InPlaceAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} />
+          <InPlaceAi store={s} nav={nav} route={route} register={registerAi} />
         </Show>
         {/* Cards close; the changes they proposed still wait on the screens. */}
         <Show when={store().aiEnabled && aiLayout() === "anchored"}>

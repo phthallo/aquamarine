@@ -12,7 +12,7 @@ import { ConvertItems } from "./convert_menu";
 import { fmtMinutes } from "../format";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { Bell, CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
+import { Bell, CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
@@ -335,6 +335,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     }
     await convertRecord(props.store, { kind: "task", task, subtasks: list ?? [] }, to, mode);
   }
+  // The sheet closes first, so the AI takes focus once the dialog gave it back.
+  function askAbout() {
+    props.onClose(null);
+    setTimeout(() => props.store.ai.askAbout(`task:${id}`, existing!.title));
+  }
   // The sheet has no Nav; the shell follows the hash.
   async function focus() {
     if (!(await attempt(() => props.store.startFocus(id!)))) return;
@@ -559,6 +564,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={!done}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
               <Show when={!done && existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
               <Show when={!done}><DropdownMenuSeparator /></Show>
+              <Show when={props.store.aiEnabled}><DropdownMenuItem onSelect={askAbout}><MessageSquare /> Ask about this</DropdownMenuItem></Show>
               <ConvertItems from="task" convert onPick={convertTo} />
               <DropdownMenuSeparator />
               <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>

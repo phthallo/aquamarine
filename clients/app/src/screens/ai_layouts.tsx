@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
-import { groupLabel, hasContent, pastOfAll } from "../ai_session";
+import { groupLabel, hasContent, mergeContext, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
 import { fitText } from "../lib/fit_text";
 import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, RunError, useContextParts } from "./ai_bar";
@@ -14,7 +14,9 @@ import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
-interface Common { store: Store; nav: Navigate; route: () => string; register?: (focus: () => void) => void }
+// `point`, from the layouts that can, opens a thread beside the records given.
+export type Register = (focus: () => void, point?: (targets: Pointed[]) => void) => void;
+interface Common { store: Store; nav: Navigate; route: () => string; register?: Register }
 
 // Every AI surface carries `data-ai-ui`: the shell keeps its shortcuts out
 // of them, and dropping a new thread never lands on one.
@@ -147,6 +149,7 @@ const MAX_WIRES = 8;
 // How far the pointer moves before a press on a knob counts as a drag.
 const DRAG_START = 5;
 const NUDGE = 24;
+const FLASH_MS = 300;
 // The `data-ref` kind of the records each tool family changes.
 const RECORD_KIND: Record<string, string> = { tasks: "task", events: "event", notes: "page" };
 
@@ -169,7 +172,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   let ghost: SVGPathElement | null = null;
   let dropEl: Element | null = null;
 
-  props.register?.(() => pill?.focus());
+  props.register?.(() => pill?.focus(), point);
 
   // A message from the pill starts a thread of its own, pointed at the
   // first record selected, if any.
@@ -195,6 +198,11 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     else if (t.anchor) {
       const el = [...document.querySelectorAll(t.anchor)].find(outsideAi);
       if (el) out.push(el);
+    }
+    for (const selector of t.also || []) {
+      if (out.length >= MAX_WIRES) break;
+      const el = [...document.querySelectorAll(selector)].find(outsideAi);
+      if (el && !out.includes(el)) out.push(el);
     }
     outer: for (const run of t.runs) for (const action of run.actions) {
       if (out.length >= MAX_WIRES) break outer;
@@ -320,6 +328,11 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     const el = document.elementsFromPoint(x, y).find((e) => outsideAi(e) && !e.closest(".ai-wires"));
     return contextAt(el || null, props.route());
   };
+  function flash(els: Element[]) {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    for (const el of els) el.classList.add("ai-drop");
+    setTimeout(() => { for (const el of els) if (el !== dropEl) el.classList.remove("ai-drop"); }, FLASH_MS);
+  }
   const mark = (el: Element | null) => {
     if (dropEl === el) return;
     dropEl?.classList.remove("ai-drop");
@@ -391,11 +404,21 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   document.addEventListener("focusin", remember);
   onCleanup(() => document.removeEventListener("focusin", remember));
 
-  function open(pointed: Pointed, parent?: string, at?: { x: number; y: number }) {
-    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, anchor: pointed.anchor, route: pointed.route, parent });
-    anchors.set(thread.id, pointed.el);
+  function open(pointed: Pointed, parent?: string, at?: { x: number; y: number }, also?: string[]) {
+    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, route: pointed.route, parent });
+    if (pointed.el) anchors.set(thread.id, pointed.el);
     if (at) moved.set(thread.id, at);
     queueMicrotask(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
+  }
+
+  // Ctrl+J and "Ask about this": one thread about every record given, its
+  // card beside the first, with a line to each of the others.
+  function point(targets: Pointed[]) {
+    const [first, ...rest] = targets;
+    if (!first) return;
+    const context = rest.reduce((c, p) => mergeContext(c, p.context), first.context);
+    open({ ...first, context }, undefined, undefined, rest.flatMap((p) => (p.anchor ? [p.anchor] : [])));
+    flash(targets.flatMap((p) => (p.el ? [p.el] : [])));
   }
 
   function close(t: Thread) {
@@ -473,7 +496,8 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       </Show>
       <header class="ai-card-head" onPointerDown={grab} onDblClick={props.unpin} title="Drag to move. Double-click to put it back beside what it is about.">
         {/* Only what the card is about; its prompts already show below and behind it. */}
-        <span class="ctx">{(store(), t.label)}</span>
+        <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} · ${t.label}` : t.label)}</span>
+        <Show when={(t.also?.length ?? 0) + 1 > MAX_WIRES}><span class="ai-more">+{(t.also?.length ?? 0) + 1 - MAX_WIRES} more</span></Show>
         <Show when={t.route}>{(route) => <button type="button" class="link ai-link away" data-tone="quiet" onClick={() => props.nav.go(route())}>Show</button>}</Show>
         <Show when={(store(), t.runs.length)}>
           <IconButton class="x" label="Open in the chat" onClick={props.expand}><Maximize2 size={14} /></IconButton>
@@ -543,14 +567,15 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
     <>
       <Show when={props.open}>
         <section class="ai-command ai-convo" data-ai-ui role="dialog" aria-label="Ask AI" onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
-          <AskField placeholder={ai().runs.length ? "Reply" : "Ask, or describe a change"} busy={ai().busy} send={send} onEscape={props.onClose} ref={(el) => { input = el; queueMicrotask(() => el.focus()); }} />
+          <AskField placeholder={ai().runs.length ? "Reply" : ai().thread.label ? `Ask about ${ai().thread.label}` : "Ask, or describe a change"} busy={ai().busy} send={send} onEscape={props.onClose} ref={(el) => { input = el; queueMicrotask(() => el.focus()); }} />
           <Show when={ai().runs.length || ai().busy || ai().error}>
             <div class="ai-command-body">
               <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={ai().thread} send={(text) => void send(text)} other={() => input?.focus()} />
             </div>
           </Show>
           <div class="ai-context">
-            <ContextChips store={props.store} context={context()} off={parts.off()} toggle={parts.toggle} />
+            {/* A thread started from a record's menu sends that record too. */}
+            <ContextChips store={props.store} context={mergeContext(ai().thread.context, context())} off={parts.off()} toggle={parts.toggle} />
             <Show when={ai().runs.length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(); input?.focus(); }}>New conversation</button></Show>
           </div>
         </section>
