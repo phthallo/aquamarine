@@ -86,7 +86,12 @@ interface Ctx {
   // every task change draws the columns again.
   doneOpen: boolean;
   setDoneOpen: (open: boolean) => void;
+  // How many finished tasks the list's Done group shows; "Show older" adds a page.
+  doneShown: number;
+  showOlderDone: () => void;
 }
+
+const DONE_PAGE = 20;
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -96,6 +101,7 @@ const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 12
 
 export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
   const [doneOpen, setDoneOpen] = createSignal(false);
+  const [doneShown, setDoneShown] = createSignal(DONE_PAGE);
   const ctx = (): Ctx => {
     const tz = validTimezone(props.timezone);
     const today = props.today || dayOf(new Date(), tz);
@@ -119,7 +125,9 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       onSource: props.onSource,
       filtered: !!props.filtered,
       doneOpen: doneOpen(),
-      setDoneOpen
+      setDoneOpen,
+      doneShown: doneShown(),
+      showOlderDone: () => setDoneShown((n) => n + DONE_PAGE)
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -154,8 +162,11 @@ function list(tasks: Task[], ctx: Ctx) {
   }
   // With nothing open there is still one place to add a task.
   if (!sections.length && !ctx.filtered) sections.push(group("No date", [], ctx, groups[4][2]));
-  const done = recentlyDone(tasks, 20);
-  if (done.length) sections.push(group("Done", done, ctx, null));
+  const done = recentlyDone(tasks, Infinity);
+  if (done.length) sections.push(group("Done", done.slice(0, ctx.doneShown), ctx, null));
+  if (done.length > ctx.doneShown) {
+    sections.push(<Button variant="link" size="sm" class="vmore h-auto p-0" onClick={ctx.showOlderDone}>Show older</Button>);
+  }
   return <div class="vlist">{sections}</div>;
 }
 
