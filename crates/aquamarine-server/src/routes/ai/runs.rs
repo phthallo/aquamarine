@@ -88,8 +88,29 @@ const CONTEXT_SCALARS: &[&str] = &[
 const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture", "timezone"];
 // `quick_task_ids`: in a capture run, the tasks the app already made from
 // the message's checkbox lines; the run updates them instead of making them
-// again.
-const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids", "quick_task_ids"];
+// again. `days`: dates as `YYYY-MM-DD`. `records`: extension records as
+// `<extension>/<collection>/<id>`.
+const CONTEXT_LISTS: &[&str] = &[
+    "task_ids",
+    "event_ids",
+    "page_ids",
+    "quick_task_ids",
+    "project_ids",
+    "days",
+    "records",
+];
+// `labels`: what the device shows for records it sent, by the `records`
+// entry, for those in collections the server cannot read.
+const LABELS_LIMIT: usize = 20;
+const LABEL_LIMIT: usize = 48;
+const REFERENCE_LIMIT: usize = 200;
+// `file_autonomy`: the user's setting for filing capture entries.
+const FILE_AUTONOMY: &[&str] = &["off", "suggest", "auto"];
+// `destinations`: in a capture run, the titles of the workspace's folders
+// and notes, `{ id, title, parent_id }`, which the app sends when notes are
+// end-to-end encrypted so the run can choose where to file an entry.
+const DESTINATIONS_LIMIT: usize = 500;
+const DESTINATION_TITLE_LIMIT: usize = 200;
 
 const COLUMNS: &str =
     "id, conversation_id, prompt, reply, status, error, question, context, blocks, created_at";
@@ -604,7 +625,21 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
     let mut kept = Map::new();
     for (key, value) in sent {
         let scalar = |v: &Value| !matches!(v, Value::Array(_) | Value::Object(_));
-        let keep = if CONTEXT_SCALARS.contains(&key.as_str()) {
+        if key == "destinations" {
+            if let Some(kept_destinations) = destinations(value) {
+                kept.insert(key.clone(), kept_destinations);
+            }
+            continue;
+        }
+        if key == "labels" {
+            if let Some(kept_labels) = labels(value) {
+                kept.insert(key.clone(), kept_labels);
+            }
+            continue;
+        }
+        let keep = if key == "file_autonomy" {
+            value.as_str().is_some_and(|v| FILE_AUTONOMY.contains(&v))
+        } else if CONTEXT_SCALARS.contains(&key.as_str()) {
             scalar(value)
         } else if CONTEXT_LISTS.contains(&key.as_str()) {
             value
@@ -618,6 +653,63 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
         }
     }
     kept
+}
+
+/// The first `DESTINATIONS_LIMIT` well-formed destinations sent, each
+/// title on one line and cut to `DESTINATION_TITLE_LIMIT` characters.
+fn destinations(sent: &Value) -> Option<Value> {
+    let uuid = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s.trim()).ok())
+    };
+    let kept: Vec<Value> = sent
+        .as_array()?
+        .iter()
+        .filter_map(|d| {
+            let id = uuid(d.get("id"))?;
+            let title: String = d
+                .get("title")?
+                .as_str()?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(DESTINATION_TITLE_LIMIT)
+                .collect();
+            (!title.is_empty()).then(|| {
+                json!({
+                    "id": id.to_string(),
+                    "title": title,
+                    "parent_id": uuid(d.get("parent_id")).map(|p| p.to_string()),
+                })
+            })
+        })
+        .take(DESTINATIONS_LIMIT)
+        .collect();
+    (!kept.is_empty()).then_some(Value::Array(kept))
+}
+
+/// The first `LABELS_LIMIT` string labels sent, each on one line and cut to
+/// `LABEL_LIMIT` characters.
+fn labels(sent: &Value) -> Option<Value> {
+    let kept: Map<String, Value> = sent
+        .as_object()?
+        .iter()
+        .filter(|(reference, _)| reference.len() <= REFERENCE_LIMIT)
+        .filter_map(|(reference, label)| {
+            let label: String = label
+                .as_str()?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(LABEL_LIMIT)
+                .collect();
+            (!label.is_empty()).then(|| (reference.clone(), json!(label)))
+        })
+        .take(LABELS_LIMIT)
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
 /// A reply's context: what the user has selected or open now, with the
@@ -774,6 +866,9 @@ async fn create(
     }
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
     quick_tasks(&mut tx, ctx.account.id, &mut context).await?;
+    if context.get("capture").and_then(params::boolean) != Some(true) {
+        context.remove("destinations");
+    }
     if let Some(selection) = context.get("selection") {
         let cut: String = params::to_s(selection)
             .chars()
@@ -875,6 +970,36 @@ mod tests {
             json!({ "selection": "text", "page_id": null, "task_ids": ["a", 1] })
         );
         assert!(permitted(Some(&json!("text"))).is_empty());
+    }
+
+    #[test]
+    fn filing_context_keeps_known_autonomy_and_cut_destinations() {
+        let id = |n: usize| format!("00000000-0000-4000-8000-{n:012}");
+        let mut sent: Vec<Value> = vec![
+            json!({ "id": "not-a-uuid", "title": "Dropped" }),
+            json!({ "id": id(0), "title": "  " }),
+            json!({ "id": id(1), "title": format!("Novel\n{}", "x".repeat(300)), "parent_id": "junk" }),
+        ];
+        sent.extend((2..600).map(|n| json!({ "id": id(n), "title": "Ideas", "parent_id": id(1) })));
+        let kept = permitted(Some(
+            &json!({ "file_autonomy": "auto", "destinations": sent }),
+        ));
+        assert_eq!(kept["file_autonomy"], json!("auto"));
+        let destinations = kept["destinations"].as_array().unwrap();
+        assert_eq!(destinations.len(), 500);
+        let title = format!("Novel {}", "x".repeat(194));
+        assert_eq!(
+            destinations[0],
+            json!({ "id": id(1), "title": title, "parent_id": null })
+        );
+        assert_eq!(destinations[1]["parent_id"], json!(id(1)));
+        assert_eq!(destinations[499]["id"], json!(id(500)));
+        for refused in [json!("always"), json!(true), json!(["off"])] {
+            let kept = permitted(Some(
+                &json!({ "file_autonomy": refused, "destinations": "x" }),
+            ));
+            assert!(kept.is_empty(), "{kept:?}");
+        }
     }
 
     #[test]
