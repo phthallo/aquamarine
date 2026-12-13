@@ -2109,6 +2109,8 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .run-row[open] > .ai-run { padding: 0 0 12px 16px; }
 .run-older { margin-top: 8px; font-size: var(--text-sm); }
 .history-search { margin: 4px 0 8px; }
+.token-group { margin-top: 8px; }
+.token-group > summary { padding: 6px 0; cursor: pointer; font-size: var(--text-sm); color: var(--ink-3); }
 .history-day { margin: 14px 0 2px; font-size: var(--text-xs); font-weight: 500; color: var(--ink-3); }
 .history-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .history-open { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

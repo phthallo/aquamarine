@@ -29,7 +29,19 @@ function scopeSummary(scopes: string[]) {
   return [...verbs].map(([family, v]) => `${family} (${v.join(" and ")})`).join(", ");
 }
 
-const label = (d: Device) => d.kind === "browser" ? (d.user_agent || "Browser").slice(0, 60) : d.name || (d.kind === "extension" ? "Extension" : "Device");
+// "Firefox on Linux" from a user agent; the raw string is kept for its tooltip.
+function browserName(agent: string | null) {
+  if (!agent) return "Browser";
+  const browser = /Edg\//.test(agent) ? "Edge" : /OPR\/|Opera/.test(agent) ? "Opera" : /Firefox\//.test(agent) ? "Firefox"
+    : /Chrome\/|CriOS\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : "Browser";
+  const system = /Android/.test(agent) ? "Android" : /iPhone|iPad|iPod/.test(agent) ? "iOS" : /Windows/.test(agent) ? "Windows"
+    : /Mac OS X|Macintosh/.test(agent) ? "macOS" : /CrOS/.test(agent) ? "ChromeOS" : /Linux/.test(agent) ? "Linux" : null;
+  return system ? `${browser} on ${system}` : browser;
+}
+
+const label = (d: Device) => d.kind === "browser" ? browserName(d.user_agent) : d.name || (d.kind === "extension" ? "Extension" : "Device");
+// This device first, then the most recently used.
+const byUse = (a: Device, b: Device) => Number(b.current) - Number(a.current) || (b.last_used_at || b.created_at).localeCompare(a.last_used_at || a.created_at);
 
 // A collection as people know it, such as "People's people".
 function collectionName(store: Store, ext: string, collection: string) {
@@ -39,13 +51,12 @@ function collectionName(store: Store, ext: string, collection: string) {
 }
 
 function meta(store: Store, d: Device) {
-  const parts = [`added ${fmtRelative(d.created_at)}`];
+  const parts = [d.current ? "This device" : `added ${fmtRelative(d.created_at)}`];
   if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
   if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
   if (d.scopes) parts.push(d.scopes.length ? `limited to ${scopeSummary(d.scopes)}` : "no access");
   if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => collectionName(store, k.extension_id, k.collection)).join(", ")}`);
-  if (d.kind === "browser" && d.ip_address) parts.unshift(d.ip_address);
-  if (d.current) parts.push("this one");
+  if (d.kind === "browser" && d.ip_address && !d.last_used_ip) parts.push(`from ${d.ip_address}`);
   return parts.join(", ");
 }
 
@@ -69,9 +80,11 @@ export function Devices(props: { store: Store }) {
   // needs the key list read.
   onMount(() => { keys().ready(true).catch(() => {}); });
 
-  // Runners have their own group.
-  const apps = () => devices().filter((d) => d.kind !== "browser" && d.kind !== "runner");
-  const browsers = () => devices().filter((d) => d.kind === "browser");
+  // Runners have their own group. Extensions make their own tokens, so
+  // theirs sit apart, folded, under the ones the member made.
+  const apps = () => devices().filter((d) => d.kind !== "browser" && d.kind !== "runner" && d.kind !== "extension").sort(byUse);
+  const extensions = () => devices().filter((d) => d.kind === "extension").sort(byUse);
+  const browsers = () => devices().filter((d) => d.kind === "browser").sort(byUse);
   async function add(e: SubmitEvent) {
     e.preventDefault();
     const scopes = limited() ? [...FAMILIES.flatMap(([f]) => level(f) ? familyScopes(f, level(f) === 2) : []), ...WORKFLOW_SCOPES.map(([s]) => s).filter((s) => workflowScopes().includes(s))] : undefined;
@@ -170,6 +183,16 @@ export function Devices(props: { store: Store }) {
           </Row>
         </AddForm>
         <div class="row"><a class="hint" href={connectDocs()} onClick={openConnectDocs}>Connect an AI client</a></div>
+        <Show when={extensions().length}>
+          <details class="token-group">
+            <summary>Extension tokens ({extensions().length})</summary>
+            <For each={extensions()}>{(d) => (
+              <Row label={label(d)} hint={meta(props.store, d)}>
+                <Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button>
+              </Row>
+            )}</For>
+          </details>
+        </Show>
       </div>
       <Show when={browsers().length}>
         <div class="group">
