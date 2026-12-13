@@ -1196,7 +1196,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
             <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent>
               <Show when={props.store.aiEnabled}>
-                <DropdownMenuItem onSelect={() => { props.onClose(false); setTimeout(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={14} /> Ask about this</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { props.onClose(false); nextTask(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={14} /> Ask about this</DropdownMenuItem>
               </Show>
               <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
             </DropdownMenuContent>

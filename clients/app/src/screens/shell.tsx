@@ -47,6 +47,7 @@ import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { BottomNav, MoreButton, trackHeight } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
+import { nextTask } from "../next_task";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
@@ -219,7 +220,7 @@ export function Shell(props: { store: Store }) {
   };
   // Space on a button clicks it on key up; after Shift+Space picked it, that click is dropped.
   let spacePicked = false;
-  const onSpaceUp = (e: KeyboardEvent) => { if (e.key === " ") setTimeout(() => (spacePicked = false)); };
+  const onSpaceUp = (e: KeyboardEvent) => { if (e.key === " ") nextTask(() => (spacePicked = false)); };
   const onPickClick = (e: MouseEvent) => {
     if (spacePicked && e.detail === 0) {
       spacePicked = false;

@@ -20,6 +20,7 @@ import { openRecord } from "./open_reference";
 import { fromInput, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
 import { askToNotify } from "../platform";
+import { nextTask } from "../next_task";
 
 export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
 export const REPEATS =[["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
@@ -338,7 +339,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // The sheet closes first, so the AI takes focus once the dialog gave it back.
   function askAbout() {
     props.onClose(null);
-    setTimeout(() => props.store.ai.askAbout(`task:${id}`, existing!.title));
+    nextTask(() => props.store.ai.askAbout(`task:${id}`, existing!.title));
   }
   // The sheet has no Nav; the shell follows the hash.
   async function focus() {
