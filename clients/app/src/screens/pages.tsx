@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
+import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
@@ -32,7 +32,8 @@ import { forgetDecision, noteDecisions } from "../suggest_decisions";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
-import { openExternal } from "../platform";
+import { openExternal, reloadApp } from "../platform";
+import { isMissingChunk, UPDATED } from "../chunks";
 import { confirmArchive } from "./takedown";
 import { confirm } from "./confirm";
 import { openNoteHistory } from "./note_history";
@@ -64,6 +65,18 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
+
+// The note's text stays readable when the editor can't load.
+function EditorFailed(props: { error: unknown; body: string }) {
+  const missing = isMissingChunk(props.error);
+  return (
+    <div class="editor-failed" role="alert">
+      <p>{missing ? UPDATED : "The editor didn't load. Reload to try again."}</p>
+      <Button size="sm" onClick={reloadApp}>Reload</Button>
+      <pre class="editor-failed-body">{props.body}</pre>
+    </div>
+  );
+}
 
 // Pages in their folders and sections, with the archived ones below, closed
 // until asked for.
@@ -866,14 +879,16 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         <CategoryField store={props.store} prefix="page" icon={<Folder />} placeholder="Category" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
         <DateField prefix="page" icon={<CalendarDays />} placeholder="Date" shown={propDate(date())} value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
       </div>
-      <Suspense>
-        <Show
-          when={props.source}
-          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />}
-        >
-          <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />
-        </Show>
-      </Suspense>
+      <ErrorBoundary fallback={(e) => <EditorFailed error={e} body={props.body} />}>
+        <Suspense>
+          <Show
+            when={props.source}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />}
+          >
+            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />
+          </Show>
+        </Suspense>
+      </ErrorBoundary>
     </>
   );
 }

@@ -17,8 +17,10 @@ import { confirm } from "./screens/confirm";
 import { watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchTrayStatus } from "./tray_status";
+import { watchMissingChunks } from "./chunks";
 
 watchErrors();
+watchMissingChunks();
 fitViewport();
 watchKeyboardInset();
 // The desktop app's launcher window runs the same files with a store of
