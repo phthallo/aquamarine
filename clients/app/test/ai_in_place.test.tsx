@@ -160,7 +160,7 @@ describe("AI changes in place", () => {
     ];
     const { server, store, ai } = await ask("today", [task("a1", { title: "Pay rent" }), task("a2", { title: "Call landlord" })], { blocks });
     const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    expect([...bar.querySelectorAll(".ai-reply")].map((r) => r.textContent)).toEqual(["Nothing next week yet.", "A chart this app can't draw"]);
+    expect([...bar.querySelectorAll(".ai-reply")].map((r) => r.textContent!.trim())).toEqual(["Nothing next week yet.", "A chart this app can't draw"]);
     expect(bar.querySelector(".ai-records-empty")!.textContent).toBe("Nothing scheduled");
     expect(bar.querySelector(".ai-records.chips .ai-ref")!.textContent).toBe("Home");
 
