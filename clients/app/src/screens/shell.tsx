@@ -414,7 +414,10 @@ export function Shell(props: { store: Store }) {
       const picked = picks.pointed(route());
       const targets = picked.length || (pointAi() && !drafting) ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
       picks.clear();
-      if (targets.length) askAbout(targets);
+      // Pressed again over the record an empty card is about, the key closes that card.
+      const current = s.ai.thread;
+      const idle = !current.runs.length && !current.busy && !current.queued.length && !current.error;      if (targets.length === 1 && idle && !drafting && current.anchor && current.anchor === targets[0]!.anchor) s.ai.close(current.id);
+      else if (targets.length) askAbout(targets);
       else if (aiOpen() && fromAi) setAiOpen(false);
       else openAi();
       return;

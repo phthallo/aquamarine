@@ -255,12 +255,18 @@ describe("AI layouts", () => {
     await wait();
     expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
 
+    // Pressed again over the record the empty card is about, the key closes it.
+    under = [shown()];
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+
     // With the pointer gone from the window, the focused block is what Ctrl+J is about.
     fireEvent.mouseOut(document.body, { relatedTarget: null });
     shown().focus();
     ctrlJ();
     await wait();
-    expect(document.querySelectorAll(".ai-card")).toHaveLength(3);
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
     document.elementsFromPoint = original;
     store.stop();
   });
