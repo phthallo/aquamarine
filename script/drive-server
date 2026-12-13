@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Runs a server for clients/app/script/drive.mjs on its own port and database,
+# so driving the app never touches aquamarine_development or port 3000.
+#
+#   script/drive-server            listen on 127.0.0.1:3971, database aquamarine_drive
+#
+# Runs the server binary already built in CARGO_TARGET_DIR (or target), so it
+# never starts a build of its own. Uses the aquamarine-pg container
+# (127.0.0.1:54329). .env is not read.
+# Encryption keys are generated once and kept in the state folder.
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+state="${XDG_STATE_HOME:-$HOME/.local/state}/aquamarine-drive"
+mkdir -p "$state/mail"
+
+if [[ ! -f $state/keys.env ]]; then
+  umask 077
+  {
+    echo "AQUAMARINE_ENCRYPTION_PRIMARY_KEY=$(openssl rand -hex 32)"
+    echo "AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT=$(openssl rand -hex 32)"
+  } >"$state/keys.env"
+fi
+set -a
+# shellcheck disable=SC1091
+. "$state/keys.env"
+set +a
+
+export AQUAMARINE_ENV=development
+export AQUAMARINE_BIND="${AQUAMARINE_DRIVE_BIND:-127.0.0.1:3971}"
+export AQUAMARINE_MAIL_DIR="$state/mail"
+export AQUAMARINE_DATABASE_HOST=127.0.0.1
+export AQUAMARINE_DATABASE_PORT=54329
+export AQUAMARINE_DATABASE_USER=aquamarine
+export AQUAMARINE_DATABASE_PASSWORD=aquamarine
+export AQUAMARINE_DATABASE_NAME=aquamarine_drive
+unset DATABASE_URL
+
+if ! podman exec aquamarine-pg psql -U aquamarine -d postgres -tAc \
+  "SELECT 1 FROM pg_database WHERE datname = 'aquamarine_drive'" | grep -q 1; then
+  podman exec aquamarine-pg createdb -U aquamarine aquamarine_drive
+fi
+
+bin="${CARGO_TARGET_DIR:-target}/debug/aquamarine-server"
+if [[ ! -x $bin ]]; then
+  echo "drive-server: $bin is missing: build it with cargo build -p aquamarine-server (with the same CARGO_TARGET_DIR)" >&2
+  exit 1
+fi
+exec "$bin"

@@ -1,0 +1,33 @@
+{
+  "hook": {
+    "enabled": true,
+    "limits": {
+      "maxFindings": 5,
+      "maxChars": 8000
+    }
+  },
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "clients/app/src/styles/app.css"
+        ],
+        "createdAt": "2026-12-13T10:27:33.146Z",
+        "reason": "Owner confirmed: tab drop-before/after insertion indicator"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "clients/app/src/styles/application.css"
+        ],
+        "createdAt": "2026-12-13T10:27:33.320Z",
+        "reason": "Owner confirmed: prose blockquote border"
+      }
+    ]
+  }
+}

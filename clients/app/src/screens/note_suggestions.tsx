@@ -6,6 +6,7 @@ import { fmtDayMonth, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
+import { signalPer } from "../signal_per";
 import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
@@ -763,8 +764,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const [open, setOpen] = createSignal<Open | null>(null);
   const [index, setIndex] = createSignal(0);
   // Whether the arrow keys moved the highlight since the menu opened.
-  const [keyed, setKeyed] = createSignal(false);
-  createEffect(on(open, () => setKeyed(false)));
+  const [keyed, setKeyed] = signalPer(open, false);
   const [related, setRelated] = createSignal<string | null>(null);
   const [question, setQuestion] = createSignal("");
   const [card, setCard] = createSignal<Card | null>(null);
@@ -774,7 +774,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // The AI's new tasks and events shown in this frame, by the lead-in or
   // heading their lines sit under.
   const batches = new Map<number, AiShown[]>();
-  createEffect(on(open, (o) => { if (!o) { setCard(null); setBatch(null); } }));
+  const closeMenu = () => {
+    setOpen(null);
+    setCard(null);
+    setBatch(null);
+  };
 
   // The margin: the page column, where its text ends (from the column's
   // left) and the room from there to the pane's right edge.
@@ -868,7 +872,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(() => source()?.dismissed().size, () => edit.refresh(), { defer: true }));
   // The settings load after the first frame; kept answers wait for them.
   createEffect(on(() => !!source()?.answers(), (kept) => { if (kept) ai.restore(); }, { defer: true }));
-  createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); setOpen(null); } }, { defer: true }));
+  createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); closeMenu(); } }, { defer: true }));
 
   function moment(to: number, block: Block, caret: number | null, caretBlock: Block | null): Moment {
     if (block !== caretBlock || caret == null || caret < to) return "settle";
@@ -1450,7 +1454,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const o = open();
       // The card holds what it needs, so an answer that replaces its
       // underline leaves it open.
-      if (o && !card() && !o.key.startsWith(ANSWER) && !o.key.startsWith(VALUE) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
+      if (o && !card() && !o.key.startsWith(ANSWER) && !o.key.startsWith(VALUE) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) closeMenu();
       measureSoon();
     },
     // A day or an AI task or event opens its card at once, or the grouped
@@ -1485,7 +1489,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const shown = (): Shown | null => latest.visible.find((s) => s.key === open()?.key) ?? null;
 
   function close(refocus = true) {
-    setOpen(null);
+    closeMenu();
     if (refocus) edit.focus();
   }
 
@@ -1747,7 +1751,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   function key(e: KeyboardEvent) {
     if (card() || batch()) {
-      if (e.key !== "Escape") { setOpen(null); return false; }
+      if (e.key !== "Escape") { closeMenu(); return false; }
       close();
       e.preventDefault();
       e.stopPropagation();
@@ -1764,7 +1768,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     else if (e.key === "ArrowDown" && n) { setKeyed(true); setIndex((index() + 1) % n); }
     else if (e.key === "ArrowUp" && n) { setKeyed(true); setIndex((index() - 1 + n) % n); }
     else if (e.key === "Enter" && n) actions()[index()]?.run();
-    else { setOpen(null); return false; }
+    else { closeMenu(); return false; }
     e.preventDefault();
     e.stopPropagation();
     return true;

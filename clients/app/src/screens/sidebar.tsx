@@ -5,6 +5,7 @@ import type { Component } from "solid-js";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { draggable, dropTarget, type Payload } from "../dnd";
+import { nextTask } from "../next_task";
 import { extensionSettingsRoute } from "../extensions/menu";
 import { attempt } from "../notify";
 import { moveTask, routeDestination } from "../task_drop";
@@ -212,7 +213,7 @@ export function SidebarNav(props: {
             const handle = e.currentTarget;
             shift(item, by);
             // The list re-sorts by moving this row, which drops its focus.
-            setTimeout(() => handle.focus());
+            nextTask(() => handle.focus());
           }}
         ><GripVertical size={16} /></IconButton>
         <Glyph of={item.icon} />

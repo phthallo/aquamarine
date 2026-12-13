@@ -4,6 +4,8 @@
 // activation, modified clicks and clicks inside menus, dialogs and editable
 // text keep their usual immediate behaviour.
 
+import { nextTask } from "./next_task";
+
 const DOUBLE_CLICK_MS = 225;
 
 export interface OpenTarget {
@@ -61,7 +63,7 @@ export function clickOpener(o: {
       if (e.detail <= 1) flush();
       click = qualifies(e) ? e : null;
       // Handlers that stop propagation skip `release`.
-      if (click) setTimeout(() => { if (click === e) click = null; }, 0);
+      if (click) nextTask(() => { if (click === e) click = null; });
     },
     // Called last for every click, in the window's bubble phase, so code
     // that runs after an await is no longer treated as part of the click.

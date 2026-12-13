@@ -5,5 +5,7 @@
 /clients/extension/dist
 /screenshots/*.png
 /.claude/worktrees
+/.impeccable/config.local.json
+/.impeccable/hook.cache.json
 /target
 /storage
