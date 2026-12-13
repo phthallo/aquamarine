@@ -15,7 +15,7 @@ import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { BodyClass } from "../ui/body-class";
 import { COMPACT_SCREEN_WIDTH, NARROW, useBox } from "../ui/responsive";
-import { journalEntries, journalEntry, entryAnchor, withJournalEntry } from "../journal";
+import { journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
 import { clock } from "../onboarding_plan";
@@ -183,6 +183,9 @@ export function DayTray(props: {
         {/* A reply to a button press has no entry of its own. */}
         <Show when={last()?.chip && reply()}>{(run) => replyFor(run)}</Show>
       </div>
+      <Show when={linesOutsideJournal(page()?.body || "")}>{(n) => (
+        <Button variant="link" size="sm" class="tray-more h-auto p-0" onClick={() => void openNote()}>{n()} more {n() === 1 ? "line" : "lines"} in the note</Button>
+      )}</Show>
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>

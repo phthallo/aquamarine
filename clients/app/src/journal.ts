@@ -49,6 +49,19 @@ export function journalEntries(body: string): { anchor: string; text: string }[]
   return out.map((e) => ({ anchor: e.anchor, text: e.lines.join("\n").trim() })).filter((e) => e.text);
 }
 
+// Written lines outside the Journal section, such as a list a workflow
+// added; headings and blank lines don't count.
+export function linesOutsideJournal(body: string): number {
+  let inJournal = false;
+  let count = 0;
+  for (const line of body.split("\n")) {
+    if (SECTION.test(line)) inJournal = true;
+    else if (HEADING.test(line)) inJournal = false;
+    else if (!inJournal && line.trim() && !/^#{3,}\s/.test(line)) count++;
+  }
+  return count;
+}
+
 // What the AI added under an entry, marked as the AI's.
 export function aiNote(text: string): string {
   return ["> [!ai] Added by AI", ...text.trim().split("\n").map((line) => `> ${line}`.trimEnd())].join("\n");
