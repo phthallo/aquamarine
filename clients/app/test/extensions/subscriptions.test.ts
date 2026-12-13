@@ -174,7 +174,7 @@ describe("subscriptions extension", () => {
     expect(s.data(id).reminder_task_id).not.toBe(first);
   });
 
-  it("adds up active subscriptions a month and a year per currency, leaving out inactive ones", async () => {
+  it("adds up active subscriptions a month and a year per currency, leaving out inactive ones, and lists each as a row", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-01");
     const s = await subscriptions();
@@ -190,6 +190,10 @@ describe("subscriptions extension", () => {
     expect(totals).toMatch(/≈ \D*82\.00 \/ month · \D*984 \/ year/);
     expect(totals).toMatch(/≈ \D*5\.00 \/ month · \D*60 \/ year/);
     expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["Other", "Inactive"]);
+    // Rows are markup, not escaped text.
+    expect([...page.querySelectorAll(".ext-rows button.ext-item strong")].map((b) => b.textContent))
+      .toEqual(["Backup", "Domain", "Lunch box", "Netflix", "Zeitung", "Old gym"]);
+    expect(page.textContent).not.toContain("<");
     expect(s.events().map((e) => e.title).some((t) => t.startsWith("Old gym"))).toBe(false);
   });
 

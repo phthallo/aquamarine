@@ -375,10 +375,10 @@ function row(r, size) {
   const d = r.data;
   const active = isActive(d);
   const price = `${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}`;
-  return html`<li><button type="button" class="ext-item" data-go="${r.id}">` +
-    html`<span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}</span></span>` +
-    (active && DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "") +
-    html`</button><label class="ext-check"><input type="checkbox" data-action="active" data-value="${r.id}"${active ? aquamarine.ui.raw(" checked") : ""}><span class="ext-sr">Active</span></label></li>`;
+  // One template: joining html values with + makes a plain string, which the
+  // list's own template would then escape.
+  const renews = active && DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
+  return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}</span></span>${renews}</button><label class="ext-check"><input type="checkbox" data-action="active" data-value="${r.id}"${active ? aquamarine.ui.raw(" checked") : ""}><span class="ext-sr">Active</span></label></li>`;
 }
 
 function listPage(records, size) {
