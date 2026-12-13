@@ -674,8 +674,8 @@ export class Api {
   dueWorkflows() { return this.get<DueWorkflow[]>("/workflows/due"); }
   // 409 when another device claimed it first or it is no longer due.
   claimWorkflow(id: string) { return this.post<{ id: string; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }
-  // The last 10 runs, newest first.
-  workflowRuns(id: string) { return this.get<AiRun[]>(`/workflows/${id}/runs`); }
+  // 10 runs, newest first; with `before`, the 10 older than that run.
+  workflowRuns(id: string, before?: string) { return this.get<AiRun[]>(`/workflows/${id}/runs${before ? `?before=${encodeURIComponent(before)}` : ""}`); }
   // The member's MCP clients that can write records of this kind and were
   // used lately, by name.
   workflowWriters(record: string) { return this.get<{ mcp_writers: string[] }>(`/workflows/writers?record=${encodeURIComponent(record)}`); }

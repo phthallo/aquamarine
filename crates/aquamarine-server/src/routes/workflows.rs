@@ -2822,17 +2822,27 @@ pub(crate) async fn delete_of_extension(
     delete(conn, &ids).await
 }
 
-/// `GET /workflows/:id/runs`: the last ten runs, newest first, with their
-/// actions.
+#[derive(Deserialize)]
+struct RunsQuery {
+    before: Option<String>,
+}
+
+/// `GET /workflows/:id/runs?before=<run id>`: ten runs, newest first, with
+/// their actions; with `before`, the ten older than that run.
 async fn runs_index(
     ctx: Ctx<WorkflowsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RunsQuery>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
+    let before = match query.before.as_deref() {
+        Some(text) => Some(Uuid::parse_str(text).map_err(|_| ApiError::not_found())?),
+        None => None,
+    };
     let mut conn = state.pool.acquire().await?;
     let (workflow, _) = find(&mut conn, &ctx, &id).await?;
     Ok(Json(
-        runs::of_workflow(&mut conn, workflow.id, ctx.zone).await?,
+        runs::of_workflow(&mut conn, workflow.id, before, ctx.zone).await?,
     ))
 }
 

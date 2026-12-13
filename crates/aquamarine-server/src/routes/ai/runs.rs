@@ -181,19 +181,26 @@ async fn with_actions(
         .collect())
 }
 
-/// The last ten runs of a workflow, newest first, each as a run of a
-/// conversation is answered, with `asked_by`: the outside client that asked
-/// for it, or null.
+/// Runs of a workflow per page.
+pub(crate) const RUNS_PAGE: i64 = 10;
+
+/// A page of a workflow's runs, newest first, older than the run `before`
+/// when given, each as a run of a conversation is answered, with
+/// `asked_by`: the outside client that asked for it, or null.
 pub(crate) async fn of_workflow(
     conn: &mut PgConnection,
     workflow: Uuid,
+    before: Option<Uuid>,
     zone: Tz,
 ) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS}, started_by FROM ai_runs WHERE workflow_id = $1 \
-         ORDER BY created_at DESC, id DESC LIMIT 10"
+         AND ($2::uuid IS NULL OR (created_at, id) < \
+           (SELECT created_at, id FROM ai_runs WHERE id = $2 AND workflow_id = $1)) \
+         ORDER BY created_at DESC, id DESC LIMIT {RUNS_PAGE}"
     ))
     .bind(workflow)
+    .bind(before)
     .fetch_all(&mut *conn)
     .await?;
     let runs = rows

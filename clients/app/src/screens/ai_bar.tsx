@@ -127,15 +127,18 @@ function outcome(action: AiAction) {
 // as the AI session now has it, with Accept, Dismiss and Undo. `when` is
 // shown in place of the prompt, for a run nobody typed a prompt for.
 // `detail`: a line after the reply, such as whose access a limited run had.
-export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element }) {
+// `bare`: no heading and no "Stopped", for a run whose row already says both.
+export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element; bare?: boolean }) {
   const session = props.store && useStore(props.store);
   return (
     <div class="ai-run">
-      <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
+      <Show when={!props.bare}>
+        <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
+      </Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop" })} />}</Show>
       {props.detail}
       <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
-      <Show when={props.run.status === "cancelled"}><p class="muted">Stopped</p></Show>
+      <Show when={props.run.status === "cancelled" && !props.bare}><p class="muted">Stopped</p></Show>
       <Show when={props.run.actions.length}>
         <ul class="ai-actions">
           <For each={props.run.actions}>{(given) => {

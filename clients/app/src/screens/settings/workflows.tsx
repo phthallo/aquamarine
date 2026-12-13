@@ -22,6 +22,8 @@ import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
 const RUNNING_POLL_MS = 3000;
+// The server sends a workflow's runs 10 at a time.
+const RUNS_PAGE = 10;
 // How a fixed step's reply starts (`fixed_step::run` on the server).
 const DEVICE_REPLY = "Waiting for one of your devices";
 const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
@@ -133,24 +135,38 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // when a run list first shows a device run.
   const [thisSession, setThisSession] = createSignal<string | null>(null);
   let sessionAsked = false;
+  // Whether the server may have runs older than the ones shown.
+  const [older, setOlder] = createSignal(false);
   async function showRuns(id: string) {
     let loaded: AiRun[] = [];
     if (!(await attempt(async () => { loaded = await api().workflowRuns(id); }))) return;
     // Together, so nothing reads one workflow's id with another's runs.
-    batch(() => { setRuns(loaded); setOpen(id); });
+    batch(() => { setRuns(loaded); setOpen(id); setOlder(loaded.length === RUNS_PAGE); });
     if (!sessionAsked && runs().some((r) => r.ran_on?.kind === "device")) {
       sessionAsked = true;
       void api().devices().then((list) => setThisSession(list.find((d) => d.current)?.id ?? null), () => {});
     }
   }
+  async function showOlder(id: string) {
+    const last = runs().at(-1);
+    if (!last) return;
+    let loaded: AiRun[] = [];
+    if (!(await attempt(async () => { loaded = await api().workflowRuns(id, last.id); }))) return;
+    if (open() !== id) return;
+    batch(() => { setRuns([...runs(), ...loaded]); setOlder(loaded.length === RUNS_PAGE); });
+  }
   // Reads the list and the open runs again, saying nothing when it fails.
+  // Older runs already shown stay below the newest page.
   async function refresh() {
     const shown = open();
     try {
       setList(await api().workflows());
       if (shown) {
         const next = await api().workflowRuns(shown);
-        if (open() === shown) setRuns(next);
+        const seen = new Set(next.map((r) => r.id));
+        const oldest = next.at(-1)?.created_at ?? "";
+        const kept = next.length < RUNS_PAGE ? [] : runs().filter((r) => !seen.has(r.id) && r.created_at < oldest);
+        if (open() === shown) setRuns([...next, ...kept]);
       }
     } catch {
       // The next read, or the member's next action, reports it.
@@ -592,13 +608,25 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     return [...groups].sort(([a], [b]) => Number(!!a) - Number(!!b));
   };
   // A run is headed by when it started: its prompt is the workflow's own
-  // instructions, and for a change the record ids the model was given. A run
-  // with nothing else to show says how it stands.
+  // instructions, and for a change the record ids the model was given.
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
-    const state = r.status === "running" ? "running" : r.status === "done" && !r.reply && !r.actions.length ? "no changes" : null;
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
-    return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), state].filter(Boolean).join(" · ");
+    return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w)].filter(Boolean).join(" · ");
+  };
+  // How a run stands, in a word or two, and whether its row starts open.
+  const runState = (r: AiRun): { text: string; tone?: "warn" | "error"; open?: boolean } => {
+    if (r.status === "running") return { text: "Running" };
+    if (r.status === "cancelled") return { text: "Stopped" };
+    const latest = r.actions.map((a) => store().ai.latest(a));
+    if (r.status === "failed" || latest.some((a) => a.status === "failed")) return { text: "Failed", tone: "error", open: true };
+    const waiting = latest.filter((a) => a.status === "proposed" && !a.auto_apply).length;
+    if (waiting) return { text: `${waiting} to review`, tone: "warn", open: true };
+    if (latest.some((a) => a.status === "proposed")) return { text: "Waiting for a device" };
+    const applied = latest.filter((a) => a.status === "applied").length;
+    if (applied) return { text: `${applied} ${applied === 1 ? "change" : "changes"} made` };
+    if (latest.length) return { text: latest.every((a) => a.status === "undone") ? "Undone" : "Dismissed" };
+    return { text: r.reply ? "Done" : "No changes" };
   };
   // Whose access a run held to its starter's scopes ran with, after the
   // reply, and the way to give that starter full access: a client of the
@@ -685,7 +713,22 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         <Show when={open() === id}>
           <div class="ai-history-thread">
             <Show when={waitingForDevice(w())}><p class="hint">{DEVICE_REPLY}</p></Show>
-            <For each={runs()} fallback={<Show when={!waitingForDevice(w())}><p class="muted">No runs yet</p></Show>}>{(r) => <AiRunView run={unrepeated(r)} store={props.store} when={startedAt(r, w())} detail={limits(r, w())} />}</For>
+            <For each={runs()} fallback={<Show when={!waitingForDevice(w())}><p class="muted">No runs yet</p></Show>}>{(r) => {
+              const state = () => runState(r);
+              return (
+                // Opened once, so a row stays open while its last change is decided.
+                <details class="run-row" open={untrack(() => !!state().open)}>
+                  <summary>
+                    <span class="ai-run-when">{startedAt(r, w())}</span>
+                    <span class="run-state" data-tone={state().tone}>{state().text}</span>
+                  </summary>
+                  <AiRunView run={unrepeated(r)} store={props.store} bare detail={limits(r, w())} />
+                </details>
+              );
+            }}</For>
+            <Show when={older()}>
+              <Button variant="link" class="run-older" onClick={() => void showOlder(id)}>Older runs</Button>
+            </Show>
           </div>
         </Show>
       </>

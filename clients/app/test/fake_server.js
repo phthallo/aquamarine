@@ -1052,7 +1052,11 @@ export function fakeServer(options = {}) {
       const workflow = state.workflows.find((w) => w.id === workflowMatch[1]);
       if (!workflow) return json({ error: "not found" }, 404);
       const runs = (state.workflowRuns[workflow.id] ||= []);
-      if (workflowMatch[2] === "runs") return json(runs.slice(0, 10));
+      if (workflowMatch[2] === "runs") {
+        const before = u.searchParams.get("before");
+        const from = before ? runs.findIndex((r) => r.id === before) + 1 : 0;
+        return json(before && from === 0 ? [] : runs.slice(from, from + 10));
+      }
       if (workflowMatch[2] === "run") {
         if (workflow.proposed_by) return json({ error: "This workflow was proposed by an outside client. It runs only after you review and save it." }, 409);
         if (workflow.last_run?.status === "running") return json({ error: "This workflow is already running." }, 422);

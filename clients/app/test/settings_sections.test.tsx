@@ -1217,6 +1217,27 @@ describe("settings sections", () => {
     }
   });
 
+  it("shows a workflow's runs ten at a time, with Older runs until none are left", async () => {
+    const runs = Array.from({ length: 12 }, (_, i) => ({
+      id: `r${i + 1}`, conversation_id: `r${i + 1}`, prompt: "", reply: "Done.", status: "done", error: null, question: null, actions: [],
+      created_at: new Date(Date.UTC(2026, 11, 12 - i, 7)).toISOString()
+    }));
+    vi.useFakeTimers();
+    try {
+      const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: runs } });
+      button(rowOf(el, "News"), "Runs").click();
+      await wait();
+      const shown = () => el.querySelectorAll(".ai-history-thread .run-row").length;
+      expect(shown()).toBe(10);
+      button(el.querySelector(".ai-history-thread")!, "Older runs").click();
+      await wait();
+      expect(shown()).toBe(12);
+      expect(el.querySelector(".ai-history-thread .run-older")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says in a run whether a write to an encrypted note still waits for a device or was added, and why a held change waits", async () => {
     vi.useFakeTimers();
     try {
@@ -1229,9 +1250,13 @@ describe("settings sections", () => {
       button(rowOf(el, "News"), "Runs").click();
       await wait();
       expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app", reason]);
-      // A run with no reply and no changes says how it stands after its start
-      // time, and a run an outside client asked for names it.
-      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual(["", " · running", " · asked by Claude · no changes"]);
+      // Each run's row says how it stands beside its start time, and a run an
+      // outside client asked for names it. Only the run with a change to
+      // review starts open.
+      const rows = [...el.querySelectorAll<HTMLDetailsElement>(".ai-history-thread .run-row")];
+      expect(rows.map((r) => [r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""), r.querySelector(".run-state")!.textContent, r.open])).toEqual([
+        ["", "1 to review", true], ["", "Running", false], [" · asked by Claude", "No changes", false]
+      ]);
     } finally {
       vi.useRealTimers();
     }
@@ -1359,7 +1384,7 @@ describe("settings sections", () => {
         const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
         button(rowOf(el, "Tidy tasks"), "Runs").click();
         await wait();
-        const runs = () => [...el.querySelectorAll<HTMLElement>(".ai-history-thread .ai-run")];
+        const runs = () => [...el.querySelectorAll<HTMLElement>(".ai-history-thread .run-row")];
         expect(runs().map((r) => r.querySelector(".ai-run-when")!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([" · started by Claude", " · asked by Claude", " · started by Cursor", " · started by Todoist", " · asked by Zed"]);
         expect(runs().map((r) => r.querySelector(".ai-run-limits")?.textContent)).toEqual([
           "Ran with Claude's access (tasks only) Give full access",
@@ -1413,7 +1438,7 @@ describe("settings sections", () => {
       button(rowOf(el, "Brief"), "Runs").click();
       await wait();
       expect(el.querySelector(".ai-history-thread > .hint")!.textContent).toBe("Waiting for one of your devices");
-      expect([...el.querySelectorAll(".ai-history-thread .ai-run")].map((r) => r.firstElementChild!.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([
+      expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((r) => r.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([
         " · On this device", " · On Work laptop", " · On a device", " · On your runner Home server", " · On the server", ""
       ]);
     } finally {
@@ -1579,8 +1604,8 @@ describe("settings sections", () => {
       await pick("Morning", "Run now");
       button(rowOf(el, "Morning"), "Runs").click();
       await wait();
-      const run = el.querySelector(".ai-history-thread .ai-run")!;
-      expect(run.firstElementChild!.textContent).toMatch(/^Today at \d\d:\d\d$/);
+      const run = el.querySelector(".ai-history-thread .run-row")!;
+      expect(run.querySelector(".ai-run-when")!.textContent).toMatch(/^Today at \d\d:\d\d$/);
       expect([...run.querySelectorAll(".ai-actions .summary")].map((s) => s.textContent)).toEqual(["Start a routine"]);
     } finally {
       vi.useRealTimers();
