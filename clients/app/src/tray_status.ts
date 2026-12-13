@@ -1,6 +1,6 @@
 import type { Store } from "./store";
 import type { CalendarEvent, Task } from "./types";
-import { inTauri } from "./platform";
+import { inTauri, inTauriMobile } from "./platform";
 
 const MINUTE = 60_000;
 // Further off than this the tooltip says the time, not how long until it.
@@ -28,7 +28,7 @@ export function trayStatus(now: number, events: CalendarEvent[], tasks: Iterable
 // Keeps the desktop tray's status line on the next timed item, refreshed every
 // minute and when the store changes. Answers a function that stops it.
 export function watchTrayStatus(store: Store): () => void {
-  if (!inTauri()) return () => {};
+  if (!inTauri() || inTauriMobile()) return () => {};
   let last: string | null = null;
   const update = () => {
     const today = store.today;

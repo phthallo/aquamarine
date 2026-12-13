@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "keys_forget",
     "session_token_get",
     "session_token_set",
+    "workspace_folder_op",
     "quit_hold",
     "tray_status",
     "launcher_hide",
@@ -82,9 +83,10 @@ fn check_commands() {
     let lib = fs::read_to_string("src/lib.rs").expect("read src/lib.rs");
     let start = lib.find("generate_handler![").expect("generate_handler! in lib.rs");
     let body = &lib[start + "generate_handler![".len()..];
-    let mut handled: Vec<String> = body[..body.find(']').unwrap()]
+    // An entry may carry a #[cfg(...)] attribute.
+    let mut handled: Vec<String> = body[..body.find("])").unwrap()]
         .split(',')
-        .map(|p| p.trim().rsplit("::").next().unwrap().to_string())
+        .map(|p| p.rsplit(']').next().unwrap().trim().rsplit("::").next().unwrap().to_string())
         .filter(|p| !p.is_empty())
         .collect();
     handled.sort();

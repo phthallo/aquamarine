@@ -12,7 +12,7 @@ import { hostFor } from "./extensions/hosts";
 import type { Store } from "./store";
 import type { AiProvider, DeviceContext, DeviceContextIds, DeviceContextReach, DeviceNote, Workflow } from "./types";
 import { notesSealed } from "./suggest_setting";
-import { inTauri } from "./platform";
+import { inTauri, inTauriMobile } from "./platform";
 import { askForCopies } from "./workflow_fallback";
 import { driveDeviceRun, nowLine } from "./device_loop";
 
@@ -312,7 +312,9 @@ export function watchDeviceWorkflows(store: Store) {
     const runs = (await ready(store)) && (await providerUsable(store));
     const state = `${session}|${runs}`;
     if (sent === state) return;
-    const desktop = inTauri();
+    // Android stops a backgrounded app, so the phone takes runs only while
+    // open, as a browser tab does.
+    const desktop = inTauri() && !inTauriMobile();
     try {
       await store.api.reportCapabilities({ runs_workflows: runs, background: desktop, platform: desktop ? "desktop" : "browser" });
       sent = state;

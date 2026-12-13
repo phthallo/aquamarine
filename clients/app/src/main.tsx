@@ -4,7 +4,7 @@ import "./styles/ui.css";
 import { render } from "solid-js/web";
 import { Store } from "./store";
 import { Vault } from "./vault";
-import { inTauri, localFs } from "./platform";
+import { inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
@@ -52,6 +52,7 @@ async function bootApp(store: Store) {
     body: "Some changes aren't saved on this device yet.",
     action: "Quit anyway", cancel: "Keep open", danger: true
   }));
+  if (inTauriMobile()) void import("./android").then((m) => m.watchAndroid(() => store.pref("start_page") || "today"));
   // The local Markdown mirror follows the store; the settings screen reaches
   // it through the store.
   // A second copy of the desktop app (a dev build beside the installed one)

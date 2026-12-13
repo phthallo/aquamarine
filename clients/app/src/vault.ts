@@ -102,6 +102,8 @@ interface OldLine { id: string; text: string; rel: string; at: number; used?: bo
 interface NewLine { line: TaskLine; text: string; rel: string; at: number; id?: string }
 
 const pathKey = (account: string) => `vault_path:${account}`;
+// Set when the person chose to keep a workspace without a folder.
+const skipKey = (account: string) => `vault_skipped:${account}`;
 
 // A title of only dots would be "." or ".." on disk. A leading dot would
 // make a hidden file, which the folder scan skips and then takes for deleted.
@@ -380,13 +382,21 @@ export class Vault extends EventTarget {
 
   // The path with the home directory shortened to ~.
   displayPath(path: string | null) {
+    if (path && this.fs?.label) return this.fs.label(path);
     if (!path || !this.home) return path;
     const home = this.home.replace(/[\\/]+$/, "");
     return path === home ? "~" : path.startsWith(home + "/") || path.startsWith(home + "\\") ? "~" + path.slice(home.length) : path;
   }
   get enabled() { return this.available && this.path != null; }
-  // Desktop workspaces can't be used until they have a folder.
-  get needsFolder() { return this.available && this.store.hasWorkspace && this.store.read(pathKey(this.store.accountId!)) == null; }
+  // Desktop workspaces can't be used until they have a folder. Where the
+  // folder is optional (the Android app) the person may skip it.
+  get needsFolder() { return this.available && this.store.hasWorkspace && this.store.read(pathKey(this.store.accountId!)) == null && !this.skipped; }
+  get skipped() { return !!this.fs?.optional && !!this.store.accountId && this.store.read(skipKey(this.store.accountId)) != null; }
+  skip() {
+    if (!this.fs?.optional || !this.store.accountId) return;
+    this.store.write(skipKey(this.store.accountId), "1");
+    this.changed();
+  }
 
   // Another workspace on this device whose folder is `path`, holds it or
   // is inside it: either mirror would read the other's notes as its own.
@@ -430,6 +440,7 @@ export class Vault extends EventTarget {
       throw e;
     }
     this.store.write(pathKey(this.account!), path);
+    this.store.write(skipKey(this.account!), null);
     this.reset();
     if (old && old !== path) await this.fs!.forgetFolder?.(old).catch(() => {});
     this.changed();
@@ -1647,13 +1658,23 @@ export class Vault extends EventTarget {
   // Note paths under `dir`, relative to the vault, skipping hidden entries.
   async notes(dir: string): Promise<string[]> {
     const out: string[] = [];
-    for (const entry of await this.fs!.readDir(this.file(dir))) {
+    const entries = await this.fs!.readDir(this.file(dir));
+    const names = new Set(entries.map((e) => e.name));
+    for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.isDirectory) out.push(...await this.notes(rel));
       else if (entry.name.endsWith(".md") && !TASK_PATHS.has(rel)) out.push(rel);
-      // Left by a write cut short before its rename; the file it was for is whole.
-      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) await this.fs!.remove(this.file(rel)).catch(() => {});
+      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) {
+        // Left by a write cut short before its rename. Where the file it was
+        // for is gone (Android deletes it before the rename), the copy holds
+        // the newest text and takes its place; otherwise that file is whole.
+        const target = rel.slice(0, -TEMP_SUFFIX.length);
+        const restored = !names.has(entry.name.slice(0, -TEMP_SUFFIX.length)) && this.fs!.rename &&
+          await this.fs!.rename(this.file(rel), this.file(target)).then(() => true, () => false);
+        if (restored) { if (!TASK_PATHS.has(target)) out.push(target); }
+        else await this.fs!.remove(this.file(rel)).catch(() => {});
+      }
     }
     return out;
   }

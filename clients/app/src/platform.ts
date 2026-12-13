@@ -8,9 +8,13 @@ declare global {
 
 export const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
 
+// The Android app: Tauri without the desktop's tray or shortcuts, and with
+// its own folder access (`androidFs`).
+export const inTauriMobile = () => inTauri() && /Android/.test(navigator.userAgent);
+
 // A browser keeps reload, print, new window and the tab keys for itself, so
 // the app binds Mod+R, P, N, T, W, Tab and the digits only on the desktop.
-export const desktopKeys = inTauri;
+export const desktopKeys = () => inTauri() && !inTauriMobile();
 
 // Opens a link in the system browser. Links come from notes and extensions,
 // and the system opener would hand any other scheme (file:, a custom app
@@ -62,7 +66,10 @@ export function reloadApp() {
 export async function saveFile(filename: string, bytes: Uint8Array, type: string): Promise<boolean> {
   if (inTauri()) {
     const { save } = await import("@tauri-apps/plugin-dialog");
-    const path = await save({ defaultPath: filename, title: "Save export" });
+    // Android's save dialog takes MIME types as filter "extensions"; without
+    // one it creates the document with the type */*.
+    const filters = inTauriMobile() ? { filters: [{ name: filename, extensions: [type] }] } : {};
+    const path = await save({ defaultPath: filename, title: "Save export", ...filters });
     if (!path) return false;
     const { writeFile } = await import("@tauri-apps/plugin-fs");
     await writeFile(path, bytes);
@@ -113,11 +120,16 @@ export interface LocalFs {
   // Shows the folder in the system file manager.
   openFolder?(path: string): Promise<void>;
   homeDir?(): Promise<string>;
+  // A short name for the folder to show in place of its path.
+  label?(path: string): string;
+  // A workspace may go without a folder, keeping its notes on the server only.
+  optional?: boolean;
 }
 
 // The folder access, or null in a browser.
 export function localFs(): LocalFs | null {
   if (!inTauri()) return null;
+  if (inTauriMobile()) return androidFs();
   const fs = () => import("@tauri-apps/plugin-fs");
   return {
     readText: async (path) => (await fs()).readTextFile(path),
@@ -173,5 +185,70 @@ export function localFs(): LocalFs | null {
       await invoke("open_workspace_folder", { path });
     },
     homeDir: async () => (await import("@tauri-apps/api/path")).homeDir()
+  };
+}
+
+// The Android app's workspace folder is a folder picked with the system
+// folder picker, named by a tree URI rather than a path. A path here is
+// "saf:" + the encoded tree URI, then "/" and the path inside the tree, so
+// the workspace folder code can join and split it like any other path.
+const SAF = "saf:";
+
+function treePath(path: string) {
+  if (!path.startsWith(SAF)) throw new Error("Not a folder picked on this phone.");
+  const rest = path.slice(SAF.length);
+  const cut = rest.indexOf("/");
+  return { tree: decodeURIComponent(cut < 0 ? rest : rest.slice(0, cut)), path: cut < 0 ? "" : rest.slice(cut + 1) };
+}
+
+function androidFs(): LocalFs {
+  const op = async <T = void>(args: Record<string, unknown>) => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<T>("workspace_folder_op", { op: args });
+  };
+  const at = (op: string, path: string) => ({ op, ...treePath(path) });
+  return {
+    optional: true,
+    readText: (path) => op<string>(at("read", path)),
+    writeText: (path, text) => op({ ...at("write", path), text }),
+    writeBytes: (path, bytes) => op({ ...at("write", path), bytes: Array.from(bytes) }),
+    mkdir: (path) => op(at("mkdir", path)),
+    readDir: (path) => op<DirEntry[]>(at("list", path)),
+    remove: (path) => op(at("remove", path)),
+    rename: async (from, to) => {
+      const a = treePath(from), b = treePath(to);
+      if (a.tree !== b.tree) throw new Error("A rename stays in one folder.");
+      await op({ op: "rename", tree: a.tree, from: a.path, to: b.path });
+    },
+    // The system tells an app nothing about changes other apps make, and
+    // they happen while this app is in the background, so the folder is
+    // checked each time the app comes back.
+    watch: (_path, fn, status) => {
+      const back = () => { if (!document.hidden) fn(); };
+      document.addEventListener("visibilitychange", back);
+      status?.(null);
+      return () => document.removeEventListener("visibilitychange", back);
+    },
+    // The system picker allows the whole tree, so `contents` changes nothing.
+    pickFolder: async () => {
+      const tree = await op<string | null>({ op: "pick" });
+      return tree ? SAF + encodeURIComponent(tree) : null;
+    },
+    createFolder: async (parent, name) => {
+      const path = `${parent.replace(/\/+$/, "")}/${name}`;
+      await op(at("mkdir", path));
+      return path;
+    },
+    keepFolder: async (path) => op({ op: "keep", tree: treePath(path).tree }),
+    // No forgetFolder: workspaces made inside one picked folder share its
+    // access, so releasing it for one would cut off the others.
+    openFolder: (path) => op(at("open", path)),
+    // "primary:Documents/Notes" in the tree URI shows as "Documents/Notes".
+    label: (path) => {
+      const { tree, path: inner } = treePath(path);
+      const id = decodeURIComponent(tree.slice(tree.lastIndexOf("/tree/") + "/tree/".length));
+      const base = id.slice(id.indexOf(":") + 1) || id;
+      return [base, inner].filter(Boolean).join("/");
+    }
   };
 }

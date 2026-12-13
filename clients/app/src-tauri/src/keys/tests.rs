@@ -356,6 +356,8 @@ struct FlakyKeychain {
     down: std::cell::Cell<bool>,
     missing: std::cell::Cell<bool>,
     refuse_file: std::cell::Cell<bool>,
+    // As the Android store when its Keystore key is gone.
+    lost: std::cell::Cell<bool>,
 }
 
 fn store_dir(test: &str) -> std::path::PathBuf {
@@ -367,12 +369,18 @@ fn store_dir(test: &str) -> std::path::PathBuf {
 
 impl store::Keychain for FlakyKeychain {
     fn get(&self, name: &str) -> std::result::Result<Vec<u8>, keyring::Error> {
+        if self.lost.get() {
+            return Err(keyring::Error::PlatformFailure(Box::new(store::Unreadable("the Keystore key is gone".into()))));
+        }
         if self.down.get() {
             return Err(keyring::Error::PlatformFailure("no reply from the secret service".into()));
         }
         self.secrets.borrow().get(name).cloned().ok_or(keyring::Error::NoEntry)
     }
     fn set(&self, name: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error> {
+        if self.lost.get() {
+            return Err(keyring::Error::PlatformFailure(Box::new(store::Unreadable("the Keystore key is gone".into()))));
+        }
         if self.down.get() {
             return Err(keyring::Error::PlatformFailure("no reply from the secret service".into()));
         }
@@ -394,6 +402,24 @@ fn an_installed_keychain_that_fails_does_not_read_as_no_key() {
     let keychain = FlakyKeychain { down: true.into(), ..Default::default() };
     assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap_err().kind, "locked");
     assert_eq!(store::write_to(&keychain, &dir, "device_key", b"other").unwrap_err().kind, "locked");
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Trying again cannot bring the key back, so it is not "locked", and it
+// never reads as no key, which would let the app trust a new account key
+// without its pin.
+#[test]
+fn a_secret_that_can_never_be_read_again_says_so() {
+    let dir = store_dir("lost");
+    let keychain = FlakyKeychain { lost: true.into(), ..Default::default() };
+    for error in [
+        store::read_from(&keychain, &dir, "device_key").unwrap_err(),
+        store::write_to(&keychain, &dir, "device_key", b"other").unwrap_err(),
+    ] {
+        assert_eq!(error.kind, "other");
+        assert_eq!(error.message, "the Keystore key is gone");
+    }
     assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }

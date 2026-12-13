@@ -5,7 +5,13 @@
 // trusts before use (trust.rs). Approving a device, verifying a member,
 // replacing the account key and making a token that carries keys each ask
 // in a native dialog, which the webview cannot draw or answer.
+#[cfg(target_os = "android")]
+pub(crate) mod android_keystore;
+#[cfg(target_os = "android")]
+mod android_recovery;
 mod crypto;
+#[cfg(any(target_os = "android", test))]
+mod key_file;
 mod messages;
 pub(crate) mod store;
 mod trust;
@@ -73,8 +79,25 @@ const RECOVERY_WINDOW: &str = "recovery";
 #[derive(Default)]
 pub struct RecoveryEntry(Mutex<Option<std::sync::mpsc::SyncSender<Zeroizing<String>>>>);
 
+// A phone has one window, so the code is typed into a native dialog instead,
+// which the webview cannot read either.
+#[cfg(target_os = "android")]
+fn ask_recovery_code(_app: &AppHandle) -> Result<Zeroizing<String>> {
+    match android_recovery::ask() {
+        Ok(Some(code)) => Ok(code),
+        Ok(None) => Err(Error { kind: "declined", message: "No recovery code was entered.".into() }),
+        Err(e) => Err(Error::other(e)),
+    }
+}
+
+#[cfg(all(mobile, not(target_os = "android")))]
+fn ask_recovery_code(_app: &AppHandle) -> Result<Zeroizing<String>> {
+    Err(Error { kind: "declined", message: "Recover the account key with its recovery code in the desktop app, then approve this device from there.".into() })
+}
+
 // The code is typed into a window of its own whose capability allows only
 // `keys_recovery_code`, so the main webview never holds it.
+#[cfg(desktop)]
 fn ask_recovery_code(app: &AppHandle) -> Result<Zeroizing<String>> {
     if let Some(window) = app.get_webview_window(RECOVERY_WINDOW) {
         let _ = window.set_focus();

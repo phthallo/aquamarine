@@ -4,7 +4,7 @@ import type { Store } from "../../store";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
-import { inTauri, openExternal, reloadApp } from "../../platform";
+import { inTauri, inTauriMobile, openExternal, reloadApp } from "../../platform";
 import {
   bugReportUrl, CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, staleClient, versionLine,
   type Failure, type ServerVersion
@@ -14,7 +14,7 @@ import { unencrypted, UNENCRYPTED } from "../../api";
 
 export function reportFor(store: Store, server: ServerVersion | null) {
   return diagnosticsReport({
-    platform: inTauri() ? "desktop (Tauri)" : "web",
+    platform: inTauriMobile() ? "Android (Tauri)" : inTauri() ? "desktop (Tauri)" : "web",
     userAgent: navigator.userAgent,
     server,
     workspaceId: store.accountId,
@@ -108,7 +108,7 @@ export function About(props: { store: Store }) {
           </Row>
         </Show>
         <Show when={inTauri() && serverNewer(server())}>
-          <Row label="Update available" hint="The server is newer than this app. Install the latest desktop app to match it." />
+          <Row label="Update available" hint={`The server is newer than this app. Install the latest ${inTauriMobile() ? "Android" : "desktop"} app to match it.`} />
         </Show>
       </div>
       <div class="group">

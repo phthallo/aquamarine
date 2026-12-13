@@ -3,11 +3,15 @@
 // window, the tray icon and the system browser, gives the workspace folder its access, and
 // holds the keys for encrypted collections (the device key and the session
 // token in the OS keychain, the account and collection keys in this process).
+#[cfg(target_os = "android")]
+mod android_folder;
 mod device_key;
 mod keys;
+#[cfg(desktop)]
 mod launcher;
 mod memory;
 mod session_token;
+#[cfg(desktop)]
 mod tray;
 mod workspace_folders;
 
@@ -18,13 +22,16 @@ use tauri_plugin_opener::OpenerExt;
 // The webview never leaves the app: a link to anywhere else is opened in
 // the system browser by the frontend, and a navigation that slips past it
 // is refused. `about:` covers extension frames, which load from srcdoc.
+// A phone running `tauri android dev` loads the dev server from this
+// computer's network address, so a mobile debug build allows any host on
+// the dev server's port.
 fn app_origin(url: &Url) -> bool {
     match url.scheme() {
         "tauri" | "about" => true,
         "http" | "https" => {
             url.host_str() == Some("tauri.localhost")
                 || (cfg!(debug_assertions)
-                    && url.host_str() == Some("localhost")
+                    && (url.host_str() == Some("localhost") || cfg!(mobile))
                     && url.port() == Some(1420))
         }
         _ => false,
@@ -61,6 +68,7 @@ struct Instance {
     _lock: Option<std::fs::File>,
 }
 
+#[cfg(desktop)]
 fn take_instance_lock(dir: &std::path::Path) -> Instance {
     let file = std::fs::create_dir_all(dir).and_then(|_| {
         std::fs::OpenOptions::new()
@@ -94,7 +102,8 @@ pub fn run() {
     //   tray, shows the running window; two processes would each hold keys;
     // - the app registers itself to start on login. In a debug build the
     //   webview's autostart calls fail and the setting is hidden.
-    #[cfg(not(debug_assertions))]
+    // A phone has neither: Android runs one copy and has no login items.
+    #[cfg(all(desktop, not(debug_assertions)))]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| match launcher::second_launch(&args) {
             launcher::Launch::Launcher => launcher::toggle(app),
@@ -104,7 +113,9 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::HIDDEN_ARG]),
         ));
-    launcher::plugins(builder)
+    #[cfg(desktop)]
+    let builder = launcher::plugins(builder);
+    builder
         .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -112,33 +123,41 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_http::init())
         .setup(|app| {
+            // Android runs one copy of an app, so a phone takes no lock.
+            #[cfg(desktop)]
             let instance = match app.path().app_data_dir() {
                 Ok(dir) => take_instance_lock(&dir),
                 Err(_) => Instance { first: true, _lock: None },
             };
+            #[cfg(mobile)]
+            let instance = Instance { first: true, _lock: None };
             app.manage(instance);
             workspace_folders::init(app.handle());
             device_key::init(app.handle());
             keys::init(app.handle());
-            tray::init(app.handle())?;
-            launcher::init(app.handle());
-            #[cfg(not(debug_assertions))]
-            tray::autostart_default(app.handle());
-            // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only,
-            // and a first start from the launcher's key opens only the launcher.
-            if launcher::launched_with_launcher() {
-                launcher::show(app.handle(), None);
-            } else if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
-                tray::show_main(app.handle());
+            #[cfg(desktop)]
+            {
+                tray::init(app.handle())?;
+                launcher::init(app.handle());
+                #[cfg(not(debug_assertions))]
+                tray::autostart_default(app.handle());
+                // The window starts hidden (tauri.conf.json) so an autostart opens in the tray only,
+                // and a first start from the launcher's key opens only the launcher.
+                if launcher::launched_with_launcher() {
+                    launcher::show(app.handle(), None);
+                } else if !std::env::args().any(|a| a == tray::HIDDEN_ARG) {
+                    tray::show_main(app.handle());
+                }
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(|_window, _event| {
             // Closing the main window hides it; the webview saves on the same request (save_on_close.ts).
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
+            #[cfg(desktop)]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
+                if _window.label() == "main" {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let _ = _window.hide();
                 }
             }
         })
@@ -171,11 +190,19 @@ pub fn run() {
             keys::keys_forget,
             session_token::session_token_get,
             session_token::session_token_set,
+            #[cfg(target_os = "android")]
+            android_folder::workspace_folder_op,
+            #[cfg(desktop)]
             tray::quit_hold,
+            #[cfg(desktop)]
             tray::tray_status,
+            #[cfg(desktop)]
             launcher::launcher_hide,
+            #[cfg(desktop)]
             launcher::launcher_open,
+            #[cfg(desktop)]
             launcher::launcher_clipboard_url,
+            #[cfg(desktop)]
             launcher::launcher_key
         ])
         .run(tauri::generate_context!())
