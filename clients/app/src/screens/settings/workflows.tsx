@@ -134,8 +134,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const [thisSession, setThisSession] = createSignal<string | null>(null);
   let sessionAsked = false;
   async function showRuns(id: string) {
-    if (!(await attempt(async () => setRuns(await api().workflowRuns(id))))) return;
-    setOpen(id);
+    let loaded: AiRun[] = [];
+    if (!(await attempt(async () => { loaded = await api().workflowRuns(id); }))) return;
+    // Together, so nothing reads one workflow's id with another's runs.
+    batch(() => { setRuns(loaded); setOpen(id); });
     if (!sessionAsked && runs().some((r) => r.ran_on?.kind === "device")) {
       sessionAsked = true;
       void api().devices().then((list) => setThisSession(list.find((d) => d.current)?.id ?? null), () => {});
@@ -162,6 +164,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // A change accepted or dismissed below changes its row's count.
   const waiting = createMemo(() => runs().flatMap((r) => r.actions).filter((a) => store().ai.latest(a).status === "proposed").length);
   createEffect(on(waiting, (now, before) => { if (before !== undefined && now < before) void refresh(); }));
+  // With nothing left to review, its "changes to review" notification is done.
+  createEffect(on([open, waiting], ([id, now]) => {
+    if (!id || now > 0) return;
+    const done = store().notificationList.filter((n) => n.kind === "workflow_review" && !n.read_at && n.path?.endsWith(`?workflow=${id}`));
+    for (const n of done) void props.store.markNotification(n.id).catch(() => {});
+  }));
 
   let focused = false;
   createEffect(() => {
