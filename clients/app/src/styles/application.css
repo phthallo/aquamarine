@@ -363,7 +363,7 @@ details[open] > summary::before { content: "▾ "; }
 .field label, label.label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
 .field .error { color: var(--danger); font-size: var(--text-sm); }
 .field .hint { font-size: var(--text-sm); }
-input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
+.ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;
@@ -375,7 +375,7 @@ input[type="text"], input[type="email"], input[type="password"], input[type="num
    only border-color, so a borderless field shows nothing. */
 @layer fields {
   :is(input, select, textarea) { color: inherit; }
-  input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
+  .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
     border: 1px solid var(--line-strong);
     border-radius: var(--radius);
     background: var(--bg);
@@ -738,7 +738,7 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .tl-head .q-chip { min-width: 44px; min-height: 44px; }
   :root :is(.task-editor, .event-editor) :is(input:not([type="checkbox"], [type="radio"]), select, .tz-trigger) { min-height: 44px; }
   /* Without :root, so a component that sizes its own inline fields keeps them. */
-  input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select { min-height: 44px; }
+  .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select { min-height: 44px; }
   :root :is(.tz-trigger, .preset) { min-height: 44px; }
   :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }
