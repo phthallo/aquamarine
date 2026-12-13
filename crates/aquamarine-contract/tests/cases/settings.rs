@@ -1823,6 +1823,19 @@ fn import_too_large(env: &Env) -> Outcome {
 
 /// While one import of a workspace is still uploading, another is refused;
 /// once the first connection goes, imports run again.
+/// Whether the server already answered this upload 409, read without
+/// taking the answer off the stream.
+fn refused_busy(stream: &mut std::net::TcpStream) -> bool {
+    if stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        .is_err()
+    {
+        return false;
+    }
+    let mut head = [0u8; 16];
+    matches!(stream.peek(&mut head), Ok(n) if head[..n].starts_with(b"HTTP/1.1 409"))
+}
+
 fn import_one_at_a_time(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let other = env.workspace()?;
@@ -1837,8 +1850,18 @@ fn import_one_at_a_time(env: &Env) -> Outcome {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     };
-    let mut first = partial_import(&ws, 1_000, b"--contract\r\n")?;
-    let held = wait_for(409)?;
+    // Each probe takes the import lock for a moment before its empty body
+    // is refused, so the held upload can arrive during one and be refused
+    // itself. Start it again when that happened.
+    let mut attempts = 0;
+    let (mut first, held) = loop {
+        attempts += 1;
+        let mut first = partial_import(&ws, 1_000, b"--contract\r\n")?;
+        let held = wait_for(409)?;
+        if held.status == 409 || attempts == 3 || !refused_busy(&mut first) {
+            break (first, held);
+        }
+    };
     if held.status != 409 {
         // The held upload never took the lock: say what became of it, which
         // CI has otherwise only shown as the next request's 422.
