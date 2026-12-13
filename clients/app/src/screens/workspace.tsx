@@ -130,7 +130,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // panel's background so the widgets read as part of it.
   const [inside, setInside] = createSignal(store.pref("widget_placement") === "inside");
   // The pane shown full screen, if any. Not saved.
-  const [full, setFull] = createSignal<LayoutNode | null>(null);
+  const [fullChoice, setFull] = createSignal<LayoutNode | null>(null);
+  // A narrow screen already shows one pane at a time.
+  const full = () => (narrow() ? null : fullChoice());
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function save() {
@@ -361,7 +363,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
 
   function FullToggle(props: { node: LayoutNode }) {
     const on = () => full() === props.node;
-    onCleanup(() => { if (full() === props.node) setFull(null); });
+    onCleanup(() => { if (fullChoice() === props.node) setFull(null); });
     return (
       <IconButton class="full-toggle" label="Full screen" pressed={on()} title={on() ? "Exit full screen (Esc)" : undefined} onClick={() => setFull(on() ? null : props.node)}>
         {on() ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
@@ -659,8 +661,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const tree = createMemo(() => { structure(); return <Node node={layout.root} />; });
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
-    // A narrow screen already shows one pane at a time.
-    createEffect(() => { if (narrow()) setFull(null); });
     createEffect(() => el.classList.toggle("inside", inside()));
     return <>{tree()}</>;
   }, el);
