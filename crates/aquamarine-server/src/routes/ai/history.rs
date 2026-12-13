@@ -117,7 +117,8 @@ fn maker(row: &sqlx::postgres::PgRow) -> Result<(Option<String>, Option<String>)
         Some(_) => (client, None),
         None => {
             let kind: Option<String> = row.try_get("session_kind")?;
-            let through = if kind.as_deref() == Some("browser") {
+            // A device session's name is the member's own device, such as a phone's name.
+            let through = if matches!(kind.as_deref(), Some("browser" | "device")) {
                 None
             } else {
                 row.try_get::<Option<String>, _>("session_extension")?

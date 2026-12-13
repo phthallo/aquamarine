@@ -2515,8 +2515,8 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
 const FILING_RULES: &str = "- An entry that is an idea, a reference or a note on a topic: call suggest_filing with the best
   existing folder or note, using the names already in the workspace.
 - When nothing fits well, still give your best guess, with a low confidence.
-- When an earlier message in this conversation was filed to a note, file a later entry on the same topic to that note
-  (kind append) instead of making another note.
+- When this conversation shows the id of a note an earlier entry was added to, file a later entry on the same topic
+  to that note (kind append) instead of making another note.
 - In a workspace with no folders, a top-level note (kind note with no destination_id) is the best guess.
 - Never file a plain diary line: what they did, felt or saw today stays only in the daily note.
 ";

@@ -296,7 +296,6 @@ pub(super) fn filing_definition() -> Value {
         "input_schema": {
             "type": "object",
             "properties": {
-                "anchor": { "type": "string", "description": "The HH:MM stamp of the journal entry. Leave it out for this message's entry." },
                 "kind": { "type": "string", "enum": FILING_KINDS },
                 "destination_id": { "type": "string", "description": "The id of an existing folder, note or project, from a tool or from <destinations>" },
                 "title": { "type": "string", "maxLength": FILING_TITLE_LIMIT, "description": "A short title for the filed copy, made from the entry, never the raw line" },
