@@ -938,6 +938,8 @@ const FREE: &[&str] = &[
     "/actions/*/result",
     "/*/actions/*/arguments",
     "/*/actions/*/result",
+    // Counts keyed by the statuses a conversation's changes reached.
+    "/*/outcomes",
 ];
 
 /// A workspace whose user has turned AI on.

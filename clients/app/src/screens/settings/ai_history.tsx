@@ -1,12 +1,14 @@
 import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiAction, AiConversation, AiRun } from "../../types";
-import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
-import { LoadState, MoreMenu, Row, useLoad, usePaging } from "./row";
+import { LoadState, MoreMenu, useLoad, usePaging } from "./row";
+
+// Past this many conversations, a search box filters them by what was asked.
+const SEARCH_FROM = 10;
 
 // The user's past AI conversations, newest first; one opens to show every
 // message and what became of its changes.
@@ -14,7 +16,12 @@ export function AiHistory(props: { store: Store }) {
   const api = () => props.store.api;
   const { value: loaded, setValue: setList, error, load } = useLoad(() => api().aiConversations());
   const list = () => loaded() ?? [];
-  const paging = usePaging(list);
+  const [query, setQuery] = createSignal("");
+  const found = () => {
+    const words = query().trim().toLowerCase();
+    return words ? list().filter((c) => c.prompt.toLowerCase().includes(words)) : list();
+  };
+  const paging = usePaging(found);
   const [open, setOpen] = createSignal<string | null>(null);
   const [runs, setRuns] = createSignal<AiRun[]>([]);
 
@@ -32,24 +39,56 @@ export function AiHistory(props: { store: Store }) {
     const done = await attempt(async () => {
       const now = await api().undoAiAction(action.id);
       setRuns(runs().map((r) => ({ ...r, actions: r.actions.map((a) => (a.id === now.id ? now : a)) })));
+      // The open row's counts move with it.
+      const counts = (c: AiConversation) => ({ ...c.outcomes, [action.status]: (c.outcomes?.[action.status] ?? 1) - 1, [now.status]: (c.outcomes?.[now.status] ?? 0) + 1 });
+      setList(list().map((c) => (c.id === open() ? { ...c, outcomes: counts(c) } : c)));
     });
     if (done) void props.store.sync();
   }
-  const when = (at: string) => `${fmtDate(new Date(at))} ${fmtTime(at, props.store.timeFormat)}`;
+  // A row's day shows once, as a heading above the first row of that day.
+  const day = (at: string) => {
+    const date = new Date(at);
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    if (date.toDateString() === today.toDateString()) return "Today";
+    if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+    return fmtDate(date);
+  };
+  const facts = (c: AiConversation) => {
+    const counts = c.outcomes ?? {};
+    const made = counts.applied ?? 0;
+    return [
+      fmtTime(c.created_at, props.store.timeFormat),
+      c.runs > 1 && `${c.runs} messages`,
+      made > 0 && `${made} ${made === 1 ? "change" : "changes"} made`,
+      counts.proposed && `${counts.proposed} waiting`,
+      counts.failed && `${counts.failed} failed`,
+      counts.undone && `${counts.undone} undone`,
+      counts.rejected && `${counts.rejected} dismissed`
+    ].filter(Boolean).join(" · ");
+  };
 
   return (
     <div class="group ai-history">
       <h2>History</h2>
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
-        <For each={paging.shown()}>{(c) => (
+        <Show when={list().length > SEARCH_FROM}>
+          <input type="search" class="history-search" placeholder="Search conversations" aria-label="Search conversations" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); paging.setPage(0); }} />
+        </Show>
+        <Show when={!found().length}><p class="muted">No conversation matches</p></Show>
+        <For each={paging.shown()}>{(c, i) => (
           <>
-            <Row label={c.prompt} hint={`${when(c.created_at)}${c.runs > 1 ? ` · ${c.runs} messages` : ""}`}>
-              <div class="row">
-                <Button size="sm" variant="outline" aria-expanded={open() === c.id} onClick={() => toggle(c)}>{open() === c.id ? "Hide" : "Show"}</Button>
-                <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />
-              </div>
-            </Row>
+            <Show when={i() === 0 || day(paging.shown()[i() - 1].created_at) !== day(c.created_at)}>
+              <h3 class="history-day">{day(c.created_at)}</h3>
+            </Show>
+            <div class="history-row">
+              <button type="button" class="history-open" aria-expanded={open() === c.id} onClick={() => toggle(c)}>
+                <span class="history-prompt">{c.prompt}</span>
+                <span class="hint">{facts(c)}</span>
+              </button>
+              <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />
+            </div>
             <Show when={open() === c.id}>
               <div class="ai-history-thread"><For each={runs()}>{(run) => <AiRunView run={run} onUndo={undo} />}</For></div>
             </Show>

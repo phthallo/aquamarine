@@ -839,7 +839,8 @@ export type AiBlock =
   | { type: "not_journal" };
 
 // A past conversation as its first run, with how many runs it holds.
-export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
+// `outcomes`: how many of its changes stand at each status.
+export type AiConversation = Omit<AiRun, "actions"> & { runs: number; outcomes?: Partial<Record<AiAction["status"], number>> };
 
 // "manual" is a workflow with no start.
 export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call";

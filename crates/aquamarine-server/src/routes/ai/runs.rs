@@ -362,12 +362,34 @@ async fn index(
     .await?
     .into_iter()
     .collect();
+    // How many of each conversation's changes stand at each status.
+    let statuses: Vec<(Uuid, String, i64)> = sqlx::query_as(
+        "SELECT r.conversation_id, a.status, COUNT(*) FROM ai_actions a \
+         JOIN ai_runs r ON r.id = a.ai_run_id WHERE r.user_id = $1 AND r.account_id = $2 \
+         AND r.conversation_id = ANY($3) GROUP BY r.conversation_id, a.status",
+    )
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut outcomes: HashMap<Uuid, serde_json::Map<String, Value>> = HashMap::new();
+    for (conversation, status, count) in statuses {
+        outcomes
+            .entry(conversation)
+            .or_default()
+            .insert(status, json!(count));
+    }
     Ok(Json(
         roots
             .iter()
             .map(|run| {
                 let mut out = run.json(ctx.zone, false);
                 out.insert("runs".into(), json!(counts.get(&run.id)));
+                out.insert(
+                    "outcomes".into(),
+                    Value::Object(outcomes.remove(&run.id).unwrap_or_default()),
+                );
                 Value::Object(out)
             })
             .collect(),
