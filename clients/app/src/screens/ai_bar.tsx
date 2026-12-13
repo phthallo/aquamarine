@@ -16,11 +16,26 @@ import { followBottom } from "../follow_bottom";
 import { Chip } from "~/ui/chip";
 
 const SELECTION_LIMIT = 8000;
-const REFS_LIMIT = 20;
+// The server takes at most this many of each list.
+export const REFS_LIMIT = 20;
+
+export type RefKey = "task_ids" | "event_ids" | "page_ids" | "project_ids" | "days" | "records";
+// The context list each `data-ref` kind goes in.
+export const REF_KEYS: Record<string, RefKey> = { task: "task_ids", event: "event_ids", page: "page_ids", project: "project_ids", day: "days", record: "records" };
+
+// A `data-ref` value split at its first colon, when its kind is one the AI
+// can be asked about. Note links carry bare "<extension>/<id>" refs.
+export function parseRef(ref: string | undefined): { kind: string; id: string; key: RefKey } | null {
+  const at = ref?.indexOf(":") ?? -1;
+  if (!ref || at < 1) return null;
+  const kind = ref.slice(0, at), id = ref.slice(at + 1);
+  return Object.hasOwn(REF_KEYS, kind) && id ? { kind, id, key: REF_KEYS[kind] } : null;
+}
 
 // Rows and blocks that stand for a record carry `data-ref="task:<id>"`
-// (or event:, page:). A record is selected when the text selection runs
-// through its element, or when it has focus or is under the pointer.
+// (or event:, page:, project:, day:<date>, record:<extension>/<collection>/<id>).
+// A record is selected when the text selection runs through its element,
+// or when it has focus or is under the pointer.
 export function collectContext(route: string, withSelection: boolean, doc: Document = document): AiContext {
   const [head, id] = route.split("/");
   const context: AiContext = { screen: head };
@@ -41,41 +56,39 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
     const ref = (el as HTMLElement | null)?.closest?.<HTMLElement>("[data-ref]")?.dataset.ref;
     if (ref) { refs.add(ref); break; }
   }
-  for (const ref of [...refs].slice(0, REFS_LIMIT)) {
-    const [kind, refId] = ref.split(":");
-    const key = kind === "task" ? "task_ids" : kind === "event" ? "event_ids" : kind === "page" ? "page_ids" : null;
-    if (key && refId) (context[key] ||= []).push(refId);
+  for (const ref of refs) {
+    const parsed = parseRef(ref);
+    if (!parsed) continue;
+    const list = (context[parsed.key] ||= []);
+    if (list.length < REFS_LIMIT) list.push(parsed.id);
   }
   return context;
 }
 
+const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
+const LIST_NAMES: [RefKey, string][] = [["task_ids", "task"], ["event_ids", "event"], ["page_ids", "note"], ["project_ids", "project"], ["days", "day"], ["records", "record"]];
+
 export function describe(context: AiContext) {
-  const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   return [
     context.selection ? "selected text" : null,
     context.page_id ? "this note" : null,
-    count(context.task_ids?.length, "task"),
-    count(context.event_ids?.length, "event"),
-    count(context.page_ids?.length, "note")
+    ...LIST_NAMES.map(([key, one]) => count(context[key]?.length, one))
   ].filter(Boolean).join(", ");
 }
 
 // What a message can carry from the screen; each can be switched off
 // before it is sent.
-export type ContextPart = "selection" | "page_id" | "task_ids" | "event_ids" | "page_ids";
-const PARTS: ContextPart[] = ["selection", "page_id", "task_ids", "event_ids", "page_ids"];
+export type ContextPart = "selection" | "page_id" | RefKey;
+const PARTS: ContextPart[] = ["selection", "page_id", ...LIST_NAMES.map(([key]) => key)];
 
 function partLabel(part: ContextPart, context: AiContext, store: Store): string | null {
-  const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   switch (part) {
     case "selection": {
       const lines = context.selection?.split("\n").filter((l) => l.trim()).length ?? 0;
       return !lines ? null : lines > 1 ? `Selection: ${lines} lines` : `Selection: “${context.selection!.trim()}”`;
     }
     case "page_id": return context.page_id ? `Note: ${store.pages.get(context.page_id)?.title || "Untitled"}` : null;
-    case "task_ids": return count(context.task_ids?.length, "task");
-    case "event_ids": return count(context.event_ids?.length, "event");
-    case "page_ids": return count(context.page_ids?.length, "note");
+    default: return count(context[part]?.length, LIST_NAMES.find(([key]) => key === part)![1]);
   }
 }
 

@@ -187,8 +187,8 @@ export function Shell(props: { store: Store }) {
     s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route });
     openAi();
   };
-  onCleanup(s.ai.onAskAbout((ref, label) => {
-    const pointed = pointedRef(ref, label, route());
+  onCleanup(s.ai.onAskAbout((ref, label, kind) => {
+    const pointed = pointedRef(ref, label, route(), document, kind);
     if (pointed) askAbout([pointed]);
   }));
   const pointer = trackPointer();

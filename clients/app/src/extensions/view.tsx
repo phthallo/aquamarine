@@ -29,7 +29,8 @@ const PURIFY = {
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
     "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag"
+    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
+    "data-record", "data-ask"
   ],
   ALLOW_DATA_ATTR: false
 };
@@ -119,6 +120,16 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
         tag: (name) => props.nav.go(tagRoute(tagName(name))),
+        // The frame stands for the record under the pointer in it, for Ctrl+J.
+        point: (ref, label) => {
+          if (!frame) return;
+          const el = frame.el;
+          if (!ref) { delete el.dataset.ref; delete el.dataset.refLabel; delete el.dataset.refKind; return; }
+          el.dataset.ref = `record:${props.extensionId}/${ref}`;
+          el.dataset.refLabel = label;
+          el.dataset.refKind = entry()?.name || "Record";
+        },
+        ask: (ref, label) => props.store.ai.askAbout(`record:${props.extensionId}/${ref}`, label, entry()?.name),
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
       });
     }

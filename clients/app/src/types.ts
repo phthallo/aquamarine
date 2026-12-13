@@ -1079,6 +1079,11 @@ export interface AiContext {
   task_ids?: string[];
   event_ids?: string[];
   page_ids?: string[];
+  project_ids?: string[];
+  // Dates as YYYY-MM-DD.
+  days?: string[];
+  // Extension records as "<extension>/<collection>/<id>".
+  records?: string[];
   // The zone the calendar on screen shows; the run uses it over the workspace's.
   timezone?: string;
   // The capture chat: changes save as the AI makes them.

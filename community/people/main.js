@@ -231,7 +231,7 @@ function work(p) {
 const byName = (a, b) => a.data.name.localeCompare(b.data.name);
 
 function row(p, detail, aside = "") {
-  return `<li><button type="button" class="ext-person" data-go="${escape(p.id)}">${avatar(p.data)}` +
+  return `<li data-record="people/${escape(p.id)}"><button type="button" class="ext-person" data-go="${escape(p.id)}">${avatar(p.data)}` +
     `<span class="ext-person-text"><strong>${escape(p.data.name)}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
     `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button></li>`;
 }
@@ -362,11 +362,12 @@ function profileHeader(record, tab, counts, size) {
   const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
   const actions = aquamarine.ui.overflowMenu([
     { label: p.favorite ? "Unfavorite" : "Favorite", icon: "star", action: "favorite" },
+    { label: "Ask about this", ask: true, collapse: "always" },
     { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }
   ]);
   return `<button type="button" class="ext-back" data-go="">People</button>` +
     (p.archived ? `<p class="ext-notice" role="status">${escape(p.name)} is archived, so they're left out of the list, reminders and your calendar.</p>` : "") +
-    `<header class="ext-profile">${avatar(p, compact ? "" : "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
+    `<header class="ext-profile" data-record="people/${escape(record.id)}">${avatar(p, compact ? "" : "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
       `<div class="actions">${actions}</div></header>` +
     aquamarine.ui.tabs(tabs, tab ? `${record.id}/${tab}` : record.id, { label: `About ${p.name}` });
 }

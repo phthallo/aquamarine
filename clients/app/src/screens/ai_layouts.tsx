@@ -9,7 +9,7 @@ import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, mergeContext, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
 import { fitText } from "../lib/fit_text";
-import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, RunError, useContextParts } from "./ai_bar";
+import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, REF_KEYS, RunError, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 
@@ -178,7 +178,8 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   // first record selected, if any.
   async function ask(text: string) {
     const now = context();
-    const ref = now.task_ids?.[0] ? `task:${now.task_ids[0]}` : now.event_ids?.[0] ? `event:${now.event_ids[0]}` : now.page_ids?.[0] ? `page:${now.page_ids[0]}` : null;
+    const kind = Object.keys(REF_KEYS).find((k) => now[REF_KEYS[k]]?.length);
+    const ref = kind ? `${kind}:${now[REF_KEYS[kind]]![0]}` : null;
     const thread = props.store.ai.branch({ anchor: ref ? attrIs("data-ref", ref) : undefined, route: props.route() });
     return props.store.ai.ask(text, now, thread.id);
   }

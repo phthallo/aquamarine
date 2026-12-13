@@ -115,13 +115,14 @@ export class AiSession {
 
   // "Ask about this" in a record's menu: the shell opens the AI about the
   // record with the `data-ref` given, beside it when it shows.
-  private about: ((ref: string, label: string) => void) | null = null;
-  onAskAbout(handler: (ref: string, label: string) => void) {
+  // `kind` names an extension record's extension.
+  private about: ((ref: string, label: string, kind?: string) => void) | null = null;
+  onAskAbout(handler: (ref: string, label: string, kind?: string) => void) {
     this.about = handler;
     return () => { if (this.about === handler) this.about = null; };
   }
-  askAbout(ref: string, label: string) {
-    this.about?.(ref, label);
+  askAbout(ref: string, label: string, kind?: string) {
+    this.about?.(ref, label, kind);
   }
 
   focus(id: string) {
@@ -576,8 +577,9 @@ export class AiSession {
 export function mergeContext(base: AiContext | undefined, now: AiContext): AiContext {
   if (!base) return now;
   const out: AiContext = { ...now, ...base };
-  for (const key of ["task_ids", "event_ids", "page_ids"] as const) {
-    const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])];
+  for (const key of ["task_ids", "event_ids", "page_ids", "project_ids", "days", "records"] as const) {
+    // The server reads at most 20 of each.
+    const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])].slice(0, 20);
     if (ids.length) out[key] = ids;
   }
   const selection = [base.selection, now.selection].filter(Boolean).join("\n\n");

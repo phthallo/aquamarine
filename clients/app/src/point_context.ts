@@ -1,5 +1,5 @@
 import type { AiContext } from "./types";
-import { collectContext } from "./screens/ai_bar";
+import { collectContext, parseRef } from "./screens/ai_bar";
 
 // What an element the user dropped a new AI thread onto is about, on any
 // screen: the context sent with the thread's messages, a short label for
@@ -29,7 +29,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimE
 export const attrIs = (name: string, value: string) => `[${name}="${value.replace(/["\\]/g, "\\$&")}"]`;
 
 function labelOf(el: Element) {
-  return squash(el.getAttribute("aria-label")) || squash(el.querySelector(".title, .vtitle, .tl-title, .block > .n, h1, h2, h3, .name")?.textContent) || squash(el.textContent);
+  return squash(el.getAttribute("data-ref-label")) || squash(el.getAttribute("aria-label")) || squash(el.querySelector(".title, .vtitle, .tl-title, .block > .n, h1, h2, h3, .name")?.textContent) || squash(el.textContent);
 }
 
 function dayLabel(date: string) {
@@ -47,22 +47,9 @@ function routeOf(el: Element, fallback: string) {
   return el.closest<HTMLElement>("[data-route]")?.dataset.route || fallback;
 }
 
-// The context key and card-head name of each `data-ref` kind.
-const REF_KINDS: Record<string, { key: "task_ids" | "event_ids" | "page_ids" | null; name: string }> = {
-  task: { key: "task_ids", name: "Task" },
-  event: { key: "event_ids", name: "Calendar" },
-  page: { key: "page_ids", name: "Note" },
-  day: { key: null, name: "Day" }
-};
-
-// A `data-ref` value split at its first colon, when its kind is one the AI
-// can be asked about. Note links carry bare "<extension>/<id>" refs.
-export function parseRef(ref: string | undefined): { kind: string; id: string } | null {
-  const at = ref?.indexOf(":") ?? -1;
-  if (!ref || at < 1) return null;
-  const kind = ref.slice(0, at), id = ref.slice(at + 1);
-  return Object.hasOwn(REF_KINDS, kind) && id ? { kind, id } : null;
-}
+// The card-head name of each `data-ref` kind. An extension record's element
+// names its extension in `data-ref-kind`.
+const KIND_NAMES: Record<string, string> = { task: "Task", event: "Calendar", page: "Note", project: "Project", day: "Day", record: "Record" };
 
 // The closest element around `el` that stands for a record or a day.
 export function recordAt(el: Element | null | undefined): HTMLElement | null {
@@ -73,24 +60,25 @@ export function recordAt(el: Element | null | undefined): HTMLElement | null {
   return null;
 }
 
-// The context for one record, from its ref alone.
-function refContext(context: AiContext, kind: string, id: string) {
-  const key = REF_KINDS[kind].key;
-  if (key) context[key] = [id];
-  // Until the server reads `days`, the day goes as text, as a dropped thread's does.
-  if (kind === "day") context.selection = `The day ${id} (${dayName(id)})`;
+// The context for one record, from its ref alone. An extension record goes
+// as its ref only: its collection may be end-to-end encrypted.
+function refContext(context: AiContext, ref: NonNullable<ReturnType<typeof parseRef>>) {
+  context[ref.key] = [ref.id];
+  // Until the server reads `days`, the day also goes as text, as a dropped thread's does.
+  if (ref.kind === "day") context.selection = `The day ${ref.id} (${dayName(ref.id)})`;
 }
 
 // A record asked about by its ref, such as from a menu; `el` when it shows.
-export function pointedRef(ref: string, label: string, route: string, doc: Document = document): Pointed | null {
+export function pointedRef(ref: string, label: string, route: string, doc: Document = document, kindName?: string): Pointed | null {
   const parsed = parseRef(ref);
   if (!parsed) return null;
   const shown = [...doc.querySelectorAll(attrIs("data-ref", ref))].filter((e) => !e.closest("[data-ai-ui]"));
   const el = shown.find((e) => e.closest(".content")) || shown[0];
   if (el) return contextAt(el, route);
   const context = collectContext(route, false);
-  refContext(context, parsed.kind, parsed.id);
-  return { context, label: cut(squash(label), LABEL_LIMIT) || REF_KINDS[parsed.kind].name, kind: REF_KINDS[parsed.kind].name, anchor: attrIs("data-ref", ref), route };
+  refContext(context, parsed);
+  const name = kindName || KIND_NAMES[parsed.kind];
+  return { context, label: cut(squash(label), LABEL_LIMIT) || name, kind: name, anchor: attrIs("data-ref", ref), route };
 }
 
 export function contextAt(target: Element | null, fallbackRoute: string): Pointed | null {
@@ -101,10 +89,10 @@ export function contextAt(target: Element | null, fallbackRoute: string): Pointe
 
   const ref = recordAt(el);
   if (ref) {
-    const { kind, id } = parseRef(ref.dataset.ref)!;
-    refContext(context, kind, id);
-    const label = kind === "day" ? dayLabel(id) : cut(labelOf(ref), LABEL_LIMIT);
-    const name = ref.dataset.refKind || REF_KINDS[kind].name;
+    const parsed = parseRef(ref.dataset.ref)!;
+    refContext(context, parsed);
+    const label = parsed.kind === "day" ? dayLabel(parsed.id) : cut(labelOf(ref), LABEL_LIMIT);
+    const name = ref.dataset.refKind || KIND_NAMES[parsed.kind];
     return { context, label: label || name, kind: name, el: ref, anchor: attrIs("data-ref", ref.dataset.ref!), route };
   }
 

@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { contextAt } from "../src/point_context";
+import { collectContext } from "../src/screens/ai_bar";
 import { saveAiLayout } from "../src/ai_layout";
 import { taskSheet } from "../src/screens/tasks";
 
@@ -78,6 +79,30 @@ describe("what a new thread is about", () => {
 
     expect(at("#blank")!.context).toEqual({ screen: "today" });
     expect(at("#inside")).toBeNull();
+  });
+
+  it("reads projects, days and extension records by their refs, and leaves a note's record link to its text", () => {
+    const at = place(`
+      <main class="content">
+        <button data-ref="project:pr1" id="project"><span class="name">Garden</span><span class="count">3</span></button>
+        <div data-ref="day:2026-11-18" id="day">Wed<small>18</small></div>
+        <iframe data-ref="record:people/people/x1" data-ref-label="Ana" data-ref-kind="People" id="person"></iframe>
+        <p><a class="ref" data-ref="people/x1" id="link">Ana</a></p>
+      </main>`);
+    const cases: [string, object, string | undefined, string][] = [
+      ["#project", { project_ids: ["pr1"] }, "Project", "Garden"],
+      ["#day", { days: ["2026-11-18"], selection: "The day 2026-11-18 (Wednesday)" }, "Day", new Date("2026-11-18T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })],
+      ["#person", { records: ["people/people/x1"] }, "People", "Ana"],
+      ["#link", { selection: "Ana" }, undefined, "Ana"]
+    ];
+    for (const [selector, context, kind, label] of cases) {
+      const pointed = at(selector)!;
+      expect(pointed.context, selector).toEqual({ screen: "today", ...context });
+      expect([pointed.kind, pointed.label], selector).toEqual([kind, label]);
+    }
+
+    (document.querySelector("#project") as HTMLElement).focus();
+    expect(collectContext("tasks", true)).toMatchObject({ project_ids: ["pr1"] });
   });
 });
 
