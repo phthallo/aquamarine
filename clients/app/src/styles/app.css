@@ -1983,7 +1983,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 /* A round button in the bottom-right corner until it has focus or text,
    then the full field. The textarea stays focusable while folded so
    Mod+J and Tab still reach it. */
-.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); transition: width 160ms var(--ease-out); }
+.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
 /* Today's write box is under the pill at this width (set by the tray): the
    pill goes above its send button. */
@@ -1992,7 +1992,11 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 @media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); } }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) :is(.ai-with, .ai-knob) { display: none; }
-@media (prefers-reduced-motion: reduce) { .ai-pill-ask { transition: none; } }
+/* Opening reveals the field from the round button at the right edge. A clip
+   repaints; animating width would lay the page out on every frame. */
+.ai-pill-ask:is(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }
+@keyframes ai-pill-open { from { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); } to { clip-path: inset(0 round 999px); } }
+@media (prefers-reduced-motion: reduce) { .ai-pill-ask { animation: none; } }
 .ai-pill-ask:focus-within { border-color: var(--accent); }
 .ai-pill-ask .ai-mark { flex: none; color: var(--ink-3); }
 .ai-pill-ask .ai-ask { flex: 1; padding: 4px 0; border: 0; background: none; max-height: 4lh; }
