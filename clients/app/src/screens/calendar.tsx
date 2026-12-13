@@ -11,6 +11,7 @@ import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
+import { nextTask } from "../next_task";
 import { blockMinutes } from "../store";
 import { attempt, undoNote } from "../notify";
 import { moveTask } from "../task_drop";
@@ -465,7 +466,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       window.removeEventListener("pointercancel", finish);
       window.removeEventListener("keydown", escape);
       window.addEventListener("click", swallow, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener("click", swallow, true));
+      nextTask(() => window.removeEventListener("click", swallow, true));
       const d = dropAt();
       setDropAt(null);
       if (!d || ev.type !== "pointerup") return;

@@ -1,0 +1,134 @@
+# Feature map
+
+Each feature below lists how a user reaches it and which checks prove it works. To check one in the browser, start `script/drive-server`, run `node script/drive.mjs seed` once, then from `clients/app` run `node script/drive.mjs go <route> screenshot /tmp/x.png` and read the PNG. Tests are in `clients/app/test/`; the route table is `src/screens/routes.ts`.
+
+## Screens
+
+### Today
+- **Reach:** sidebar item Today; bottom nav Today; Mod+1 on desktop, Alt+1 on web.
+- **Route:** `go today`
+- **Proof:** `today.test.tsx`, `today_timeline.test.ts`, `today_tray_kept.test.tsx`, `today_tray_lines.test.tsx`; `node script/drive.mjs go today screenshot /tmp/x.png`
+
+### Lists
+- **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. `tasks/<id>` opens one list; `inbox` (Unscheduled) is an optional sidebar item.
+- **Route:** `go tasks`
+- **Proof:** `task_screens.test.tsx`, `task_views.test.tsx`, `views_screen.test.tsx`, `task_filters.test.tsx`, `task_editor.test.tsx`; `node script/drive.mjs go tasks screenshot /tmp/x.png`
+
+### Calendar
+- **Reach:** sidebar item Calendar; bottom nav Calendar; Mod+2 / Alt+2.
+- **Route:** `go calendar`
+- **Proof:** `calendar_screen.test.tsx`, `calendar.test.ts`; `node script/drive.mjs go calendar screenshot /tmp/x.png`
+
+### Routines
+- **Reach:** optional sidebar item Routines (hidden until shown in sidebar edit mode); palette. `routines/<id>` runs one routine, `routines/<id>/start` starts it.
+- **Route:** `go routines`
+- **Proof:** `routines.test.tsx`; `node script/drive.mjs go routines screenshot /tmp/x.png`
+
+### Notes
+- **Reach:** sidebar item Notes (optional); bottom nav Notes; Mod+4 / Alt+4; More sheet on phones.
+- **Route:** `go pages`
+- **Proof:** `pages.test.tsx`, `page_tree.test.tsx`, `page_editor_failed.test.tsx`; `node script/drive.mjs go pages screenshot /tmp/x.png`
+
+### Settings
+- **Reach:** sidebar header and palette; narrow screens show a section list first. Tabs are listed under Settings below.
+- **Route:** `go settings`
+- **Proof:** `settings.test.tsx`, `settings_sections.test.tsx`; `node script/drive.mjs go settings screenshot /tmp/x.png`
+
+### Focus
+- **Reach:** optional sidebar item Focus; More sheet on phones; the focus action on a task. `focus/<id>` focuses one task.
+- **Route:** `go focus`
+- **Proof:** `focus.test.tsx`; `node script/drive.mjs go focus screenshot /tmp/x.png`
+
+### Search
+- **Reach:** palette (search and commands key); optional sidebar item Search; Mod+J when AI is off. `search/<query>` opens a query.
+- **Route:** `go search`
+- **Proof:** `search.test.tsx`, `search_filters.test.ts`, `palette.test.tsx`; `node script/drive.mjs go search screenshot /tmp/x.png`
+
+## Other routes
+
+### Note page
+- **Reach:** a note row in Notes, a wikilink or reference, or New note; `page/new` starts an empty note.
+- **Route:** `go page/<id>` (for example `go page/new`)
+- **Proof:** `pages.test.tsx`, `note_history.test.tsx`, `publish.test.tsx`, `wikilink_rename.test.ts`; `node script/drive.mjs go page/new screenshot /tmp/x.png`
+
+### Tag
+- **Reach:** a tag chip on a task, note or card, or a tag in the sidebar or Settings Tags.
+- **Route:** `go tag/<name>`
+- **Proof:** `task_screens.test.tsx`, `shell_routes.test.tsx`; `node script/drive.mjs go tag/home screenshot /tmp/x.png`
+
+### Extension view
+- **Reach:** sidebar item added by an installed extension (People, Recipes, Subscriptions and others).
+- **Route:** `go ext/<extension>/<view>` (path after the view is optional)
+- **Proof:** `extensions.test.tsx`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`; `node script/drive.mjs go ext/people/people screenshot /tmp/x.png`
+
+## Settings
+
+### General
+- **Route:** `go settings/general`
+- **Contains:** start page, task view, time zone, time and date formats, week start, double-click behaviour, start on login, launcher key.
+- **Proof:** `settings.test.tsx`, `launcher.test.tsx`; `node script/drive.mjs go settings/general screenshot /tmp/x.png`
+
+### Appearance
+- **Route:** `go settings/appearance`
+- **Contains:** font, density, panels, widget placement, theme presets; subpages Colours and shape, Saved themes, Custom CSS.
+- **Proof:** `settings.test.tsx`, `theme.test.ts`; `node script/drive.mjs go settings/appearance screenshot /tmp/x.png`
+
+### Workday
+- **Route:** `go settings/workday`
+- **Contains:** work hours and days, focus length, default task length, email.
+- **Proof:** `settings.test.tsx`; `node script/drive.mjs go settings/workday screenshot /tmp/x.png`
+
+### Behaviour
+- **Route:** `go settings/behaviour`
+- **Contains:** AI and notification behaviour options; subpage History.
+- **Proof:** `settings.test.tsx`, `ai_history.test.tsx`, `notifications.test.tsx`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
+
+### Models and tools
+- **Route:** `go settings/models-and-tools`
+- **Contains:** subpages Models, Decision model, Workflows, Web search, MCP servers, Search answers.
+- **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; `node script/drive.mjs go settings/models-and-tools screenshot /tmp/x.png`
+
+### Members and folder
+- **Route:** `go settings/members-and-folder`
+- **Contains:** workspace members and roles, the local workspace folder.
+- **Proof:** `workspace.test.js`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/members-and-folder screenshot /tmp/x.png`
+
+### Tags
+- **Route:** `go settings/tags`
+- **Contains:** tag list with rename, colour and delete.
+- **Proof:** `settings_sections.test.tsx`; `node script/drive.mjs go settings/tags screenshot /tmp/x.png`
+
+### Integrations
+- **Route:** `go settings/integrations`
+- **Contains:** connections and calendar feeds (managers only).
+- **Proof:** `calendar_feeds.test.tsx`, `domains.test.tsx`; `node script/drive.mjs go settings/integrations screenshot /tmp/x.png`
+
+### Extensions
+- **Route:** `go settings/extensions`
+- **Contains:** installed extensions and extension sources.
+- **Proof:** `extensions.test.tsx`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/extensions screenshot /tmp/x.png`
+
+### Data
+- **Route:** `go settings/data`
+- **Contains:** export and import.
+- **Proof:** `markdown_export.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/data screenshot /tmp/x.png`
+
+### Sign-in and devices
+- **Route:** `go settings/sign-in-and-devices`
+- **Contains:** sign out, passkeys, devices, runners, delete account; subpage MCP clients.
+- **Proof:** `devices_screen.test.tsx`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/sign-in-and-devices screenshot /tmp/x.png`
+
+### Encryption
+- **Route:** `go settings/encryption`
+- **Contains:** account key and per-collection encryption.
+- **Proof:** `account_keys.test.ts`, `collection_crypto.test.ts`, `ai_sealed_notes.test.tsx`; `node script/drive.mjs go settings/encryption screenshot /tmp/x.png`
+
+### Developer
+- **Route:** `go settings/developer`
+- **Contains:** subpages Webhooks, Diagnostics.
+- **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/developer screenshot /tmp/x.png`
+
+### About
+- **Route:** `go settings/about`
+- **Contains:** version and app information.
+- **Proof:** `settings_sections.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`
