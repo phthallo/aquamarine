@@ -3390,6 +3390,25 @@ export class Store extends EventTarget {
     this.enqueueDelete({ kind: "routine.delete", id });
   }
 
+  // Fetches a routine the first sync has not brought yet. Null when the
+  // server no longer has it.
+  async loadRoutine(id: string): Promise<Routine | null> {
+    const known = this.routines.get(id);
+    if (known) return known;
+    try {
+      const { running_run_id: _, ...routine } = await this.api.routine(id);
+      // The sync may have brought it meanwhile, with newer local edits.
+      if (!this.routines.has(id)) {
+        this.routines.set(id, routine);
+        this.changed();
+      }
+      return this.routines.get(id)!;
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 410)) return null;
+      throw e;
+    }
+  }
+
   private patchRoutine(id: string, attrs: Partial<Routine>): Routine {
     const known = this.routines.get(id);
     const routine = { ...(known || { id, name: "" }), ...attrs, id, updated_at: new Date().toISOString() } as Routine;

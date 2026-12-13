@@ -80,16 +80,18 @@ describe("routine run", () => {
     again.dispose!();
   });
 
-  it("offers Start for a routine that arrives after the screen opened", async () => {
+  it("fetches a routine the first sync has not brought instead of calling it deleted, and says deleted only when the server has none", async () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer({ routines }).fetch });
     const screen = routineRunScreen(store, { go: vi.fn() } as unknown as Nav, "r1");
     document.body.append(screen.el);
-    await wait(10);
-    expect(screen.el.querySelector(".empty-state-title")!.textContent).toBe("This routine was deleted.");
-    await store.refresh();
-    await wait(10);
-    expect(button(screen.el, "Start")).toBeDefined();
+    expect(screen.el.querySelector(".empty-state-title")).toBeNull();
+    await vi.waitFor(() => expect(button(screen.el, "Start")).toBeDefined());
     screen.dispose!();
+
+    const gone = routineRunScreen(store, { go: vi.fn() } as unknown as Nav, "missing");
+    document.body.append(gone.el);
+    await vi.waitFor(() => expect(gone.el.querySelector(".empty-state-title")).not.toBeNull());
+    gone.dispose!();
   });
 });
 

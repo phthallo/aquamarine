@@ -767,6 +767,7 @@ export function fakeServer(options = {}) {
     const routineMatch = path.match(/^\/routines\/([^/]+)(?:\/runs(?:\/([^/]+)(?:\/(advance|defer|abandon))?)?)?$/);
     if (routineMatch) {
       const routine = state.routines.find((r) => r.id === routineMatch[1]);
+      if (!routine) return json({ error: "not found" }, 404);
       const [, , runId, action] = routineMatch;
       if (!runId && !path.endsWith("/runs")) return json({ ...routine, running_run_id: state.run?.status === "running" ? state.run.id : null });
       if (!runId) {

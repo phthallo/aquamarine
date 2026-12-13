@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, onCleanup, For, Show } from "solid-js";
+import { createSignal, createMemo, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -8,6 +8,7 @@ import { Button } from "~/ui/button";
 import { Progress } from "~/ui/progress";
 import { Check, ChevronDown, ChevronUp, FileText, Minus, Plus, Repeat, X } from "lucide-solid";
 import { EmptyState } from "~/ui/empty-state";
+import { LoadState } from "./load_state";
 import { IconButton } from "~/ui/icon-button";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
@@ -253,6 +254,22 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
   let disposed = false;
   onCleanup(() => { disposed = true; clearInterval(tick); });
 
+  // A tab restored at launch opens before the first sync, so a missing
+  // routine is deleted only once the server says so, or once it goes away
+  // while shown.
+  const [gone, setGone] = createSignal(false);
+  const [loadError, setLoadError] = createSignal<string | null>(null);
+  async function load() {
+    setLoadError(null);
+    try {
+      if (!(await props.store.loadRoutine(props.id)) && !disposed) setGone(true);
+    } catch (e) {
+      if (!disposed) setLoadError((e as Error)?.message || "This routine could not be loaded.");
+    }
+  }
+  if (!routine()) void load();
+  createEffect(on(routine, (now, before) => { if (before && !now) setGone(true); }, { defer: true }));
+
   function show(next: Run) {
     setRun(next);
     clearInterval(tick);
@@ -333,7 +350,9 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
 
   return (
     <Show when={routine()} fallback={
-      <EmptyState title="This routine was deleted." action={<Button size="sm" onClick={() => props.nav.go("routines")}>Back to routines</Button>} />
+      <Show when={gone()} fallback={<LoadState error={loadError()} retry={() => void load()} />}>
+        <EmptyState title="This routine was deleted." action={<Button size="sm" onClick={() => props.nav.go("routines")}>Back to routines</Button>} />
+      </Show>
     }>
       {(r) => (
         <div class="focus run">
