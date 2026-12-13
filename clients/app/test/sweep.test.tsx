@@ -164,6 +164,18 @@ describe("journal sweep in today's tray", () => {
     store.stop();
   });
 
+  it("sends no file names, as the entry itself sent none", async () => {
+    const { server, asked, fetch } = sweepServer();
+    const page = server.state.pages.find((p: any) => p.id === "p1");
+    page.body = "## Journal\n\n**08:00** ![[scan-of-passport.png]] renew this before March\n\n**09:00** [[tax-return.pdf]]\n";
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await openChat(store);
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].paragraphs.map((p: any) => p.text)).toEqual(["renew this before March"]);
+    store.stop();
+  });
+
   it("keeps task titles on the device for an encrypted workspace, sending its opt-in", async () => {
     gate.sealedOptIn = true;
     const { asked, fetch } = sweepServer();

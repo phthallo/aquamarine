@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
+import { fileEntry, unfile } from "../src/filing";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import { File as NodeFile } from "node:buffer";
@@ -255,6 +256,24 @@ describe("capture chat filing", () => {
     await store.flush();
     expect(server.state.tasks).toMatchObject([{ title: "ask the florist about peonies", project_id: "w1" }]);
     expect(store.captureChat.messages[0].filed).toMatchObject({ task: { made: false } });
+    store.stop();
+  });
+
+  it.each([
+    ["files nothing for a task already in the project, so it stays there", "w1", null, "w1"],
+    ["puts a task back in its own project on Undo", "w2", true, "w2"]
+  ])("%s", async (_, own, filedTo, after) => {
+    localStorage.clear();
+    const projects = [{ id: "w1", name: "Wedding", position: 1 }, { id: "w2", name: "Garden", position: 2 }];
+    const server = fakeServer({ today: "2026-11-03", projects, tasks: [{ id: "t1", title: "Ask the florist", status: "todo", project_id: own }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const entry = { dailyId: "p1", dailyTitle: "2026-11-03", anchor: "09:00", text: "ask the florist", tasks: ["t1"] };
+    const filed = await fileEntry(store, { type: "filing", anchor: null, kind: "project", destination_id: "w1", title: "Ask the florist", confidence: 0.9, reason: "" }, entry);
+    expect(!!filed || null).toBe(filedTo);
+    if (filed) await unfile(store, filed);
+    await store.flush();
+    expect(server.state.tasks.find((t: any) => t.id === "t1").project_id).toBe(after);
     store.stop();
   });
 

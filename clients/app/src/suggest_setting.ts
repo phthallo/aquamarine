@@ -164,9 +164,28 @@ export async function sealedAiHost(store: Store): Promise<{ endpoint: AiEndpoint
   try { return { endpoint: providerEndpoint(await store.api.aiSettings()) }; } catch { return { endpoint: null }; }
 }
 
-export async function recordLabelsAllowed(store: Store) {
-  const sealed = await sealedAiHost(store);
-  return !sealed || (!!sealed.endpoint && captureAiAgreed(store, sealed.endpoint));
+// The AI host, whether or not notes are encrypted.
+export async function aiHost(store: Store): Promise<{ endpoint: AiEndpoint | null }> {
+  try { return { endpoint: providerEndpoint(await store.api.aiSettings()) }; } catch { return { endpoint: null }; }
+}
+
+// Whether the record `ref` ("<extension>/<collection>/<id>") is in an
+// end-to-end encrypted collection.
+export function labelSealed(store: Store, ref: string) {
+  const [ext, collection] = ref.split("/");
+  return keysFor(store).encrypted(ext, collection);
+}
+
+// The labels that may go to the model: those of records in encrypted
+// collections only under the capture opt-in for the AI host.
+export async function allowedLabels(store: Store, labels: Record<string, string>) {
+  try { await keysFor(store).ready(); } catch { return undefined; }
+  const sealed = Object.keys(labels).filter((ref) => labelSealed(store, ref));
+  if (!sealed.length) return labels;
+  const { endpoint } = await aiHost(store);
+  if (endpoint && captureAiAgreed(store, endpoint)) return labels;
+  const kept = Object.entries(labels).filter(([ref]) => !sealed.includes(ref));
+  return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
 // Whether paragraphs may go to the model, and whether that needs the

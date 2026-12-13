@@ -99,7 +99,8 @@ export async function fileEntry(store: Store, block: FilingBlock, entry: FiledEn
       if (!project || !store.projects.has(project)) return null;
       const known = entry.tasks.map((id) => store.tasks.get(id)).find((t) => t);
       if (known) {
-        const before = known.project_id && known.project_id !== project ? known.project_id : null;
+        if (known.project_id === project) return null;
+        const before = known.project_id ?? null;
         await store.updateTask(known.id, { project_id: project });
         return { ...filed, task: { id: known.id, made: false, before } };
       }
@@ -139,7 +140,9 @@ export async function unfile(store: Store, filed: Filed): Promise<boolean> {
     return true;
   }
   if (filed.recipe) {
-    await hostFor(store)?.deleteRecord(RECIPES, RECIPES, filed.recipe);
+    const host = hostFor(store);
+    if (!host?.running.has(RECIPES)) return false;
+    await host.deleteRecord(RECIPES, RECIPES, filed.recipe);
     return true;
   }
   if (!filed.pageId) return true;

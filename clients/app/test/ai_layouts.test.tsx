@@ -337,12 +337,15 @@ describe("AI layouts", () => {
     store.stop();
   });
 
-  it("beside changes: an encrypted record's name goes with its id only once the workspace's AI opt-in is given from the card", async () => {
+  it.each([
+    ["notes are encrypted too", () => true],
+    ["notes are not", (ext: string) => ext === "people"]
+  ])("beside changes: an encrypted record's name goes with its id only once the workspace's AI opt-in is given from the card, when %s", async (_, encrypted) => {
     const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
     const { store, runs } = await open("anchored", "inbox", {}, [provider]);
     const keys = keysFor(store);
     keys.ready = async () => {};
-    keys.encrypted = () => true;
+    keys.encrypted = encrypted;
     store.ai.askAbout("record:people/people/x1", "Ana Lima", "People");
     await wait();
     const card = document.querySelector<HTMLElement>(".ai-card")!;

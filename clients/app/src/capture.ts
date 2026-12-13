@@ -78,6 +78,17 @@ interface Kept { id: string; text: string; sent: string; day: string | null; fai
 interface KeptList { captures: Kept[]; removed: string[]; plain: boolean }
 
 // Runs `work` while no other tab of this browser writes `key`.
+// Says why `unfile` took nothing back: Recipes isn't running, or the block
+// added to a note was edited since.
+function notUnfiled(store: Store, filed: Filed, verb: "remove" | "move", openNote?: (pageId: string) => void) {
+  if (filed.recipe) {
+    note(`Couldn't ${verb} the recipe while Recipes is off.`, "error");
+    return;
+  }
+  const pageId = store.serverId(filed.pageId!);
+  note(`Couldn't ${verb} it because it was edited.`, "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+}
+
 function underLock<T>(key: string, work: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
   return locks ? locks.request(`aquamarine:${key}`, work) : work();
@@ -536,8 +547,7 @@ export class CaptureChat {
     const item = this.toFile.find((f) => f.key === key);
     if (!item) return;
     if (item.filed && !(await unfile(this.store, item.filed))) {
-      const pageId = this.store.serverId(item.filed.pageId!);
-      note("Couldn't remove it because it was edited.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+      notUnfiled(this.store, item.filed, "remove", openNote);
       return;
     }
     countSuggestion(this.store, "file", false);
@@ -866,7 +876,7 @@ export class CaptureChat {
     const store = this.store;
     const suggest = savedAutonomy(store).file === "suggest";
     for (const { block, target, entry } of filings) {
-      const key = `file|${entry.anchor}`;
+      const key = `file|${entry.dailyId}|${entry.anchor}`;
       if (suggest) {
         if (!this.toFile.some((f) => f.key === key && f.entry.dailyId === entry.dailyId)) this.toFile = [...this.toFile, { key, block, entry, filed: null }];
         store.changed();
@@ -895,8 +905,7 @@ export class CaptureChat {
     const filed = message?.filed;
     if (!message || !filed) return;
     if (!(await unfile(this.store, filed))) {
-      const pageId = this.store.serverId(filed.pageId!);
-      note("Couldn't remove it because it was edited.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+      notUnfiled(this.store, filed, "remove", openNote);
       return;
     }
     message.filed = null;
@@ -925,8 +934,7 @@ export class CaptureChat {
       message.filed = { ...filed, guess: false };
     } else {
       if (!(await unfile(store, filed))) {
-        const pageId = store.serverId(filed.pageId!);
-        note("Couldn't move it because it was edited.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+        notUnfiled(store, filed, "move", openNote);
         return;
       }
       message.filed = fileAsNote(store, filed.entry, filed.title, parentId);

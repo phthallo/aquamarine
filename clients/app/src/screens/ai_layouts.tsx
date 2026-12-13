@@ -13,7 +13,7 @@ import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, Queued
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 import { keysFor } from "../collection_keys";
-import { captureAiAgreed, sealedAiHost } from "../suggest_setting";
+import { aiHost, captureAiAgreed, labelSealed } from "../suggest_setting";
 import { CaptureConsent } from "./capture_consent";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
@@ -489,12 +489,11 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   // Escape in a field with text in it only leaves the field; the next one,
   // or one in an empty field, closes the card.
   const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
-  // A card about records in encrypted collections, where notes are
-  // encrypted too, sends their labels only under the capture opt-in.
+  // A card about records in encrypted collections sends their labels only
+  // under the capture opt-in.
   const [sealed] = createResource(() => t.context?.labels, async (labels) => {
-    const host = await sealedAiHost(props.store);
-    const keys = keysFor(props.store);
-    return host && Object.keys(labels).some((ref) => { const [ext, collection] = ref.split("/"); return keys.encrypted(ext, collection); }) ? host : null;
+    try { await keysFor(props.store).ready(); } catch { return null; }
+    return Object.keys(labels).some((ref) => labelSealed(props.store, ref)) ? aiHost(props.store) : null;
   });
   const unsent = () => { store(); const host = sealed(); return host && !(host.endpoint && captureAiAgreed(props.store, host.endpoint)) ? host : null; };
   const [asking, setAsking] = createSignal(false);

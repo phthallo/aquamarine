@@ -4,7 +4,7 @@ import type { ProposedRecord } from "./extensions/host";
 import { SEALED_NOTE_WRITES, type Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
 import { note } from "./notify";
-import { recordLabelsAllowed } from "./suggest_setting";
+import { allowedLabels } from "./suggest_setting";
 
 export type Verb = "apply" | "reject" | "undo";
 export interface Bulk {
@@ -170,7 +170,8 @@ export class AiSession {
     for (const part of off) delete context[part];
     const labels = labelsFor(context.labels, context.records);
     delete context.labels;
-    if (labels && (await recordLabelsAllowed(this.store))) context.labels = labels;
+    const allowed = labels && (await allowedLabels(this.store, labels));
+    if (allowed) context.labels = allowed;
     return this.send(thread, prompt, context);
   }
 
