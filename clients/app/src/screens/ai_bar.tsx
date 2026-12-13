@@ -347,9 +347,14 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
 
 const REPLY_LINES = 3;
 
-// The reply as plain text, cut to its first lines until asked for more.
-// Beside changes that list themselves, it is cut to two lines, since the
-// model sometimes restates them anyway.
+// Bold, italic and code marks taken out, for a reply shown on one line.
+const plain = (text: string) => text.replace(/(\*\*|\*|`)(\S(?:[^]*?\S)?)\1/g, "$2");
+// Replies break lines with single newlines, which Markdown would join.
+const lineBreaks = (text: string) => text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
+
+// The reply rendered as Markdown, cut to its first lines until asked for
+// more. Beside changes that list themselves, it is one plain line, since
+// the model sometimes restates them anyway.
 const BRIEF_CHARS = 90;
 function Reply(props: { text: string; brief?: boolean }) {
   const [all, setAll] = createSignal(false);
@@ -357,8 +362,8 @@ function Reply(props: { text: string; brief?: boolean }) {
   const long = () => (props.brief ? props.text.trim().length > BRIEF_CHARS : lines().length > REPLY_LINES || props.text.length > 280);
   const shown = () => (all() || !long() || props.brief ? props.text.trim() : lines().slice(0, REPLY_LINES).join("\n").slice(0, 280) + "…");
   return (
-    <div class="ai-reply" classList={{ brief: props.brief && long() && !all() }}>
-      <Show when={props.brief} fallback={shown()}><span class="text">{shown()}</span></Show>
+    <div class="ai-reply" classList={{ brief: props.brief && long() && !all(), prose: !props.brief }}>
+      <Show when={props.brief} fallback={<div innerHTML={render(lineBreaks(shown()), { remoteImages: "drop" })} />}><span class="text">{plain(shown())}</span></Show>
       <Show when={long()}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
     </div>
   );

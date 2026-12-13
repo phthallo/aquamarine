@@ -1857,6 +1857,11 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 :is(.ai-bar, .ai-convo) .ai-queued .ai-prompt { flex: 1; min-width: 0; margin: 2px 0; }
 :is(.ai-bar, .ai-convo) .ai-queued .muted { color: var(--ink-3); font-size: var(--text-xs); }
 :is(.ai-bar, .ai-convo) .ai-reply { margin: 2px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
+:is(.ai-bar, .ai-convo) .ai-reply.prose { white-space: normal; }
+:is(.ai-bar, .ai-convo) .ai-reply.prose > div > :first-child { margin-top: 0; }
+:is(.ai-bar, .ai-convo) .ai-reply.prose > div > :last-child { margin-bottom: 0; }
+:is(.ai-bar, .ai-convo) .ai-reply.prose :is(p, ul, ol) { margin: 0 0 6px; }
+:is(.ai-bar, .ai-convo) .ai-reply.prose :is(ul, ol) { padding-left: 20px; }
 .ai-reply.brief .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--ink-2); }
 .ai-link { padding-left: 6px; font-size: var(--text-xs); text-decoration: underline; }
 .ai-bar .ai-context .ai-link { padding: 0; text-decoration: none; }
