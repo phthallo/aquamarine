@@ -9,13 +9,19 @@ use uuid::Uuid;
 use super::workspace::{array, of_workspace};
 use crate::ApiError;
 use crate::params;
-use crate::routes::tasks::Ws;
+use crate::routes::tasks::{self, Ws};
 
 pub(super) const SHOW_RECORDS: &str = "show_records";
 pub(super) const SUGGEST_ACTIONS: &str = "suggest_actions";
 pub(super) const JOURNAL_NOTE: &str = "journal_note";
 pub(super) const NOT_JOURNAL: &str = "not_journal";
+pub(super) const SUGGEST_FILING: &str = "suggest_filing";
 const JOURNAL_LIMIT: usize = 600;
+const FILING_TITLE_LIMIT: usize = 60;
+const FILING_REASON_LIMIT: usize = 200;
+const FILING_KINDS: &[&str] = &["note", "append", "project", "recipe"];
+/// Filings one run keeps, one per journal entry.
+const FILINGS_LIMIT: usize = 5;
 
 const RECORDS_LIMIT: usize = 20;
 const LISTS_LIMIT: usize = 4;
@@ -229,7 +235,11 @@ fn item(kind: &str, record: &Value) -> Value {
 
 /// The tools that only shape the answer and never touch the workspace.
 pub(super) fn is_display(name: &str) -> bool {
-    name == SHOW_RECORDS || name == SUGGEST_ACTIONS || name == JOURNAL_NOTE || name == NOT_JOURNAL
+    name == SHOW_RECORDS
+        || name == SUGGEST_ACTIONS
+        || name == JOURNAL_NOTE
+        || name == NOT_JOURNAL
+        || name == SUGGEST_FILING
 }
 
 /// Offered only in capture runs, beside `journal_note`. The app takes the
@@ -277,6 +287,134 @@ pub(super) fn journal(input: &Value) -> (Option<Value>, String) {
     )
 }
 
+/// Offered only in capture runs whose filing is not off. The app files the
+/// entry itself, so that a note it writes in an encrypted workspace is sealed.
+pub(super) fn filing_definition() -> Value {
+    json!({
+        "name": SUGGEST_FILING,
+        "description": "Say where the user's journal entry for this message belongs besides the daily note. The app files a copy or a link there itself; nothing is saved by this call. kind \"note\": a new note in the folder destination_id (leave it out for the top level). \"append\": add to the end of the note destination_id. \"project\": the project destination_id. \"recipe\": a recipe in Recipes.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "anchor": { "type": "string", "description": "The HH:MM stamp of the journal entry. Leave it out for this message's entry." },
+                "kind": { "type": "string", "enum": FILING_KINDS },
+                "destination_id": { "type": "string", "description": "The id of an existing folder, note or project, from a tool or from <destinations>" },
+                "title": { "type": "string", "maxLength": FILING_TITLE_LIMIT, "description": "A short title for the filed copy, made from the entry, never the raw line" },
+                "confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "How sure you are that this is where the entry belongs" },
+                "reason": { "type": "string", "maxLength": FILING_REASON_LIMIT, "description": "One short line on why it belongs there" },
+            },
+            "required": ["kind", "title", "confidence", "reason"],
+        },
+    })
+}
+
+/// A `suggest_filing` call as a block, and what the model is told. The
+/// anchor is the run's journal entry when it has one, as the model is never
+/// shown the stamp. A destination must be an active page (a note to append
+/// to) or project of the workspace.
+pub(super) async fn filing(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    input: &Value,
+    entry: Option<&str>,
+) -> Result<(Option<Value>, String), ApiError> {
+    let Some(kind) = input
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|k| FILING_KINDS.contains(k))
+    else {
+        return Ok((
+            None,
+            format!("Nothing was filed: kind must be one of {FILING_KINDS:?}."),
+        ));
+    };
+    let title = squished(input.get("title"), FILING_TITLE_LIMIT);
+    if title.is_empty() {
+        return Ok((None, "Nothing was filed: the title was empty.".into()));
+    }
+    let sent = input
+        .get("destination_id")
+        .filter(|d| params::present(d))
+        .map(params::to_s);
+    let destination = match (kind, sent) {
+        ("recipe", _) | ("note", None) => None,
+        (_, None) => {
+            return Ok((
+                None,
+                format!("Nothing was filed: kind \"{kind}\" needs a destination_id."),
+            ));
+        }
+        (_, Some(id)) => {
+            let found = match Uuid::parse_str(id.trim()) {
+                Ok(id) => destination_exists(conn, ws, kind, id).await?.then_some(id),
+                Err(_) => None,
+            };
+            if found.is_none() {
+                return Ok((
+                    None,
+                    format!(
+                        "Nothing was filed: {id} is not an id of {} in this workspace.",
+                        match kind {
+                            "project" => "a project",
+                            "append" => "a note",
+                            _ => "a folder or note",
+                        }
+                    ),
+                ));
+            }
+            found
+        }
+    };
+    let confidence = input
+        .get("confidence")
+        .and_then(Value::as_f64)
+        .filter(|c| c.is_finite())
+        .map_or(0.0, |c| c.clamp(0.0, 1.0));
+    let anchor = entry.map(str::to_string).or_else(|| {
+        input
+            .get("anchor")
+            .and_then(tasks::anchor_param)
+            .filter(|a| tasks::valid_anchor(a))
+    });
+    let block = json!({
+        "type": "filing",
+        "anchor": anchor,
+        "kind": kind,
+        "destination_id": destination.map(|d| d.to_string()),
+        "title": title,
+        "confidence": confidence,
+        "reason": squished(input.get("reason"), FILING_REASON_LIMIT),
+    });
+    Ok((
+        Some(block),
+        "The app files the entry there. Don't file it again.".into(),
+    ))
+}
+
+async fn destination_exists(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    kind: &str,
+    id: Uuid,
+) -> Result<bool, ApiError> {
+    let sql = match kind {
+        "project" => {
+            "SELECT EXISTS (SELECT 1 FROM projects WHERE account_id = $1 AND id = $2 AND archived_at IS NULL)"
+        }
+        "append" => {
+            "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 AND archived_at IS NULL AND kind = 'page')"
+        }
+        _ => {
+            "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 AND archived_at IS NULL)"
+        }
+    };
+    Ok(sqlx::query_scalar(sql)
+        .bind(ws.account_id)
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?)
+}
+
 /// The answer in order: the reply, the record lists, the proposed changes
 /// (shown from the run's actions), then the follow-up buttons.
 pub(super) fn answer(
@@ -306,6 +444,7 @@ pub(super) fn answer(
     out.extend(of("records"));
     out.extend(of("journal"));
     out.extend(of(NOT_JOURNAL));
+    out.extend(of("filing"));
     if proposed {
         out.push(json!({ "type": "proposals" }));
     }
@@ -316,9 +455,15 @@ pub(super) fn answer(
     Value::Array(out)
 }
 
-/// Keeps the newest `suggest_actions` and at most `LISTS_LIMIT` lists.
+/// Keeps the newest `suggest_actions`, at most `LISTS_LIMIT` lists and the
+/// newest filing of each journal entry.
 pub(super) fn keep(stored: &mut Vec<Value>, block: Value) {
-    if block["type"] == json!("actions")
+    if block["type"] == json!("filing") {
+        stored.retain(|b| b["type"] != block["type"] || b["anchor"] != block["anchor"]);
+        if stored.iter().filter(|b| b["type"] == block["type"]).count() >= FILINGS_LIMIT {
+            return;
+        }
+    } else if block["type"] == json!("actions")
         || block["type"] == json!("journal")
         || block["type"] == json!(NOT_JOURNAL)
     {

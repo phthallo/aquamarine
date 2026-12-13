@@ -45,6 +45,14 @@ pub const CASES: &[Case] = &[
         "ai/capture-in-encrypted-notes-keeps-no-prompt",
         capture_sealed_prompt,
     ),
+    case(
+        "ai/capture-filing-is-a-block-that-saves-nothing",
+        capture_filing,
+    ),
+    case(
+        "ai/capture-destinations-reach-the-prompt-and-are-forgotten",
+        capture_destinations,
+    ),
     case("ai/instructions-and-memory", instructions_and_memory),
     case(
         "ai/system-prompt-lists-enabled-extensions",
@@ -3346,6 +3354,156 @@ fn capture_sealed_prompt(env: &Env) -> Outcome {
         let last = sent.last().ok_or("the reply reached no model")?;
         if last.body.contains("Met Lee") || !last.body.contains("And dinner with Sam") {
             return Err(format!("the reply's request: {}", last.body));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A capture run's `suggest_filing` becomes a `filing` block for the
+/// message's journal entry and saves nothing. A destination that is not the
+/// workspace's is refused to the model. With filing off, the tool and its
+/// rules are not sent.
+fn capture_filing(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let day = ws.create("/pages", json!({ "title": "2026-11-21" }))?;
+        let novel = ws.create("/pages", json!({ "title": "Novel", "kind": "folder" }))?;
+        let unknown = Uuid::new_v4().to_string();
+        let file = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "suggest_filing", "arguments": args.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                file("call_file", json!({ "anchor": "23:59", "kind": "note", "destination_id": novel,
+                    "title": "  Lighthouse keeper\n lies ", "confidence": 1.4, "reason": "A chapter idea for the novel" })),
+                file("call_bad", json!({ "kind": "append", "destination_id": unknown,
+                    "title": "Ideas", "confidence": 0.5, "reason": "Unsure" })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "OK" } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3951,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3951/v1", "model": "llama3" }),
+        )?;
+        let pages_before = ws.get("/pages")?.body;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "idea for chapter 4: the lighthouse keeper lies", "context": {
+                "capture": true, "journal_page_id": day, "journal_anchor": "09:05", "file_autonomy": "auto",
+            } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same(
+            "/blocks",
+            json!([{ "type": "text", "text": "OK" }, { "type": "filing", "anchor": "09:05", "kind": "note", "destination_id": novel,
+                "title": "Lighthouse keeper lies", "confidence": 1.0, "reason": "A chapter idea for the novel" }]),
+        )?;
+        done.same("/actions", json!([]))?;
+        ws.get("/pages")?.same("", pages_before)?;
+        ws.get("/tasks")?.same("", json!([]))?;
+
+        let off = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "met Lee", "context": { "capture": true, "file_autonomy": "off" } }),
+        )?;
+        let off = aquamarine_contract::id_of(&off.body)?;
+        finished(&ws, &off)?.same("/status", json!("done"))?;
+
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let bodies: Vec<Value> = sent
+            .iter()
+            .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
+            .collect();
+        let [first, answered, unfiled] = bodies.as_slice() else {
+            return Err(format!("the model took {} requests", bodies.len()));
+        };
+        if !tool_names(first).iter().any(|t| t == "suggest_filing") {
+            return Err(format!("tools: {:?}", tool_names(first)));
+        }
+        let refused = answered["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["tool_call_id"] == json!("call_bad"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default();
+        if refused
+            != format!("Nothing was filed: {unknown} is not an id of a note in this workspace.")
+        {
+            return Err(format!("call_bad result: {refused}"));
+        }
+        if unfiled.to_string().contains("suggest_filing") {
+            return Err(format!(
+                "filing off still offered it: {}",
+                aquamarine_contract::excerpt(unfiled)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// In an encrypted workspace the folder and note titles a capture message
+/// sends reach the model's prompt, with each note's folder, and the run's row
+/// keeps none of them once it ends.
+fn capture_destinations(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3952, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::keys::encrypt_pages(env, &ws)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3952/v1", "model": "llama3" }),
+        )?;
+        let (folder, note) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "the lighthouse keeper lies", "context": { "capture": true, "destinations": [
+                { "id": folder, "title": "Quillmoor novel", "parent_id": null },
+                { "id": note, "title": "Quillmoor chapter ideas", "parent_id": folder },
+            ] } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let body = &sent.first().ok_or("the run reached no model")?.body;
+        let line = format!("- Quillmoor novel / Quillmoor chapter ideas (id: {note})");
+        if !body.contains(&line) {
+            return Err(format!("the prompt lacks {line:?}: {body}"));
+        }
+        let id = Uuid::parse_str(&run).map_err(|e| e.to_string())?;
+        let row: String = env.scalar(
+            sqlx::query_scalar("SELECT row_to_json(r)::text FROM ai_runs r WHERE id = $1").bind(id),
+        )?;
+        if row.contains("Quillmoor") || row.contains("destinations") {
+            return Err(format!("the run's row kept the titles: {row}"));
         }
         Ok(())
     })();
