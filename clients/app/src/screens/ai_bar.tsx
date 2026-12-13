@@ -14,7 +14,6 @@ import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
 import { Chip } from "~/ui/chip";
-import { BodyClass } from "~/ui/body-class";
 
 const SELECTION_LIMIT = 8000;
 const REFS_LIMIT = 20;
@@ -594,7 +593,6 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
 
   return (
     <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
-      <BodyClass name="capture-hidden" />
       <AnswerAnnouncer run={last} />
       <Show when={runs().length || ai().queued.length}>
         <div class="ai-thread" ref={thread} onScroll={follow.onScroll}>

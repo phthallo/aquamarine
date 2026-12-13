@@ -43,8 +43,7 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
-import { BottomNav, trackHeight } from "./bottom_nav";
-import { trackTyping } from "../ui/body-class";
+import { BottomNav, MoreButton, trackHeight } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
@@ -129,8 +128,6 @@ const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
-  // `typing` on <body> hides the capture button behind the keyboard toolbar.
-  trackTyping();
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
     // One note: while writes are held only in memory, the usual promise is false.
@@ -150,12 +147,14 @@ export function Shell(props: { store: Store }) {
   // Today's tray docked under the current page. Where the page shows
   // today's tray on screen, its write box takes focus instead; a Today page
   // stepped to another day, or in a pane a narrow screen hides, does not.
+  // Focus is taken in the same tap, so a phone's keyboard comes up with it.
   const [chatOpen, setChatOpen] = createSignal(false);
   function openTray() {
     const box = [...ws.main.querySelectorAll<HTMLTextAreaElement>(".today-tray[data-today] textarea")]
       .find((el) => !el.closest(".workspace.narrow .leaf:not(.pane-on)"));
-    if (box) box.focus();
-    else setChatOpen(true);
+    box?.focus();
+    // A tray that a small tile hides cannot take focus.
+    if (!box || document.activeElement !== box) setChatOpen(true);
   }
   const toggleTray = () => (chatOpen() ? setChatOpen(false) : openTray());
   const narrowQuery = window.matchMedia?.(NARROW);
@@ -608,6 +607,7 @@ export function Shell(props: { store: Store }) {
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
+        <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} />
       </header>
       {/* The narrow banner below says it there; each row's notice is not a live region. */}
       <Show when={!narrow()}>
@@ -638,7 +638,7 @@ export function Shell(props: { store: Store }) {
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
             <ChevronDown size={12} class="caret" aria-hidden="true" />
           </button>
-          {/* Phones have search in the top bar and the capture button over the page. */}
+          {/* Phones have search in the top bar and capture in the bottom bar. */}
           <Show when={!narrow()}>
             <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
           </Show>
@@ -681,9 +681,7 @@ export function Shell(props: { store: Store }) {
       </aside>
       <main class="content">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
-      <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed fallback={
-        <button type="button" class="capture-fab" onClick={openTray} aria-label="Capture"><MessageCircle size={22} /></button>
-      }>{(date) => (
+      <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
         <DayTray store={s} nav={nav} date={date} offset={0} route={route} docked onClose={() => setChatOpen(false)} />
       )}</Show>
       {/* Docked, or a card opened in full from the beside-changes layout. */}
@@ -725,7 +723,7 @@ export function Shell(props: { store: Store }) {
       </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} moreOpen={moreOpen()} badge={aiBadge()} onMore={() => setMoreOpen(true)} />
+        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         <DialogContent class="more-sheet" sheet={false}>
