@@ -75,7 +75,15 @@ export function movePage(store: Store, id: string, parentId: string | null) {
 export function PageTree(props: TreeProps) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(loadOpen());
-  const [renaming, setRenaming] = createSignal<string | null>(null);
+  const [renamingId, setRenamingId] = createSignal<string | null>(null);
+  // A new folder's or section's row is replaced when its create is answered and it takes
+  // the server's id; the field opens again on that row with what was typed.
+  const renaming = () => { const id = renamingId(); return id && props.store.serverId(id); };
+  const [draft, setDraft] = createSignal("");
+  const setRenaming = (page: Page | null) => {
+    setDraft(page?.title ?? "");
+    setRenamingId(page?.id ?? null);
+  };
 
   const top = () => store().pageTree.get("") || [];
   const loose = () => top().filter((p) => p.kind !== "section");
@@ -93,7 +101,7 @@ export function PageTree(props: TreeProps) {
   function create(kind: "folder" | "section", parent: Page | null) {
     const made = props.store.createPage(kind === "folder" ? "New folder" : "New section", "", parent?.id ?? null, kind);
     if (parent) toggle(parent, true);
-    setRenaming(made.id);
+    setRenaming(made);
   }
   props.register?.({ create: (kind) => create(kind, null) });
 
@@ -105,12 +113,12 @@ export function PageTree(props: TreeProps) {
   // A locked page's title and body are sealed together, and a new title
   // can't be sealed without the body, which this device can't read.
   function startRename(p: Page) {
-    if (!p.locked) setRenaming(p.id);
+    if (!p.locked) setRenaming(p);
   }
 
   function rename(p: Page, title: string) {
     // Removing the input fires blur, which calls this a second time.
-    if (renaming() !== p.id) return;
+    if (renaming() !== props.store.serverId(p.id)) return;
     setRenaming(null);
     const next = title.trim();
     if (!next || next === p.title) return;
@@ -154,14 +162,25 @@ export function PageTree(props: TreeProps) {
         <input
           class="rename"
           maxlength={200}
-          value={p.page.title}
-          ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
+          value={draft()}
+          ref={(el) => queueMicrotask(() => {
+            el.focus();
+            // Reopened after the id changed: the caret goes back after what was typed.
+            if (draft() === p.page.title) el.select();
+            else el.setSelectionRange(el.value.length, el.value.length);
+          })}
           onClick={(e) => e.preventDefault()}
+          onInput={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") rename(p.page, e.currentTarget.value);
             if (e.key === "Escape") setRenaming(null);
           }}
-          onBlur={(e) => rename(p.page, e.currentTarget.value)}
+          onBlur={(e) => {
+            // This row's page took the server's id: the field is being
+            // removed, and the new row's field takes over.
+            if (props.store.serverId(p.page.id) !== p.page.id) return;
+            rename(p.page, e.currentTarget.value);
+          }}
         />
       </Show>
     );
