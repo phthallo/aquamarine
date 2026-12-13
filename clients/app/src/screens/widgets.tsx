@@ -356,6 +356,7 @@ function CalendarWidget(props: WidgetProps) {
                 aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
                 onClick={() => openDay(ymd!)}
                 {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd!)}
+                data-ref={`day:${ymd}`}
               >
                 <span class="n">{Number(ymd!.slice(8))}</span>
                 <Show when={wide() && items().get(ymd!)}>{(list) => (
@@ -447,6 +448,7 @@ function WeekWidget(props: WidgetProps) {
             aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
             onClick={() => openDay(ymd)}
             {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
+            data-ref={`day:${ymd}`}
           >
             <span class="dow">{label(ymd).dow}</span>
             <span class="num">{label(ymd).date}</span>

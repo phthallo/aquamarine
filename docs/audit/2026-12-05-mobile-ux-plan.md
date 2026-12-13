@@ -2,6 +2,8 @@
 
 This plan fixes the must-fix and should-fix findings in [the audit](2026-12-05-mobile-ux-audit.md). Each step names its finding ID; read the full row there. Line numbers are as of main `c0c71e3d`. Main moves often, so find code by its symbol, not its line.
 
+Status: More moved to the top bar on 2026-12-13 (capture-filing plan).
+
 ## Goal
 
 When this plan is done, on a phone (390px, touch):

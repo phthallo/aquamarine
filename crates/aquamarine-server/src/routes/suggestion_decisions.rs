@@ -49,7 +49,9 @@ pub fn router() -> Router<AppState> {
 
 /// The collection a sealed decision is sealed under.
 const SEALED: &str = "pages";
-const KINDS: &[&str] = &["link", "task", "event", "note", "person", "check", "value"];
+const KINDS: &[&str] = &[
+    "link", "task", "event", "note", "person", "check", "value", "file",
+];
 const DECISIONS: &[&str] = &[
     "accepted",
     "dismissed",

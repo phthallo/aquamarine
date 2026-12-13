@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { DayTray } from "../src/screens/today_tray";
 import { sweepDay } from "../src/sweep";
 import { journalEntries } from "../src/journal";
-import { saveAiSuggestions } from "../src/suggest_setting";
+import { saveAiSuggestions, saveAutonomy } from "../src/suggest_setting";
 import type { AiSuggestionRequest } from "../src/types";
 
 // Stands in for an encrypted workspace whose owner agreed to send notes.
@@ -164,6 +164,18 @@ describe("journal sweep in today's tray", () => {
     store.stop();
   });
 
+  it("sends no file names, as the entry itself sent none", async () => {
+    const { server, asked, fetch } = sweepServer();
+    const page = server.state.pages.find((p: any) => p.id === "p1");
+    page.body = "## Journal\n\n**08:00** ![[scan-of-passport.png]] renew this before March\n\n**09:00** [[tax-return.pdf]]\n";
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await openChat(store);
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].paragraphs.map((p: any) => p.text)).toEqual(["renew this before March"]);
+    store.stop();
+  });
+
   it("keeps task titles on the device for an encrypted workspace, sending its opt-in", async () => {
     gate.sealedOptIn = true;
     const { asked, fetch } = sweepServer();
@@ -173,6 +185,47 @@ describe("journal sweep in today's tray", () => {
     await vi.waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0]).toMatchObject({ allow_sealed: true });
     expect(asked[0].candidates).toBeUndefined();
+    store.stop();
+  });
+});
+
+describe("entries held unfiled while filing is set to Suggest", () => {
+  async function held() {
+    const at = "2026-11-03T10:00:00Z";
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: at }, { id: "f1", kind: "folder", title: "Novel", body: "", updated_at: at }] });
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, [], { blocks: [{ type: "filing", anchor: null, kind: "note", destination_id: "f1", title: "Dragon heist", confidence: 0.9, reason: "" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    saveAutonomy(store, "file", "suggest");
+    await store.captureChat.send("the dragon steals the crown");
+    await openChat(store);
+    const section = await screen.findByRole("region", { name: "Entries to file" });
+    expect(within(section).getByText("Not filed yet, from today's journal")).toBeTruthy();
+    const made = () => server.state.pages.find((p: any) => p.title === "Dragon heist");
+    return { store, server, section, made };
+  }
+
+  it("files an entry from its chip, and Undo takes it back", async () => {
+    const { store, section, made } = await held();
+    fireEvent.click(within(section).getByText("Dragon heist in Novel"));
+    await within(section).findByText("Filed “Dragon heist” in Novel");
+    await store.flush();
+    expect(made().parent_id).toBe("f1");
+    expect(made().archived_at).toBeFalsy();
+    fireEvent.click(within(section).getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Entries to file" })).toBeNull());
+    await store.flush();
+    expect(made().archived_at).toBeTruthy();
+    store.stop();
+  });
+
+  it("records a file decision when dismissed, and stops offering it", async () => {
+    const { store, server, section, made } = await held();
+    fireEvent.click(within(section).getByRole("button", { name: "Dismiss Dragon heist" }));
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Entries to file" })).toBeNull());
+    await vi.waitFor(() => expect(server.state.decisions).toContainEqual(expect.objectContaining({ page_id: "p1", kind: "file", decision: "dismissed" })));
+    expect(made()).toBeUndefined();
     store.stop();
   });
 });

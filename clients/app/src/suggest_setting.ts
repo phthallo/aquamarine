@@ -138,16 +138,54 @@ export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
 // The capture chat's own opt-in for an encrypted workspace: the provider
 // hosts the person agreed to send journal text to.
 const CAPTURE_KEY = "aquamarine.capture-ai";
+// The wording the hosts were agreed under. Version 2 added folder and note
+// titles; a host agreed under an older one is asked again.
+const CAPTURE_TERMS = 2;
+
+function captureHosts(store: Store): string[] {
+  const saved = readJson<{ hosts?: unknown; terms?: unknown }>(CAPTURE_KEY, store, {});
+  if (saved.terms !== CAPTURE_TERMS || !Array.isArray(saved.hosts)) return [];
+  return saved.hosts.filter((h): h is string => typeof h === "string");
+}
 
 export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
-  const hosts = readJson<{ hosts?: unknown }>(CAPTURE_KEY, store, {}).hosts;
-  return Array.isArray(hosts) && hosts.includes(endpoint.host);
+  return captureHosts(store).includes(endpoint.host);
 }
 
 export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
-  const hosts = readJson<{ hosts?: unknown }>(CAPTURE_KEY, store, {}).hosts;
-  const kept = Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : [];
-  writeJson(CAPTURE_KEY, store, { hosts: [...new Set([...kept, endpoint.host])] });
+  writeJson(CAPTURE_KEY, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
+}
+
+// Where notes are encrypted, the labels of records asked about go to the
+// AI only under the capture chat's opt-in. Null where notes aren't
+// encrypted; `endpoint` is null when no AI host is set up.
+export async function sealedAiHost(store: Store): Promise<{ endpoint: AiEndpoint | null } | null> {
+  if (!(await notesSealed(store))) return null;
+  try { return { endpoint: providerEndpoint(await store.api.aiSettings()) }; } catch { return { endpoint: null }; }
+}
+
+// The AI host, whether or not notes are encrypted.
+export async function aiHost(store: Store): Promise<{ endpoint: AiEndpoint | null }> {
+  try { return { endpoint: providerEndpoint(await store.api.aiSettings()) }; } catch { return { endpoint: null }; }
+}
+
+// Whether the record `ref` ("<extension>/<collection>/<id>") is in an
+// end-to-end encrypted collection.
+export function labelSealed(store: Store, ref: string) {
+  const [ext, collection] = ref.split("/");
+  return keysFor(store).encrypted(ext, collection);
+}
+
+// The labels that may go to the model: those of records in encrypted
+// collections only under the capture opt-in for the AI host.
+export async function allowedLabels(store: Store, labels: Record<string, string>) {
+  try { await keysFor(store).ready(); } catch { return undefined; }
+  const sealed = Object.keys(labels).filter((ref) => labelSealed(store, ref));
+  if (!sealed.length) return labels;
+  const { endpoint } = await aiHost(store);
+  if (endpoint && captureAiAgreed(store, endpoint)) return labels;
+  const kept = Object.entries(labels).filter(([ref]) => !sealed.includes(ref));
+  return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
 // Whether paragraphs may go to the model, and whether that needs the
@@ -172,7 +210,7 @@ export function savedAutonomy(store: Store): Record<PolicyKind, Autonomy> {
   return Object.fromEntries(POLICY_KINDS.map((k) => [k, saved[k] === "off" || saved[k] === "auto" || saved[k] === "suggest" ? saved[k] : AUTONOMY_DEFAULT[k]])) as Record<PolicyKind, Autonomy>;
 }
 
-const AUTONOMY_DEFAULT: Record<PolicyKind, Autonomy> = { link: "suggest", task: "auto", event: "suggest", note: "suggest", person: "suggest" };
+const AUTONOMY_DEFAULT: Record<PolicyKind, Autonomy> = { link: "suggest", task: "auto", event: "suggest", note: "suggest", person: "suggest", file: "auto" };
 
 export function saveAutonomy(store: Store, kind: PolicyKind, value: Autonomy) {
   writeJson(AUTONOMY_KEY, store, { ...savedAutonomy(store), [kind]: value });
@@ -240,9 +278,10 @@ export function syncSuggestionCounts(store: Store) {
   }, () => synced.delete(account));
 }
 
-export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolean) {
+// `instead`: a skip that replaces an accept counted earlier.
+export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolean, { instead = false } = {}) {
   const all = suggestionCounts(store);
   const c = all[kind] ?? { accepted: 0, skipped: 0 };
-  all[kind] = accepted ? { ...c, accepted: c.accepted + 1 } : { ...c, skipped: c.skipped + 1 };
+  all[kind] = accepted ? { ...c, accepted: c.accepted + 1 } : { accepted: instead ? Math.max(0, c.accepted - 1) : c.accepted, skipped: c.skipped + 1 };
   writeJson(COUNTS_KEY, store, all);
 }

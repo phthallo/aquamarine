@@ -21,6 +21,7 @@ pub mod endpoint;
 mod executor;
 mod extension_tools;
 pub(crate) mod fixed_step;
+mod history;
 mod mcp;
 pub(crate) mod oauth;
 pub mod providers;

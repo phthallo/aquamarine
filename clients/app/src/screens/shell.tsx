@@ -8,6 +8,8 @@ import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
 import { DayTray } from "./today_tray";
 import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
+import { createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
+import { mergeContext } from "../ai_session";
 import { ProposalBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
@@ -43,9 +45,9 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
-import { BottomNav, trackHeight } from "./bottom_nav";
-import { trackTyping } from "../ui/body-class";
+import { BottomNav, MoreButton, trackHeight } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
+import { nextTask } from "../next_task";
 
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
@@ -129,8 +131,6 @@ const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
-  // `typing` on <body> hides the capture button behind the keyboard toolbar.
-  trackTyping();
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
     // One note: while writes are held only in memory, the usual promise is false.
@@ -150,12 +150,14 @@ export function Shell(props: { store: Store }) {
   // Today's tray docked under the current page. Where the page shows
   // today's tray on screen, its write box takes focus instead; a Today page
   // stepped to another day, or in a pane a narrow screen hides, does not.
+  // Focus is taken in the same tap, so a phone's keyboard comes up with it.
   const [chatOpen, setChatOpen] = createSignal(false);
   function openTray() {
     const box = [...ws.main.querySelectorAll<HTMLTextAreaElement>(".today-tray[data-today] textarea")]
       .find((el) => !el.closest(".workspace.narrow .leaf:not(.pane-on)"));
-    if (box) box.focus();
-    else setChatOpen(true);
+    box?.focus();
+    // A tray that a small tile hides cannot take focus.
+    if (!box || document.activeElement !== box) setChatOpen(true);
   }
   const toggleTray = () => (chatOpen() ? setChatOpen(false) : openTray());
   const narrowQuery = window.matchMedia?.(NARROW);
@@ -168,11 +170,80 @@ export function Shell(props: { store: Store }) {
   const opens = () => aiLayout() === "docked" || aiLayout() === "command";
   let focusAi: (() => void) | undefined;
   let focusBar: (() => void) | undefined;
+  // Only the layout with cards beside records offers this.
+  let point: ((targets: Pointed[]) => void) | undefined;
+  const pointAi = () => (s.aiEnabled && aiLayout() === "anchored" ? point : undefined);
+  const registerAi = (focus: () => void, given?: (targets: Pointed[]) => void) => { focusAi = focus; point = given; };
   const openAi = () => {
     if (aiOpen() && aiLayout() === "anchored") focusBar?.();
     else if (aiOpen() || !opens()) focusAi?.();
     else setAiOpen(true);
   };
+  // Other layouts ask in a new thread of their own about the records.
+  const askAbout = (targets: Pointed[]) => {
+    const point = pointAi();
+    if (point) return point(targets);
+    const [first, ...rest] = targets;
+    if (!first) return;
+    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route }).id;
+    openAi();
+  };
+  // Closed without a message, that thread goes, so the next one isn't about the record.
+  let asked: string | undefined;
+  createEffect(on(aiOpen, (open) => {
+    if (open || !asked) return;
+    const thread = s.ai.find(asked);
+    asked = undefined;
+    if (thread && !thread.runs.length && !thread.busy && !thread.queued.length) s.ai.close(thread.id);
+  }, { defer: true }));
+  onCleanup(s.ai.onAskAbout((ref, label, kind) => {
+    const pointed = pointedRef(ref, label, route(), document, kind);
+    if (pointed) askAbout([pointed]);
+  }));
+  const pointer = trackPointer();
+  onCleanup(pointer.stop);
+
+  // Shift+click picks records for Ctrl+J; a plain click or Escape drops
+  // them. The press is stopped too, so it neither starts a drag nor, on the
+  // calendar, a new event.
+  const picks = createPicks();
+  createEffect(on(store, () => queueMicrotask(picks.paint), { defer: true }));
+  const pickable = (e: MouseEvent) => {
+    const target = e.target as Element;
+    if (!s.aiEnabled || e.button !== 0 || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || isTyping(target)) return null;
+    return recordAt(target);
+  };
+  const onPickPress = (e: PointerEvent) => {
+    if (!pickable(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  // Space on a button clicks it on key up; after Shift+Space picked it, that click is dropped.
+  let spacePicked = false;
+  const onSpaceUp = (e: KeyboardEvent) => { if (e.key === " ") nextTask(() => (spacePicked = false)); };
+  const onPickClick = (e: MouseEvent) => {
+    if (spacePicked && e.detail === 0) {
+      spacePicked = false;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const record = pickable(e);
+    if (record) {
+      e.preventDefault();
+      e.stopPropagation();
+      picks.toggle(record.dataset.ref!);
+    } else if (!e.shiftKey && !inAi(e.target)) picks.clear();
+  };
+  document.addEventListener("pointerdown", onPickPress, true);
+  document.addEventListener("click", onPickClick, true);
+  document.addEventListener("keyup", onSpaceUp, true);
+  onCleanup(() => {
+    document.removeEventListener("pointerdown", onPickPress, true);
+    document.removeEventListener("click", onPickClick, true);
+    document.removeEventListener("keyup", onSpaceUp, true);
+    picks.clear();
+  });
   // The thread a card was opened in full on; the bar closes with it.
   const [expanded, setExpanded] = createSignal<string>();
   const expand = (id: string) => { setExpanded(id); setAiOpen(true); };
@@ -335,12 +406,36 @@ export function Shell(props: { store: Store }) {
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
-      if (aiOpen() && (e.target as Element | null)?.closest?.("[data-ai-ui]")) setAiOpen(false);
+      // A card the key opened has focus, so from an empty AI field the
+      // pointer still counts; a frame relays its keys from its iframe.
+      const fromAi = inAi(e.target);
+      const active = document.activeElement;
+      const drafting = fromAi && active instanceof HTMLTextAreaElement && !!active.value.trim();
+      const picked = picks.pointed(route());
+      const targets = picked.length || (pointAi() && !drafting) ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
+      picks.clear();
+      if (targets.length) askAbout(targets);
+      else if (aiOpen() && fromAi) setAiOpen(false);
       else openAi();
       return;
     }
     // Typing to the AI is not a screen shortcut.
     if ((e.target as Element | null)?.closest?.("[data-ai-ui]")) return;
+    if (e.key === "Escape" && picks.size) {
+      e.preventDefault();
+      picks.clear();
+      return;
+    }
+    // Before the list keys, where Space checks a task off.
+    if (e.key === " " && e.shiftKey && !mod && !e.altKey && s.aiEnabled && screenKey(e)) {
+      const record = recordAt(document.activeElement);
+      if (record) {
+        e.preventDefault();
+        spacePicked = true;
+        picks.toggle(record.dataset.ref!);
+        return;
+      }
+    }
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
@@ -608,6 +703,7 @@ export function Shell(props: { store: Store }) {
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
+        <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} />
       </header>
       {/* The narrow banner below says it there; each row's notice is not a live region. */}
       <Show when={!narrow()}>
@@ -638,7 +734,7 @@ export function Shell(props: { store: Store }) {
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
             <ChevronDown size={12} class="caret" aria-hidden="true" />
           </button>
-          {/* Phones have search in the top bar and the capture button over the page. */}
+          {/* Phones have search in the top bar and capture in the bottom bar. */}
           <Show when={!narrow()}>
             <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
           </Show>
@@ -681,21 +777,19 @@ export function Shell(props: { store: Store }) {
       </aside>
       <main class="content">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
-      <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed fallback={
-        <button type="button" class="capture-fab" onClick={openTray} aria-label="Capture"><MessageCircle size={22} /></button>
-      }>{(date) => (
+      <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
         <DayTray store={s} nav={nav} date={date} offset={0} route={route} docked onClose={() => setChatOpen(false)} />
       )}</Show>
       {/* Docked, or a card opened in full from the beside-changes layout. */}
       <Show when={aiOpen() && store().aiEnabled && (aiLayout() === "docked" || aiLayout() === "anchored")}>
         <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={aiLayout() === "anchored" ? expanded() : undefined}
-          register={(focus) => { if (aiLayout() === "docked") focusAi = focus; else focusBar = focus; }} />
+          register={(focus) => { if (aiLayout() === "docked") registerAi(focus); else focusBar = focus; }} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-        <AnchoredAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} onExpand={expand} chatOpen={aiOpen()} />
+        <AnchoredAi store={s} nav={nav} route={route} register={registerAi} onExpand={expand} chatOpen={aiOpen()} />
       </Show>
       <Show when={store().aiEnabled && aiLayout() === "command"}>
-        <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
+        <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={registerAi} />
       </Show>
       <Show when={!narrow()}>
       <footer class="status">
@@ -709,7 +803,7 @@ export function Shell(props: { store: Store }) {
         </Show>
         <span class="spacer" />
         <Show when={store().aiEnabled && aiLayout() === "inplace"}>
-          <InPlaceAi store={s} nav={nav} route={route} register={(focus) => (focusAi = focus)} />
+          <InPlaceAi store={s} nav={nav} route={route} register={registerAi} />
         </Show>
         {/* Cards close; the changes they proposed still wait on the screens. */}
         <Show when={store().aiEnabled && aiLayout() === "anchored"}>
@@ -725,7 +819,7 @@ export function Shell(props: { store: Store }) {
       </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} moreOpen={moreOpen()} badge={aiBadge()} onMore={() => setMoreOpen(true)} />
+        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         <DialogContent class="more-sheet" sheet={false}>

@@ -308,7 +308,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         ) : (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} />}>
             <Match when={row.kind === "now" && row}>{(r) => (
-              <li class="tl-row now" data-row data-task-id={r().task.id}><time>{clock(r().at, tf(), tz())}</time><i />
+              <li class="tl-row now" data-row data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-now">
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
                   <div class="tl-meta">
@@ -403,22 +403,22 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
   return (
     <Switch>
       <Match when={props.row.kind === "done" && props.row}>{(r) => (
-        <li class="tl-row done"><time>{time()}</time><i />
+        <li class="tl-row done" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button></li>
       )}</Match>
       <Match when={props.row.kind === "missed" && props.row}>{(r) => (
-        <li class="tl-row missed"><time>{time()}</time><i />
+        <li class="tl-row missed" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
           <small>not done</small></li>
       )}</Match>
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
-        <li class="tl-row planned"><time>{time()}</time><i />
+        <li class="tl-row planned" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
           <small>{fmtMinutes(r().minutes)}</small>
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
-        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"}><time>{time()}</time><i />
+        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
           <small>{r().event.feed?.name ?? "event"}</small></li>
       )}</Match>

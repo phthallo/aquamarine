@@ -751,6 +751,9 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
     <DropdownMenu>
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
+        <Show when={props.store.aiEnabled}>
+          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, props.title || "Untitled")}>Ask about this</DropdownMenuItem>
+        </Show>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={!!props.store.pages.get(props.pageId)?.template} onChange={(on: boolean) => setTemplate(props.store, props.pageId, on)}>Use as template</DropdownMenuCheckboxItem>

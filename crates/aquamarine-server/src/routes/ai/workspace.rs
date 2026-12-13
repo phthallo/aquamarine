@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::history;
 use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
@@ -88,6 +89,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     "routines_advance",
     "routines_defer",
     "routines_abandon",
+    history::RECORDS_HISTORY,
 ];
 /// Run at once by `publication`, outside the change list.
 pub(super) const PUBLICATION_TOOLS: &[&str] =
@@ -513,6 +515,17 @@ pub(super) fn tools() -> Vec<Tool> {
             "Stop a routine's running run: the current step is skipped and the run ends.",
             only_id,
             &["id"],
+        ),
+        tool(
+            history::RECORDS_HISTORY,
+            ANY_READ,
+            "What changed in a task, event, note or project: its changes, newest first, each with its time, who made it (a member, the AI, or a client) and the names of the fields it changed, then the current values of those fields unless the record is end-to-end encrypted. For a repeating event, also the date of its previous occurrence and that day's linked note.",
+            json!({
+                "kind": { "type": "string", "enum": ["task", "event", "page", "project"], "description": "page is a note" },
+                "id": id,
+                "limit": { "type": "integer", "minimum": 1, "maximum": history::HISTORY_LIMIT, "description": "How many changes, 10 if left out" },
+            }),
+            &["kind", "id"],
         ),
     ]
 }
@@ -1325,6 +1338,7 @@ async fn result(
                 .collect::<Result<Vec<_>, sqlx::Error>>()?
                 .into()
         }
+        history::RECORDS_HISTORY => history::history(conn, ws, args).await?,
         "projects_create" => {
             let params = project_params(args);
             let project =

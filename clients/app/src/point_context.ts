@@ -1,5 +1,5 @@
 import type { AiContext } from "./types";
-import { collectContext } from "./screens/ai_bar";
+import { collectContext, parseRef } from "./screens/ai_bar";
 
 // What an element the user dropped a new AI thread onto is about, on any
 // screen: the context sent with the thread's messages, a short label for
@@ -8,7 +8,10 @@ import { collectContext } from "./screens/ai_bar";
 export interface Pointed {
   context: AiContext;
   label: string;
-  el: Element;
+  // What sort of record it is, for the card's head, such as "Calendar".
+  kind?: string;
+  // Missing for a record asked about from a menu when it isn't on screen.
+  el?: Element;
   anchor?: string;
   route: string;
 }
@@ -26,7 +29,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimE
 export const attrIs = (name: string, value: string) => `[${name}="${value.replace(/["\\]/g, "\\$&")}"]`;
 
 function labelOf(el: Element) {
-  return squash(el.getAttribute("aria-label")) || squash(el.querySelector(".title, h1, h2, h3, .name")?.textContent) || squash(el.textContent);
+  return squash(el.getAttribute("data-ref-label")) || squash(el.getAttribute("aria-label")) || squash(el.querySelector(".title, .vtitle, .tl-title, .block > .n, h1, h2, h3, .name")?.textContent) || squash(el.textContent);
 }
 
 function dayLabel(date: string) {
@@ -44,20 +47,57 @@ function routeOf(el: Element, fallback: string) {
   return el.closest<HTMLElement>("[data-route]")?.dataset.route || fallback;
 }
 
+// The card-head name of each `data-ref` kind. An extension record's element
+// names its extension in `data-ref-kind`.
+const KIND_NAMES: Record<string, string> = { task: "Task", event: "Calendar", page: "Note", project: "Project", day: "Day", record: "Record" };
+
+// The closest element around `el` that stands for a record or a day.
+export function recordAt(el: Element | null | undefined): HTMLElement | null {
+  if (!el || el.closest("[data-ai-ui]")) return null;
+  for (let at = el.closest<HTMLElement>("[data-ref]"); at; at = at.parentElement?.closest<HTMLElement>("[data-ref]") ?? null) {
+    if (parseRef(at.dataset.ref)) return at;
+  }
+  return null;
+}
+
+// The context for one record, from its ref. An extension record goes as its
+// ref, with the label shown for it: its collection may be end-to-end
+// encrypted, and the label then is all the server learns of it. Whether the
+// label may go is decided when a message is sent.
+function refContext(context: AiContext, ref: NonNullable<ReturnType<typeof parseRef>>, label = "") {
+  context[ref.key] = [ref.id];
+  if (ref.kind === "record" && label) context.labels = { [ref.id]: label };
+  // Until the server reads `days`, the day also goes as text, as a dropped thread's does.
+  if (ref.kind === "day") context.selection = `The day ${ref.id} (${dayName(ref.id)})`;
+}
+
+// A record asked about by its ref, such as from a menu; `el` when it shows.
+export function pointedRef(ref: string, label: string, route: string, doc: Document = document, kindName?: string): Pointed | null {
+  const parsed = parseRef(ref);
+  if (!parsed) return null;
+  const shown = [...doc.querySelectorAll(attrIs("data-ref", ref))].filter((e) => !e.closest("[data-ai-ui]"));
+  const el = shown.find((e) => e.closest(".content")) || shown[0];
+  if (el) return contextAt(el, route);
+  const context = collectContext(route, false);
+  const shownLabel = cut(squash(label), LABEL_LIMIT);
+  refContext(context, parsed, shownLabel);
+  const name = kindName || KIND_NAMES[parsed.kind];
+  return { context, label: shownLabel || name, kind: name, anchor: attrIs("data-ref", ref), route };
+}
+
 export function contextAt(target: Element | null, fallbackRoute: string): Pointed | null {
   const el = target?.closest("[data-ai-ui]") ? null : target;
   if (!el || !el.isConnected) return null;
   const route = routeOf(el, fallbackRoute);
   const context = collectContext(route, false);
 
-  const ref = el.closest<HTMLElement>("[data-ref]");
+  const ref = recordAt(el);
   if (ref) {
-    const [kind, id] = ref.dataset.ref!.split(":");
-    const key = kind === "task" ? "task_ids" : kind === "event" ? "event_ids" : kind === "page" ? "page_ids" : null;
-    if (key && id) {
-      context[key] = [id];
-      return { context, label: cut(labelOf(ref), LABEL_LIMIT) || kind, el: ref, anchor: attrIs("data-ref", ref.dataset.ref!), route };
-    }
+    const parsed = parseRef(ref.dataset.ref)!;
+    const label = parsed.kind === "day" ? dayLabel(parsed.id) : cut(labelOf(ref), LABEL_LIMIT);
+    refContext(context, parsed, label);
+    const name = ref.dataset.refKind || KIND_NAMES[parsed.kind];
+    return { context, label: label || name, kind: name, el: ref, anchor: attrIs("data-ref", ref.dataset.ref!), route };
   }
 
   const day = el.closest<HTMLElement>("[data-date]");
@@ -80,4 +120,89 @@ export function contextAt(target: Element | null, fallbackRoute: string): Pointe
   const pane = el.closest(".leaf");
   const heading = squash(pane?.querySelector(".wtab[aria-selected=true] .title, h1")?.textContent) || squash(document.querySelector(".content h1")?.textContent);
   return { context, label: heading || "This screen", el: pane || el, route };
+}
+
+// Where the pointer last was in the window, or null once it left. An
+// iframe it went into stands in for it, since the frame's own pointer
+// events never reach this document.
+export function trackPointer(doc: Document = document) {
+  let at: { x: number; y: number } | null = null;
+  let frame: Element | null = null;
+  const move = (e: PointerEvent) => { at = { x: e.clientX, y: e.clientY }; frame = null; };
+  const out = (e: MouseEvent) => {
+    const next = e.relatedTarget as Element | null;
+    if (!next) at = null;
+    frame = next?.tagName === "IFRAME" ? next : null;
+  };
+  doc.addEventListener("pointermove", move, { passive: true });
+  doc.addEventListener("mouseout", out, { passive: true });
+  return {
+    // The element under the pointer, skipping AI surfaces and their lines.
+    element(): Element | null {
+      if (frame?.isConnected) return frame;
+      if (!at) return null;
+      return doc.elementsFromPoint(at.x, at.y).find((e) => !e.closest("[data-ai-ui], .ai-wires")) || null;
+    },
+    stop() {
+      doc.removeEventListener("pointermove", move);
+      doc.removeEventListener("mouseout", out);
+    }
+  };
+}
+
+export const MAX_PICKED = 20;
+
+// The outermost element on screen for each ref, outside AI surfaces: a row
+// and the title inside it can carry the same ref.
+function shownFor(ref: string, doc: Document) {
+  const selector = attrIs("data-ref", ref);
+  return [...doc.querySelectorAll(selector)].filter((e) => !e.closest("[data-ai-ui]") && !e.parentElement?.closest(selector));
+}
+
+// Records picked with Shift+click or Shift+Space, by ref in the order
+// picked, so a record the screen draws anew stays picked. `paint` outlines
+// what shows of them.
+export function createPicks(doc: Document = document) {
+  let refs: string[] = [];
+  const paint = () => {
+    const shown = new Set(refs.flatMap((ref) => shownFor(ref, doc)));
+    for (const el of doc.querySelectorAll(".ai-picked")) if (!shown.has(el)) el.classList.remove("ai-picked");
+    for (const el of shown) el.classList.add("ai-picked");
+  };
+  return {
+    get size() { return refs.length; },
+    toggle(ref: string) {
+      if (refs.includes(ref)) refs = refs.filter((r) => r !== ref);
+      else if (refs.length < MAX_PICKED) refs = [...refs, ref];
+      paint();
+    },
+    clear() {
+      if (!refs.length) return;
+      refs = [];
+      paint();
+    },
+    paint,
+    // Each picked record as Ctrl+J asks about it, the first one first.
+    pointed(route: string): Pointed[] {
+      return refs.flatMap((ref) => {
+        const el = shownFor(ref, doc)[0];
+        return (el ? contextAt(el, route) : pointedRef(ref, "", route, doc)) || [];
+      });
+    }
+  };
+}
+
+// What Ctrl+J asks about, in order: the picked records, else the record or
+// day under the pointer, else the focused one. Empty when none of them is
+// one, and the AI bar opens as before. While typing, the pointer is left
+// out: it often rests on something unrelated to the text being written.
+export function pointTargets(o: { picked: Pointed[]; under: Element | null; focused: Element | null; route: string }): Pointed[] {
+  if (o.picked.length) return o.picked;
+  const typing = !!o.focused?.closest("input, textarea, select, [contenteditable=true], .cm-editor");
+  for (const el of typing ? [o.focused] : [o.under, o.focused]) {
+    const record = recordAt(el);
+    const pointed = record && contextAt(record, o.route);
+    if (pointed) return [pointed];
+  }
+  return [];
 }

@@ -4,6 +4,7 @@ import type { ProposedRecord } from "./extensions/host";
 import { SEALED_NOTE_WRITES, type Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
 import { note } from "./notify";
+import { allowedLabels } from "./suggest_setting";
 
 export type Verb = "apply" | "reject" | "undo";
 export interface Bulk {
@@ -42,14 +43,20 @@ export interface Thread {
   stopAsked?: boolean;
   context?: AiContext | undefined;
   label?: string | undefined;
+  // What sort of record the label names, such as "Calendar".
+  kind?: string | undefined;
   anchor?: string | undefined;
+  // Selectors of the other records asked about along with the anchor.
+  also?: string[] | undefined;
+  // The labels of the records asked about after the first, in order.
+  others?: string[] | undefined;
   route?: string | undefined;
   parent?: string | undefined;
 }
 
 export interface Queued { id: string; prompt: string; context: AiContext }
 
-export interface Branch { context?: AiContext | undefined; label?: string | undefined; anchor?: string | undefined; route?: string | undefined; parent?: string | undefined }
+export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent">;
 
 let threadCount = 0;
 let queuedCount = 0;
@@ -109,6 +116,18 @@ export class AiSession {
     return thread;
   }
 
+  // "Ask about this" in a record's menu: the shell opens the AI about the
+  // record with the `data-ref` given, beside it when it shows.
+  // `kind` names an extension record's extension.
+  private about: ((ref: string, label: string, kind?: string) => void) | null = null;
+  onAskAbout(handler: (ref: string, label: string, kind?: string) => void) {
+    this.about = handler;
+    return () => { if (this.about === handler) this.about = null; };
+  }
+  askAbout(ref: string, label: string, kind?: string) {
+    this.about?.(ref, label, kind);
+  }
+
   focus(id: string) {
     if (this.active === id || !this.find(id)) return;
     this.active = id;
@@ -149,6 +168,10 @@ export class AiSession {
     const thread = this.find(threadId) || this.thread;
     const context = { ...mergeContext(thread.context, screen) };
     for (const part of off) delete context[part];
+    const labels = labelsFor(context.labels, context.records);
+    delete context.labels;
+    const allowed = labels && (await allowedLabels(this.store, labels));
+    if (allowed) context.labels = allowed;
     return this.send(thread, prompt, context);
   }
 
@@ -561,13 +584,23 @@ export class AiSession {
 export function mergeContext(base: AiContext | undefined, now: AiContext): AiContext {
   if (!base) return now;
   const out: AiContext = { ...now, ...base };
-  for (const key of ["task_ids", "event_ids", "page_ids"] as const) {
-    const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])];
+  for (const key of ["task_ids", "event_ids", "page_ids", "project_ids", "days", "records"] as const) {
+    // The server reads at most 20 of each.
+    const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])].slice(0, 20);
     if (ids.length) out[key] = ids;
   }
+  const labels = labelsFor({ ...now.labels, ...base.labels }, out.records);
+  if (labels) out.labels = labels;
+  else delete out.labels;
   const selection = [base.selection, now.selection].filter(Boolean).join("\n\n");
   if (selection) out.selection = selection;
   return out;
+}
+
+// The labels of the records given only, or undefined when none is left.
+function labelsFor(labels: Record<string, string> | undefined, records: string[] | undefined) {
+  const kept = Object.entries(labels || {}).filter(([ref]) => records?.includes(ref));
+  return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);

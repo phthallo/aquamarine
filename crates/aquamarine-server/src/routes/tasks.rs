@@ -188,6 +188,41 @@ pub(crate) struct Fields {
     pub(crate) reminded_at: Option<NaiveDateTime>,
 }
 
+impl Fields {
+    /// The names of the fields that differ from `before`, leaving out
+    /// those the server keeps for itself and the task's place in a list.
+    pub(crate) fn changed_from(&self, before: &Fields) -> Vec<&'static str> {
+        [
+            ("title", self.title != before.title),
+            ("notes", self.notes != before.notes),
+            ("status", self.status != before.status),
+            ("priority", self.priority != before.priority),
+            ("due_on", self.due_on != before.due_on),
+            ("scheduled_at", self.scheduled_at != before.scheduled_at),
+            (
+                "duration_minutes",
+                self.duration_minutes != before.duration_minutes,
+            ),
+            ("recurrence", self.recurrence != before.recurrence),
+            ("project_id", self.project_id != before.project_id),
+            ("parent_id", self.parent_id != before.parent_id),
+            ("page_id", self.page_id != before.page_id),
+            ("location", self.location != before.location),
+            ("category", self.category != before.category),
+            ("record_refs", self.record_refs != before.record_refs),
+            (
+                "reminder_minutes",
+                self.reminder_minutes != before.reminder_minutes,
+            ),
+            ("paused_at", self.paused_at != before.paused_at),
+        ]
+        .into_iter()
+        .filter(|(_, changed)| *changed)
+        .map(|(name, _)| name)
+        .collect()
+    }
+}
+
 impl Default for Fields {
     /// A new task: the column defaults.
     fn default() -> Self {
@@ -790,6 +825,7 @@ pub(crate) async fn save(
     } else {
         changes.updated("Task", task.id);
     }
+    changes.changed_fields("Task", task.id, &task.f.changed_from(&before.f));
     if task.f.status != before.f.status {
         changes.status_changed("Task", task.id);
         // The parent's subtask count changed.

@@ -689,8 +689,31 @@ export function runFrame(root, port, keys, own) {
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
   });
 
+  // The record under the pointer or with focus, so the app's AI key can ask
+  // about it: the app sees only this frame, not what is in it.
+  var pointed = "";
+  var record = (el) => (el && el.closest && root.contains(el) ? el.closest("[data-record]") : null);
+  var recordLabel = (el) => (el.querySelector("strong, h1, h2, h3")?.textContent || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  var point = (el) => {
+    var ref = el?.dataset.record || "";
+    if (ref === pointed) return;
+    pointed = ref;
+    port.post({ t: "point", ref, label: el ? recordLabel(el) : "" });
+  };
+  root.addEventListener("pointerover", (e) => point(record(e.target)));
+  root.addEventListener("focusin", (e) => point(record(e.target)));
+  doc.documentElement.addEventListener("pointerleave", () => { if (!root.contains(doc.activeElement) || !record(doc.activeElement)) point(null); });
+
   root.addEventListener("click", (e) => {
     var target = e.target;
+    var ask = target.closest("[data-ask]");
+    if (ask) {
+      e.preventDefault();
+      ask.closest("details")?.removeAttribute("open");
+      var about = record(ask);
+      if (about) port.post({ t: "ask", ref: about.dataset.record, label: recordLabel(about) });
+      return;
+    }
     var tag = target.closest("button[data-tag]");
     if (tag) { e.preventDefault(); port.post({ t: "tag", name: tag.dataset.tag || "" }); return; }
     var go = target.closest("[data-go]");

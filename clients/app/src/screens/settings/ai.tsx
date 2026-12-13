@@ -224,7 +224,7 @@ function MistakeChecks(props: { store: Store; enabled: boolean }) {
   );
 }
 
-const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People" };
+const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People", file: "Filing journal entries" };
 const AUTONOMY: SegmentOption<Autonomy>[] = [["off", "Off"], ["suggest", "Suggest"], ["auto", "Auto", undefined, "Applies these without asking"]];
 
 function SuggestionKinds(props: { store: Store }) {
