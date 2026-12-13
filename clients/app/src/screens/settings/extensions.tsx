@@ -223,10 +223,23 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
     const body = state.enabled ? "It stays on for your other devices. To turn it off everywhere, use its switch." : "Its settings on this device are removed.";
     if (await confirm(`Uninstall ${state.manifest.name} from this device?`, { body, action: "Uninstall here", danger: true })) await attempt(() => host()!.uninstall(state.id));
   }
-  const hint = (state: ExtensionState) => {
-    const scopes = host()!.scopesOf(state.id);
-    // A stopped extension's error has its own line, and its description goes.
-    return [!state.error && state.manifest.description, scopes.length ? scopes.map(labelIn(host()!)).join(", ") : "No data access", sourceOf(state)].filter(Boolean).join(" · ");
+  // A stopped extension's error has its own line, and its description goes.
+  const hint = (state: ExtensionState) => (state.error ? null : state.manifest.description);
+  // What it may read and change, as two short lists, then where a copy
+  // that is not the official one came from.
+  const access = (state: ExtensionState) => {
+    const labels = host()!.scopesOf(state.id).map(labelIn(host()!));
+    const after = (verb: string) => labels.filter((l) => l.startsWith(`${verb} `)).map((l) => l.slice(verb.length + 1));
+    const reads = after("Read");
+    const changes = after("Change");
+    const other = labels.filter((l) => !/^(Read|Change) /.test(l));
+    return [
+      reads.length && `Reads ${reads.join(", ")}`,
+      changes.length && `Changes ${changes.join(", ")}`,
+      ...other,
+      !labels.length && "No data access",
+      !state.official && sourceOf(state)
+    ].filter(Boolean).join(" · ");
   };
   const replacementFor = (id: string) => host()?.replacements(index() || []).find((entry) => entry.id === id);
 
@@ -240,6 +253,8 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
             ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
             label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.official}> <Verified /></Show><Show when={state.error}><span class="row-warning">{state.error}</span></Show></>}
             hint={hint(state)}
+            clamp
+            detail={access(state)}
           >
             <div class="row">
               <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
