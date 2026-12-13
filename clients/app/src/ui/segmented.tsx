@@ -2,8 +2,8 @@ import { For, type JSX } from "solid-js"
 
 import { cn } from "~/lib/utils"
 
-// [value, content, name]: give a name when the content is an icon.
-type SegmentOption<T extends string> = readonly [T, JSX.Element, string?]
+// [value, content, name, tooltip]: give a name when the content is an icon.
+type SegmentOption<T extends string> = readonly [T, JSX.Element, (string | undefined)?, string?]
 
 type SegmentedProps<T extends string> = {
   id?: string | undefined
@@ -19,12 +19,12 @@ type SegmentedProps<T extends string> = {
 
 const Segmented = <T extends string>(props: SegmentedProps<T>) => (
   <div id={props.id} class={cn("segment", props.class)} role="group" aria-label={props.label} aria-labelledby={props.labelledBy} title={props.title}>
-    <For each={props.options}>{([value, content, name]) => (
+    <For each={props.options}>{([value, content, name, tooltip]) => (
       <button
         type="button"
         aria-pressed={props.value === value}
         aria-label={name}
-        title={name}
+        title={tooltip ?? name}
         disabled={props.disabled}
         onClick={() => { if (props.value !== value) props.onChange(value) }}
       >

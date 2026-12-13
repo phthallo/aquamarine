@@ -8,7 +8,7 @@ import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
-import { Segmented } from "~/ui/segmented";
+import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, useLoad } from "./row";
 import { Workflows } from "./workflows";
 import { ManagersOnly, PrefRow } from "./prefs";
@@ -16,6 +16,7 @@ import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAi
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
 import { saveSums, sumsOn } from "../../line_values/setting";
+import { fitText } from "~/lib/fit_text";
 
 const LAYOUT_HINT: Record<AiLayout, string> = {
   anchored: "Answers float beside what they changed. Set per device.",
@@ -83,7 +84,8 @@ export function AiSettingsPanel(props: { store: Store }) {
             </select>
           </Row>
           <Row label="Instructions" hint="Sent with every request." block>
-            <textarea rows={4} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
+            <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} ref={(el) => queueMicrotask(() => fitText(el))}
+              onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
           <Row label="About me" hint="Sent with every request, followed by the note titled “memory”." block>
             <textarea rows={3} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
@@ -223,7 +225,7 @@ function MistakeChecks(props: { store: Store; enabled: boolean }) {
 }
 
 const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People" };
-const AUTONOMY: [Autonomy, string][] = [["off", "Off"], ["suggest", "Suggest"], ["auto", "Auto"]];
+const AUTONOMY: SegmentOption<Autonomy>[] = [["off", "Off"], ["suggest", "Suggest"], ["auto", "Auto", undefined, "Applies these without asking"]];
 
 function SuggestionKinds(props: { store: Store }) {
   const [autonomy, setAutonomy] = createSignal(savedAutonomy(props.store));
@@ -234,7 +236,6 @@ function SuggestionKinds(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Suggestion kinds</h2>
-      <p class="group-hint">Auto applies a kind you rarely undo without asking.</p>
       <For each={POLICY_KINDS}>{(kind) => (
         <Row label={KIND_LABEL[kind]}>
           <Segmented label={`${KIND_LABEL[kind]} suggestions`} options={AUTONOMY} value={autonomy()[kind]} onChange={(value) => choose(kind, value)} />
