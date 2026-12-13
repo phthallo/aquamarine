@@ -2630,6 +2630,7 @@ export class Store extends EventTarget {
   async completeTask(id: string) {
     const task = this.patchTask(id, { status: "done", completed_at: new Date().toISOString() });
     this.enqueue({ kind: "task.complete", id });
+    this.syncTaskLines(id, true);
     return task;
   }
 
@@ -2638,7 +2639,14 @@ export class Store extends EventTarget {
     const known = this.tasks.get(id) ?? [...this.subtasks.values()].flat().find((t) => t.id === id);
     const task = this.patchTask(id, { status: known?.scheduled_at ? "planned" : "inbox", completed_at: null });
     this.enqueue({ kind: "task.reopen", id });
+    this.syncTaskLines(id, false);
     return task;
+  }
+
+  // Imported late: task_lines reaches the store through links. A failed
+  // sync leaves the note as it was.
+  private syncTaskLines(id: string, done: boolean) {
+    void import("./task_lines").then((m) => m.syncTaskLines(this, id, done)).catch(() => {});
   }
 
   async deleteTask(id: string) {
