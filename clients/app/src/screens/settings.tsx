@@ -556,7 +556,6 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
         <div class="group">
           <ManagersOnly store={props.store}>
             <Connections store={props.store} />
-            <PrefRow store={props.store} name="sync_interval_minutes" label="Sync every" />
             <CalendarFeeds store={props.store} />
           </ManagersOnly>
         </div>

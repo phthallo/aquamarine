@@ -7,6 +7,7 @@ import { fmtRelative } from "../../format";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { Row, SettingsList, useLoad } from "./row";
+import { PrefRow } from "./prefs";
 
 // The server's connection statuses.
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -90,12 +91,17 @@ export function Connections(props: { store: Store }) {
   async function sync(p: Provider) {
     if (await syncNow(props.store, p)) await load();
   }
+  // Integrations this server has no credentials for can't be connected, so
+  // they are named once below instead of listed with nothing to press.
+  const offered = () => providers()?.filter((p) => p.configured || p.connection);
+  const missing = () => (providers() || []).filter((p) => !p.configured && !p.connection).map((p) => p.name);
   return (
-    <SettingsList items={providers()} error={error()} retry={load} empty="This server offers no integrations." label="Integrations">{(p) => (
+    <>
+    <SettingsList items={offered()} error={error()} retry={load} empty="No integrations to connect" label="Integrations">{(p) => (
       <>
         <Row label={p.name} hint={p.connection ? status(p) : p.summary}>
           <div class="row">
-            <Switch fallback={<span class="muted" title="Set the provider credentials on the server">Not set up on this server</span>}>
+            <Switch>
               <Match when={p.connection}>{(c) => (
                 <>
                   <ConnectionChip status={c().status} />
@@ -123,5 +129,10 @@ export function Connections(props: { store: Store }) {
         </Show>
       </>
     )}</SettingsList>
+    <Show when={missing().length}>
+      <p class="muted" title="Set the provider credentials on the server">Not set up on this server: {missing().join(", ")}</p>
+    </Show>
+    <PrefRow store={props.store} name="sync_interval_minutes" label="Sync every" />
+    </>
   );
 }
