@@ -11,7 +11,6 @@
 use std::time::Duration;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -408,15 +407,8 @@ pub(crate) async fn workspace(
         preferences: row.try_get("preferences")?,
         onboarded_at: row.try_get("onboarded_at")?,
     };
-    let ws = Ws::new(&account, zone_of(&account));
+    let ws = Ws::new(&account, time::zone_of(&account.preferences));
     Ok(Some((account, ws)))
-}
-
-fn zone_of(account: &Account) -> Tz {
-    time::zone(&preferences::text(&preferences::get(
-        &account.preferences,
-        "timezone",
-    )))
 }
 
 /// A request body for [`request`].
