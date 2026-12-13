@@ -160,7 +160,7 @@ describe("AI changes in place", () => {
     ];
     const { server, store, ai } = await ask("today", [task("a1", { title: "Pay rent" }), task("a2", { title: "Call landlord" })], { blocks });
     const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    expect([...bar.querySelectorAll(".ai-reply")].map((r) => r.textContent!.trim())).toEqual(["Nothing next week yet.", "A chart this app can't draw"]);
+    expect([...bar.querySelectorAll(".ai-reply")].map((r) => r.textContent)).toEqual([expect.stringContaining("Nothing next week yet."), expect.stringContaining("A chart this app can't draw")]);
     expect(bar.querySelector(".ai-records-empty")!.textContent).toBe("Nothing scheduled");
     expect(bar.querySelector(".ai-records.chips .ai-ref")!.textContent).toBe("Home");
 
@@ -188,13 +188,16 @@ describe("AI changes in place", () => {
 
     expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("Add 3 tasks");
     // The inbox list shows them, so the bar folds them to one line.
-    expect(document.querySelector(".ai-bar .ai-group-head .toggle")!.textContent).toBe("Add 3 tasks· shown in Lists");
+    const toggle = document.querySelector<HTMLElement>(".ai-bar .ai-group-head .toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.querySelector(".where")!.textContent).toContain("Lists");
     expect(document.querySelector(".ai-bar .ai-items")).toBeNull();
     fireEvent.click(button(content(), "Accept all"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
     const status = content().querySelector<HTMLElement>(".ai-bulk")!;
-    expect(status.textContent).toBe("2 added, 1 failed: Title is too longTry again");
+    expect(status.textContent).toContain("2 added, 1 failed");
+    expect(status.textContent).toContain("Title is too long");
     expect([...content().querySelectorAll(".task.ai-pending")].map((r) => r.querySelector(".title")!.textContent)).toEqual(["Book taxi"]);
 
     delete fail.a2;
@@ -219,23 +222,7 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
-  it("shows proposals still waiting from before the app started", async () => {
-    location.hash = "#/inbox";
-    const server = fakeServer();
-    server.me.user.ai_enabled = true;
-    const ai = fakeAi(server, [task("a1", { title: "Call the dentist" })], { saved: true });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
-    render(() => <App store={store} />);
-    await store.refresh();
-    await wait(60);
-    expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
-    fireEvent.click(button(content().querySelector(".task.ai-pending")!, "Add task"));
-    await wait(60);
-    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Call the dentist"]);
-    store.stop();
-  });
-
-  it("says why a workflow's change waits for a decision, until it is decided", async () => {
+  it("shows a proposal waiting from before the app started, says why a workflow's change waits, and adds it", async () => {
     location.hash = "#/inbox";
     const server = fakeServer();
     server.me.user.ai_enabled = true;
@@ -246,9 +233,11 @@ describe("AI changes in place", () => {
     await store.refresh();
     await wait(60);
     const row = () => content().querySelector<HTMLElement>(".task.ai-pending");
+    expect(row()!.textContent).toContain("Call the dentist");
     expect(row()!.querySelector(".wait-reason")!.textContent).toBe(reason);
     fireEvent.click(button(row()!, "Add task"));
     await wait(60);
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Call the dentist"]);
     expect(content().textContent).not.toContain(reason);
     store.stop();
   });

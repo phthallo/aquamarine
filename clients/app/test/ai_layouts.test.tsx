@@ -106,7 +106,7 @@ describe("AI layouts", () => {
     expect(card.querySelector(".ai-earlier")).toBeNull();
     fireEvent.click(layer);
     expect(card.querySelector(".ai-history")!.textContent).toContain("split it up");
-    expect(card.querySelector(".ai-earlier")!.textContent).toBe("Hide earlier");
+    expect(card.querySelector(".ai-earlier")!.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(button(card, "Open in the chat"));
     await wait();

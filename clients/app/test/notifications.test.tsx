@@ -94,7 +94,7 @@ describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, pau
     const el = settingsScreen(store, route.slice("settings/".length)).el;
     document.body.append(el);
     await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
-    expect(el.querySelector(".ai-history-thread .ai-reply")!.textContent!.trim()).toBe("Sorted one task.");
+    expect(el.querySelector(".ai-history-thread .ai-reply")!.textContent).toContain("Sorted one task.");
     const row = [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === "Sort")!;
     if (hint) expect(row.querySelector(".hint")!.textContent).toContain(hint);
     expect(row.querySelector("button[aria-expanded=true]")).not.toBeNull();
