@@ -771,6 +771,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       setTick((n) => n + 1);
     },
     shortcut(e) {
+      if (e.key === "Escape" && trayOpen()) {
+        e.preventDefault();
+        setTrayOpen(false);
+        el.querySelector<HTMLElement>('.tabs [aria-label="Widgets"]')?.focus();
+        return true;
+      }
       if (e.key === "Escape" && full()) { e.preventDefault(); setFull(null); return true; }
       if (!desktopKeys()) return false;
       const mod = e.ctrlKey || e.metaKey;
