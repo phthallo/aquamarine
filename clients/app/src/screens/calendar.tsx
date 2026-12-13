@@ -354,7 +354,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     return `${timeOf(start)} – ${timeOf(end)}`;
   };
   const onColumnDown = (e: PointerEvent, ymd: string) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".block")) return;
+    // Shift+click picks records for the AI; it never starts a new event.
+    if (e.button !== 0 || e.shiftKey || (e.target as HTMLElement).closest(".block")) return;
     e.preventDefault();
     const col = e.currentTarget as HTMLElement;
     const offset = (ev: PointerEvent) =>

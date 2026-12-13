@@ -219,7 +219,7 @@ describe("AI layouts", () => {
     const original = document.elementsFromPoint;
     let under: Element[] = [block];
     document.elementsFromPoint = vi.fn(() => under) as unknown as typeof document.elementsFromPoint;
-    const ctrlJ = (target: Element | Document = document) => fireEvent.keyDown(target, { key: "j", ctrlKey: true });
+    const ctrlJ = () => fireEvent.keyDown(document.activeElement || document, { key: "j", ctrlKey: true });
 
     fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
     ctrlJ();
@@ -240,28 +240,116 @@ describe("AI layouts", () => {
     expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
     expect(document.activeElement).toBe(document.querySelector(".ai-pill-ask textarea"));
 
-    // With the pointer gone from the window, the focused block is what Ctrl+J is about.
-    fireEvent.mouseOut(document.body, { relatedTarget: null });
-    const shown = content().querySelector<HTMLElement>('[data-ref="event:e1"]')!;
-    shown.focus();
-    ctrlJ(shown);
+    // From the empty pill the pointer still counts; with a draft in it, it doesn't.
+    const shown = () => content().querySelector<HTMLElement>('[data-ref="event:e1"]')!;
+    under = [shown()];
+    const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    fireEvent.input(pill, { target: { value: "half" } });
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+    fireEvent.input(pill, { target: { value: "" } });
+    ctrlJ();
     await wait();
     expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
+
+    // With the pointer gone from the window, the focused block is what Ctrl+J is about.
+    fireEvent.mouseOut(document.body, { relatedTarget: null });
+    shown().focus();
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(3);
     document.elementsFromPoint = original;
+    store.stop();
+  });
+
+  it("beside changes: Shift+click picks calendar blocks without opening them, Ctrl+J asks about all of them in one card, and Escape, a plain click or Shift+Space change the set", async () => {
+    const day = new Date();
+    const at = (h: number) => { const d = new Date(day); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+    const events = ["Standup", "Launch review", "Retro"].map((title, i) => ({ id: `e${i + 1}`, title, starts_at: at(9 + i * 2), ends_at: at(10 + i * 2), all_day: false, source: "aquamarine" }));
+    const { store, runs } = await open("anchored", "calendar", { events });
+    const block = (id: string) => content().querySelector<HTMLElement>(`[data-ref="event:${id}"]`)!;
+    const shiftClick = (el: Element) => {
+      fireEvent.pointerDown(el, { button: 0, shiftKey: true, pointerId: 1 });
+      fireEvent.click(el, { button: 0, shiftKey: true });
+    };
+    const picked = () => [...document.querySelectorAll<HTMLElement>(".ai-picked")].map((el) => el.dataset.ref);
+
+    for (const id of ["e2", "e1", "e3"]) shiftClick(block(id));
+    await wait();
+    expect(picked().sort()).toEqual(["event:e1", "event:e2", "event:e3"]);
+    expect(document.querySelector(".event-editor")).toBeNull();
+    shiftClick(block("e3"));
+    expect(picked().sort()).toEqual(["event:e1", "event:e2"]);
+
+    // Shift on an empty slot starts no new event.
+    const column = content().querySelector<HTMLElement>(".col[data-date]")!;
+    fireEvent.pointerDown(column, { button: 0, shiftKey: true, pointerId: 1, clientY: 40 });
+    fireEvent.pointerUp(window, { button: 0, pointerId: 1, clientY: 80 });
+    await wait();
+    expect(document.querySelector(".event-editor")).toBeNull();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(picked()).toEqual([]);
+    shiftClick(block("e1"));
+    fireEvent.click(content());
+    expect(picked()).toEqual([]);
+
+    // A browser clicks a button on Space; that click neither unpicks nor opens it.
+    block("e3").focus();
+    fireEvent.keyDown(block("e3"), { key: " ", shiftKey: true });
+    fireEvent.click(block("e3"), { detail: 0, shiftKey: true });
+    fireEvent.keyUp(block("e3"), { key: " ", shiftKey: true });
+    await wait();
+    expect(document.querySelector(".event-editor")).toBeNull();
+    shiftClick(block("e2"));
+    shiftClick(block("e1"));
+    expect(picked().sort()).toEqual(["event:e1", "event:e2", "event:e3"]);
+
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+    expect(document.querySelector(".ai-card .ctx")!.textContent).toBe("Calendar · Retro");
+    expect(store.ai.thread.also).toEqual(['[data-ref="event:e2"]', '[data-ref="event:e1"]']);
+    expect(picked()).toEqual([]);
+    type(document.querySelector<HTMLTextAreaElement>(".ai-card textarea")!, "which of these can move");
+    await wait(400);
+    expect(runs()[0].body.context.event_ids).toEqual(["e3", "e2", "e1"]);
+    store.stop();
+  });
+
+  it("beside changes: at most 20 records are picked", async () => {
+    const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `t${i + 1}`, title: `Task ${i + 1}`, status: "inbox", position: i, tags: [] }));
+    const { store } = await open("anchored", "inbox", { tasks });
+    const rows = [...content().querySelectorAll<HTMLElement>('[data-ref^="task:"]')].filter((el) => !el.parentElement?.closest("[data-ref]"));
+    expect(rows).toHaveLength(21);
+    for (const row of rows) {
+      fireEvent.pointerDown(row, { button: 0, shiftKey: true, pointerId: 1 });
+      fireEvent.click(row, { button: 0, shiftKey: true });
+    }
+    expect(document.querySelectorAll(".ai-picked")).toHaveLength(20);
     store.stop();
   });
 
   it("command box: Ask about this in a task's menu opens the box about that task", async () => {
     const { store, runs } = await open("command");
-    void taskSheet(store, "t1");
-    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".task-editor") ?? Promise.reject(new Error("no task sheet")));
-    const more = sheet.querySelector<HTMLButtonElement>("[aria-label='More actions']")!;
-    more.focus();
-    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Ask about this") ?? Promise.reject(new Error("no item")));
-    item.focus();
-    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    const input = await vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-command textarea") ?? Promise.reject(new Error("no box")));
+    const askFromMenu = async () => {
+      void taskSheet(store, "t1");
+      const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".task-editor") ?? Promise.reject(new Error("no task sheet")));
+      const more = sheet.querySelector<HTMLButtonElement>("[aria-label='More actions']")!;
+      more.focus();
+      more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Ask about this") ?? Promise.reject(new Error("no item")));
+      item.focus();
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      return vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-command textarea") ?? Promise.reject(new Error("no box")));
+    };
+    // Closed without a message, the box forgets the task.
+    fireEvent.keyDown(await askFromMenu(), { key: "Escape" });
+    await wait();
+    expect(store.ai.threads.some((t) => t.label)).toBe(false);
+
+    const input = await askFromMenu();
     expect(document.querySelector(".task-editor")).toBeNull();
     expect(input.placeholder).toBe("Ask about Buy milk");
     type(input, "how long will this take");

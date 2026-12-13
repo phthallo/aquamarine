@@ -146,12 +146,54 @@ export function trackPointer(doc: Document = document) {
   };
 }
 
+export const MAX_PICKED = 20;
+
+// The outermost element on screen for each ref, outside AI surfaces: a row
+// and the title inside it can carry the same ref.
+function shownFor(ref: string, doc: Document) {
+  const selector = attrIs("data-ref", ref);
+  return [...doc.querySelectorAll(selector)].filter((e) => !e.closest("[data-ai-ui]") && !e.parentElement?.closest(selector));
+}
+
+// Records picked with Shift+click or Shift+Space, by ref in the order
+// picked, so a record the screen draws anew stays picked. `paint` outlines
+// what shows of them.
+export function createPicks(doc: Document = document) {
+  let refs: string[] = [];
+  const paint = () => {
+    const shown = new Set(refs.flatMap((ref) => shownFor(ref, doc)));
+    for (const el of doc.querySelectorAll(".ai-picked")) if (!shown.has(el)) el.classList.remove("ai-picked");
+    for (const el of shown) el.classList.add("ai-picked");
+  };
+  return {
+    get size() { return refs.length; },
+    toggle(ref: string) {
+      if (refs.includes(ref)) refs = refs.filter((r) => r !== ref);
+      else if (refs.length < MAX_PICKED) refs = [...refs, ref];
+      paint();
+    },
+    clear() {
+      if (!refs.length) return;
+      refs = [];
+      paint();
+    },
+    paint,
+    // Each picked record as Ctrl+J asks about it, the first one first.
+    pointed(route: string): Pointed[] {
+      return refs.flatMap((ref) => {
+        const el = shownFor(ref, doc)[0];
+        return (el ? contextAt(el, route) : pointedRef(ref, "", route, doc)) || [];
+      });
+    }
+  };
+}
+
 // What Ctrl+J asks about, in order: the picked records, else the record or
 // day under the pointer, else the focused one. Empty when none of them is
 // one, and the AI bar opens as before. While typing, the pointer is left
 // out: it often rests on something unrelated to the text being written.
-export function pointTargets(o: { picked: Element[]; under: Element | null; focused: Element | null; route: string }): Pointed[] {
-  if (o.picked.length) return o.picked.flatMap((el) => contextAt(el, o.route) || []);
+export function pointTargets(o: { picked: Pointed[]; under: Element | null; focused: Element | null; route: string }): Pointed[] {
+  if (o.picked.length) return o.picked;
   const typing = !!o.focused?.closest("input, textarea, select, [contenteditable=true], .cm-editor");
   for (const el of typing ? [o.focused] : [o.under, o.focused]) {
     const record = recordAt(el);

@@ -8,7 +8,7 @@ import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
 import { DayTray } from "./today_tray";
 import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
-import { pointedRef, pointTargets, trackPointer, type Pointed } from "../point_context";
+import { createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
 import { mergeContext } from "../ai_session";
 import { ProposalBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
@@ -184,15 +184,65 @@ export function Shell(props: { store: Store }) {
     if (point) return point(targets);
     const [first, ...rest] = targets;
     if (!first) return;
-    s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route });
+    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route }).id;
     openAi();
   };
+  // Closed without a message, that thread goes, so the next one isn't about the record.
+  let asked: string | undefined;
+  createEffect(on(aiOpen, (open) => {
+    if (open || !asked) return;
+    const thread = s.ai.find(asked);
+    asked = undefined;
+    if (thread && !thread.runs.length && !thread.busy && !thread.queued.length) s.ai.close(thread.id);
+  }, { defer: true }));
   onCleanup(s.ai.onAskAbout((ref, label, kind) => {
     const pointed = pointedRef(ref, label, route(), document, kind);
     if (pointed) askAbout([pointed]);
   }));
   const pointer = trackPointer();
   onCleanup(pointer.stop);
+
+  // Shift+click picks records for Ctrl+J; a plain click or Escape drops
+  // them. The press is stopped too, so it neither starts a drag nor, on the
+  // calendar, a new event.
+  const picks = createPicks();
+  createEffect(on(store, () => queueMicrotask(picks.paint), { defer: true }));
+  const pickable = (e: MouseEvent) => {
+    const target = e.target as Element;
+    if (!s.aiEnabled || e.button !== 0 || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || isTyping(target)) return null;
+    return recordAt(target);
+  };
+  const onPickPress = (e: PointerEvent) => {
+    if (!pickable(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  // Space on a button clicks it on key up; after Shift+Space picked it, that click is dropped.
+  let spacePicked = false;
+  const onSpaceUp = (e: KeyboardEvent) => { if (e.key === " ") setTimeout(() => (spacePicked = false)); };
+  const onPickClick = (e: MouseEvent) => {
+    if (spacePicked && e.detail === 0) {
+      spacePicked = false;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const record = pickable(e);
+    if (record) {
+      e.preventDefault();
+      e.stopPropagation();
+      picks.toggle(record.dataset.ref!);
+    } else if (!e.shiftKey && !inAi(e.target)) picks.clear();
+  };
+  document.addEventListener("pointerdown", onPickPress, true);
+  document.addEventListener("click", onPickClick, true);
+  document.addEventListener("keyup", onSpaceUp, true);
+  onCleanup(() => {
+    document.removeEventListener("pointerdown", onPickPress, true);
+    document.removeEventListener("click", onPickClick, true);
+    document.removeEventListener("keyup", onSpaceUp, true);
+    picks.clear();
+  });
   // The thread a card was opened in full on; the bar closes with it.
   const [expanded, setExpanded] = createSignal<string>();
   const expand = (id: string) => { setExpanded(id); setAiOpen(true); };
@@ -355,18 +405,36 @@ export function Shell(props: { store: Store }) {
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
       // From inside the bar it folds away; from the screen it opens or takes focus.
+      // A card the key opened has focus, so from an empty AI field the
+      // pointer still counts; a frame relays its keys from its iframe.
       const fromAi = inAi(e.target);
-      if (aiOpen() && fromAi) setAiOpen(false);
-      else {
-        // A frame relays its keys from its iframe element, which has focus.
-        const targets = !fromAi && pointAi() ? pointTargets({ picked: [], under: pointer.element(), focused: document.activeElement, route: route() }) : [];
-        if (targets.length) askAbout(targets);
-        else openAi();
-      }
+      const active = document.activeElement;
+      const drafting = fromAi && active instanceof HTMLTextAreaElement && !!active.value.trim();
+      const picked = picks.pointed(route());
+      const targets = picked.length || (pointAi() && !drafting) ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
+      picks.clear();
+      if (targets.length) askAbout(targets);
+      else if (aiOpen() && fromAi) setAiOpen(false);
+      else openAi();
       return;
     }
     // Typing to the AI is not a screen shortcut.
     if ((e.target as Element | null)?.closest?.("[data-ai-ui]")) return;
+    if (e.key === "Escape" && picks.size) {
+      e.preventDefault();
+      picks.clear();
+      return;
+    }
+    // Before the list keys, where Space checks a task off.
+    if (e.key === " " && e.shiftKey && !mod && !e.altKey && s.aiEnabled && screenKey(e)) {
+      const record = recordAt(document.activeElement);
+      if (record) {
+        e.preventDefault();
+        spacePicked = true;
+        picks.toggle(record.dataset.ref!);
+        return;
+      }
+    }
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
