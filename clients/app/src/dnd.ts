@@ -5,6 +5,7 @@
 // still use HTML5 drag for their cards; the workspace bridges those here.
 
 import type { LeafNode } from "./layout";
+import { nextTask } from "./next_task";
 
 export type Payload =
   | { type: "widget"; leaf: LeafNode; index: number }
@@ -220,7 +221,7 @@ function finish(e: MouseEvent) {
   const { target, payload, source } = drag;
   if (source) {
     swallow = source;
-    setTimeout(() => { if (swallow === source) swallow = null; }, 0);
+    nextTask(() => { if (swallow === source) swallow = null; });
   }
   if (target) target.handlers.drop(payload, e);
   end();

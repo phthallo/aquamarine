@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript"],
+  "jsPlugins": ["./lint/aquamarine.js"],
   "options": { "typeAware": true },
   "categories": { "correctness": "off" },
   "ignorePatterns": ["dist", "src-tauri", "node_modules"],
@@ -8,6 +9,7 @@
     "eqeqeq": ["error", "always", { "null": "ignore" }],
     "no-debugger": "error",
     "no-fallthrough": "error",
+    "aquamarine/no-zero-delay-timer": "error",
     "typescript/ban-ts-comment": "error",
     "typescript/no-duplicate-type-constituents": "error",
     "typescript/no-for-in-array": "error",
@@ -33,8 +35,13 @@
   },
   "overrides": [
     {
+      "files": ["src/next_task.ts"],
+      "rules": { "aquamarine/no-zero-delay-timer": "off" }
+    },
+    {
       "files": ["test/**", "**/*.js"],
       "rules": {
+        "aquamarine/no-zero-delay-timer": "off",
         "typescript/no-explicit-any": "off",
         "typescript/no-non-null-assertion": "off",
         "typescript/no-unsafe-argument": "off",
