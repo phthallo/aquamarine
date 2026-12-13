@@ -151,7 +151,9 @@ async function drive(args) {
     if (!r.url().startsWith(server) || r.status() < 400) return;
     const line = `${r.status()} ${r.request().method()} ${r.url().slice(server.length)}`;
     console.log(line);
-    if (r.status() >= 500) faults.push(line);
+    // 502 is the server saying the AI provider failed, which the stand-in
+    // model does for any request that wants structured output.
+    if (r.status() >= 500 && r.status() !== 502) faults.push(line);
   });
   // Links that open a new window are closed at once.
   context.on("page", (p) => { if (p !== page) void p.close(); });
