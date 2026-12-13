@@ -1,5 +1,5 @@
-import { createEffect, createSignal } from "solid-js"
-import { ArrowUp } from "lucide-solid"
+import { children, createEffect, createSignal, Show, type JSX } from "solid-js"
+import { ArrowUp, Mic } from "lucide-solid"
 
 import { Button } from "~/ui/button"
 import { fitText } from "~/lib/fit_text"
@@ -7,10 +7,15 @@ import { cn } from "~/lib/utils"
 
 // A write box that grows with its text: Enter sends, Shift+Enter makes a
 // new line. The box draws the border and focus state; the textarea has none.
+// The trailing button is the row's only filled one: Send, or Talk while the
+// box is empty and `onRecord` is set.
 export function Composer(props: {
   placeholder: string
   label?: string
   onSend: (text: string) => void
+  onRecord?: (() => void) | undefined
+  // Icon buttons in a row under the box.
+  tools?: JSX.Element
   // The text and caret position after each edit or caret move.
   onChange?: (text: string, caret: number) => void
   ref?: (el: HTMLTextAreaElement) => void
@@ -20,6 +25,8 @@ export function Composer(props: {
   let input!: HTMLTextAreaElement
   const changed = () => props.onChange?.(input.value, input.selectionStart ?? input.value.length)
   createEffect(() => { text(); fitText(input) })
+  const empty = () => !text().trim()
+  const tools = children(() => props.tools)
   function send() {
     const value = text()
     if (!value.trim()) return
@@ -30,18 +37,27 @@ export function Composer(props: {
   }
   return (
     <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); send() }}>
-      <textarea
-        ref={(el) => { input = el; props.ref?.(el) }}
-        rows={1}
-        value={text()}
-        placeholder={props.placeholder}
-        aria-label={props.label ?? props.placeholder}
-        onInput={(e) => { setText(e.currentTarget.value); changed() }}
-        onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
-        onClick={changed}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } }}
-      />
-      <Button type="submit" size="icon" class="size-8 shrink-0 rounded-full" aria-label="Send" disabled={!text().trim()}><ArrowUp /></Button>
+      <div class="composer-box">
+        <textarea
+          ref={(el) => { input = el; props.ref?.(el) }}
+          rows={1}
+          value={text()}
+          placeholder={props.placeholder}
+          aria-label={props.label ?? props.placeholder}
+          onInput={(e) => { setText(e.currentTarget.value); changed() }}
+          onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
+          onClick={changed}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } }}
+        />
+        <Show when={props.onRecord && empty() ? props.onRecord : undefined} fallback={
+          <Button type="submit" class="composer-action" disabled={empty()}><ArrowUp aria-hidden="true" />Send</Button>
+        }>{(record) => (
+          <Button type="button" class="composer-action" onClick={() => record()()}><Mic aria-hidden="true" />Talk</Button>
+        )}</Show>
+      </div>
+      <Show when={tools.toArray().length}>
+        <div class="composer-tools">{tools()}</div>
+      </Show>
     </form>
   )
 }
