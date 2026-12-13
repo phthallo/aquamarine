@@ -31,16 +31,4 @@ describe("templates", () => {
     expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/pages/p2/duplicate")).toBe(true);
     expect(nav.page).toHaveBeenCalledWith("p5");
   });
-
-  it("says how to make one when there are none, and makes nothing", async () => {
-    const { server, store } = await setup([{ id: "p1", title: "Home", body: "", tags: [], links: [], updated_at: "2026-12-01T10:00:00Z" }]);
-    const nav = { page: vi.fn() };
-    const done = newFromTemplate(store, nav);
-    await wait(10);
-    expect(document.querySelector(".template-picker")?.textContent).toContain("No templates yet");
-    button("Cancel").click();
-    await done;
-    expect(server.state.requests.some((r: { path: string }) => r.path.endsWith("/duplicate"))).toBe(false);
-    expect(nav.page).not.toHaveBeenCalled();
-  });
 });

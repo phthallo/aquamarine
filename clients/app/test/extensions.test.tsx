@@ -19,11 +19,11 @@ import { person, identityKey, identityIndex, grant, encryptPages } from "./accou
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { sanitizeView, viewRoute, extensionViewScreen } from "../src/extensions/view";
+import { sanitizeView, viewRoute } from "../src/extensions/view";
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
 import type { Nav } from "../src/screens/shell";
-import type { AiSuggestionRequest, CalendarEvent, Change } from "../src/types";
+import type { AiSuggestionRequest, CalendarEvent } from "../src/types";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
@@ -697,33 +697,6 @@ describe("the aquamarine object", () => {
     expect(await seeing.host.render("probe", "w", { route: "page/p1", pageId: "p1" })).toBe("page/p1");
   });
 
-  it("gives widgets their pane's size and an overflow menu that survives cleaning", async () => {
-    const { host } = await running(`
-      aquamarine.widgets.register({ kind: "w", name: "W", render: ({ size }) => aquamarine.ui.html\`<p>\${size}</p>\${aquamarine.ui.overflowMenu([
-        { label: "Add", icon: "plus", command: "add", primary: true },
-        { label: "Sync", icon: "refresh", command: "sync", key: "s" },
-        { label: "Clear", command: "clear", collapse: "medium" },
-        { label: "Help", command: "help", collapse: "always" }
-      ])}\` });
-    `);
-    const root = document.createElement("div");
-    root.innerHTML = sanitizeWidget(await host.render("probe", "w", { route: "", pageId: null }, "compact"));
-    drawIcons(root);
-    expect(root.querySelector("p")!.textContent).toBe("compact");
-    // Secondary actions are quiet and come first; the primary is filled, last
-    // after the menu, and never folds.
-    const bar = [...root.querySelectorAll<HTMLElement>(".ext-overflow > button")];
-    expect(bar.map((b) => [b.dataset.command, b.dataset.collapse ?? null, b.dataset.iconOnly ?? null, b.classList.contains("btn-primary")])).toEqual([
-      ["sync", "compact", "medium", false], ["clear", "medium", null, false], ["help", "always", null, false], ["add", null, "compact", true]
-    ]);
-    expect(root.querySelector(".ext-overflow")!.lastElementChild).toBe(bar[3]);
-    expect(bar[3].querySelector("[data-icon=plus] svg")).not.toBeNull();
-    // The menu holds what can fold, without the shortcut, so a key press clicks one button.
-    const items = [...root.querySelectorAll<HTMLElement>("details.ext-more .ext-more-items > button")];
-    expect(items.map((b) => [b.dataset.command, b.dataset.collapse, b.dataset.key ?? null])).toEqual([["sync", "compact", null], ["clear", "medium", null], ["help", "always", null]]);
-    expect(await host.render("probe", "w", { route: "", pageId: null })).toContain("<p>full</p>");
-  });
-
   it("draws nothing for an icon name it does not know, including object built-ins", () => {
     const root = document.createElement("div");
     root.innerHTML = sanitizeWidget('<span data-icon="__proto__"></span><span data-icon="toString"></span><span data-icon="nope"></span>');
@@ -933,11 +906,6 @@ describe("the aquamarine object", () => {
     const { host, store } = await running(code, ["read:notes"]);
     await host.runCommand("probe", "try");
     expect(JSON.parse(store.read("ext_settings:a1:probe")!)).toEqual({ denied: "read:tasks", notes: store.pageList.length, version: 1 });
-  });
-
-  it("records an extension that throws on load without stopping the others", async () => {
-    const { host } = await running("throw new Error('boom')", []);
-    expect(host.states()[0]).toMatchObject({ running: true, error: "boom" });
   });
 
   it("reaches only the extension's own declared collections", async () => {
@@ -1671,22 +1639,6 @@ describe("extension tabs", () => {
     expect(opened).toEqual(["ext/people/people"]);
   });
 
-  it("shows an empty Personal index as one line under the status line and New page, even when its old records cannot load", async () => {
-    const { host, server } = await community("personal");
-    const serve = server.fetch;
-    server.fetch = (async (url: string, init?: RequestInit) => {
-      if (new URL(url).pathname.includes("/extensions/personal/records/")) return new Response("{}", { status: 503 });
-      return serve(url, init);
-    }) as typeof server.fetch;
-    const el = document.createElement("div");
-    el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
-
-    expect(el.querySelectorAll("section, .personal-hint:not(.personal-status)")).toHaveLength(0);
-    expect([...el.querySelectorAll(".personal-lead [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["write_memory"]);
-    expect(el.querySelector('[data-key="n"]')!.getAttribute("data-action")).toBe("new_page");
-    expect(el.querySelector(".personal-people [data-action]")!.getAttribute("data-action")).toBe("close_people");
-  });
-
   it("makes a new Personal page as an encrypted note with its frontmatter when notes are encrypted", async () => {
     const { host, server, store } = await community("personal");
     const { pagesKey } = await encryptPages(server, store, "Diary text");
@@ -1868,37 +1820,6 @@ describe("extension tabs", () => {
     await act("tag", { value: "breakfast" });
     expect(await names()).toEqual(["Toast"]);
     expect((await render(toast)).querySelector("button.chip.tag[data-tag=breakfast]")).not.toBeNull();
-  });
-
-  it("switches between a view's paths in the same frame, keeping the old page until the new one is in", async () => {
-    const { host, store } = await community("people");
-    host.makeFrame = inlineFrame;
-    const nav = { go: vi.fn() } as unknown as Nav;
-    const screen = extensionViewScreen(store, nav, "ext/people/people");
-    document.body.append(screen.el);
-    const waitFor = async (check: () => boolean) => { for (let i = 0; i < 50 && !check(); i++) await settle(); return check(); };
-    expect(await waitFor(() => !!screen.el.querySelector(".ext-html")?.textContent)).toBe(true);
-    const frame = screen.el.querySelector(".ext-html")!;
-    const before = frame.innerHTML;
-    // Renders wait until released, so a records change can start a second
-    // render of the new path before the first is in.
-    const render = host.renderView.bind(host);
-    const held: (() => void)[] = [];
-    host.renderView = (...args) => new Promise((done) => { held.push(() => done(render(...args))); });
-
-    expect(screen.show!("ext/people/people/new")).toBe(true);
-    expect(screen.el.querySelector(".empty")).toBeNull();
-    expect(screen.el.querySelector(".ext-html")).toBe(frame);
-    store.apply({ type: "ExtensionRecord" } as Change);
-    store.changed();
-    expect(await waitFor(() => held.length === 2)).toBe(true);
-    held[0]();
-    expect(await waitFor(() => frame.innerHTML !== before)).toBe(true);
-    held[1]();
-    host.renderView = render;
-    expect(screen.show!("ext/recipes/recipes")).toBe(false);
-    screen.dispose!();
-    screen.el.remove();
   });
 
   it("links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", async () => {

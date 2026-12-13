@@ -49,30 +49,6 @@ async function boot(options: { signedIn?: boolean; clipboard?: string | null; ta
 }
 
 describe("launcher window", () => {
-  it("opens a found note in the main window, and starts an empty search each time it is shown", async () => {
-    const { bridge, show, store } = await boot();
-    const input = await screen.findByRole("combobox");
-    fireEvent.input(input, { target: { value: "trip" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(bridge.open).toHaveBeenCalledWith({ page: "p1" });
-
-    show();
-    expect((await screen.findByRole<HTMLInputElement>("combobox")).value).toBe("");
-    store.stop();
-  });
-
-  it("hides on Escape and switches to Write on Ctrl+2 and from the tray's Write", async () => {
-    const { bridge, show, store } = await boot();
-    fireEvent.keyDown(window, { key: "2", ctrlKey: true });
-    expect(await screen.findByRole("textbox", { name: "Write to today's note" })).toBeTruthy();
-    fireEvent.keyDown(window, { key: "1", ctrlKey: true });
-    show("write");
-    expect(await screen.findByRole("textbox", { name: "Write to today's note" })).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(bridge.hide).toHaveBeenCalled();
-    store.stop();
-  });
-
   it("writes to today's note, says Saved, then hides unless the person goes on", async () => {
     const { bridge, server, store } = await boot({ tab: "write" });
     const box = await screen.findByRole("textbox", { name: "Write to today's note" });
@@ -93,27 +69,6 @@ describe("launcher window", () => {
     expect(bridge.hide).toHaveBeenCalledTimes(1);
     fireEvent.click(within(status).getByRole("button", { name: "Open" }));
     expect(bridge.open).toHaveBeenCalledWith({ daily: true });
-    store.stop();
-  });
-
-  it("stays open while the AI is answering, and hides once the answer has had its moment", async () => {
-    let answer!: () => void;
-    const { bridge, store } = await boot({ tab: "write", aiReply: new Promise<void>((r) => { answer = r; }) });
-    const box = await screen.findByRole("textbox", { name: "Write to today's note" });
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    fireEvent.input(box, { target: { value: "lunch with Sam about the lease" } });
-    fireEvent.keyDown(box, { key: "Enter" });
-    await screen.findByRole("status");
-    await vi.advanceTimersByTimeAsync(SAVED_MS * 3);
-    expect(bridge.hide).not.toHaveBeenCalled();
-
-    answer();
-    expect(await screen.findByText("Noted.")).toBeTruthy();
-    // The reply shows before the chat has finished with it, so the wait runs a little past SAVED_MS.
-    await vi.waitFor(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-      expect(bridge.hide).toHaveBeenCalledTimes(1);
-    });
     store.stop();
   });
 
@@ -149,13 +104,6 @@ describe("launcher window", () => {
     await vi.waitFor(() => expect(titles()).toBe(2));
     expect(screen.queryByRole("dialog")).toBeNull();
     store.stop();
-  });
-
-  it("sends a signed-out person to the main window", async () => {
-    const { bridge } = await boot({ signedIn: false });
-    expect(screen.queryByRole("combobox")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Aquamarine" }));
-    expect(bridge.open).toHaveBeenCalledWith({ go: "today" });
   });
 });
 

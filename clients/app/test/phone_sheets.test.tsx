@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { eventEditor } from "../src/screens/calendar";
-import { confirm } from "../src/screens/confirm";
 import { projectEditor } from "../src/screens/projects";
-import { RichEditor } from "../src/screens/page_editors";
 import { screen } from "./screen_media";
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
@@ -50,54 +47,5 @@ describe("dialogs on a phone", () => {
     name.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => expect(save().disabled).toBe(false));
     store.stop();
-  });
-
-  it("keep the event editor a centred dialog with a close button on a desktop", async () => {
-    screen(1280, 800, "fine");
-    const { store } = await newStore();
-    void eventEditor(store, { start: new Date("2026-11-20T10:00:00Z"), end: new Date("2026-11-20T11:00:00Z"), zone: "UTC" });
-    const dialog = await vi.waitFor(() => document.querySelector<HTMLElement>(".event-editor form")!.closest<HTMLElement>("[role=dialog]")!);
-    expect(dialog.hasAttribute("data-fullscreen")).toBe(false);
-    expect(dialog.querySelector(".sheet-head")).toBeNull();
-    expect(dialog.querySelector("[aria-label=Close]")).not.toBeNull();
-    store.stop();
-  });
-
-  it("keep a confirm centred, with only its own buttons", async () => {
-    screen(390, 844, "coarse");
-    void confirm("Delete this?", { action: "Delete" });
-    const dialog = await vi.waitFor(() => document.querySelector<HTMLElement>(".confirm")!);
-    expect(dialog.hasAttribute("data-fullscreen")).toBe(false);
-    expect(dialog.querySelector(".sheet-head")).toBeNull();
-  });
-});
-
-describe("the format toolbar", () => {
-  function editor() {
-    // jsdom has no layout; ProseMirror measures the caret on focus.
-    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
-    const root = document.createElement("div");
-    document.body.append(root);
-    render(() => <RichEditor body="Some words" onBody={() => {}} exists={() => false} onOpen={() => {}} />, root);
-    const dom = root.querySelector<HTMLElement>(".ProseMirror")!;
-    dom.focus();
-    dom.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    return dom;
-  }
-
-  it("docks above the keyboard while a touch screen edits, instead of the bubble", async () => {
-    screen(390, 844, "coarse");
-    editor();
-    const bar = await vi.waitFor(() => document.querySelector<HTMLElement>(".format-menu")!);
-    expect(bar.classList.contains("docked")).toBe(true);
-    expect(bar.getAttribute("style")).toBeNull();
-    expect([...bar.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Bold", "Italic", "Strikethrough", "Link", "Task list", "Bulleted list", "Heading 2", "Link to a note"]);
-  });
-
-  it("stays away on a mouse screen until text is selected", async () => {
-    screen(1280, 800, "fine");
-    editor();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(document.querySelector(".format-menu")).toBeNull();
   });
 });

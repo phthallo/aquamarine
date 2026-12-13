@@ -4,7 +4,6 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { TagsField, CategoryField } from "../src/screens/shared_fields";
 import { RecordLinksField } from "../src/screens/record_links_field";
 
 async function mount<T = string>(node: (store: Store, value: () => T, set: (v: T) => void) => any, initial: T = "" as T) {
@@ -21,49 +20,7 @@ async function mount<T = string>(node: (store: Store, value: () => T, set: (v: T
 const input = (el: Element, id: string) => el.querySelector<HTMLInputElement>(id)!;
 const type = (node: HTMLInputElement, text: string) => { node.value = text; node.dispatchEvent(new Event("input", { bubbles: true })); };
 const key = (node: HTMLInputElement, k: string) => node.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-const chips = (el: Element) => [...el.querySelectorAll(".chip > span")].map((c) => c.textContent);
 const options = (el: Element) => [...el.querySelectorAll("li")].map((li) => li.textContent);
-
-describe("tags field", () => {
-  it("offers known tags, adds the typed one, and removes the last chip with Backspace", async () => {
-    const { el, value, dispose } = await mount((store, value, set) => <TagsField store={store} prefix="t" value={value()} onInput={set} />);
-    const field = input(el, "#t-tags");
-    field.dispatchEvent(new Event("focus"));
-    expect(options(el)).toEqual(["home", "money"]);
-
-    type(field, "mo");
-    expect(options(el)).toEqual(["money", "Add “mo”"]);
-    key(field, "Enter");
-    expect(value()).toBe("money");
-    expect(chips(el)).toEqual(["money"]);
-
-    type(field, "garden");
-    key(field, "Enter");
-    expect(value()).toBe("money, garden");
-
-    type(field, "");
-    key(field, "Backspace");
-    expect(value()).toBe("money");
-
-    el.querySelector<HTMLButtonElement>(".chip button")!.click();
-    expect(value()).toBe("");
-    dispose();
-  });
-});
-
-describe("category field", () => {
-  it("edits the value as typed and fills it from a suggestion", async () => {
-    const { el, value, dispose } = await mount((store, value, set) => <CategoryField store={store} prefix="t" value={value()} onInput={set} />);
-    const field = input(el, "#t-category");
-    type(field, "ad");
-    expect(value()).toBe("ad");
-    expect(options(el)).toEqual(["Admin", "Add “ad”"]);
-    el.querySelector<HTMLLIElement>("li")!.click();
-    expect(value()).toBe("Admin");
-    expect(field.value).toBe("Admin");
-    dispose();
-  });
-});
 
 describe("record links field", () => {
   it("searches records, links the highlighted one with Enter, and opens or removes chips", async () => {

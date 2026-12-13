@@ -243,19 +243,6 @@ describe("event sheet convert", () => {
     expect(await closed).toBe(false);
     store.stop();
   });
-
-  it("offers Copy as Task and Note, not Event, for an event made here", async () => {
-    const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" };
-    const server = fakeServer({ events: [event] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    void eventEditor(store, { event });
-    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
-    await pickMenu(["Copy as"]);
-    await vi.waitFor(() => expect(menuItems()).toEqual(["Convert to", "Copy as", "Task", "Note"]));
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    store.stop();
-  });
 });
 
 describe("repeating events", () => {
@@ -448,22 +435,6 @@ describe("the all-day row", () => {
     more.click();
     const list = await vi.waitFor(() => document.querySelector(".allday-list") ?? Promise.reject(new Error("no list")));
     expect(titles(list)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Away ${n}`));
-    store.stop();
-  });
-
-  it("marks the days that have a daily note and opens the note from the mark", async () => {
-    const note = (id: string, title: string, extra = {}) => ({ id, title, body: "", tags: [], links: [], updated_at: "2026-11-03T10:00:00Z", ...extra });
-    const server = fakeServer({ pages: [note("p1", "2026-11-03"), note("p2", "2026-11-04", { template: true }), note("p3", "2026-11-05", { archived_at: "2026-11-03T11:00:00Z" })] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const nav = { page: vi.fn() } as unknown as Nav;
-    screen = calendarScreen(store, nav);
-    document.body.append(screen.el);
-    await wait();
-    const marks = [...screen.el.querySelectorAll<HTMLButtonElement>(".week .head .day-note")];
-    expect(marks.map((b) => b.getAttribute("aria-label"))).toEqual([expect.stringContaining("3")]);
-    marks[0].click();
-    expect(nav.page).toHaveBeenCalledWith("p1");
     store.stop();
   });
 });

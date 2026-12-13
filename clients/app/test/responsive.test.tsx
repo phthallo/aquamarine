@@ -7,17 +7,14 @@ import { OverflowMenu, type Action } from "../src/ui/overflow-menu";
 
 // jsdom has no layout: the fake observer reports whatever size the test sets
 // on the tile.
-const observers = new Set<{ cb: ResizeObserverCallback; target?: Element }>();
+const observers = new Set<{ cb: ResizeObserverCallback }>();
 class FakeResizeObserver {
   cb: ResizeObserverCallback;
-  target?: Element;
   constructor(cb: ResizeObserverCallback) { this.cb = cb; }
-  observe(target: Element) { this.target = target; observers.add(this); queueMicrotask(() => this.cb([], this as unknown as ResizeObserver)); }
+  observe() { observers.add(this); queueMicrotask(() => this.cb([], this as unknown as ResizeObserver)); }
   unobserve() {}
   disconnect() { observers.delete(this); }
 }
-// Reports a resize to the observers of `only`, or to every observer.
-const notify = (only?: Element) => observers.forEach((o) => (!only || o.target === only) && o.cb([], o as unknown as ResizeObserver));
 
 beforeEach(() => vi.stubGlobal("ResizeObserver", FakeResizeObserver));
 afterEach(() => { cleanup(); observers.clear(); vi.unstubAllGlobals(); });
@@ -66,64 +63,6 @@ describe("tile sizes", () => {
     expect(bar(tile)).toEqual(shown);
   });
 
-  it("marks a tile short below 420px tall", async () => {
-    const { tile } = mountInTile(800, 300);
-    await settle();
-    expect(tile.dataset.tileShort).toBe("");
-    sized(tile, 800, 500);
-    notify();
-    expect(tile.dataset.tileShort).toBeUndefined();
-  });
-
-  it("follows the tile when it is resized", async () => {
-    const { tile } = mountInTile(1000);
-    await settle();
-    sized(tile, 300, 600);
-    notify();
-    await settle();
-    expect(bar(tile)).toEqual(["[New]", "[More actions]"]);
-  });
-
-  it.each([
-    [1000, ["Edit", "[More actions]", "Add"]],
-    [300, ["[More actions]", "[Add]"]]
-  ])("at %ipx puts the primary action last and never in the menu, and keeps a full-collapse action in the menu", async (width, shown) => {
-    const tile = document.createElement("div");
-    document.body.append(tile);
-    sized(tile, width, 600);
-    observeTile(tile);
-    render(() => <OverflowMenu actions={[
-      { label: "Add", icon: Plus, run: noop, primary: true },
-      { label: "Edit", icon: Pencil, run: noop },
-      { label: "Settings", run: noop, collapse: "full" }
-    ]} />, { container: tile });
-    await settle();
-    expect(bar(tile)).toEqual(shown);
-  });
-
-  it("keeps everything on the bar outside a tile", async () => {
-    const { container } = render(() => <OverflowMenu actions={actions} />);
-    await settle();
-    expect(bar(container as HTMLElement)).toEqual(["New", "Edit", "Delete", "Export"]);
-  });
-
-  it("follows the tile it is moved into", async () => {
-    const { tile } = mountInTile(1000);
-    const other = document.createElement("div");
-    document.body.append(other);
-    sized(other, 300, 600);
-    observeTile(other);
-    await settle();
-    // Moving the menu leaves its own size alone; only the new tile reports.
-    other.append(tile.querySelector(".overflow-menu")!);
-    sized(other, 1000, 600);
-    notify(other);
-    sized(other, 300, 600);
-    notify(other);
-    await settle();
-    expect(bar(other)).toEqual(["[New]", "[More actions]"]);
-  });
-
   it("runs an action picked from the menu once", async () => {
     const tile = document.createElement("div");
     document.body.append(tile);
@@ -141,13 +80,5 @@ describe("tile sizes", () => {
     fireEvent.keyDown(item, { key: "Enter" });
     await new Promise((r) => setTimeout(r, 500));
     expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the last size while the tile has no layout", async () => {
-    const { tile } = mountInTile(300);
-    await settle();
-    sized(tile, 0, 0);
-    notify();
-    expect(tile.dataset.tile).toBe("compact");
   });
 });

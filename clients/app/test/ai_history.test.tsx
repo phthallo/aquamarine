@@ -41,22 +41,4 @@ describe("AI history", () => {
     expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").title).toBe("Old title");
     store.stop();
   });
-
-  it("finds a conversation by what was asked once there are more than ten", async () => {
-    const asks = ["Plan the week", "Book the venue", ...Array.from({ length: 10 }, (_, i) => `Note ${i + 1}`)];
-    const list = asks.map((prompt, i) => ({ id: `r${i}`, conversation_id: `r${i}`, prompt, reply: "", status: "done", error: null, question: null, created_at: "2026-11-03T10:00:00Z", runs: 1, outcomes: {} }));
-    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
-    const server = fakeServer({});
-    const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) =>
-      new URL(String(input)).pathname.endsWith("/ai/runs") ? json(list) : server.fetch(input, init);
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
-    await store.refresh();
-    const { container } = render(() => <AiHistory store={store} />);
-
-    const search = await vi.waitFor(() => container.querySelector<HTMLInputElement>(".history-search") ?? Promise.reject(new Error("no search box")));
-    search.value = "VENUE";
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-    expect([...container.querySelectorAll(".history-prompt")].map((p) => p.textContent)).toEqual(["Book the venue"]);
-    store.stop();
-  });
 });

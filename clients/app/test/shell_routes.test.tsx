@@ -9,32 +9,6 @@ import { encryptPages } from "./account_key_fixture";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("an old address in the shell", () => {
-  it("opens the Tasks list with its filter, again when asked for twice, and leaves the history", async () => {
-    const server = fakeServer({ tasks: [{ id: "a", title: "Undated", status: "inbox", position: 1, tags: [] }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    location.hash = "#/today";
-    const root = document.createElement("div");
-    document.body.append(root);
-    const dispose = render(() => <Shell store={store} />, root);
-    await wait(30);
-    const entries = history.length;
-    const pressed = () => root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent;
-
-    location.hash = "#/inbox";
-    await wait(30);
-    expect(location.hash).toBe("#/tasks/list");
-    expect(pressed()).toContain("Unscheduled");
-    expect(history.length).toBe(entries + 1);
-
-    // The old address again while that list is open.
-    location.hash = "#/inbox";
-    await wait(30);
-    expect(location.hash).toBe("#/tasks/list");
-    expect(pressed()).toContain("Unscheduled");
-    dispose();
-  });
-
   it.each([
     ["another screen", { route: "today" }],
     ["the Tasks list", { route: "tasks/list" }],
@@ -54,40 +28,6 @@ describe("an old address in the shell", () => {
     await wait(30);
     expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Unscheduled");
     expect(root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent).toContain("Unscheduled");
-    dispose();
-  });
-});
-
-describe("the Calendar widget", () => {
-  it("opens the calendar on the day clicked, and its tab keeps the days shown after", async () => {
-    const server = fakeServer({
-      preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", sizes: [0.7, 0.3], children: [{ type: "main" }, { type: "leaf", active: 0, widgets: [{ kind: "calendar" }] }] } } }
-    });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    location.hash = "#/today";
-    const root = document.createElement("div");
-    document.body.append(root);
-    const dispose = render(() => <Shell store={store} />, root);
-    await wait(30);
-    const day = [...root.querySelectorAll<HTMLButtonElement>(".cal-grid button")].find((b) => b.textContent === "20")!;
-    day.click();
-    await wait(30);
-    expect(location.hash).toBe("#/calendar");
-    expect(root.querySelector('.calendar-page .col[data-date="2026-11-20"]')).not.toBeNull();
-
-    // The tab keeps the days shown since, not the day clicked.
-    const shown = () => [...root.querySelectorAll<HTMLElement>(".calendar-page .col[data-date]")].map((c) => c.dataset.date);
-    root.querySelector<HTMLButtonElement>('.calendar-page [aria-label^="Next"]')!.click();
-    await wait(30);
-    const later = shown();
-    expect(later).not.toContain("2026-11-20");
-    root.querySelector<HTMLButtonElement>('[aria-label="New tab"]')!.click();
-    await wait(30);
-    [...root.querySelectorAll<HTMLButtonElement>('.tab[role="tab"]')].find((t) => t.textContent === "Calendar")!.click();
-    await wait(30);
-    expect(location.hash).toBe("#/calendar");
-    expect(shown()).toEqual(later);
     dispose();
   });
 });

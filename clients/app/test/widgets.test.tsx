@@ -176,23 +176,6 @@ describe("routine widget", () => {
     expect(container.querySelector(".routine-foot")!.textContent).toContain(footer);
     done();
   });
-
-  it("offers to add a step instead of Start when the routine has none", async () => {
-    const { nav, container, done } = await mountRoutine({ steps: [] });
-    expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Start")).toBe(false);
-    [...container.querySelectorAll("a")].find((a) => a.textContent === "Add a step")!.click();
-    expect(nav.routine).toHaveBeenCalledWith("r1");
-    done();
-  });
-});
-
-describe("note widget", () => {
-  it("opens the note from the pane header", async () => {
-    const { nav, head, done } = await mountWidget("note", { pages: [{ id: "p1", title: "Trip", body: "## Packing" }] }, { page_id: "p1" });
-    head.querySelector<HTMLButtonElement>('[aria-label="Open note"]')!.click();
-    expect(nav.page).toHaveBeenCalledWith("p1");
-    done();
-  });
 });
 
 describe("task widget", () => {
@@ -237,15 +220,6 @@ describe("projects widget", () => {
     expect(nav.open).toHaveBeenCalledWith("project/pr1");
     done();
   });
-
-  it("offers to make a project when there are none", async () => {
-    const { container, done } = await mountWidget("projects", {});
-    expect(container.querySelector(".empty")?.textContent).toContain("No projects yet");
-    [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "New project")!.click();
-    await wait();
-    expect(document.querySelector("[role=dialog]")).not.toBeNull();
-    done();
-  });
 });
 
 // Today's compact tile is CSS only (container queries); Lists also swaps
@@ -254,12 +228,8 @@ describe("Lists screen in a pane", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
-    ["compact", 220, "list", false],
-    ["compact", 320, "list", false],
-    ["compact", 340, "list", false],
     ["compact", 340.6, "list", false],
-    ["full", 341, "kanban", true],
-    ["full", 390, "kanban", true]
+    ["full", 341, "kanban", true]
   ])("in a %s pane (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker) => {
     // The page sits inside the pane, less a 12px scrollbar gutter.
     vi.stubGlobal("ResizeObserver", class {

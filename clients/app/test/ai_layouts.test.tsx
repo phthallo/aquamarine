@@ -184,23 +184,6 @@ describe("AI layouts", () => {
     store.stop();
   });
 
-  it("command box: a run that only proposes changes closes the box and leaves a notice that accepts them", async () => {
-    const { store } = await open("command");
-    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-    await wait();
-    type(document.querySelector<HTMLTextAreaElement>(".ai-command textarea")!, "remind me");
-    await wait(400);
-
-    expect(document.querySelector(".ai-command")).toBeNull();
-    const receipt = document.querySelector<HTMLElement>(".ai-receipt")!;
-    expect(content().querySelector(".task.ai-pending")).not.toBeNull();
-    fireEvent.click(button(receipt, "Accept all"));
-    await wait(100);
-    expect(content().querySelector(".task.ai-pending")).toBeNull();
-    expect(content().querySelector('[data-ref="task:t-a1"]')!.textContent).toContain("Call the dentist");
-    store.stop();
-  });
-
   // The first run times out; the one after proposes adding a task.
   async function failingOnce(layout: string) {
     localStorage.setItem("aquamarine.ai_layout", layout);

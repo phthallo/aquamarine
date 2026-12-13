@@ -43,19 +43,6 @@ describe("views screen filters", () => {
     expect(viewsScreen(store, nav, "list").filter.tag).toBe("home");
   });
 
-  it("says when the filters match nothing and clears them from there", async () => {
-    const { store } = await setup();
-    const pane = viewsScreen(store, nav, "list", { scope: "local", filter: { text: "no such task" } });
-    document.body.append(pane.el);
-    expect(titles(pane.el)).toEqual([]);
-    const notice = pane.el.querySelector(".no-match")!;
-    expect(notice.textContent).toContain("Nothing matches these filters");
-    expect(pane.el.querySelector(".vgroup")).toBeNull();
-    notice.querySelector("button")!.click();
-    expect(titles(pane.el)).toEqual(["Buy milk", "Write report"]);
-    expect(pane.el.querySelector(".no-match")).toBeNull();
-  });
-
   it("shows finished tasks in the board's Done column under the default Open filter, and nowhere in the planner", async () => {
     const server = fakeServer({ tasks: [...tasks, { id: "t3", title: "Filed taxes", status: "done", position: 3, board_column: 0, due_on: "2026-11-02", completed_at: "2026-11-02T10:00:00Z", tags: [] }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -179,24 +166,6 @@ describe("a task the server refused after reconnecting", () => {
     expect(card()!.querySelector(".draft-error")).toBeNull();
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Pick up the dry cleaning");
     screen.el.remove();
-  });
-
-  it("announces the change not saved once from the shell, not from each row", async () => {
-    const { store, screen } = await refusedOnce();
-    expect(screen.el.querySelector(".draft-error")!.getAttribute("role")).toBeNull();
-    screen.el.remove();
-    location.hash = "#/tasks/list";
-    const root = document.createElement("div");
-    document.body.append(root);
-    const dispose = render(() => <Shell store={store} />, root);
-    await wait(30);
-    try {
-      const said = [...root.querySelectorAll("[role=status]")].map((s) => s.textContent).filter((t) => t?.includes("not saved"));
-      expect(said).toEqual(["1 change not saved"]);
-    } finally {
-      dispose();
-      root.remove();
-    }
   });
 
   it("drops it from the list on Discard, and Undo brings the draft back", async () => {

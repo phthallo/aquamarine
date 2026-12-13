@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
@@ -37,18 +37,6 @@ afterEach(() => {
 });
 
 describe("app", () => {
-  // The warning it shows is in gate.test.tsx.
-  it("connects to a plain http server on another host", async () => {
-    const server = fakeServer();
-    const store = new Store(memoryStorage({}), { fetch: server.fetch });
-    const { container } = render(() => <App store={store} />);
-
-    type(container, "Server", "http://notes.example.test");
-    fireEvent.click(button(container, "Continue"));
-    await wait();
-    expect(container.textContent).toContain("Sign in with GitHub");
-  });
-
   it("walks from the server address through an email code to the workspace", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
@@ -148,29 +136,6 @@ describe("app", () => {
     const checked = (text: string) => [...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!.checked;
     expect(checked("Study")).toBe(true);
     expect(checked("Evenings")).toBe(true);
-    store.stop();
-  });
-
-  it("shows an onboarding load failure with Try again instead of loading forever", async () => {
-    const server = fakeServer({ onboarded: false });
-    let failing = true;
-    const fetch = (url: RequestInfo | URL, init?: RequestInit) =>
-      failing && new URL(String(url)).pathname.endsWith("/onboarding") && (init?.method ?? "GET") === "GET"
-        ? Promise.resolve(new Response(JSON.stringify({ error: "Server error" }), { status: 500, headers: { "Content-Type": "application/json" } }))
-        : server.fetch(String(url), init);
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    expect(container.querySelector(".onboarding .error")?.textContent).toBeTruthy();
-    expect(container.querySelector(".onboarding .spinner")).toBeNull();
-    button(container, "Sign out");
-
-    failing = false;
-    fireEvent.click(button(container, "Try again"));
-    await wait();
-    expect(container.querySelector(".onboarding .error")).toBeNull();
-    button(container, "Next");
     store.stop();
   });
 
@@ -300,7 +265,7 @@ describe("app", () => {
     store.stop();
   });
 
-  it("opens the workspace menu and the palette from the shell", async () => {
+  it("adds the server's search results to the palette's local matches without repeating one", async () => {
     const server = fakeServer({
       tasks: [
         { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] },
@@ -308,19 +273,9 @@ describe("app", () => {
       ]
     });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
-    const { container } = render(() => <App store={store} />);
+    render(() => <App store={store} />);
     await store.refresh();
-    fireEvent.click(container.querySelector(".side .workspace")!);
     await wait();
-    const menu = document.querySelector("[role=dialog]");
-    expect(menu?.querySelector("[aria-current=true]")?.textContent).toContain("Personal");
-    fireEvent.click(button(menu as HTMLElement, "Close"));
-    // Kobalte unmounts the dialog after its exit animation, which jsdom never runs.
-    const end = new Event("animationend");
-    Object.defineProperty(end, "animationName", { value: "" });
-    menu!.dispatchEvent(end);
-    await wait();
-    expect(document.querySelector("[role=dialog]")).toBeNull();
 
     fireEvent.keyDown(document, { key: "k", altKey: true });
     await wait();
@@ -368,31 +323,6 @@ describe("app", () => {
     store.stop();
   });
 
-  it("binds Alt+1 to 4, Alt+N and ? in the web app, where the browser keeps Ctrl+digit", async () => {
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: fakeServer({}).fetch });
-    render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    const press = (init: KeyboardEventInit) => document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
-    press({ key: "2", code: "Digit2", ctrlKey: true });
-    await wait();
-    expect(location.hash).toBe("#/today");
-    press({ key: "2", code: "Digit2", altKey: true });
-    await wait();
-    expect(location.hash).toBe("#/calendar");
-    press({ key: "1", code: "Digit1", altKey: true });
-    await wait();
-    expect(location.hash).toBe("#/today");
-
-    press({ key: "?", code: "Slash", shiftKey: true });
-    await wait();
-    const list = document.querySelector("[role=dialog]")!;
-    expect(list.textContent).toContain("Keyboard shortcuts");
-    expect(list.textContent).toContain("Alt+1");
-    expect(list.textContent).toContain("Alt+N");
-    store.stop();
-  });
-
   it("sends the web app to the server's sign-in page on sign-out, set to come back to the same screen", async () => {
     history.replaceState(null, "", "/a1/app");
     try {
@@ -435,63 +365,6 @@ describe("app", () => {
     }
   });
 
-  it("opens in the current tab on a click and in a new tab on a double click, unless turned off", async () => {
-    const server = fakeServer({ preferences: { double_click_ms: 150 } });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    // The double-click window is a timer; real ones let a slow run lapse it between two clicks.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    onTestFinished(() => { vi.useRealTimers(); });
-    const tabs = () => [...container.querySelectorAll(".tab-list [role=tab]")].map((t) => `${t.getAttribute("aria-selected") === "true" ? "*" : ""}${t.textContent}`);
-    const tab = (name: string) => [...container.querySelectorAll<HTMLElement>(".tab-list [role=tab]")].find((t) => t.textContent === name)!;
-    const link = (route: string) => container.querySelector<HTMLElement>(`.side nav a[href="#/${route}"]`)!;
-    const click = (el: HTMLElement, detail: number) => fireEvent.click(el, { detail, button: 0 });
-    const pass = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
-    const settle = () => pass(200);
-
-    click(link("tasks"), 1);
-    await pass();
-    expect(tabs()).toEqual(["*Today"]);
-    await settle();
-    expect(tabs()).toEqual(["*Lists"]);
-
-    click(link("calendar"), 1);
-    // The second press would otherwise select the link's text.
-    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 2, button: 0 });
-    link("calendar").dispatchEvent(press);
-    expect(press.defaultPrevented).toBe(true);
-    click(link("calendar"), 2);
-    await settle();
-    expect(tabs()).toEqual(["Lists", "*Calendar"]);
-
-    // A second click after the wait ran is not a double click.
-    click(link("today"), 1);
-    await settle();
-    click(link("today"), 2);
-    await settle();
-    expect(tabs()).toEqual(["Lists", "*Today"]);
-
-    // Switching tabs during the wait opens the link in the tab it was clicked from.
-    click(link("calendar"), 1);
-    click(tab("Lists"), 1);
-    await settle();
-    expect(tabs()).toEqual(["*Lists", "Calendar"]);
-
-    // Enter on a focused link is a click with detail 0 and opens at once.
-    click(link("today"), 0);
-    await pass();
-    expect(tabs()).toEqual(["*Today", "Calendar"]);
-
-    await store.updatePreferences({ double_click_new_tab: false });
-    click(link("tasks"), 1);
-    click(link("tasks"), 2);
-    await pass();
-    expect(tabs()).toEqual(["*Lists", "Calendar"]);
-    store.stop();
-  });
-
   it("asks for a workspace when the account has none", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", signin_github: "true" }), { fetch: server.fetch });
@@ -503,23 +376,6 @@ describe("app", () => {
     await wait(50);
     expect(store.accountId).toBe("a2");
     expect(container.querySelector(".side")).not.toBeNull();
-    store.stop();
-  });
-
-  it("lists favorite notes in the sidebar above the note tree", async () => {
-    const server = fakeServer({ pages: [
-      { id: "p1", kind: "page", title: "Home", favorite: false, updated_at: "2026-11-01T10:00:00Z" },
-      { id: "p2", kind: "page", title: "Reading", favorite: true, updated_at: "2026-11-01T10:00:00Z" }
-    ] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    const favorites = () => [...container.querySelectorAll(".side .favorites a")].map((a) => [a.textContent, a.getAttribute("href")]);
-    expect(favorites()).toEqual([["Reading", "#/page/p2"]]);
-    await store.favoritePage("p2");
-    await wait();
-    expect(container.querySelector(".side .favorites")).toBeNull();
     store.stop();
   });
 

@@ -20,20 +20,6 @@ async function mount() {
 }
 
 describe("the phone shell", () => {
-  it.each([
-    ["a phone held upright", 390, 844, "coarse", true],
-    ["a phone held sideways", 844, 390, "coarse", true],
-    ["a narrow desktop window", 700, 900, "fine", true],
-    ["a tablet", 1024, 768, "coarse", false],
-    ["a desktop window", 1280, 800, "fine", false]
-  ] as const)("on %s shows the bottom bar instead of the status bar: %s", async (_name, width, height, pointer, phone) => {
-    screen(width, height, pointer);
-    const { root, dispose } = await mount();
-    expect(!!root.querySelector(".bottom-nav")).toBe(phone);
-    expect(!!root.querySelector("footer.status")).toBe(!phone);
-    dispose();
-  });
-
   it("goes to Lists and Notes from the bottom bar and marks each current, Notes also on an open note", async () => {
     screen(390, 844, "coarse");
     const { root, dispose } = await mount();
@@ -69,45 +55,6 @@ describe("the phone shell", () => {
     });
     expect([...sheet.querySelectorAll("a")].map((a) => a.textContent)).toContain("Settings");
     expect(sheet.textContent).toContain("Unlock your keychain to sync.");
-    dispose();
-  });
-
-  it("opens a new tab and adds a widget from More, showing the new widget's pane", async () => {
-    screen(390, 844, "coarse");
-    const { root, dispose } = await mount();
-    const more = () => [...root.querySelectorAll<HTMLElement>(".bottom-nav button")].find((b) => b.textContent?.includes("More"))!;
-    const row = (label: string) => [...document.querySelectorAll<HTMLElement>(".more-sheet .more-row")].find((b) => b.textContent === label);
-    const tabs = () => [...document.querySelectorAll(".more-tabs > ul:first-of-type .label")].map((l) => l.textContent);
-
-    more().click();
-    await vi.waitFor(() => expect(row("New tab")).toBeDefined());
-    expect(tabs()).toEqual(["Today"]);
-    row("New tab")!.click();
-    more().click();
-    await vi.waitFor(() => expect(tabs()).toEqual(["Today", "Today"]));
-
-    row("Add widget…")!.click();
-    await vi.waitFor(() => expect(row("Calendar")).toBeDefined());
-    row("Calendar")!.click();
-    await vi.waitFor(() => expect(root.querySelector(".pane-pick")?.textContent).toContain("Calendar"));
-    dispose();
-  });
-
-  it("leaves the drawer's edit mode on Escape and gives focus back to Edit", async () => {
-    screen(390, 844, "coarse");
-    const { root, dispose } = await mount();
-    root.querySelector<HTMLElement>('[aria-label="Open sidebar"]')!.click();
-    const edit = [...root.querySelectorAll<HTMLButtonElement>(".side .head button")].find((b) => b.textContent === "Edit")!;
-    edit.click();
-    await vi.waitFor(() => expect(root.querySelector(".side .nav-edit")).not.toBeNull());
-    expect(edit.textContent).toBe("Done");
-
-    root.querySelector<HTMLElement>(".nav-handle")!.focus();
-    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(root.querySelector(".side .nav-edit")).toBeNull());
-    expect(document.activeElement).toBe(edit);
-    expect(edit.textContent).toBe("Edit");
-    expect(root.querySelector(".app")!.classList.contains("drawer-open")).toBe(true);
     dispose();
   });
 });

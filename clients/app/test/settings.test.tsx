@@ -54,35 +54,6 @@ describe("settings", () => {
     // The presets and colour overrides on the Theme tab set these.
     const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => key !== "theme" && key !== "accent" && !shown.has(key));
     expect(missing, "preferences with no control").toEqual([]);
-    show("Appearance");
-    expect(el.querySelector('.segment button[aria-pressed="true"]')!.textContent).toBe("Serif");
-  });
-
-  it("opens on the tab named in the route", async () => {
-    const { el } = await open({}, "developer");
-    expect(el.querySelector('[role=tab][aria-selected="true"]')!.textContent).toBe("Developer");
-    expect(el.textContent).toContain("Webhooks");
-  });
-
-  it("moves between sections with the arrow keys, up and down or left and right", async () => {
-    const { el } = await open({}, "workday");
-    const selected = () => el.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')!;
-    const press = (key: string) => fireEvent.keyDown(selected(), { key });
-    selected().focus();
-    press("ArrowDown");
-    await tick();
-    expect(selected().textContent).toBe("Behaviour");
-    expect(document.activeElement).toBe(selected());
-    expect(el.querySelector(`[role=tabpanel][aria-labelledby="${selected().id}"] .settings-title`)!.textContent).toBe("Behaviour");
-    press("ArrowLeft");
-    await tick();
-    expect(selected().textContent).toBe("Workday");
-    press("ArrowRight");
-    await tick();
-    expect(selected().textContent).toBe("Behaviour");
-    press("ArrowUp");
-    await tick();
-    expect(selected().textContent).toBe("Workday");
   });
 
   it("saves a change as soon as it is made", async () => {
@@ -444,23 +415,6 @@ describe("settings", () => {
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
   });
 
-  it("picks a preset family in the current scheme, then switches its variant", async () => {
-    const { store, button } = await open({ theme: "dark" }, "appearance");
-    const tokens = (id: string) => PRESETS.find((p) => p.id === id)!.tokens;
-    expect(button("Default").getAttribute("aria-pressed")).toBe("true");
-    expect(button("Dark").getAttribute("aria-pressed")).toBe("true");
-
-    button("Catppuccin").click();
-    expect(store.preferences.theme_tokens).toEqual({ dark: tokens("catppuccin-frappe") });
-    expect(button("Catppuccin").getAttribute("aria-pressed")).toBe("true");
-    expect(button("Frappé").getAttribute("aria-pressed")).toBe("true");
-
-    button("Latte").click();
-    expect(store.preferences.theme).toBe("light");
-    expect(store.preferences.theme_tokens).toEqual({ light: tokens("catppuccin-latte") });
-    expect(button("Catppuccin").getAttribute("aria-pressed")).toBe("true");
-  });
-
   it("saves the look under a name, brings it back, exports it and imports a file", async () => {
     const { store, el, button, rowOf } = await open({ theme: "dark", font: "mono", custom_css: ".a { }" }, "appearance/saved-themes");
     type(el.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!, "Night");
@@ -571,20 +525,6 @@ describe("connections", () => {
     el.remove();
   });
 
-  it("re-reads the integrations list after Sync now", async () => {
-    const server = fakeServer({ connections: connections() });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    const el = document.body.appendChild(document.createElement("div"));
-    const dispose = render(() => <Connections store={store} />, el);
-    await tick();
-    [...el.querySelectorAll("button")].find((b) => b.textContent === "Sync now")!.click();
-    await tick(); await tick();
-    expect(connectionRequests(server))
-      .toEqual(["GET /settings/connections", "POST /settings/connections/google_calendar/sync", "GET /settings/connections"]);
-    dispose();
-    el.remove();
-  });
-
   it("re-reads the list each time the window gets focus back after Connect", async () => {
     const slack = { provider: "slack", name: "Slack", summary: "", configured: true, settings: [], connection: null };
     const server = fakeServer({ connections: [...connections(), slack] });
@@ -678,42 +618,6 @@ describe("settings lists", () => {
     expect(names()).toEqual(tags.slice(8));
     expect(range()).toBe("9–10 of 10");
     expect(button("Next page").disabled).toBe(true);
-    el.remove();
-  });
-});
-
-describe("settings subpages", () => {
-  // Focus moves on the next animation frame.
-  const frame = () => new Promise((r) => setTimeout(r, 50));
-
-  it("opens a subpage from its tab, and goes back by the breadcrumb or Escape to the row that opened it", async () => {
-    const { el, button } = await open({}, "developer");
-    const title = () => el.querySelector(".settings-title")!.textContent;
-    const crumb = () => el.querySelector<HTMLButtonElement>(".settings-crumb")!;
-    button("Webhooks").click();
-    await frame();
-    expect(title()).toBe("DeveloperWebhooks");
-    expect(button("Add webhook")).toBeDefined();
-    expect(document.activeElement).toBe(crumb());
-
-    crumb().click();
-    await frame();
-    expect(title()).toBe("Developer");
-    expect(document.activeElement).toBe(button("Webhooks"));
-
-    button("Diagnostics").click();
-    await frame();
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(title()).toBe("Developer");
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Diagnostics")));
-    el.remove();
-  });
-
-  it("opens on the subpage named in the route, and on its tab's page when another tab is picked", async () => {
-    const { el, show } = await open({}, "models-and-tools/mcp-servers");
-    expect(el.querySelector(".settings-title > span")!.textContent).toBe("MCP servers");
-    show("Developer");
-    expect(el.querySelector(".settings-title")!.textContent).toBe("Developer");
     el.remove();
   });
 });

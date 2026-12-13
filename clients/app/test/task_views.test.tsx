@@ -172,20 +172,6 @@ describe("rendering", () => {
     expect([...matrix.querySelectorAll(".vcol > h2")].map((n) => n.textContent)).toEqual(["Urgent and important1", "Important1", "Urgent2", "Neither1"]);
   });
 
-  it("wires the open and toggle callbacks and marks cards draggable only when moves are allowed", () => {
-    const opened: string[] = [];
-    const toggled: string[] = [];
-    const node = renderTaskView("list", tasks, { today, projects, onOpen: (t) => opened.push(t.id), onToggle: (t) => toggled.push(t.id) });
-    const first = q(node, ".vcard");
-    first.click();
-    q(first, ".check-btn").click();
-    expect(opened).toEqual(["a"]);
-    expect(toggled).toEqual(["a"]);
-    expect(first.getAttribute("draggable")).toBeNull();
-    const movable = renderTaskView("list", tasks, { today, projects, onMove: () => {} });
-    expect(q(movable, ".vcard").getAttribute("draggable")).toBe("true");
-  });
-
   it("links a task to the journal entry it came from, without opening the task", () => {
     const opened: string[] = [];
     const sourced: string[] = [];

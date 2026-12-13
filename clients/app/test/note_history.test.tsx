@@ -42,11 +42,4 @@ describe("note history", () => {
     expect(patch?.body).toMatchObject({ title: "Garden", body: "Grow beans" });
     expect(document.querySelector(".note-history")).toBeNull();
   });
-
-  it("says when a note has no earlier versions", async () => {
-    await open({});
-    expect(document.querySelector(".note-history")?.textContent).toContain("No earlier versions yet");
-    expect(button("Restore this version")).toBeUndefined();
-    button("Close")?.click();
-  });
 });

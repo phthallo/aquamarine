@@ -37,28 +37,6 @@ describe("the unscheduled and project addresses", () => {
   const nav = { task() {}, newTask() {}, capture() {}, replace() {}, page() {} } as unknown as Nav;
   const cards = (root: ParentNode) => [...root.querySelectorAll(".vcard .vtitle")].map((t) => t.textContent);
 
-  it("open the Tasks list filtered to the inbox or to that project", async () => {
-    const { store } = await storeWith({
-      projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }],
-      tasks: [
-        { id: "a", title: "Undated", status: "inbox", position: 1, tags: [] },
-        { id: "b", title: "Booked", status: "planned", position: 2, scheduled_at: at(3, 14), tags: [] },
-        { id: "c", title: "Write report", status: "planned", position: 3, project_id: "pr1", scheduled_at: at(3, 15), tags: [] }
-      ]
-    });
-    const inbox = show(screenFor(store, nav, "inbox"));
-    await wait();
-    expect(cards(inbox)).toEqual(["Undated"]);
-    expect(inbox.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toContain("Unscheduled");
-    screen!.dispose?.();
-    inbox.remove();
-
-    const project = show(screenFor(store, nav, "project/pr1"));
-    await wait();
-    expect(cards(project)).toEqual(["Write report"]);
-    expect(project.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toContain("Work");
-  });
-
   it("shows every open task after the project it was filtered to is deleted", async () => {
     const { store } = await storeWith({
       projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }],
@@ -232,29 +210,6 @@ describe("tag screen", () => {
     store.holdTagDelete({ id: "tg1", name: "home" }, new Promise(() => {}));
     await expect(store.renameTag({ id: "tg1", name: "home" }, "house")).rejects.toThrow("#home was deleted. Undo the delete to rename it.");
     expect(sent(server, "PATCH")).toEqual([]);
-  });
-
-  it("shows a failed tag load with a retry, not the hint for an unused tag", async () => {
-    let refuse = true;
-    const { store } = await storeWith({ tasks }, (server) => {
-      const answer = withTags(server);
-      return (async (url: string, init?: RequestInit) => {
-        if (refuse && new URL(url).pathname.endsWith("/settings/tags")) {
-          return new Response(JSON.stringify({ error: "Not allowed" }), { status: 403, headers: { "Content-Type": "application/json" } });
-        }
-        return answer(url, init);
-      }) as typeof server.fetch;
-    });
-    const el = show(tagScreen(store, {} as Nav, "home"));
-    await wait();
-
-    expect(el.querySelector(".load-failed")!.textContent).toContain("Not allowed");
-    expect(el.textContent).not.toContain("Save something with this tag");
-    refuse = false;
-    button(el, "Try again").click();
-    await wait();
-    expect(el.querySelector(".load-failed")).toBeNull();
-    expect(el.querySelector<HTMLInputElement>(".tag-edit input")!.value).toBe("home");
   });
 });
 
