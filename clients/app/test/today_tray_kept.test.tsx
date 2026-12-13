@@ -565,6 +565,7 @@ describe("today's tray entry that the AI filed", () => {
     nav.page.mockClear();
     const { store, page, line } = await filed(filing("append", "n1"));
     const meta = await line("Filed to Novel / Ideas");
+    expect(screen.queryByRole("button", { name: "In today's note" })).toBeNull();
     if (edited) {
       await store.updatePage("n1", { body: page("n1").body.replace("the dragon steals", "the dragon takes") });
       await store.flush();

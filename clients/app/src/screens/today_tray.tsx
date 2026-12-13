@@ -398,7 +398,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
         <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>
-        <Show when={m()?.written}>
+        <Show when={m()?.written && !m()?.filed}>
           {/* The tip shows on hover, focus and click; iOS doesn't focus a tapped button. */}
           <span class="tray-saved" classList={{ open: tip() }}>
             <button type="button" class="tray-check" aria-label="In today's note" aria-expanded={tip()} onClick={() => setTip(!tip())}>
