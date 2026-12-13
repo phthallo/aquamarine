@@ -138,16 +138,22 @@ export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
 // The capture chat's own opt-in for an encrypted workspace: the provider
 // hosts the person agreed to send journal text to.
 const CAPTURE_KEY = "aquamarine.capture-ai";
+// The wording the hosts were agreed under. Version 2 added folder and note
+// titles; a host agreed under an older one is asked again.
+const CAPTURE_TERMS = 2;
+
+function captureHosts(store: Store): string[] {
+  const saved = readJson<{ hosts?: unknown; terms?: unknown }>(CAPTURE_KEY, store, {});
+  if (saved.terms !== CAPTURE_TERMS || !Array.isArray(saved.hosts)) return [];
+  return saved.hosts.filter((h): h is string => typeof h === "string");
+}
 
 export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
-  const hosts = readJson<{ hosts?: unknown }>(CAPTURE_KEY, store, {}).hosts;
-  return Array.isArray(hosts) && hosts.includes(endpoint.host);
+  return captureHosts(store).includes(endpoint.host);
 }
 
 export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
-  const hosts = readJson<{ hosts?: unknown }>(CAPTURE_KEY, store, {}).hosts;
-  const kept = Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : [];
-  writeJson(CAPTURE_KEY, store, { hosts: [...new Set([...kept, endpoint.host])] });
+  writeJson(CAPTURE_KEY, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
 }
 
 // Whether paragraphs may go to the model, and whether that needs the
@@ -172,7 +178,7 @@ export function savedAutonomy(store: Store): Record<PolicyKind, Autonomy> {
   return Object.fromEntries(POLICY_KINDS.map((k) => [k, saved[k] === "off" || saved[k] === "auto" || saved[k] === "suggest" ? saved[k] : AUTONOMY_DEFAULT[k]])) as Record<PolicyKind, Autonomy>;
 }
 
-const AUTONOMY_DEFAULT: Record<PolicyKind, Autonomy> = { link: "suggest", task: "auto", event: "suggest", note: "suggest", person: "suggest" };
+const AUTONOMY_DEFAULT: Record<PolicyKind, Autonomy> = { link: "suggest", task: "auto", event: "suggest", note: "suggest", person: "suggest", file: "auto" };
 
 export function saveAutonomy(store: Store, kind: PolicyKind, value: Autonomy) {
   writeJson(AUTONOMY_KEY, store, { ...savedAutonomy(store), [kind]: value });

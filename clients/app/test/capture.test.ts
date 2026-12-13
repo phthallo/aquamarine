@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
+import { saveAutonomy } from "../src/suggest_setting";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { encryptPages } from "./account_key_fixture";
 
 describe("capture chat in a workspace whose notes are encrypted", () => {
   it("sends nothing to the AI until the person allows the host it names", async () => {
@@ -29,16 +31,39 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     expect(runs()).toHaveLength(1);
     store.stop();
   });
+
+  it("asks again for a host agreed to before folder and note titles were sent", async () => {
+    localStorage.clear();
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const ai = fakeAi(server, [], { aiProviders: [provider] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    const keys = keysFor(store);
+    keys.ready = async () => {};
+    keys.encrypted = () => true;
+    localStorage.setItem("aquamarine.capture-ai.a1",JSON.stringify({ hosts: ["api.anthropic.com"] }));
+
+    await store.captureChat.send("lunch with Sam");
+    expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });
+    store.stop();
+  });
 });
 
-async function chat(blocks: unknown[], actions: unknown[] = []) {
-  const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
+const FOLDER = { id: "f1", kind: "folder", title: "Novel", body: "", updated_at: "2026-11-01T10:00:00Z" };
+const IDEAS = { id: "n1", kind: "page", title: "Ideas", body: "# Ideas\n\nA lighthouse keeper\n", parent_id: "f1", updated_at: "2026-11-01T10:00:00Z" };
+const filing = (kind: string, destination_id: string | null, confidence = 0.9) => ({ type: "filing", anchor: null, kind, destination_id, title: "Dragon heist", confidence, reason: "a story idea" });
+const stampOf = (sent: Date) => `${String(sent.getHours()).padStart(2, "0")}:${String(sent.getMinutes()).padStart(2, "0")}`;
+
+async function chat(blocks: unknown[], actions: unknown[] = [], more: { pages?: unknown[]; projects?: unknown[] } = {}) {
+  const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }, ...(more.pages ?? [])], projects: more.projects ?? [] });
   const ai = fakeAi(server, actions, { blocks });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
   server.me.user.ai_enabled = true;
   await store.refresh();
   const body = () => server.state.pages.find((p: any) => p.id === "p1").body as string;
-  return { store, body, ai };
+  return { store, body, ai, server };
 }
 
 const task = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Create task “${title}”`, arguments: { title } });
@@ -187,6 +212,108 @@ describe("capture chat checkbox lines with the AI on", () => {
     await store.captureChat.send("- [ ] call mum");
     expect(runBodies()).toHaveLength(1);
     expect(captures()).toEqual([]);
+    store.stop();
+  });
+});
+
+describe("capture chat filing", () => {
+  const runContext = (ai: { requests: any[] }) => ai.requests.filter((r) => r.method === "POST" && r.path === "/ai/runs").at(-1).body.context;
+
+  it.each([
+    ["a sure guess", 0.9, false],
+    ["an unsure one, marked as a guess", 0.3, true]
+  ])("files %s as a new note in the folder, linked back to its entry", async (_, confidence, guess) => {
+    localStorage.clear();
+    const { store, server, ai } = await chat([filing("note", "f1", confidence)], [], { pages: [FOLDER] });
+    await store.captureChat.send("the dragon steals the crown");
+    await store.flush();
+    const [message] = store.captureChat.messages;
+    const made = server.state.pages.find((p: any) => p.title === "Dragon heist");
+    expect(made).toMatchObject({ parent_id: "f1", body: `the dragon steals the crown\n\n[[2026-11-03#${stampOf(message.sent)}]]\n` });
+    expect(message.filed).toMatchObject({ kind: "note", guess });
+    expect(runContext(ai)).toMatchObject({ file_autonomy: "auto" });
+    expect(runContext(ai)).not.toHaveProperty("destinations");
+    store.stop();
+  });
+
+  it("adds the entry to the end of a note", async () => {
+    localStorage.clear();
+    const { store, server } = await chat([filing("append", "n1")], [], { pages: [FOLDER, IDEAS] });
+    await store.captureChat.send("a heist with a dragon");
+    await store.flush();
+    const stamp = stampOf(store.captureChat.messages[0].sent);
+    expect(server.state.pages.find((p: any) => p.id === "n1").body).toBe(`# Ideas\n\nA lighthouse keeper\n\na heist with a dragon\n\n[[2026-11-03#${stamp}]]\n`);
+    store.stop();
+  });
+
+  it("gives the entry's own task the project, making no second task", async () => {
+    localStorage.clear();
+    const { store, server } = await chat([filing("project", "w1")], [], { projects: [{ id: "w1", name: "Wedding", position: 1 }] });
+    server.state.tasks = [];
+    await store.captureChat.send("- [ ] ask the florist about peonies");
+    await store.flush();
+    expect(server.state.tasks).toMatchObject([{ title: "ask the florist about peonies", project_id: "w1" }]);
+    expect(store.captureChat.messages[0].filed).toMatchObject({ task: { made: false } });
+    store.stop();
+  });
+
+  it.each([
+    ["into the top-level Recipes folder when there is one", [{ id: "r1", kind: "folder", title: "Recipes", body: "", updated_at: "2026-11-01T10:00:00Z" }], "r1"],
+    ["nowhere without the extension or a Recipes folder", [], null]
+  ])("files a recipe %s", async (_, pages, parent) => {
+    localStorage.clear();
+    const { store, server } = await chat([filing("recipe", null)], [], { pages });
+    await store.captureChat.send("gran's lemon slice: condensed milk, coconut, biscuits");
+    await store.flush();
+    const made = server.state.pages.find((p: any) => p.title === "Dragon heist");
+    expect(made?.parent_id ?? null).toBe(parent);
+    expect(store.captureChat.messages[0].filed ?? null).toEqual(parent ? expect.objectContaining({ kind: "recipe" }) : null);
+    store.stop();
+  });
+
+  it("makes a task in the project when the entry made none", async () => {
+    localStorage.clear();
+    const { store, server } = await chat([filing("project", "w1")], [], { projects: [{ id: "w1", name: "Wedding", position: 1 }] });
+    await store.captureChat.send("ask the florist about peonies");
+    await store.flush();
+    expect(server.state.tasks.find((t: any) => t.title === "Dragon heist")).toMatchObject({ project_id: "w1", page_id: "p1" });
+    store.stop();
+  });
+
+  it.each([
+    ["suggest", 1],
+    ["off", 0]
+  ] as const)("files nothing with filing set to %s, holding it for the sweep only on suggest", async (autonomy, held) => {
+    localStorage.clear();
+    const { store, server, ai } = await chat([filing("note", "f1")], [], { pages: [FOLDER] });
+    saveAutonomy(store, "file", autonomy);
+    await store.captureChat.send("the dragon steals the crown");
+    await store.flush();
+    expect(server.state.pages.some((p: any) => p.title === "Dragon heist")).toBe(false);
+    expect(store.captureChat.messages[0].filed ?? null).toBeNull();
+    expect(store.captureChat.toFile).toHaveLength(held);
+    expect(runContext(ai).file_autonomy).toBe(autonomy);
+    store.stop();
+  });
+
+  it("sends folder and note titles in an encrypted workspace once allowed, and seals the filed note", async () => {
+    localStorage.clear();
+    const server = fakeServer({ today: "2026-11-03" });
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const ai = fakeAi(server, [], { blocks: [filing("note", null)], aiProviders: [provider] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    await encryptPages(server, store, "Lunch with Anna");
+
+    await store.captureChat.send("first");
+    store.captureChat.allowAi();
+    await store.captureChat.send("the dragon steals the crown");
+    await store.flush();
+    expect(runContext(ai).destinations).toContainEqual(expect.objectContaining({ title: "Diary", parent_id: null }));
+    const filed = store.captureChat.messages[1].filed!;
+    const row = server.state.pages.find((p: any) => p.id === store.serverId(filed.pageId!));
+    expect(row).toMatchObject({ ciphertext: expect.any(String), title: null, body: null });
     store.stop();
   });
 });
