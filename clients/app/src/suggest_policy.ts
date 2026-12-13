@@ -3,8 +3,10 @@
 // interrupting or undoing costs. Pure functions; the counts are kept by the
 // caller.
 
-export type PolicyKind = "link" | "task" | "event" | "note" | "person";
-export const POLICY_KINDS: PolicyKind[] = ["link", "task", "event", "note", "person"];
+// "file": where the capture chat files a journal entry besides the daily
+// note. The note editor never suggests it.
+export type PolicyKind = "link" | "task" | "event" | "note" | "person" | "file";
+export const POLICY_KINDS: PolicyKind[] = ["link", "task", "event", "note", "person", "file"];
 
 // The person's choice per kind in Settings; it always wins over the numbers.
 export type Autonomy = "off" | "suggest" | "auto";
@@ -17,10 +19,10 @@ export type Moment = "settle" | "typing";
 // Accepted and skipped suggestions of one kind, on this device.
 export interface Counts { accepted: number; skipped: number }
 
-const GAIN: Record<PolicyKind, number> = { link: 1, note: 1.1, person: 1.1, task: 1.3, event: 1.3 };
+const GAIN: Record<PolicyKind, number> = { link: 1, note: 1.1, person: 1.1, task: 1.3, event: 1.3, file: 1 };
 // Rises link < note < person < task < event: a wrong event lands on the
 // calendar and may notify, a wrong link is one keystroke to remove.
-const UNDO_COST: Record<PolicyKind, number> = { link: 0.3, note: 0.6, person: 0.9, task: 1.2, event: 1.6 };
+const UNDO_COST: Record<PolicyKind, number> = { link: 0.3, file: 0.4, note: 0.6, person: 0.9, task: 1.2, event: 1.6 };
 const INTERRUPT_COST: Record<Moment, number> = { settle: 0.25, typing: 0.55 };
 // How many decisions the model's own p counts as when the counts adjust it.
 const PRIOR_WEIGHT = 10;

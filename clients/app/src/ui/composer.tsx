@@ -16,6 +16,10 @@ export function Composer(props: {
   onRecord?: (() => void) | undefined
   // Icon buttons in a row under the box.
   tools?: JSX.Element
+  // Files pasted or dropped into the box, or handed to `attach`, sent with
+  // the words typed so far, which leave the box.
+  onFiles?: ((files: File[], text: string) => void) | undefined
+  attach?: (send: (files: File[]) => void) => void
   // The text and caret position after each edit or caret move.
   onChange?: (text: string, caret: number) => void
   ref?: (el: HTMLTextAreaElement) => void
@@ -35,9 +39,21 @@ export function Composer(props: {
     props.onSend(value)
     input.focus()
   }
+  function sendFiles(files: File[]) {
+    if (!files.length || !props.onFiles) return
+    const value = text().trim()
+    setText("")
+    props.onChange?.("", 0)
+    props.onFiles(files, value)
+    input.focus()
+  }
+  props.attach?.(sendFiles)
+  const dragsFiles = (e: DragEvent) => !!props.onFiles && !!e.dataTransfer?.types.includes("Files")
   return (
     <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); send() }}>
-      <div class="composer-box">
+      <div class="composer-box"
+        onDragOver={(e) => { if (dragsFiles(e)) e.preventDefault() }}
+        onDrop={(e) => { if (!dragsFiles(e)) return; e.preventDefault(); sendFiles([...e.dataTransfer!.files]) }}>
         <textarea
           ref={(el) => { input = el; props.ref?.(el) }}
           rows={1}
@@ -47,6 +63,12 @@ export function Composer(props: {
           onInput={(e) => { setText(e.currentTarget.value); changed() }}
           onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
           onClick={changed}
+          onPaste={(e) => {
+            const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"))
+            if (!images.length || !props.onFiles) return
+            e.preventDefault()
+            sendFiles(images)
+          }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } }}
         />
         <Show when={props.onRecord && empty() ? props.onRecord : undefined} fallback={

@@ -639,7 +639,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     allowed: () => {
       const s = source();
       const model = s?.ai();
-      if (!s || !model?.on || POLICY_KINDS.every((k) => s.autonomy()[k] === "off")) return null;
+      if (!s || !model?.on || POLICY_KINDS.every((k) => k === "file" || s.autonomy()[k] === "off")) return null;
       return { allowSealed: model.sealed };
     },
     pageId: () => source()?.pageId() ?? null,

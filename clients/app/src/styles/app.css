@@ -1096,6 +1096,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tray-tip::after { content: none; }
 }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
+.tray-filed { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tray-filed-where { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The AI's answer sits under the entry it answers, indented past the time
    and marked with a rule, so it reads apart from the user's own words. */
 .tray-entry > .tray-reply { grid-column: 2 / -1; margin: 4px 0 6px; padding: 2px 0 2px 12px; border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink-2); cursor: auto; }
