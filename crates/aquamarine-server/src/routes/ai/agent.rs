@@ -815,10 +815,20 @@ async fn system(
         &setting.timezone,
         &tools.services(),
         &extensions,
-    ) + &mode_prompt(capture, unattended, saves, tools.files())
+    ) + history_rule(tools)
+        + &mode_prompt(capture, unattended, saves, tools.files())
         + &destinations_prompt(&run.context)
         + &tools.after_read_prompt(saves)
         + &personal)
+}
+
+/// The rule for `records_history`, when the run is offered it.
+fn history_rule(tools: &Toolbox) -> &'static str {
+    if tools.find(super::history::RECORDS_HISTORY).is_some() {
+        "For 'what changed' questions, call records_history before answering.\n"
+    } else {
+        ""
+    }
 }
 
 /// The tools a run is offered, the same whether the server or a device

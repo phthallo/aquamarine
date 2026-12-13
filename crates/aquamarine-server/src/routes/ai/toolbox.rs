@@ -14,6 +14,7 @@ use super::blocks::{
     self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
 use super::extension_tools::{self, Declared};
+use super::history;
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_fetch, web_search};
 use crate::auth::Session;
@@ -989,6 +990,8 @@ impl Toolbox {
     /// dropped, loaded or not.
     pub(super) fn unattended(&mut self, servers: &[Uuid]) {
         self.bare = true;
+        // A workflow names no reads it may use, so none asks for history.
+        self.tools.retain(|t| t.name != history::RECORDS_HISTORY);
         self.remote
             .retain(|t| t.server.as_ref().is_some_and(|s| servers.contains(&s.id)));
         let remote = &self.remote;

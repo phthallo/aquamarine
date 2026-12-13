@@ -61,6 +61,10 @@ pub const CASES: &[Case] = &[
         "ai/pointed-projects-days-and-records-reach-the-prompt",
         pointed_context,
     ),
+    case(
+        "ai/records-history-names-changed-fields-and-hides-sealed-values",
+        records_history,
+    ),
     case("ai/instructions-and-memory", instructions_and_memory),
     case(
         "ai/system-prompt-lists-enabled-extensions",
@@ -3692,6 +3696,162 @@ fn pointed_context(env: &Env) -> Outcome {
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
+    result
+}
+
+/// The result the model was sent for the tool call `id`, as JSON.
+fn tool_result(body: &str, id: &str) -> Result<Value, String> {
+    let body: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let content = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["tool_call_id"] == json!(id))
+        .and_then(|m| m["content"].as_str())
+        .ok_or_else(|| format!("no result for {id}"))?;
+    serde_json::from_str(content).map_err(|e| format!("{e}: {content}"))
+}
+
+/// `records_history` answers an edited event's changes newest first, with
+/// the fields each changed, their current values and the repeating event's
+/// previous occurrence with that day's note; a sealed note's answer names
+/// the changed fields and gives none of their values.
+fn records_history(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let now = chrono::Utc::now();
+        // Midnight UTC, so the last occurrence falls on the day the note is made.
+        let starts = now.date_naive().and_time(chrono::NaiveTime::MIN).and_utc()
+            - chrono::TimeDelta::days(21);
+        let note = ws.create("/pages", json!({ "title": "Standup notes" }))?;
+        let project = ws.create("/projects", json!({ "name": "Launch" }))?;
+        ws.patch(
+            &format!("/projects/{project}"),
+            json!({ "name": "Launch v2" }),
+        )?
+        .status(200)?;
+        let task = ws.create("/tasks", json!({ "title": "Ship" }))?;
+        ws.post(&format!("/tasks/{task}/complete"), json!({}))?;
+        let event = ws.create(
+            "/calendar_events",
+            json!({ "title": "Standup", "location": "Room 1", "timezone": "UTC",
+                "recurrence": "FREQ=WEEKLY", "record_refs": [format!("aquamarine/note-{note}")],
+                "starts_at": starts.to_rfc3339(),
+                "ends_at": (starts + chrono::TimeDelta::minutes(30)).to_rfc3339() }),
+        )?;
+        ws.patch(
+            &format!("/calendar_events/{event}"),
+            json!({ "title": "Standup (moved)", "location": "Room 2" }),
+        )?
+        .status(200)?;
+
+        // The linked note is sealed too, so its title is left out.
+        super::keys::encrypt_pages(env, &ws)?;
+        let sealed = Uuid::new_v4().to_string();
+        ws.post(
+            "/pages",
+            json!({ "id": sealed, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+        )?
+        .status(201)?;
+        ws.patch(
+            &format!("/pages/{sealed}"),
+            json!({ "ciphertext": super::keys::blob()?, "key_version": 1, "favorite": true }),
+        )?
+        .status(200)?;
+
+        let call = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "records_history", "arguments": args.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                call("h_event", json!({ "kind": "event", "id": event })),
+                call("h_note", json!({ "kind": "page", "id": sealed })),
+                call("h_project", json!({ "kind": "project", "id": project })),
+                call("h_task", json!({ "kind": "task", "id": task })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "OK" } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3944,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3944/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "what changed in standup?" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let [first, answered] = sent.as_slice() else {
+            return Err(format!("the model took {} requests", sent.len()));
+        };
+        let system = first.body.as_str();
+        if !system.contains("call records_history before answering") {
+            return Err("the system prompt lacks the history rule".into());
+        }
+        let history = tool_result(&answered.body, "h_event")?;
+        let changes = history["changes"].as_array().ok_or("no changes")?;
+        let [edited, made] = changes.as_slice() else {
+            return Err(format!("changes: {changes:?}"));
+        };
+        if edited["action"] != json!("updated")
+            || edited["fields"] != json!(["title", "location"])
+            || !edited["by"].is_string()
+            || made["action"] != json!("created")
+            || made.get("fields").is_some()
+        {
+            return Err(format!("changes: {changes:?}"));
+        }
+        if history["current_values"] != json!({ "title": "Standup (moved)", "location": "Room 2" })
+        {
+            return Err(format!("values: {}", history["current_values"]));
+        }
+        let day = now.date_naive().to_string();
+        if history["previous_occurrence"] != json!({ "date": day, "note": { "id": note } }) {
+            return Err(format!("previous: {}", history["previous_occurrence"]));
+        }
+
+        let sealed_history = tool_result(&answered.body, "h_note")?;
+        let [edited, _made] = sealed_history["changes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            return Err(format!("sealed changes: {sealed_history}"));
+        };
+        if edited["fields"] != json!(["encrypted_text", "favorite"])
+            || sealed_history["encrypted"] != json!(true)
+            || sealed_history.get("current_values").is_some()
+        {
+            return Err(format!("sealed note: {sealed_history}"));
+        }
+
+        for (call, fields, values) in [
+            ("h_project", json!(["name"]), json!({ "name": "Launch v2" })),
+            ("h_task", json!(["status"]), json!({ "status": "done" })),
+        ] {
+            let answer = tool_result(&answered.body, call)?;
+            if answer["changes"][0]["fields"] != fields || answer["current_values"] != values {
+                return Err(format!("{call}: {answer}"));
+            }
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
     result
 }
 

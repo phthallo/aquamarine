@@ -217,6 +217,30 @@ impl PageRow {
             || self.record_refs != other.record_refs
     }
 
+    /// The names of the columns `after` changes from these, leaving out the
+    /// page's place in a list. A sealed page's title and body are in its
+    /// ciphertext, named `encrypted_text`.
+    fn changed_fields(&self, after: &PageRow) -> Vec<&'static str> {
+        [
+            ("title", self.title != after.title),
+            ("body", self.body != after.body),
+            ("encrypted_text", self.ciphertext != after.ciphertext),
+            ("parent_id", self.parent_id != after.parent_id),
+            ("kind", self.kind != after.kind),
+            ("icon", self.icon != after.icon),
+            ("template", self.template != after.template),
+            ("favorite", self.favorite != after.favorite),
+            ("archived_at", self.archived_at != after.archived_at),
+            ("aliases", self.aliases != after.aliases),
+            ("category", self.category != after.category),
+            ("note_date", self.note_date != after.note_date),
+        ]
+        .into_iter()
+        .filter(|(_, changed)| *changed)
+        .map(|(name, _)| name)
+        .collect()
+    }
+
     fn container(&self) -> bool {
         self.kind != "page"
     }
@@ -649,6 +673,7 @@ impl Save {
                 }
                 // Rails records an update even when nothing changed.
                 changes.updated("Page", row.id);
+                changes.changed_fields("Page", row.id, &before.changed_fields(&row));
             }
         }
         if let Some(ids) = tag_ids {
