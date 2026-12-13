@@ -5378,7 +5378,16 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
                 1 => format!("{name} has 1 change to review"),
                 waiting => format!("{name} has {waiting} changes to review"),
             };
-            ("workflow_review", title, None)
+            // The changes themselves, so the notification says what they are.
+            let summaries: Vec<String> = sqlx::query_scalar(&format!(
+                "SELECT summary FROM ai_actions a WHERE a.ai_run_id = $1 \
+                 AND a.status = 'proposed' AND NOT {} ORDER BY a.created_at, a.id LIMIT 3",
+                agent::auto_apply_sql()
+            ))
+            .bind(run)
+            .fetch_all(&mut *conn)
+            .await?;
+            ("workflow_review", title, Some(summaries.join(" · ")))
         }
         RunStatus::Failed => {
             // `paused`: this failure paused it. "Run now" also fails a

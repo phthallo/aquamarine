@@ -152,6 +152,32 @@ describe("notifications popover", () => {
     dispose();
   });
 
+  it("folds one workflow's review notifications into the newest, and opening it marks them all read", async () => {
+    const review = (id: string, day: number, read_at: string | null) => ({
+      id, kind: "workflow_review", title: "News has 1 change to review", body: "Add to a note", path: "/a1/settings/workflows?workflow=w1",
+      read_at, created_at: `2026-12-${day}T07:00:00Z`
+    });
+    const others = { id: "n9", kind: "workflow_review", title: "Sort has 1 change to review", body: null, path: "/a1/settings/workflows?workflow=w2", read_at: null, created_at: "2026-12-10T07:00:00Z" };
+    const server = fakeServer({ notifications: [review("n3", 12, null), review("n2", 11, null), review("n1", 9, "2026-12-09T08:00:00Z"), others] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() } as unknown as Nav;
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={nav} />, el);
+    const rows = () => [...el.querySelectorAll<HTMLElement>(".notif")];
+    expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".meta")!.textContent!.includes("3 times")])).toEqual([
+      ["News has 1 change to review", true], ["Sort has 1 change to review", false]
+    ]);
+
+    rows()[0].click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(1));
+    expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.classList.contains("unread")])).toEqual([
+      ["Sort has 1 change to review", true], ["News has 1 change to review", false]
+    ]);
+    dispose();
+  });
+
   it("shows a notification with nowhere to go as text with its own Mark read", async () => {
     const server = fakeServer({ notifications: [{ id: "n3", kind: "other", title: "Report ready", body: null, path: "/a1/report", read_at: null, created_at: "2026-11-02T09:00:00Z" }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

@@ -1,4 +1,4 @@
-import { createResource, For, type JSX, Show } from "solid-js";
+import { createMemo, createResource, For, type JSX, Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -9,6 +9,9 @@ import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { attempt, errorText, note } from "../notify";
 import { fmtRelative } from "../format";
+
+// Kinds whose notifications of one workflow fold into one row.
+const FOLDED = ["workflow_review", "workflow_failed"];
 
 // Opens what a notification's Rails path points at, when the client has a
 // screen for it. The path is "/<account id>/<rest>".
@@ -71,9 +74,26 @@ function limitedBody(n: Notification, l: Limited, devices: Device[]) {
 // The sidebar's notification popover.
 export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
   const store = useStore(props.store);
-  const read = (n: Notification) => { if (!n.read_at) attempt(() => props.store.markNotification(n.id)); };
-  function open(n: Notification) {
-    read(n);
+  // A workflow that runs every day says the same thing each time: its
+  // notifications show as one row, the newest, with how many there are.
+  const rows = createMemo(() => {
+    const groups = new Map<string, Notification[]>();
+    const out: { n: Notification; all: Notification[] }[] = [];
+    for (const n of store().notificationList) {
+      const key = FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path}` : null;
+      const group = key ? groups.get(key) : undefined;
+      if (group) { group.push(n); continue; }
+      const all = [n];
+      if (key) groups.set(key, all);
+      out.push({ n, all });
+    }
+    return out;
+  });
+  const read = (...all: Notification[]) => {
+    for (const n of all) if (!n.read_at) attempt(() => props.store.markNotification(n.id));
+  };
+  function open(n: Notification, all: Notification[] = [n]) {
+    read(...all);
     follow(props.nav, n.path);
   }
   // A limited run's notification names the client's reach, which the
@@ -95,11 +115,15 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     if (access === "full") note(`${l.name} has full access to ${workflowName(n, l) ?? "this workflow"}`);
   }
   // Title, body and time on lines of their own, the full width of the popover.
-  const text = (n: Notification, action?: JSX.Element) => (
+  const text = (n: Notification, all: Notification[], action?: JSX.Element) => (
     <>
       <span class="title">{n.title}</span>
       <Show when={n.body}><span class="text"> {n.body}</span></Show>
-      <span class="meta"><span class="when">{fmtRelative(n.created_at)}</span>{action}</span>
+      <span class="meta">
+        <span class="when">{fmtRelative(n.created_at)}</span>
+        <Show when={all.length > 1}><span class="when"> · {all.length} times</span></Show>
+        {action}
+      </span>
     </>
   );
   return (
@@ -110,19 +134,21 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>
       </div>
-      <For each={store().notificationList} fallback={<EmptyState size="line" title="No notifications" />}>{(n) => (
+      <For each={rows()} fallback={<EmptyState size="line" title="No notifications" />}>{({ n, all }) => {
+        const unread = all.some((x) => !x.read_at);
+        return (
         <Show when={limited(n)} fallback={
         // A notification with nowhere to go is text with its own "Mark read",
         // not a button that opens nothing.
         <Show
           when={target(n.path)}
           fallback={
-            <div class={n.read_at ? "notif plain" : "notif plain unread"}>
-              {text(n, <Show when={!n.read_at}><Button size="sm" variant="ghost" class="h-6 px-1 py-0" onClick={() => read(n)}>Mark read</Button></Show>)}
+            <div class={unread ? "notif plain unread" : "notif plain"}>
+              {text(n, all, <Show when={unread}><Button size="sm" variant="ghost" class="h-6 px-1 py-0" onClick={() => read(...all)}>Mark read</Button></Show>)}
             </div>
           }
         >
-          <button class={n.read_at ? "notif" : "notif unread"} onClick={() => open(n)}>{text(n)}</button>
+          <button class={unread ? "notif unread" : "notif"} onClick={() => open(n, all)}>{text(n, all)}</button>
         </Show>
         }>{(l) => (
           // Its answers sit beside the text, so the row is not one button.
@@ -140,7 +166,8 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
             </Show>
           </div>
         )}</Show>
-      )}</For>
+        );
+      }}</For>
     </>
   );
 }
