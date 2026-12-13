@@ -493,6 +493,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* The list reads as rows: a line between tasks, the title on the left and
    its date and tags in a column on the right, wrapping under it when narrow. */
 .view-list .vlist .vgroup { gap: 0; }
+/* Off-screen rows skip layout and paint; 38px is one row's usual height. */
+.view-list .vlist .vcard { content-visibility: auto; contain-intrinsic-size: auto 38px; }
 .view-list .vlist .vcard { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 7px 2px; align-items: baseline; }
 .view-list .vlist .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
 .view-list .vlist .vcard .vtitle { flex: 1 1 16em; min-width: 0; }

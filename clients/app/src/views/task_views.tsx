@@ -1,4 +1,4 @@
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { fmtDay, fmtTime } from "../format";
 import { Button } from "~/ui/button";
@@ -89,9 +89,13 @@ interface Ctx {
   // How many finished tasks the list's Done group shows; "Show older" adds a page.
   doneShown: number;
   showOlderDone: () => void;
+  // How many rows a list group renders; the rest come a page at a time.
+  rowsShown: (group: string) => number;
+  showMoreRows: (group: string) => void;
 }
 
 const DONE_PAGE = 20;
+const ROW_PAGE = 200;
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -102,6 +106,7 @@ const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 12
 export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
   const [doneOpen, setDoneOpen] = createSignal(false);
   const [doneShown, setDoneShown] = createSignal(DONE_PAGE);
+  const [rowsShown, setRowsShown] = createSignal<Record<string, number>>({});
   const ctx = (): Ctx => {
     const tz = validTimezone(props.timezone);
     const today = props.today || dayOf(new Date(), tz);
@@ -127,7 +132,9 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       doneOpen: doneOpen(),
       setDoneOpen,
       doneShown: doneShown(),
-      showOlderDone: () => setDoneShown((n) => n + DONE_PAGE)
+      showOlderDone: () => setDoneShown((n) => n + DONE_PAGE),
+      rowsShown: (name) => rowsShown()[name] ?? ROW_PAGE,
+      showMoreRows: (name) => setRowsShown((all) => ({ ...all, [name]: (all[name] ?? ROW_PAGE) + ROW_PAGE }))
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -335,13 +342,29 @@ function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | nu
   );
 }
 
+// The button under a group's rendered rows. It also loads the next page by
+// itself once it scrolls within a screen of view.
+function MoreRows(props: { count: number; onMore: () => void }) {
+  let el!: HTMLButtonElement;
+  onMount(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) props.onMore(); }, { rootMargin: "100% 0px" });
+    watch.observe(el);
+    onCleanup(() => watch.disconnect());
+  });
+  return <Button ref={el} variant="link" size="sm" class="vmore h-auto p-0" onClick={() => props.onMore()}>Show {props.count} more</Button>;
+}
+
 // An `ordered` group takes drops of its own cards, to reorder them.
 function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, ordered = false, cardOptions?: CardOptions) {
   const addable = Boolean(ctx.onAdd && add);
   return (
     <section class={addable ? "vgroup addable" : "vgroup"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined} {...(ordered ? dropZone(ctx, null, cards) : {})}>
       <h2>{name}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
-      <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+      <For each={cards.slice(0, ctx.rowsShown(name))} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+      <Show when={cards.length > ctx.rowsShown(name)}>
+        <MoreRows count={Math.min(ROW_PAGE, cards.length - ctx.rowsShown(name))} onMore={() => ctx.showMoreRows(name)} />
+      </Show>
     </section>
   );
 }
