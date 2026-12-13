@@ -4,6 +4,7 @@ import { isoDate } from "./format";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { errorText, note, undoNote } from "./notify";
+import type { Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
@@ -219,6 +220,9 @@ export class CaptureChat {
   private writes = new Map<string, Promise<void>>();
   // Writes given up before a switch or sign-out: they write nothing.
   private abandoned = new Set<string>();
+  // Uploads sent before today's note existed, by message: the journal write
+  // gives them that note, so a later rename or discard edits their link.
+  private held = new Map<string, Upload[]>();
   // Ids on the kept list as last read or written.
   private onDisk = new Set<string>();
   private keepId(message: CaptureMessage) { return this.keepIds.get(message.id) ?? message.id; }
@@ -593,16 +597,32 @@ export class CaptureChat {
     const store = this.store;
     const today = store.today?.date;
     const daily = today ? store.dailyNoteOf(today) : null;
+    const page = daily && daily !== "archived" ? daily.id : null;
     const links: string[] = [];
+    const held: Upload[] = [];
+    let messageId: string | null = null;
     for (const file of files) {
       let link = "";
-      // A rename after upload, or a discard, rewrites the link in the note.
-      const edit = { insert: (markdown: string) => { link = markdown; }, replace() {} };
-      store.attachments.add(file, edit, daily && daily !== "archived" ? daily.id : null);
+      // A rename after upload, or a discard, rewrites the link in the note;
+      // before the entry is in a note, in the entry itself.
+      const edit = {
+        insert: (markdown: string) => { link = markdown; },
+        replace: (markdown: string, next: string) => {
+          const message = messageId ? this.live.get(messageId) : null;
+          if (!message || message.pageId) return;
+          message.text = message.text.replace(markdown, next);
+          this.update(message);
+        }
+      };
+      const upload = store.attachments.add(file, edit, page);
+      if (!page) held.push(upload);
       if (link) links.push(link);
     }
     // The AI reads the caption only: a sealed file's name stays on the device.
-    return this.send([...links, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim() });
+    const sent = this.send([...links, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim() });
+    messageId = this.messages.at(-1)?.id ?? null;
+    if (messageId && held.length) this.held.set(messageId, held);
+    return sent;
   }
 
   // Without the AI: the message as a task in place of the journal entry.
@@ -785,6 +805,8 @@ export class CaptureChat {
       message.pageId = page.id;
       message.written = entry;
       message.failed = null;
+      for (const upload of this.held.get(message.id) ?? []) store.attachments.place(upload, page.id);
+      this.held.delete(message.id);
       await queued;
     } catch (e) {
       // This tab left the workspace or gave the write up, and kept the

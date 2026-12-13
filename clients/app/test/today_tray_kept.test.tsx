@@ -494,6 +494,21 @@ describe("today's tray photos and files", () => {
     store.stop();
   });
 
+  it("links the name the server gave a photo sent before today's note existed", async () => {
+    const server = fakeServer({ today: "2026-11-03", pages: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    // Another device took the name after this one last looked.
+    server.state.attachments.push({ id: "x1", name: "ridge.png", content_type: "image/png", byte_size: 4 });
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    await screen.findByRole("textbox");
+    choose("Choose photo", png("ridge.png"));
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(2));
+    await store.flush();
+    await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-03")?.body).toContain("![[ridge 1.png]]"));
+    store.stop();
+  });
+
   it("says when a photo couldn't be uploaded, and Try again sends it", async () => {
     const { store, server } = await tray();
     server.state.uploadsUnreachable = true;
