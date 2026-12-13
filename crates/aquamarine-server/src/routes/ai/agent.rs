@@ -589,7 +589,10 @@ async fn drive(
     }
     .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
     let Mode {
-        light, unattended, ..
+        light,
+        capture,
+        unattended,
+        ..
     } = mode(&run.context);
     let previous = previous_run(&mut conn, run).await?;
     let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
@@ -644,13 +647,14 @@ async fn drive(
             if turn.truncated {
                 reply.push_str("\n\n(The reply was cut off at the length limit.)");
             }
+            // A capture run, or one that made changes or blocks, may end
+            // without text: what it did shows itself.
             if params::blank(&reply) {
-                reply = if unattended {
-                    "Finished without a summary."
-                } else {
-                    "The model sent an empty answer. Try again."
+                if unattended {
+                    reply = "Finished without a summary.".into();
+                } else if !capture && calls.shown.is_empty() && !made_changes(pool, run.id).await? {
+                    reply = "The model sent an empty answer. Try again.".into();
                 }
-                .into();
             }
             if calls.seen.held_after_read {
                 reply.push_str(HELD_AFTER_READ);
@@ -705,6 +709,14 @@ async fn drive(
         format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
+}
+
+/// Whether the run proposed or saved any change.
+async fn made_changes(pool: &PgPool, run: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_actions WHERE ai_run_id = $1)")
+        .bind(run)
+        .fetch_one(pool)
+        .await
 }
 
 /// Who a run acts as, and where.
