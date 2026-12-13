@@ -7,6 +7,8 @@
 //! empty hash. Anything else outside this subset is also `None`.
 use chrono::{FixedOffset, Local, NaiveDate, NaiveDateTime, TimeZone};
 
+use crate::json_schema::float_to_s;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Yaml {
     Null,
@@ -96,48 +98,6 @@ fn inspect_str(s: &str) -> String {
     }
     out.push('"');
     out
-}
-
-/// Ruby's `Float#to_s`.
-fn float_to_s(f: f64) -> String {
-    if f.is_nan() {
-        return "NaN".into();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
-    }
-    let sci = format!("{f:e}");
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let negative = mantissa.starts_with('-');
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let sign = if negative { "-" } else { "" };
-    if (-4..=14).contains(&exp) {
-        let point = exp + 1;
-        let (int, frac) = if point <= 0 {
-            (
-                "0".to_string(),
-                format!("{}{digits}", "0".repeat((-point) as usize)),
-            )
-        } else if point as usize >= digits.len() {
-            (
-                format!("{digits}{}", "0".repeat(point as usize - digits.len())),
-                String::new(),
-            )
-        } else {
-            (
-                digits[..point as usize].to_string(),
-                digits[point as usize..].to_string(),
-            )
-        };
-        let frac = if frac.is_empty() { "0".into() } else { frac };
-        format!("{sign}{int}.{frac}")
-    } else {
-        let (first, rest) = digits.split_at(1);
-        let rest = if rest.is_empty() { "0" } else { rest };
-        let esign = if exp < 0 { '-' } else { '+' };
-        format!("{sign}{first}.{rest}e{esign}{:02}", exp.abs())
-    }
 }
 
 /// The document, or `None` where Psych raises or the text is outside the

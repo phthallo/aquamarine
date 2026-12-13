@@ -682,7 +682,7 @@ pub fn ruby_inspect(value: &Value) -> String {
         Value::Null => "nil".into(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => match n.as_f64() {
-            Some(f) if !(n.is_i64() || n.is_u64()) => ruby_float(f),
+            Some(f) if !(n.is_i64() || n.is_u64()) => float_to_s(f),
             _ => n.to_string(),
         },
         Value::String(s) => Value::String(s.clone()).to_string(),
@@ -714,25 +714,44 @@ pub fn ruby_inspect(value: &Value) -> String {
 }
 
 /// Ruby's `Float#to_s`.
-fn ruby_float(f: f64) -> String {
-    let abs = f.abs();
-    if abs != 0.0 && !(1e-4..1e16).contains(&abs) {
-        let text = format!("{f:e}");
-        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
-        let mantissa = if mantissa.contains('.') {
-            mantissa.to_string()
-        } else {
-            format!("{mantissa}.0")
-        };
-        let exponent: i32 = exponent.parse().unwrap_or(0);
-        let sign = if exponent < 0 { '-' } else { '+' };
-        return format!("{mantissa}e{sign}{:02}", exponent.abs());
+pub(crate) fn float_to_s(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".into();
     }
-    let text = f.to_string();
-    if text.contains('.') {
-        text
+    if f.is_infinite() {
+        return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
+    }
+    let sci = format!("{f:e}");
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let negative = mantissa.starts_with('-');
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let sign = if negative { "-" } else { "" };
+    if (-4..=14).contains(&exp) {
+        let point = exp + 1;
+        let (int, frac) = if point <= 0 {
+            (
+                "0".to_string(),
+                format!("{}{digits}", "0".repeat((-point) as usize)),
+            )
+        } else if point as usize >= digits.len() {
+            (
+                format!("{digits}{}", "0".repeat(point as usize - digits.len())),
+                String::new(),
+            )
+        } else {
+            (
+                digits[..point as usize].to_string(),
+                digits[point as usize..].to_string(),
+            )
+        };
+        let frac = if frac.is_empty() { "0".into() } else { frac };
+        format!("{sign}{int}.{frac}")
     } else {
-        format!("{text}.0")
+        let (first, rest) = digits.split_at(1);
+        let rest = if rest.is_empty() { "0" } else { rest };
+        let esign = if exp < 0 { '-' } else { '+' };
+        format!("{sign}{first}.{rest}e{esign}{:02}", exp.abs())
     }
 }
 
@@ -967,7 +986,14 @@ mod tests {
             ruby_inspect(&json!({ "a": [1, 2.5, null] })),
             "{\"a\" => [1, 2.5, nil]}"
         );
-        assert_eq!(ruby_float(1e20), "1.0e+20");
-        assert_eq!(ruby_float(100.0), "100.0");
+        for (f, ruby) in [
+            (1e20, "1.0e+20"),
+            (100.0, "100.0"),
+            (1e14, "100000000000000.0"),
+            (1e15, "1.0e+15"),
+            (1e-5, "1.0e-05"),
+        ] {
+            assert_eq!(ruby_inspect(&json!(f)), ruby);
+        }
     }
 }
