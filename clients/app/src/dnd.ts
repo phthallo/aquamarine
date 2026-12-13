@@ -249,10 +249,16 @@ document.addEventListener("click", (e) => {
 }, true);
 
 // A task card from the shared task views arrives as an HTML5 drag; `root`
-// turns it into a drag of a task payload over the same targets.
+// turns it into a drag of a task payload over the same targets. A view's own
+// drop zone (a Kanban column) runs first and cancels the event; then the
+// drag belongs to the view, not to the workspace.
 export function bridgeTaskDrag(root: HTMLElement) {
   root.addEventListener("dragover", (e) => {
     if (![...(e.dataTransfer?.types || [])].includes(TASK_TYPE)) return;
+    if (e.defaultPrevented) {
+      if (drag?.payload.type === "task") end();
+      return;
+    }
     if (!drag) begin({ type: "task", task_id: null });
     e.preventDefault();
     track(e);
@@ -262,6 +268,10 @@ export function bridgeTaskDrag(root: HTMLElement) {
   });
   root.addEventListener("drop", (e) => {
     if (!drag) return;
+    if (e.defaultPrevented) {
+      if (drag.payload.type === "task") end();
+      return;
+    }
     e.preventDefault();
     if (drag.payload.type === "task") drag.payload.task_id = e.dataTransfer?.getData(TASK_TYPE) || null;
     finish(e);
