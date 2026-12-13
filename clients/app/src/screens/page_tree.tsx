@@ -40,9 +40,27 @@ function loadOpen(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(OPEN_KEY) || "{}"); } catch { return {}; }
 }
 
+// Folders and sections `p` can move into: not where it is now, and for a
+// folder, never itself or anything inside it. With `p` null, every folder
+// and the top level, for a page not made yet.
+export function moveDestinations(store: Store, p: Pick<Page, "id" | "kind" | "parent_id"> | null) {
+  const out: { id: string | null; label: string }[] = [];
+  if (!p || p.parent_id) out.push({ id: null, label: "Top level" });
+  const walk = (list: Page[], trail: string[]) => {
+    for (const node of list) {
+      if (isNote(node) || node.id === p?.id) continue;
+      const path = [...trail, node.title || "Untitled"];
+      if (node.id !== p?.parent_id) out.push({ id: node.id, label: path.join(" / ") });
+      walk(store.pageTree.get(node.id) || [], path);
+    }
+  };
+  walk(p?.kind === "section" ? [] : store.pageTree.get("") || [], []);
+  return out;
+}
+
 // Moves a page and puts the move on the undo list. The store ignores a move
 // that would break the tree, which adds nothing to the list.
-function movePage(store: Store, id: string, parentId: string | null) {
+export function movePage(store: Store, id: string, parentId: string | null) {
   const page = store.pages.get(id);
   const before = page?.parent_id ?? null;
   store.movePage(id, parentId);
@@ -173,20 +191,7 @@ export function PageTree(props: TreeProps) {
 
   // Folders and sections `p` can move into: not where it is now, and for a
   // folder, never itself or anything inside it.
-  function destinations(p: Page) {
-    const out: { id: string | null; label: string }[] = [];
-    if (p.parent_id) out.push({ id: null, label: "Top level" });
-    const walk = (list: Page[], trail: string[]) => {
-      for (const node of list) {
-        if (isNote(node) || node.id === p.id) continue;
-        const path = [...trail, node.title || "Untitled"];
-        if (node.id !== p.parent_id) out.push({ id: node.id, label: path.join(" / ") });
-        walk(children(node.id), path);
-      }
-    };
-    walk(p.kind === "section" ? [] : top(), []);
-    return out;
-  }
+  const destinations = (p: Page) => (store(), moveDestinations(props.store, p));
 
   // Opens the row's context menu under the ⋯ button.
   function openMenu(e: MouseEvent) {
