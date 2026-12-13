@@ -309,7 +309,7 @@ function Workspace(props: { store: Store }) {
       <Show when={owner()}>
         <div class="group">
           <Row label="Delete this workspace" hint="Its tasks and notes are deleted and every member loses access.">
-            <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
+            <Button size="sm" variant="outline" class="text-[color:var(--danger)] hover:text-[color:var(--danger)]" onClick={deleteWorkspace}>Delete workspace</Button>
           </Row>
         </div>
       </Show>
