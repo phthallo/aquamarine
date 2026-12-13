@@ -504,6 +504,36 @@ describe("AI layouts", () => {
     store.stop();
   });
 
+  it("in place: Ask about this in a task's menu keeps its thread until focus leaves the empty line", async () => {
+    const { store, runs } = await open("inplace");
+    void taskSheet(store, "t1");
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".task-editor") ?? Promise.reject(new Error("no task sheet")));
+    const more = sheet.querySelector<HTMLButtonElement>("[aria-label='More actions']")!;
+    more.focus();
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Ask about this") ?? Promise.reject(new Error("no item")));
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const input = document.querySelector<HTMLTextAreaElement>(".status .ai-status-ask textarea")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    await wait();
+    expect(store.ai.thread.label).toBe("Buy milk");
+
+    // A draft keeps it when focus leaves.
+    fireEvent.input(input, { target: { value: "how long" } });
+    input.blur();
+    expect(store.ai.thread.label).toBe("Buy milk");
+    input.focus();
+    fireEvent.input(input, { target: { value: "" } });
+    input.blur();
+    expect(store.ai.threads.some((t) => t.label)).toBe(false);
+
+    type(input, "anything due today");
+    await wait(400);
+    expect(runs()[0].body.context).not.toHaveProperty("task_ids");
+    store.stop();
+  });
+
   it("names the workflow whose run proposed the changes that wait in the status bar", async () => {
     localStorage.setItem("aquamarine.ai_layout", "anchored");
     location.hash = "#/inbox";

@@ -680,8 +680,16 @@ export function InPlaceAi(props: Common) {
   document.addEventListener("pointerdown", outside, true);
   onCleanup(() => document.removeEventListener("pointerdown", outside, true));
 
+  // A thread from "Ask about this" goes once focus leaves the line with
+  // nothing sent and nothing typed, as the other layouts drop it on close.
+  const leave = (e: FocusEvent) => {
+    if (root.contains(e.relatedTarget as Node | null) || input?.value.trim()) return;
+    const t = ai().thread;
+    if (t.label && !t.runs.length && !t.busy && !t.queued.length && !t.error) props.store.ai.close(t.id);
+  };
+
   return (
-    <div class="ai-status-ask" data-ai-ui ref={root}>
+    <div class="ai-status-ask" data-ai-ui ref={root} onFocusOut={leave}>
       <Show when={open() && (ai().runs.length || ai().error)}>
         <section class="ai-pop ai-convo" aria-label="AI answer" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); input?.focus(); } }}>
           <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={ai().thread} send={(text) => void send(text)} other={() => input?.focus()} />
