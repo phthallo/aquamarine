@@ -1,9 +1,10 @@
 // The Links widget: the open note's neighbourhood as a graph, or as two
 // lists when the tile is too narrow to draw it.
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { Calendar, Ellipsis, SquareCheckBig, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import { useStore } from "../solid";
+import { signalPer } from "../signal_per";
 import type { Store } from "../store";
 import type { Page } from "../types";
 import type { Nav } from "./shell";
@@ -96,9 +97,8 @@ export function LinkGraph(props: LinkGraphProps) {
   const graph = createMemo(() => graphAround(store(), props.pageId, props.depth), undefined,
     { equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b)) });
   const layout = createMemo(() => { const g = graph(); return g && layoutLocal(g, props.width, props.height, props.orientation); });
-  const [foldedId, setFoldedId] = createSignal<string | null>(null);
+  const [foldedId, setFoldedId] = signalPer<string | null>(() => props.pageId, null);
   const folded = () => graph()?.nodes.find((n) => n.id === foldedId()) ?? null;
-  createEffect(on(() => props.pageId, () => setFoldedId(null), { defer: true }));
   const [current, setCurrent] = createSignal(props.pageId);
   const refs = new Map<string, HTMLElement>();
   const focusable = () => (layout()?.nodes.some((p) => p.node.id === current()) ? current() : props.pageId);

@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, on, onCleanup, For, Show } from "solid-js";
+import { createSignal, createMemo, createEffect, onCleanup, For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -257,7 +257,15 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
   // A tab restored at launch opens before the first sync, so a missing
   // routine is deleted only once the server says so, or once it goes away
   // while shown.
-  const [gone, setGone] = createSignal(false);
+  const [missing, setGone] = createSignal(false);
+  let shown = !!routine();
+  const removed = createMemo((was: boolean) => {
+    const now = !!routine();
+    const out = was || (shown && !now);
+    shown = now;
+    return out;
+  }, false);
+  const gone = () => missing() || removed();
   const [loadError, setLoadError] = createSignal<string | null>(null);
   async function load() {
     setLoadError(null);
@@ -268,7 +276,6 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
     }
   }
   if (!routine()) void load();
-  createEffect(on(routine, (now, before) => { if (before && !now) setGone(true); }, { defer: true }));
 
   function show(next: Run) {
     setRun(next);

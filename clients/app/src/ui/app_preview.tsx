@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Bell, CalendarClock, ChevronDown, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
 import { Store } from "../store";
 import type { CalendarEvent, Page, Task } from "../types";
@@ -133,9 +133,8 @@ const timelineActions = () => [
 // (the home page's app window).
 export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "notes"; class?: string; bare?: boolean }) {
   const { store, fill } = previewStore(props.day);
-  const [now, setNow] = createSignal(fill(props.day));
-  // Reading the answers inside the effect makes it rerun when any changes.
-  createEffect(() => setNow(fill(JSON.parse(JSON.stringify(props.day)) as PreviewDay)));
+  // The deep copy reads every answer, so the memo reruns when any changes.
+  const now = createMemo(() => fill(JSON.parse(JSON.stringify(props.day)) as PreviewDay));
 
   if (props.bare) {
     return (

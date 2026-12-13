@@ -1,6 +1,7 @@
-import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { Check, X } from "lucide-solid";
 import { useStore } from "../solid";
+import { signalPer } from "../signal_per";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Decide, ProposalRow } from "~/ui/proposal-row";
@@ -289,8 +290,7 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
   const total = () => hunks(parts());
   const count = () => Math.max(1, total() + (nextTitle() ? 1 : 0));
   // Per change: true kept, false skipped; reset when a newer edit arrives.
-  const [choices, setChoices] = createSignal<Map<number, boolean>>(new Map());
-  createEffect(on(() => latest()?.id, () => setChoices(new Map())));
+  const [choices, setChoices] = signalPer<Map<number, boolean>>(() => latest()?.id, new Map());
   const [busy, setBusy] = createSignal(false);
   const finish = async (accept: boolean) => {
     const action = latest();

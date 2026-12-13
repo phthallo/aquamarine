@@ -10,6 +10,7 @@
     "no-debugger": "error",
     "no-fallthrough": "error",
     "aquamarine/no-zero-delay-timer": "error",
+    "aquamarine/no-effect-only-sets-signal": "error",
     "typescript/ban-ts-comment": "error",
     "typescript/no-duplicate-type-constituents": "error",
     "typescript/no-for-in-array": "error",
@@ -37,6 +38,10 @@
     {
       "files": ["src/next_task.ts"],
       "rules": { "aquamarine/no-zero-delay-timer": "off" }
+    },
+    {
+      "files": ["src/screens/shell.tsx", "src/screens/calendar.tsx", "src/screens/today_timeline.tsx"],
+      "rules": { "aquamarine/no-effect-only-sets-signal": "off" }
     },
     {
       "files": ["test/**", "**/*.js"],
