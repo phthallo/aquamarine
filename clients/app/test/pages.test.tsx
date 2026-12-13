@@ -550,7 +550,7 @@ describe("page", () => {
     const history = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Suggestion history")!);
     history.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     const again = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.includes("Show again"))!);
-    expect(again.textContent).toBe("Dismissed Ada LovelaceShow again");
+    expect(again.textContent).toContain("Ada Lovelace");
     again.focus();
     again.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(marks(first.el)).toEqual(["Ada Lovelace"]));

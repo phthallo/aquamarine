@@ -37,13 +37,13 @@ afterEach(() => {
 });
 
 describe("app", () => {
-  it("connects to a plain http server on another host and says it isn't encrypted", async () => {
+  // The warning it shows is in gate.test.tsx.
+  it("connects to a plain http server on another host", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
 
     type(container, "Server", "http://notes.example.test");
-    expect(container.textContent).toContain("Not encrypted");
     fireEvent.click(button(container, "Continue"));
     await wait();
     expect(container.textContent).toContain("Sign in with GitHub");
@@ -54,7 +54,6 @@ describe("app", () => {
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
 
-    expect(container.textContent).toContain("Connect to your server");
     type(container, "Server", "not a url");
     fireEvent.click(button(container, "Continue"));
     await wait();

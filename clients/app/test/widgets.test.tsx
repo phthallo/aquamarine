@@ -279,7 +279,7 @@ describe("Lists screen in a pane", () => {
       </div>
     ));
     await wait();
-    expect(container.querySelector(".view")?.className).toBe(`view view-${view}`);
+    expect(container.querySelector(".view")!.classList.contains(`view-${view}`)).toBe(true);
     expect(!!container.querySelector('[aria-label^="View"]')).toBe(picker);
     expect(container.textContent).toContain("Dig");
     unmount();

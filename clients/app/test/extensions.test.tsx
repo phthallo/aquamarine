@@ -1654,7 +1654,7 @@ describe("extension tabs", () => {
       ["Projects", [["Aquamarine", "Notes app."]]]
     ]);
     expect(first.querySelectorAll("section [data-note] time")).toHaveLength(6);
-    expect(texts(first, ".personal-people [data-action]")).toEqual(["People close to you"]);
+    expect([...first.querySelectorAll(".personal-people [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["close_people"]);
 
     const version = store.extensionRecordsVersion;
     release();
@@ -1684,7 +1684,7 @@ describe("extension tabs", () => {
     expect(el.querySelectorAll("section, .personal-hint:not(.personal-status)")).toHaveLength(0);
     expect([...el.querySelectorAll(".personal-lead [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["write_memory"]);
     expect(el.querySelector('[data-key="n"]')!.getAttribute("data-action")).toBe("new_page");
-    expect(el.querySelector(".personal-people [data-action]")!.textContent).toBe("People close to you");
+    expect(el.querySelector(".personal-people [data-action]")!.getAttribute("data-action")).toBe("close_people");
   });
 
   it("makes a new Personal page as an encrypted note with its frontmatter when notes are encrypted", async () => {

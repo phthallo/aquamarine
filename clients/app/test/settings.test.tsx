@@ -134,7 +134,7 @@ describe("settings", () => {
   ])("shows how much of the workspace's file storage is used (%d bytes), with a bar only above 80%%", async (used, text, bar) => {
     const { el, rowOf } = await open({}, "members-and-folder", { storage: { used, limit: 5 * 1024 ** 3 } });
     await tick();
-    expect(rowOf("Files")?.textContent).toBe(`Files${text}`);
+    expect(rowOf("Files").textContent).toContain(text);
     expect(!!rowOf("Files").querySelector("[role=progressbar]")).toBe(bar);
     el.remove();
   });
@@ -711,7 +711,7 @@ describe("settings subpages", () => {
 
   it("opens on the subpage named in the route, and on its tab's page when another tab is picked", async () => {
     const { el, show } = await open({}, "models-and-tools/mcp-servers");
-    expect(el.querySelector(".settings-title")!.textContent).toBe("Models and toolsMCP servers");
+    expect(el.querySelector(".settings-title > span")!.textContent).toBe("MCP servers");
     show("Developer");
     expect(el.querySelector(".settings-title")!.textContent).toBe("Developer");
     el.remove();

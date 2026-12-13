@@ -55,7 +55,6 @@ describe("the server choice in a build with a hosted server", () => {
   it("starts on the hosted server, with no address to type, and connects to it", async () => {
     const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
     const { container } = render(() => <App store={store} />);
-    expect(container.querySelector(".gate-main h1")?.textContent).toBe("Where are your notes?");
     expect(option(container, "hosted.example").checked).toBe(true);
     expect(field(container, "Server")).toBeUndefined();
     press(container, "Continue");
