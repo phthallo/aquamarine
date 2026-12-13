@@ -9,7 +9,7 @@ import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
 import { captureAiAgreed, countSuggestion, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
-import { destinations, fileEntry, type Filed, type FiledEntry, type FilingBlock } from "./filing";
+import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
 
 // Loaded when the chat opens: it reaches the note editor's suggestion code,
 // which the store's other users don't need.
@@ -109,7 +109,7 @@ export class CaptureChat {
   // Entries held unfiled while filing is set to Suggest, for the sweep.
   toFile: FileFound[] = [];
   // Messages whose filing was counted as kept, undone or moved.
-  private filingCounted = new Set<string>();
+  private filingCounted = new Map<string, "kept" | "undone">();
   private sweeping: string | null = null;
 
   // The AI host to ask about, in a workspace whose notes are encrypted,
@@ -822,11 +822,68 @@ export class CaptureChat {
     }
   }
 
+  // Takes the message's filing back. A new note is archived, with Undo; a
+  // block added to a note and edited since stays, and `openNote` adds an
+  // Open note button.
+  async unfileMessage(id: string, openNote?: (pageId: string) => void) {
+    const message = this.live.get(id);
+    const filed = message?.filed;
+    if (!message || !filed) return;
+    if (!(await unfile(this.store, filed))) {
+      const pageId = this.store.serverId(filed.pageId!);
+      note("Couldn't remove it because it was edited.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+      return;
+    }
+    message.filed = null;
+    this.update(message);
+    this.countUndone(message, filed);
+    if (filed.pageId && filed.appended == null) {
+      const pageId = this.store.serverId(filed.pageId);
+      undoNote(`Archived ${filed.title}`, async () => {
+        await this.store.restorePage(pageId);
+        message.filed = filed;
+        this.update(message);
+      }, () => this.store.archivePage(pageId));
+    }
+  }
+
+  // Files the message's entry as a note in folder `parentId` instead: the
+  // filed note moves there with `move`, the Notes tree's move with Undo;
+  // anything else is taken back first.
+  async moveFiled(id: string, parentId: string | null, move: (pageId: string, parentId: string | null) => void, openNote?: (pageId: string) => void) {
+    const message = this.live.get(id);
+    const filed = message?.filed;
+    if (!message || !filed) return;
+    const store = this.store;
+    if (filed.pageId && filed.appended == null) {
+      move(store.serverId(filed.pageId), parentId);
+      message.filed = { ...filed, guess: false };
+    } else {
+      if (!(await unfile(store, filed))) {
+        const pageId = store.serverId(filed.pageId!);
+        note("Couldn't move it because it was edited.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+        return;
+      }
+      message.filed = fileAsNote(store, filed.entry, filed.title, parentId);
+    }
+    this.countUndone(message, filed);
+    this.update(message);
+  }
+
+  // Undone or moved after it was counted as kept, it counts as skipped instead.
+  private countUndone(message: CaptureMessage, filed: Filed) {
+    const counted = this.filingCounted.get(message.id);
+    if (counted === "undone") return;
+    this.filingCounted.set(message.id, "undone");
+    countSuggestion(this.store, "file", false, { instead: counted === "kept" });
+    recordDecision(this.store, filed.entry.dailyId, "file", "undone", { key: `file|${filed.entry.anchor}`, text: filed.entry.text.slice(0, 500) });
+  }
+
   // A filing not undone by the time the next message is sent counts as kept.
   private countKeptFilings() {
     for (const m of this.live.values()) {
       if (!m.filed || this.filingCounted.has(m.id)) continue;
-      this.filingCounted.add(m.id);
+      this.filingCounted.set(m.id, "kept");
       countSuggestion(this.store, "file", true);
       recordDecision(this.store, m.filed.entry.dailyId, "file", "kept", { key: `file|${m.filed.entry.anchor}`, text: m.filed.entry.text.slice(0, 500) });
     }

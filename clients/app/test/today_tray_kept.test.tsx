@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, cleanup, fireEvent, screen } from "@solidjs/testing-library";
+import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { DayTray } from "../src/screens/today_tray";
 import { keysFor } from "../src/collection_keys";
 import { encryptPages } from "./account_key_fixture";
@@ -457,6 +457,97 @@ describe("another day's tray", () => {
     render(() => <DayTray store={store} nav={nav} date="2026-11-02" offset={-1} />);
     expect(await screen.findByText("This note is archived.")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+    store.stop();
+  });
+});
+
+describe("today's tray entry that the AI filed", () => {
+  const at = "2026-11-01T10:00:00Z";
+  const PAGES = [
+    { id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: at },
+    { id: "f1", kind: "folder", title: "Novel", body: "", updated_at: at },
+    { id: "f2", kind: "folder", title: "Drafts", body: "", updated_at: at },
+    { id: "n1", kind: "page", title: "Ideas", body: "A lighthouse keeper\n", parent_id: "f1", updated_at: at }
+  ];
+  const filing = (kind: string, destination_id: string | null, confidence = 0.9) => ({ type: "filing", anchor: null, kind, destination_id, title: "Dragon heist", confidence, reason: "" });
+
+  async function filed(block: unknown, { reply = "", projects = [] as unknown[] } = {}) {
+    const server = fakeServer({ today: "2026-11-03", pages: PAGES.map((p) => ({ ...p })), projects });
+    server.me.user.ai_enabled = true;
+    // The server's answer starts with its reply.
+    const ai = fakeAi(server, [], { blocks: reply ? [{ type: "text", text: reply }, block] : [block], reply });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    await store.captureChat.send("the dragon steals the crown");
+    await store.flush();
+    const page = (id: string) => server.state.pages.find((p: { id: string }) => p.id === id);
+    const line = async (text: string) => (await screen.findByText(text)).closest<HTMLElement>(".tray-filed")!;
+    return { store, server, page, line };
+  }
+
+  it("says which folder a new note went to, and Undo archives the note", async () => {
+    const { store, server, line } = await filed(filing("note", "f1"));
+    const made = () => server.state.pages.find((p: { title: string }) => p.title === "Dragon heist");
+    fireEvent.click(within(await line("Filed to Novel")).getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => expect(screen.queryByText("Filed to Novel")).toBeNull());
+    await store.flush();
+    expect(made().archived_at).toBeTruthy();
+    store.stop();
+  });
+
+  it.each([
+    ["removes exactly the block it added", false],
+    ["leaves a block edited since, offering the note", true]
+  ])("on Undo of an entry added to a note, %s", async (_, edited) => {
+    nav.page.mockClear();
+    const { store, page, line } = await filed(filing("append", "n1"));
+    const meta = await line("Filed to Novel / Ideas");
+    if (edited) {
+      await store.updatePage("n1", { body: page("n1").body.replace("the dragon steals", "the dragon takes") });
+      await store.flush();
+    }
+    const before = page("n1").body;
+    fireEvent.click(within(meta).getByRole("button", { name: "Undo" }));
+    if (edited) {
+      expect(await screen.findByText("Couldn't remove it because it was edited.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Open note" }));
+      expect(nav.page).toHaveBeenCalledWith("n1");
+      expect(page("n1").body).toBe(before);
+    } else {
+      await vi.waitFor(() => expect(screen.queryByText("Filed to Novel / Ideas")).toBeNull());
+      await store.flush();
+      expect(page("n1").body).toBe("A lighthouse keeper\n");
+    }
+    store.stop();
+  });
+
+  it("labels a guess and moves only the filed note to the folder picked", async () => {
+    const { store, server, page, line } = await filed(filing("note", "f1", 0.3));
+    const meta = await line("Filed to Novel, a guess");
+    const trigger = within(meta).getByRole("button", { name: "Move" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Drafts") ?? Promise.reject(new Error("no Drafts")));
+    item.focus();
+    fireEvent.keyDown(item, { key: "Enter" });
+    expect(await screen.findByText("Filed to Drafts")).toBeTruthy();
+    await store.flush();
+    expect(server.state.pages.find((p: { title: string }) => p.title === "Dragon heist").parent_id).toBe("f2");
+    expect(page("p1").body).toContain("the dragon steals the crown");
+    store.stop();
+  });
+
+  it("names the project a task went to", async () => {
+    const { store } = await filed(filing("project", "w1"), { projects: [{ id: "w1", name: "Wedding", position: 1 }] });
+    expect(await screen.findByText("Task in Wedding")).toBeTruthy();
+    store.stop();
+  });
+
+  it("shows no empty-answer reply for a run that filed the entry", async () => {
+    const { store } = await filed(filing("note", "f1"), { reply: "The model sent an empty answer. Try again." });
+    await screen.findByText("Filed to Novel");
+    expect(screen.queryByText(/empty answer/)).toBeNull();
     store.stop();
   });
 });

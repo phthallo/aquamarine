@@ -3,9 +3,12 @@ import { Check, Plus, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiBlock, AiRun } from "../types";
+import type { AiBlock, AiRun, Page } from "../types";
 import type { CaptureMessage } from "../capture";
-import { fmtDate } from "../format";
+import type { Filed } from "../filing";
+import { fmtDate, fmtDay, fmtWeekday } from "../format";
+import { movePage, moveDestinations } from "./page_tree";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt } from "../notify";
 import { Answer } from "./ai_bar";
 import { CaptureConsent } from "./capture_consent";
@@ -20,6 +23,17 @@ import { notesSealed } from "../suggest_setting";
 import { clock } from "../onboarding_plan";
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
+
+// The server's stand-in reply when the model said nothing. A capture run
+// that changed something or returned blocks has said all it needs to.
+// Superseded once the server stops sending it for capture runs.
+const EMPTY_ANSWER = "The model sent an empty answer. Try again.";
+function withoutEmptyAnswer(run: AiRun): AiRun {
+  if (run.status !== "done" || run.reply?.trim() !== EMPTY_ANSWER) return run;
+  const blocks = (run.blocks ?? []).filter((b) => !(b.type === "text" && b.text.trim() === EMPTY_ANSWER));
+  if (!run.actions.length && !blocks.length) return run;
+  return { ...run, reply: "", blocks };
+}
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // The day's note: its journal entries, newest at the bottom, and the write
@@ -68,9 +82,10 @@ export function DayTray(props: {
   const last = () => live()[live().length - 1];
   // The newest run answers its own message; one with nothing to show takes no room.
   const reply = () => {
-    const run = last()?.run;
-    if (!run) return null;
-    const visible = (b: AiBlock) => b.type !== "not_journal" && !(b.type === "text" && !b.text.trim());
+    const raw = last()?.run;
+    if (!raw) return null;
+    const run = withoutEmptyAnswer(raw);
+    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && !(b.type === "text" && !b.text.trim());
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };
@@ -238,6 +253,60 @@ function Found(props: { store: Store }) {
   );
 }
 
+// A due date in the next week by its weekday, others as fmtDay names them.
+function dueLabel(due: string, today: string | undefined) {
+  const days = today ? Math.round((noon(due).getTime() - noon(today).getTime()) / 86400000) : -1;
+  return days >= 2 && days < 7 ? fmtWeekday(noon(due)) : fmtDay(due, today);
+}
+
+function folderTrail(store: Store, page: Page) {
+  const names: string[] = [];
+  for (let p = page.parent_id ? store.pages.get(page.parent_id) : undefined; p && names.length < 8; p = p.parent_id ? store.pages.get(p.parent_id) : undefined) names.unshift(p.title || "Untitled");
+  return names;
+}
+
+// Where the AI filed an entry, with Undo, and for a guess, Move to another
+// folder.
+function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; filed: Filed }) {
+  const store = useStore(props.store);
+  const chat = () => props.store.captureChat;
+  const lookup = <T,>(map: Map<string, T>, id: string) => map.get(props.store.serverId(id)) ?? map.get(id);
+  const page = () => (store(), props.filed.pageId ? lookup(props.store.pages, props.filed.pageId) : undefined);
+  const where = () => {
+    const f = props.filed;
+    if (f.task) {
+      const task = (store(), lookup(props.store.tasks, f.task.id));
+      const project = task?.project_id ? props.store.projects.get(task.project_id) : undefined;
+      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${dueLabel(task.due_on, store().today?.date)}` : ""}`;
+    }
+    if (f.recipe) return "Filed to Recipes";
+    const p = page();
+    if (!p) return "Filed";
+    const trail = folderTrail(props.store, p);
+    // A new note is named by its folder, a note added to by its own title.
+    return `Filed to ${(f.appended != null || !trail.length ? [...trail, p.title || "Untitled"] : trail).join(" / ")}`;
+  };
+  const open = (id: string) => props.nav.page(id);
+  const movable = () => props.filed.guess && !props.filed.task && !props.filed.recipe;
+  const places = () => { const p = page(); return moveDestinations(props.store, p && props.filed.appended == null ? p : null); };
+  return (
+    <span class="tray-filed">
+      <span class="tray-filed-where">{where()}{props.filed.guess ? ", a guess" : ""}</span>
+      <Show when={movable()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger as={Button} variant="link" size="sm" class="h-auto p-0">Move</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <For each={places()}>{(d) => (
+              <DropdownMenuItem onSelect={() => attempt(() => chat().moveFiled(props.id, d.id, (id, parent) => movePage(props.store, id, parent), open))}>{d.label}</DropdownMenuItem>
+            )}</For>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </Show>
+      <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => chat().unfileMessage(props.id, open))}>Undo</Button>
+    </span>
+  );
+}
+
 // One journal entry, on one line until opened. A message sent this session
 // also shows what became of it, with Undo.
 function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage | undefined; children?: JSX.Element }) {
@@ -267,6 +336,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
           <span>Not in today's note</span>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
+        <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>
         <Show when={m()?.written}>
           {/* The tip shows on hover, focus and click; iOS doesn't focus a tapped button. */}
           <span class="tray-saved" classList={{ open: tip() }}>

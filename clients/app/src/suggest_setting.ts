@@ -246,9 +246,10 @@ export function syncSuggestionCounts(store: Store) {
   }, () => synced.delete(account));
 }
 
-export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolean) {
+// `instead`: a skip that replaces an accept counted earlier.
+export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolean, { instead = false } = {}) {
   const all = suggestionCounts(store);
   const c = all[kind] ?? { accepted: 0, skipped: 0 };
-  all[kind] = accepted ? { ...c, accepted: c.accepted + 1 } : { ...c, skipped: c.skipped + 1 };
+  all[kind] = accepted ? { ...c, accepted: c.accepted + 1 } : { accepted: instead ? Math.max(0, c.accepted - 1) : c.accepted, skipped: c.skipped + 1 };
   writeJson(COUNTS_KEY, store, all);
 }
