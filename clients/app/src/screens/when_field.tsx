@@ -77,7 +77,7 @@ export function DateButton(props: { id: string; label: string; value: string; on
 // A time typed as text. What is typed applies as soon as it reads as a time;
 // the field is rewritten in the workspace's format once it loses focus.
 // `bare` says the text named no am or pm.
-export function TimeInput(props: { id: string; label: string; value: string; timeFormat?: string; onPick: (hhmm: string, bare: boolean) => void; onFocus?: () => void }) {
+export function TimeInput(props: { id: string; label: string; value: string; timeFormat?: string | undefined; onPick: (hhmm: string, bare: boolean) => void; onFocus?: () => void }) {
   let el!: HTMLInputElement;
   const shown = () => fmtClockTime(props.value, props.timeFormat);
   createEffect(() => { const text = shown(); if (document.activeElement !== el) el.value = text; });
@@ -101,7 +101,7 @@ export function WhenRange(props: {
   starts: string;
   ends: string;
   allDay: boolean;
-  timeFormat?: string;
+  timeFormat?: string | undefined;
   onStarts: (value: string) => void;
   onEnds: (value: string) => void;
 }) {

@@ -15,7 +15,7 @@ export type SuggestionRef =
   // link saves, as the reference picker writes them; `collection` is the
   // name the menu shows ("People"); `person` that the entry is someone in
   // People.
-  | { kind: "record"; extensionId: string; recordId: string; name: string; prefix: string; saved?: string; collection: string; person: boolean }
+  | { kind: "record"; extensionId: string; recordId: string; name: string; prefix: string; saved?: string | undefined; collection: string; person: boolean }
   | { kind: "tag"; name: string }
   | { kind: "date"; date: string | null; time: string | null; end?: string };
 
@@ -38,7 +38,7 @@ export interface Suggestion {
 
 export interface Known {
   notes: { id: string; title: string; aliases: string[] }[];
-  records: { extensionId: string; recordId: string; name: string; prefix: string; saved?: string; aliases?: string[]; collection: string; person: boolean }[];
+  records: { extensionId: string; recordId: string; name: string; prefix: string; saved?: string | undefined; aliases?: string[]; collection: string; person: boolean }[];
   tags: string[];
 }
 

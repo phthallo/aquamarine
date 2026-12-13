@@ -112,7 +112,7 @@ const formatKeymap: KeyBinding[] = [
 ];
 
 // `onFiles`: files pasted or dropped in; `at` is where a drop landed.
-export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; onFiles?: (files: File[], at: number | null) => void; extensions?: Extension[] }) {
+export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; onFiles?: ((files: File[], at: number | null) => void) | undefined; extensions?: Extension[] }) {
   const files = (data: DataTransfer | null) => (data ? [...data.files] : []);
   return new EditorView({
     parent,

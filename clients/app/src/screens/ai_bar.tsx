@@ -418,7 +418,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
 
 // A failed run's reason; `retry`, given for the latest run only, sends its
 // message again.
-export function RunError(props: { run: AiRun; retry?: () => void }) {
+export function RunError(props: { run: AiRun; retry?: (() => void) | undefined }) {
   return (
     <Show when={props.run.status === "failed" && props.run.error}>
       <p class="ai-error" role="alert">
@@ -523,7 +523,7 @@ export function QueuedList(props: { store: Store; thread: Thread }) {
 // Docked under the screen so the screen stays usable while a run works.
 // `thread` pins the bar to one thread; without it the bar follows the
 // active one.
-export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string }) {
+export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string | undefined }) {
   const store = useStore(props.store);
   const ai = () => (store(), props.store.ai.find(props.thread) || props.store.ai.thread);
   const [prompt, setPrompt] = createSignal("");

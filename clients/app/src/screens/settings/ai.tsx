@@ -113,7 +113,7 @@ export type ModelsPart = "workflows" | "models" | "web-search" | "mcp-servers";
 
 // One list of the Models and tools tab: what the AI runs on and what it can
 // reach. `workflow`: the workflow whose runs open, for a link to one.
-export function ModelsPanel(props: { store: Store; part: ModelsPart; workflow?: string }) {
+export function ModelsPanel(props: { store: Store; part: ModelsPart; workflow?: string | undefined }) {
   const { value: state, setValue: setState, error, load } = useAiSettings(props.store);
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (

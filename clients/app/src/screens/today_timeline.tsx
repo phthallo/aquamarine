@@ -202,7 +202,7 @@ function unscheduledTasks(s: Store, date: string, undated = true) {
   return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on === date : undated));
 }
 
-function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number }) {
+function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined }) {
   const store = useStore(props.store);
   const [now, setNow] = createSignal(props.at ?? Date.now());
   if (props.at == null) {
@@ -297,7 +297,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           <Show when={earlierOpen()}><For each={split().earlier}>{(row) => <PlainRow store={props.store} nav={props.nav} row={row} />}</For></Show>
         </Show>
         <For each={rest()} fallback={<Show when={!split().earlier.length}><li class="tl-empty">
-          <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date })}>Add a task</Button>}>
+          <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>}>
             Write a plan in today's note.
           </EmptyState>
         </li></Show>}>{(row) => row.kind === "ai" ? (

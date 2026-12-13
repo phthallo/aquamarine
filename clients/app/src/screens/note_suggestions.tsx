@@ -443,7 +443,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
 // to the record the card already offers. `slot` puts it beside the
 // primary action ("dismiss") or behind "More options" ("more").
 interface Action { label: string; run: () => void; card?: CardKind; batch?: true; same?: true; slot?: "dismiss" | "more" }
-interface Group { head: string; icon?: Component<LucideProps>; notes?: string[]; actions: Action[] }
+interface Group { head: string; icon?: Component<LucideProps>; notes?: string[] | undefined; actions: Action[] }
 // `dock`: where the card stands in the margin beside its line, when the
 // pane has room for it.
 // `sheet`: shown along the bottom of a phone-sized window.

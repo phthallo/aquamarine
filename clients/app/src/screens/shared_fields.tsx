@@ -72,7 +72,7 @@ export function CategoryField(props: SharedFieldProps & { store: Store }) {
 
 // Places already used on tasks, plus any the caller has seen elsewhere (the
 // calendar passes the locations of the events it loaded).
-export function LocationField(props: SharedFieldProps & { store: Store; seen?: string[] }) {
+export function LocationField(props: SharedFieldProps & { store: Store; seen?: string[] | undefined }) {
   const store = useStore(props.store);
   const id = () => `${props.prefix}-location`;
   return (

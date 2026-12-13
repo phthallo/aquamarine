@@ -72,11 +72,11 @@ export const SuggestTitle = (props: { value: string; placeholder: string; onInpu
   <input class="sg-title" type="text" aria-label="Title" placeholder={props.placeholder} value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} ref={props.ref} />
 )
 
-export const SuggestText = (props: { children: JSX.Element; title?: string }) => <span class="sg-text" title={props.title}>{props.children}</span>
+export const SuggestText = (props: { children: JSX.Element; title?: string | undefined }) => <span class="sg-text" title={props.title}>{props.children}</span>
 
 // A field the suggestion filled in. `blank` is one it left for the person
 // to fill, drawn dashed.
-export function SuggestChip(props: { children: JSX.Element; icon?: Component<LucideProps>; blank?: boolean; label?: string; onClick?: () => void }) {
+export function SuggestChip(props: { children: JSX.Element; icon?: Component<LucideProps>; blank?: boolean; label?: string | undefined; onClick?: () => void }) {
   const inner = () => <>
     <Show when={props.icon}>{(icon) => { const I = icon(); return <I class="sg-chip-icon" aria-hidden="true" /> }}</Show>
     {props.children}

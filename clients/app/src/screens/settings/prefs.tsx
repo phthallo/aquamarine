@@ -38,7 +38,7 @@ export function Pref(props: { store: Store; name: string; label?: string }) {
 }
 
 // A settings line for one preference.
-export function PrefRow(props: { store: Store; name: string; label?: string; hint?: string | null; block?: boolean }) {
+export function PrefRow(props: { store: Store; name: string; label?: string | undefined; hint?: string | null | undefined; block?: boolean | undefined }) {
   const field = () => prefField(props.name);
   return (
     <Row label={props.label ?? field().label} for={`pref-${props.name}`} hint={props.hint === undefined ? field().hint : props.hint} block={props.block}>

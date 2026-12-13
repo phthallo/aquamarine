@@ -31,7 +31,7 @@ const RENAMED: Record<string, string> = {
 
 // A timezone chosen by typing part of its name or offset, such as "sydney",
 // "new york" or "gmt+10".
-export function TimezonePicker(props: { value: string; onChange: (zone: string) => void; label: string; title?: string; class?: string; id?: string }) {
+export function TimezonePicker(props: { value: string; onChange: (zone: string) => void; label: string; title?: string; class?: string; id?: string | undefined }) {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
   const [active, setActive] = createSignal(0);

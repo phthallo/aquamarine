@@ -32,7 +32,7 @@ const WIDTH_MIN = 200;
 const WIDTH_MAX = 480;
 
 // The member's `sidebar` preference, so the layout follows them to every device.
-interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number }
+interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number | undefined }
 
 function saved(store: Store): Saved {
   const value = store.preferences.sidebar;

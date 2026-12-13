@@ -35,7 +35,7 @@ function inMenu(action: Action, size: TileSize) {
   return !action.primary && at !== "never" && atMost(size, at)
 }
 
-const MenuIcon = (props: { icon?: Component<LucideProps> }) => (
+const MenuIcon = (props: { icon?: Component<LucideProps> | undefined }) => (
   <Show when={props.icon}>{(icon) => { const Icon = icon(); return <Icon size={14} aria-hidden="true" /> }}</Show>
 )
 
@@ -59,7 +59,7 @@ const BarAction = (props: { action: Action }) => {
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <For each={props.action.options}>{(o) => (
-              <DropdownMenuItem disabled={o.disabled} title={o.title} onSelect={() => o.run()}>
+              <DropdownMenuItem {...(o.disabled !== undefined && { disabled: o.disabled })} title={o.title} onSelect={() => o.run()}>
                 <MenuIcon icon={o.icon} />
                 {o.label}
               </DropdownMenuItem>
@@ -95,7 +95,7 @@ export const OverflowMenu = (props: { actions: Action[]; label?: string; class?:
           <DropdownMenuContent>
             <For each={hidden()}>{(label) => (
               <Show when={byLabel(label)}>{(a) => (
-                <DropdownMenuItem disabled={a().disabled} title={a().title} onSelect={() => byLabel(label)?.run()}>
+                <DropdownMenuItem {...(a().disabled !== undefined && { disabled: a().disabled })} title={a().title} onSelect={() => byLabel(label)?.run()}>
                   <MenuIcon icon={a().icon} />
                   {a().label}
                 </DropdownMenuItem>

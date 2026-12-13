@@ -23,7 +23,7 @@ export interface PreferenceField {
 // `id` goes on the control; a group of buttons or checkboxes is also
 // labelled by the element with id `<id>-label`. `label` names a control that
 // shares a line with others and has no label of its own.
-export function PreferenceControl(props: { field: PreferenceField; value: unknown; id?: string; label?: string; onChange: (value: unknown) => void }) {
+export function PreferenceControl(props: { field: PreferenceField; value: unknown; id?: string | undefined; label?: string | undefined; onChange: (value: unknown) => void }) {
   const labelledBy = () => (props.id && !props.label ? `${props.id}-label` : undefined);
   const role = () => (props.id ? "group" : undefined);
   const current = () => props.value;

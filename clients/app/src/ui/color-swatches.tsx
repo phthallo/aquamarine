@@ -6,9 +6,9 @@ type ColorSwatchesProps = {
   onChange: (color: string) => void
   // The colour to draw for a name; without it the c-<name> class sets --c.
   fill?: (color: string) => string
-  id?: string
-  label?: string
-  labelledBy?: string
+  id?: string | undefined
+  label?: string | undefined
+  labelledBy?: string | undefined
 }
 
 // A row of colour dots that behaves as a radio group: arrow keys move the

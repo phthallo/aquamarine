@@ -1029,8 +1029,8 @@ export interface DeviceContext {
 
 // A DeviceContext without its text, for a run this device drives.
 export interface DeviceContextIds {
-  notes?: { id: string; cut: boolean; updated_at: string }[];
-  people?: { id: string; updated_at: string }[];
+  notes?: { id: string; cut: boolean; updated_at: string }[] | undefined;
+  people?: { id: string; updated_at: string }[] | undefined;
 }
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the

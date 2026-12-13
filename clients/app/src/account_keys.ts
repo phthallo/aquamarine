@@ -89,7 +89,7 @@ export interface RekeyArgs {
   extensionId: string;
   collection: string;
   currentVersion: number | null;
-  records: { id: string; updated_at: string; data?: unknown; ciphertext?: string; key_version?: number }[];
+  records: { id: string; updated_at: string; data?: unknown; ciphertext?: string | undefined; key_version?: number | undefined }[];
   people: string[];
   // `id` is null for another member's token, which the server names by its public key.
   tokens: TokenHolder[];

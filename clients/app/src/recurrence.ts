@@ -22,9 +22,9 @@ export interface Rule {
   // Weekly only: 0 is Monday. Empty is the weekday the event starts on.
   days: number[];
   // The last day, on the event's clock, an occurrence may start on.
-  until?: string;
+  until?: string | undefined;
   // How many occurrences there are, skipped ones included.
-  count?: number;
+  count?: number | undefined;
 }
 
 // A rule as the WebAssembly functions take it.
@@ -161,7 +161,7 @@ const shiftedRule = (rule: Rule, by: number): Rule => (by ? JSON.parse(recurrenc
 // given, is the rule as edited. Without it, an event moved to another day
 // takes its rule's weekdays, last day and skipped days with it.
 export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarEvent>, scope: Scope): SeriesWrites {
-  const tz = zoneOf({ timezone: attrs.timezone ?? occurrence.timezone });
+  const tz = validTimezone(attrs.timezone ?? occurrence.timezone);
   const date = occurrenceDate(occurrence);
   const old = parseRule(occurrence.recurrence);
   const first = dayOf(new Date(seriesStart(occurrence)), zoneOf(occurrence));

@@ -6,6 +6,7 @@
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "allowJs": true,
     "resolveJsonModule": true,
     "noEmit": true,

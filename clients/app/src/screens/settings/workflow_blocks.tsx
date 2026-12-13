@@ -94,7 +94,7 @@ interface Kind {
 // How the row hint and the menus name the projects and folders a condition
 // picks, and the extension collections a start watches (the server's
 // `workflow_blocks.records`).
-export interface Names { project: (id: string) => string | undefined; note: (id: string) => string | undefined; records?: WorkflowRecordKind[] }
+export interface Names { project: (id: string) => string | undefined; note: (id: string) => string | undefined; records?: WorkflowRecordKind[] | undefined }
 
 const yes = (c: WorkflowCondition) => c.is !== false;
 const quoted = (c: WorkflowCondition) => `title contains “${String(c.text ?? "")}”`;
@@ -281,7 +281,7 @@ const goneNote = (c: WorkflowCondition) => `This ${GONE[c.kind] ?? "record"} no 
 // conditions are left alone. An extension's own workflow has no remove
 // control and changes only its times, so it passes none.
 // `card`: the key of the card at fault; `at`: its control to mark, when not its last field.
-export interface BlocksProblem { text: string; card: number; at?: "days" | "remove" }
+export interface BlocksProblem { text: string; card: number; at?: "days" | "remove" | undefined }
 export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null): BlocksProblem | null {
   const gone = conditionsIn(draft).find((x) => x.gone);
   const goneStart = draft.starts.find((s) => s.start.missing);
@@ -317,7 +317,7 @@ type Props = {
   setDraft: SetStoreFunction<BlocksDraft>;
   // The kinds of start the server accepts; an older server names only "manual".
   triggers: WorkflowTrigger[];
-  blocks?: WorkflowBlocks;
+  blocks?: WorkflowBlocks | undefined;
   // An extension's workflow: only the time of its schedules can change.
   owned: boolean;
   // The saved workflow's starts that its clock conditions never let through.
@@ -373,7 +373,7 @@ export function WorkflowBlocksForm(props: Props) {
     if (value === "interval") return { ...blank, kind: "interval", every_hours: 6 };
     if (value === "call") return { ...blank, kind: "call" };
     const entry = records().find((r) => `change:${kindKey(r)}` === value);
-    const own = entry?.record === EXTENSION ? { extension_id: entry.extension_id, collection: entry.collection } : {};
+    const own = entry?.record === EXTENSION ? { ...(entry.extension_id !== undefined && { extension_id: entry.extension_id }), ...(entry.collection !== undefined && { collection: entry.collection }) } : {};
     return { ...blank, kind: "change", on_record: entry?.record ?? value.slice("change:".length), on_action: entry?.actions[0] ?? "created", ...own };
   };
   // The kinds of start the server takes, each with the extension it belongs

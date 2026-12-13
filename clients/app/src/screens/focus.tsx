@@ -18,7 +18,7 @@ import { fmtClock, fmtMinutes, fmtRelative, fmtTime } from "../format";
 import { screenKey } from "../keys";
 import { Section } from "./today";
 import { pickRecord } from "./widgets";
-import { taskEditor } from "./task_editor";
+import { taskEditor, withCompletion } from "./task_editor";
 
 const EXTEND_STEPS = [5, 10, 15, 30, 60, 120];
 // What + and - on the keyboard add or take away.
@@ -32,7 +32,7 @@ const MOD = isMac ? "⌘" : "Ctrl+";
 // A focus session: a card with the task, its block's time range, the time
 // left and its subtasks. Without an id the screen shows the running
 // session, or offers the task scheduled now; with an id, that session.
-export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }) {
+export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string | undefined }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const [now, setNow] = createSignal(Date.now());
@@ -92,7 +92,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
   function toggleSubtask(sub: Task) {
     act(async () => {
       const next = sub.status === "done" ? await props.store.reopenTask(sub.id) : await props.store.completeTask(sub.id);
-      const list = subtasks().map((x) => (x.id === sub.id ? { ...x, status: next.status, completed_at: next.completed_at } : x));
+      const list = subtasks().map((x) => (x.id === sub.id ? withCompletion(x, next) : x));
       setSubtasks(list);
       // Checking off the last subtask completes the task.
       const s = session();

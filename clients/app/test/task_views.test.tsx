@@ -45,7 +45,7 @@ describe("buckets", () => {
   });
 
   it("sizes work by duration", () => {
-    expect([5, 15, 16, 60, 61, 120, 121, undefined].map((m) => workloadBucket(task({ duration_minutes: m })))).toEqual([0, 0, 1, 2, 3, 3, 4, 5]);
+    expect([5, 15, 16, 60, 61, 120, 121, undefined].map((m) => workloadBucket(task(m === undefined ? {} : { duration_minutes: m })))).toEqual([0, 0, 1, 2, 3, 3, 4, 5]);
   });
 
   it("calls a task urgent within two days", () => {

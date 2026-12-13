@@ -49,7 +49,7 @@ export function BottomNav(props: {
   trayOpen: boolean;
   moreOpen: boolean;
   // What the AI is doing, shown on More: short text and its spoken form.
-  badge?: { text: string; label: string };
+  badge?: { text: string; label: string } | undefined;
   onMore(): void;
 }) {
   const keyboard = keyboardUp();

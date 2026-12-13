@@ -40,7 +40,7 @@ interface Drag {
   target: { el: Element; handlers: DropHandlers } | null;
   doc: Document;
   // The pointer that started the drag; an HTML5 drag has none.
-  pointer?: number;
+  pointer?: number | undefined;
 }
 
 export const TASK_TYPE = "application/x-aquamarine-task";

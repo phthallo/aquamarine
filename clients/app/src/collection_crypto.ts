@@ -107,7 +107,10 @@ export function importPrivateKey(pkcs8: Uint8Array, extractable = false): Promis
 // The SPKI public key (base64url) of an extractable private key.
 export async function publicKeyOf(privateKey: CryptoKey): Promise<string> {
   const { kty, crv, x, y } = await subtle().exportKey("jwk", privateKey);
-  const pub = await subtle().importKey("jwk", { kty, crv, x, y }, EC, true, []);
+  const jwk: JsonWebKey = {
+    ...(kty !== undefined && { kty }), ...(crv !== undefined && { crv }), ...(x !== undefined && { x }), ...(y !== undefined && { y })
+  };
+  const pub = await subtle().importKey("jwk", jwk, EC, true, []);
   return encode(new Uint8Array(await subtle().exportKey("spki", pub)));
 }
 

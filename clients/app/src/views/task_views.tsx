@@ -31,12 +31,12 @@ export const isViewId = (id: unknown): id is ViewId => typeof id === "string" &&
 export type Patch = Partial<Task>;
 
 export interface ViewOptions {
-  today?: string;
+  today?: string | undefined;
   timezone?: string;
   anchor?: string | null;
   projects?: Project[];
   weekStart?: string;
-  timeFormat?: string;
+  timeFormat?: string | undefined;
   tagColors?: Record<string, string>;
   onOpen?: (task: Task) => void;
   onToggle?: (task: Task) => void;
@@ -71,16 +71,16 @@ interface Ctx {
   weekStart: "monday" | "sunday";
   timeFormat: string;
   tagColors: Record<string, string>;
-  onOpen?: (task: Task) => void;
-  onToggle?: (task: Task) => void;
-  onMove?: (task: Task, patch: Patch) => void;
-  onReorder?: (task: Task, ids: string[]) => void;
-  onAdd?: (patch: Patch) => void;
-  onNavigate?: (day: string) => void;
-  cardExtra?: (task: Task) => JSX.Element;
-  cardNotice?: (task: Task) => JSX.Element;
-  pageTitle?: (id: string) => string | undefined;
-  onSource?: (task: Task) => void;
+  onOpen?: ((task: Task) => void) | undefined;
+  onToggle?: ((task: Task) => void) | undefined;
+  onMove?: ((task: Task, patch: Patch) => void) | undefined;
+  onReorder?: ((task: Task, ids: string[]) => void) | undefined;
+  onAdd?: ((patch: Patch) => void) | undefined;
+  onNavigate?: ((day: string) => void) | undefined;
+  cardExtra?: ((task: Task) => JSX.Element) | undefined;
+  cardNotice?: ((task: Task) => JSX.Element) | undefined;
+  pageTitle?: ((id: string) => string | undefined) | undefined;
+  onSource?: ((task: Task) => void) | undefined;
   filtered: boolean;
   // The board's Done column, folded until opened. Held by the view, since
   // every task change draws the columns again.
@@ -299,7 +299,7 @@ type PatchFor = (task: Task) => Patch;
 interface Fold { open: boolean; set: (open: boolean) => void }
 // `ordered`: the cards are in position order, so a drop between two cards
 // puts the task there.
-interface ColumnOptions { fold?: Fold; ordered?: boolean }
+interface ColumnOptions { fold?: Fold | undefined; ordered?: boolean }
 
 // `patch` moves a dropped task into the column; `add` gives the fields a
 // task made here starts with. A column that takes drops takes new tasks

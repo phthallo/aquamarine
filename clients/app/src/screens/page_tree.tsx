@@ -230,7 +230,7 @@ export function PageTree(props: TreeProps) {
           </Show>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem disabled={p.page.locked} onSelect={() => startRename(p.page)}>
+        <ContextMenuItem {...(p.page.locked !== undefined && { disabled: p.page.locked })} onSelect={() => startRename(p.page)}>
           <Pencil size={14} />Rename
           <Show when={p.page.locked} fallback={<kbd class="ml-auto text-xs opacity-60">F2</kbd>}>
             <span class="ml-auto text-xs opacity-60">No key on this device</span>

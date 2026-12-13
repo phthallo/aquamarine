@@ -12,7 +12,7 @@ const RECORD_REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 const SUGGESTIONS = 8;
 
 // `icon` names the record's icon; a frame gets it drawn, as `svg`.
-export interface Suggestion { value: string; label: string; icon?: string | null; svg?: string }
+export interface Suggestion { value: string; label: string; icon?: string | null | undefined; svg?: string }
 
 const TAG_USES_MS = 30_000;
 const tagUses = new WeakMap<Store, { at: number; names: Promise<string[]> }>();

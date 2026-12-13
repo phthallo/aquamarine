@@ -550,7 +550,7 @@ export function Shell(props: { store: Store }) {
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
-  const shortcuts = (): { label: string; keys: string; also?: string }[] => [
+  const shortcuts = (): { label: string; keys: string; also?: string | undefined }[] => [
     { label: "Search and commands", keys: paletteKeys(), also: s.aiEnabled ? undefined : "Mod+J" },
     { label: "Undo", keys: "Mod+Z" },
     { label: "Redo", keys: "Mod+Shift+Z" },

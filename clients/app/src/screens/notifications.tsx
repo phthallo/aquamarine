@@ -35,7 +35,7 @@ export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | unde
 // The starter is a client of the member's (`client` holds its id) or a
 // connected account (`provider`).
 // `ran` is false when the workflow's step was not run for the starter.
-type Limited = { workflow_id: string; workflow?: string; ran: boolean; name: string; client?: string; provider?: string; unreached: string[] };
+type Limited = { workflow_id: string; workflow?: string | undefined; ran: boolean; name: string; client?: string; provider?: string; unreached: string[] };
 
 // A `workflow_limited` notification's data, when it has all of it.
 function limited(n: Notification): Limited | null {

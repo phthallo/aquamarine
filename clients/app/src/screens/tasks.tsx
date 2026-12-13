@@ -34,7 +34,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   const overdue = () => !!props.showDue && !done() && !!live().due_on && live().due_on! < todayDate(store());
   const meta = () => {
     const t = live();
-    const out: (string | { tag: string } | { due: string } | { id: string; color?: string | null; name: string })[] = [];
+    const out: (string | { tag: string } | { due: string } | { id: string; color?: string | null | undefined; name: string })[] = [];
     if (props.showDue && t.due_on) out.push({ due: `due ${fmtDay(t.due_on, store().today?.date)}` });
     if (t.duration_minutes) out.push(fmtMinutes(t.duration_minutes));
     if (t.subtasks_total) out.push(`${t.subtasks_done ?? 0}/${t.subtasks_total}`);

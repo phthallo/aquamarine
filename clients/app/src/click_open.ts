@@ -8,7 +8,7 @@ const DOUBLE_CLICK_MS = 225;
 
 export interface OpenTarget {
   path: string;
-  extra?: Record<string, unknown>;
+  extra?: Record<string, unknown> | undefined;
 }
 
 const EXEMPT = "[role=menu], [role=menuitem], [role=dialog], [role=listbox], dialog, [contenteditable=true]";

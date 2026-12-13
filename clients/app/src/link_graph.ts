@@ -22,7 +22,7 @@ export interface GraphNode {
   // The first-step node a second-step node hangs off.
   parent: string | null;
   // Links the centre and is linked by it.
-  both?: boolean;
+  both?: boolean | undefined;
   // The nodes a "daily" or "more" node stands for.
   members?: GraphNode[];
 }

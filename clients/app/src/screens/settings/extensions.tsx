@@ -176,7 +176,7 @@ function reveal(el: HTMLElement) {
   });
 }
 
-export function Extensions(props: { store: Store; focus?: string }) {
+export function Extensions(props: { store: Store; focus?: string | undefined }) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   const states = () => host()?.states() || [];

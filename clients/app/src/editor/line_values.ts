@@ -20,7 +20,7 @@ export interface ValueHooks {
 
 // A line's value from the model or the person, for a line with no sum.
 // `written`: the line already says it, so it only counts in totals.
-export interface AiLineValue { key: string; number: number; unit: string; confirmed: boolean; written?: boolean }
+export interface AiLineValue { key: string; number: number; unit: string; confirmed: boolean; written?: boolean | undefined }
 
 export interface AiLines {
   // The values of the lines not in `skip`, by block; asks the model about
@@ -33,7 +33,7 @@ export interface AiLines {
 // A line's value: `label` is what shows at the line's end, null for an
 // amount that only counts in totals. `ai` marks a value from the model,
 // which counts in totals only once confirmed.
-export interface PlacedValue { at: number; block: number; value: LineValue; label: string | null; title?: string; ai?: { key: string; confirmed: boolean; open: () => void } }
+export interface PlacedValue { at: number; block: number; value: LineValue; label: string | null; title?: string | undefined; ai?: { key: string; confirmed: boolean; open: () => void } }
 
 // The answer offered at the caret; Tab writes `insert` there.
 export interface Ghost { at: number; text: string; insert: string; key: string }

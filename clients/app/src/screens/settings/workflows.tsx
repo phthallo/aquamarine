@@ -108,7 +108,7 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
 // a change or by hand, and run with nobody watching. `focus`: the workflow
 // whose runs open once the list has loaded. `triggers`: the kinds of start
 // the server accepts; an older server names none and accepts only "manual".
-export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[]; blocks?: WorkflowBlocks; focus?: string }) {
+export function Workflows(props: { store: Store; enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[] | undefined; blocks?: WorkflowBlocks | undefined; focus?: string | undefined }) {
   const api = () => props.store.api;
   const store = useStore(props.store);
   const { value: loaded, setValue: setList, error, load } = useLoad(() => api().workflows());

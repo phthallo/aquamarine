@@ -46,7 +46,7 @@ const MODE_LABEL: Record<Mode, string> = { day: "Day", three: "3 days", week: "W
 const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "week" };
 // "proposed" is a block an Autoplan preview would add; an event with an
 // `action` is one the AI proposes.
-type Item = { kind: "event"; event: CalendarEvent; action?: AiAction } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
+type Item = { kind: "event"; event: CalendarEvent; action?: AiAction | undefined } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
 
 // A block takes the colour of its first coloured tag, and right-clicking it
 // opens that tag's menu (or the first tag's, when none is coloured).
@@ -105,7 +105,7 @@ const otherPointer = (down: PointerEvent, e: Event) => e instanceof MouseEvent &
 
 // `date`: the day to open on. `onDate` hears each day shown after it, or
 // null back on today, so the tab that opened it keeps the day it shows.
-export function CalendarView(props: { store: Store; nav: Nav; date?: string; onDate?: (date: string | null) => void }) {
+export function CalendarView(props: { store: Store; nav: Nav; date?: string | undefined; onDate?: ((date: string | null) => void) | undefined }) {
   const store = useStore(props.store);
   const startsOnSunday = () => store().pref("week_start") === "sunday";
   const [picked, setPicked] = createSignal<Mode>(lastMode);
@@ -745,8 +745,8 @@ function localDate(ymd: string): Date {
 
 export interface EventEditorOptions {
   event?: CalendarEvent;
-  start?: Date;
-  end?: Date;
+  start?: Date | undefined;
+  end?: Date | undefined;
   // A new event's title and linked records.
   title?: string;
   recordRefs?: string[];
@@ -754,7 +754,7 @@ export interface EventEditorOptions {
   // is not sent to the server to be parsed unless it is retyped.
   parseTitle?: boolean;
   // Called with the new event's id, or the task's when it was made a task.
-  onCreated?: (kind: "task" | "event", id: string) => void;
+  onCreated?: ((kind: "task" | "event", id: string) => void) | undefined;
   // Locations of the events on screen, offered as suggestions.
   locations?: string[];
   // The zone the calendar is shown in: a new event's zone.
@@ -1021,7 +1021,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         // The following events include the changed ones from this day on.
         const later = scope === "following" ? changed.filter((e) => (e.original_date || "") >= occurrenceDate(event)) : [];
         // Undo puts back what the write replaced.
-        const before = "recurrence" in writes.update ? { recurrence: event.recurrence } : { excluded_dates: event.excluded_dates || [] };
+        const before = "recurrence" in writes.update ? { ...(event.recurrence !== undefined && { recurrence: event.recurrence }) } : { excluded_dates: event.excluded_dates || [] };
         props.store.updateEvent(event.id, writes.update);
         for (const one of later) props.store.deleteEvent(one.id);
         props.onClose(true);

@@ -6,10 +6,10 @@ import { cn } from "~/lib/utils"
 type SegmentOption<T extends string> = readonly [T, JSX.Element, string?]
 
 type SegmentedProps<T extends string> = {
-  id?: string
-  label?: string
-  labelledBy?: string
-  title?: string
+  id?: string | undefined
+  label?: string | undefined
+  labelledBy?: string | undefined
+  title?: string | undefined
   options: readonly SegmentOption<T>[]
   value: T | undefined
   onChange: (value: T) => void

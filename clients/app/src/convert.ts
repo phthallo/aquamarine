@@ -227,7 +227,13 @@ function editableCopy(from: Extract<Original, { kind: "event" }>, ctx: ConvertCo
 // The fields an event is made again with, as Undo of a delete does.
 export function eventCopy(e: CalendarEvent): Partial<CalendarEvent> {
   const { title, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date } = e;
-  return { title, starts_at: seriesStart(e), ends_at: seriesEnd(e), timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date };
+  return {
+    title, starts_at: seriesStart(e), ends_at: seriesEnd(e),
+    ...(timezone !== undefined && { timezone }), ...(all_day !== undefined && { all_day }), ...(location !== undefined && { location }),
+    ...(meeting_url !== undefined && { meeting_url }), ...(description !== undefined && { description }), ...(record_refs !== undefined && { record_refs }),
+    ...(tags !== undefined && { tags }), ...(recurrence !== undefined && { recurrence }), ...(excluded_dates !== undefined && { excluded_dates }),
+    ...(series_id !== undefined && { series_id }), ...(original_date !== undefined && { original_date })
+  };
 }
 
 // Whether an event can be removed and made again from this device: not a

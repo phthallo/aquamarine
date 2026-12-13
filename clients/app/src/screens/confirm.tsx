@@ -4,15 +4,15 @@ import { Button } from "~/ui/button";
 import { ApiError } from "../api";
 
 export interface ConfirmOptions {
-  body?: string;
-  action?: string;
+  body?: string | undefined;
+  action?: string | undefined;
   // The label of the button that dismisses it, "Cancel" by default.
   cancel?: string;
   danger?: boolean;
   // A checkbox under the body; `checked` holds its state when the dialog closes.
   check?: { label: string; checked: boolean };
   // The action stays off until this text is typed.
-  typed?: string;
+  typed?: string | undefined;
   // The action as plain text after Cancel, for going ahead against advice.
   quiet?: boolean;
   // Focus Cancel, as for danger, without a red action.

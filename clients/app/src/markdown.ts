@@ -513,7 +513,7 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
-export function render(source: string, { exists = () => true, remoteImages = "link", attachment }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup } = {}) {
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
   const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text) as string, links: s.links }; };

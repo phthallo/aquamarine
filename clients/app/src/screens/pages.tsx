@@ -137,9 +137,9 @@ interface PageViewProps {
   store: Store;
   nav: PageNav;
   id: string | null;
-  initialTitle?: string;
+  initialTitle?: string | undefined;
   // The folder or section a new page is made in.
-  parentId?: string;
+  parentId?: string | undefined;
   register?: (handle: PageHandle) => void;
 }
 
@@ -704,7 +704,7 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
-function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: (to: RecordKind, mode: ConvertMode) => void }) {
+function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined }) {
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
   const spec = () => readValuesSpec(properties(props.body).values);

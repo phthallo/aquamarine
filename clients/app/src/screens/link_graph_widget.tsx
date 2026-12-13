@@ -203,7 +203,7 @@ function GraphText(props: { nodes: GraphNode[]; activate: (e: MouseEvent, node: 
 }
 
 // What a "+N more" or "N daily notes" node folds, as a list.
-function FoldedList(props: { store: Store; nav: GraphNav; node: GraphNode; onBack: () => void; onOpen?: () => void }) {
+function FoldedList(props: { store: Store; nav: GraphNav; node: GraphNode; onBack: () => void; onOpen?: (() => void) | undefined }) {
   return (
     <div class="link-graph-folded">
       <button type="button" class="link-graph-back" onClick={props.onBack}>Back</button>

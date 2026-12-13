@@ -249,7 +249,7 @@ function Found(props: { store: Store }) {
 
 // One journal entry, on one line until opened. A message sent this session
 // also shows what became of it, with Undo.
-function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage | undefined; children?: JSX.Element }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   const [tip, setTip] = createSignal(false);

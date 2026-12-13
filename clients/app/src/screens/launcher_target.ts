@@ -8,7 +8,7 @@ export type LauncherTarget =
   | { page: string }
   | { task: string }
   | { routine: string }
-  | { open: string; extra?: Record<string, unknown> }
+  | { open: string; extra?: Record<string, unknown> | undefined }
   | { daily: true };
 
 export type LauncherNav = Pick<Nav, "go" | "page" | "task" | "routine" | "open" | "daily">;

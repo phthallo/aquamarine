@@ -13,9 +13,9 @@ type SwitchControlProps = SwitchPrimitive.SwitchControlProps & {
   children?: JSX.Element
   size?: "sm" | "md"
   // Accessible name for a switch with no SwitchLabel.
-  label?: string
+  label?: string | undefined
   // Id of the input, for a <label for> outside the switch.
-  inputId?: string
+  inputId?: string | undefined
 }
 
 const SwitchControl = <T extends ValidComponent = "input">(
@@ -25,7 +25,7 @@ const SwitchControl = <T extends ValidComponent = "input">(
   return (
     <>
       <SwitchPrimitive.Input
-        id={local.inputId}
+        {...(local.inputId !== undefined && { id: local.inputId })}
         aria-label={local.label}
         class={cn(
           "[&:focus-visible+div]:outline-2 [&:focus-visible+div]:outline-offset-2 [&:focus-visible+div]:outline-(--focus)",

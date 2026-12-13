@@ -57,7 +57,7 @@ type DialogContentProps<T extends ValidComponent = "div"> =
     sheet?: boolean
     // The label of the dialog's main action in the sheet header, which
     // submits the dialog's form. Without it the header holds only Close.
-    sheetAction?: string
+    sheetAction?: string | undefined
   }
 
 const LAUNCHER =

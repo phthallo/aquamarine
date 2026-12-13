@@ -148,10 +148,10 @@ type Leave = "switch" | "signout" | "unauthenticated" | "gone" | "token";
 export interface LinkEdges { out: Set<string>; in: Set<string> }
 
 export interface StoreOptions {
-  fetch?: typeof globalThis.fetch;
+  fetch?: typeof globalThis.fetch | undefined;
   deviceName?: string;
   // This tab's own storage (sessionStorage), which a reload keeps.
-  session?: Storage;
+  session?: Storage | undefined;
   // The workspace the page was opened for, ahead of the one this tab had.
   account?: string | null;
   // A window beside the desktop app's main one (the launcher): it takes
@@ -201,7 +201,7 @@ type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: numbe
   // `base_body`: the body the edit started from, for a body edit, and
   // `base_updated_at` the server's updated_at for it, when known.
   // `copy_uid`: the id of the conflict copy being made.
-  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string; copy_uid?: string }
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
   | { kind: "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
@@ -214,7 +214,7 @@ type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: numbe
   | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
   | { kind: "focus.stretch"; id: string; delta: number; if_planned?: number }
   | { kind: "focus.auto_extend"; id: string; on: boolean }
-  | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen; ended_at: string }
+  | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen | undefined; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
   | { kind: "notification.read_all" }
   | { kind: "event.create"; id: string; uid: string; attrs: Partial<CalendarEvent> }
@@ -394,7 +394,7 @@ export class Store extends EventTarget {
         },
         open: async (rows) => {
           current();
-          const records = rows.map((r) => ({ id: r.id, extension_id: CORE, collection: "pages", created_at: r.created_at, updated_at: r.created_at, ciphertext: r.ciphertext, key_version: r.key_version }));
+          const records = rows.map((r) => ({ id: r.id, extension_id: CORE, collection: "pages", created_at: r.created_at, updated_at: r.created_at, ...(r.ciphertext !== undefined && { ciphertext: r.ciphertext }), ...(r.key_version !== undefined && { key_version: r.key_version }) }));
           const opened = await keysFor(this).openAll(records);
           current();
           return opened.map((r) => r.data ?? null);
@@ -1666,7 +1666,7 @@ export class Store extends EventTarget {
       if (entry.kind === "prefs") preferences = { ...preferences, ...entry.prefs };
       if (entry.kind === "ext_approvals") preferences = { ...preferences, extensions: withApprovals(preferences?.extensions, entry.approvals) };
     }
-    this.me = preferences === me.account.preferences ? me : { ...me, account: { ...me.account, preferences } };
+    this.me = !preferences || preferences === me.account.preferences ? me : { ...me, account: { ...me.account, preferences } };
     if (this.aiEnabled) void this.ai.loadProposals();
   }
 
@@ -2750,7 +2750,7 @@ export class Store extends EventTarget {
   // a change from elsewhere replaced the one on this device. The server's
   // body is kept as a conflict copy when it differs from both that and
   // the body sent.
-  async updatePage(id: string, attrs: Partial<Page>, { base }: { base?: string } = {}) {
+  async updatePage(id: string, attrs: Partial<Page>, { base }: { base?: string | undefined } = {}) {
     const known = this.pages.get(id);
     const now = new Date().toISOString();
     const edited = attrs.title != null || attrs.body != null || attrs.icon !== undefined;
@@ -2842,7 +2842,7 @@ export class Store extends EventTarget {
     const known = this.pages.get(pageId);
     if (known) {
       const { path, domain, live, stale, published_at } = publication;
-      this.pages.set(pageId, { ...known, publication: { path, domain, live, stale, published_at } });
+      this.pages.set(pageId, { ...known, publication: { path, ...(domain !== undefined && { domain }), live, stale, published_at } });
       this.changed();
     }
     return publication;
@@ -3098,7 +3098,7 @@ export class Store extends EventTarget {
     } else {
       body = appended(page.body, arg("text"));
     }
-    return { ...(await sealing.note(id, title, body, tags)), base_updated_at: page.updated_at };
+    return { ...(await sealing.note(id, title, body, tags)), ...(page.updated_at !== undefined && { base_updated_at: page.updated_at }) };
   }
 
   // Whether accepting the change sends a note this device encrypts. Only a
@@ -3179,7 +3179,7 @@ export class Store extends EventTarget {
     const sealing = api.sealing!;
     // Sealed here, parents before what they hold, and written in batches
     // the server takes whole. `counts`: what the write adds to the result.
-    const writes: { item: Record<string, unknown>; counts?: "created" }[] = [];
+    const writes: { item: Record<string, unknown>; counts?: "created" | undefined }[] = [];
     const make = async (title: string, body: string, parent: string | null, kind: PageKind) => {
       const page: Page = { id: crypto.randomUUID(), kind, title, body, parent_id: parent, tags: [], links: [], updated_at: "" };
       const attrs = { title, body, kind, ...(parent ? { parent_id: parent } : {}) };
@@ -4220,8 +4220,8 @@ export class Store extends EventTarget {
       if (pages.includes(record as Page)) {
         const page = record as Page;
         if (this.pages.get(page.id) !== page) return;
-        const { locked: _locked, ...rest } = page;
-        this.pages.set(page.id, { ...rest, title: String(text.title ?? ""), body: form.loaded ? String(text.body ?? "") : undefined });
+        const { locked: _locked, body: _body, ...rest } = page;
+        this.pages.set(page.id, { ...rest, title: String(text.title ?? ""), ...(form.loaded && { body: String(text.body ?? "") }) });
       } else if (entries.includes(record as Entry)) {
         joinEntry(record as Entry, text);
       } else {
@@ -4404,9 +4404,10 @@ function localRoutine(attrs: RoutineAttrs, known: RoutineStep[]): Partial<Routin
   const steps: RoutineStep[] = sent.filter((s) => !s._destroy).map((s, position) => {
     const was = known.find((k) => k.id != null && k.id === s.id);
     const estimated = s.estimated_seconds ?? was?.estimated_seconds ?? 300;
+    const predicted = was && was.estimated_seconds === estimated ? was.predicted_seconds : estimated;
     return {
-      id: s.id, name: s.name ?? was?.name ?? "", icon: s.icon ?? was?.icon ?? null, estimated_seconds: estimated, optional: s.optional ?? was?.optional ?? false,
-      position, predicted_seconds: was && was.estimated_seconds === estimated ? was.predicted_seconds : estimated
+      ...(s.id !== undefined && { id: s.id }), name: s.name ?? was?.name ?? "", icon: s.icon ?? was?.icon ?? null, estimated_seconds: estimated, optional: s.optional ?? was?.optional ?? false,
+      position, ...(predicted !== undefined && { predicted_seconds: predicted })
     };
   });
   return { ...rest, steps, predicted_seconds: steps.reduce((sum, s) => sum + (s.predicted_seconds || 0), 0) };

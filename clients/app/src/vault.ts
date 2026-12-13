@@ -70,7 +70,7 @@ const RESTORED_FIELDS = [
 // alone, as after the index was lost, and has not compared them yet.
 // `held`: one of too many such files that differ from their notes, left as
 // they are until the person imports them.
-interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null; base?: string; body?: string; plain?: boolean; held?: boolean }
+interface IndexEntry { path: string; hash: string; updated_at?: string | undefined; title?: string; parent?: string | null; base?: string; body?: string; plain?: boolean; held?: boolean }
 // A task list as last written: its hash, which task each line is, and the
 // lines that aren't tasks (headings, notes), kept at the top.
 interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
@@ -82,7 +82,7 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // `notices`: what the folder row in Settings lists until it is acted on or
 // dismissed. `dismissed`: by kind, the notes or files of a notice
 // dismissed, until they change.
-interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; toldArchived?: string; notices?: FolderNotice[]; dismissed?: Partial<Record<NoticeKind, string>> }
+interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; toldArchived?: string | undefined; notices?: FolderNotice[]; dismissed?: Partial<Record<NoticeKind, string>> }
 // `ids`: the notes or files it is about, which an action on it works on.
 export interface FolderNotice { kind: NoticeKind; text: string; ids?: string[] }
 const noticeKey = (text: string, ids?: string[]) => (ids ? [...ids].sort().join("\n") : text);

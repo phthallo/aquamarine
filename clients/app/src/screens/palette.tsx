@@ -15,7 +15,7 @@ export interface Command {
   glyph: string | Icon;
   run: () => void;
   // The shortcut that does the same, written with "Mod" for Ctrl or Cmd.
-  keys?: string;
+  keys?: string | undefined;
   // Other words that find it.
   aliases?: string[];
 }

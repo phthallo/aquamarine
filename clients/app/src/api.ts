@@ -115,7 +115,7 @@ export interface ApiOptions {
   server: string;
   token?: string | null;
   account?: string | null;
-  fetch?: Fetch;
+  fetch?: Fetch | undefined;
   onUnauthenticated?: ((e: ApiError) => void) | null;
 }
 
@@ -154,7 +154,7 @@ export class Api {
   // A FormData body goes as multipart, a Blob or bytes as they are with
   // `contentType`; anything else as JSON. `keepalive`: sent even if the
   // page closes meanwhile.
-  async request(method: string, path: string, { query, body, contentType, timeout, keepalive }: { query?: Query; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } = {}): Promise<Response> {
+  async request(method: string, path: string, { query, body, contentType, timeout, keepalive }: { query?: Query | undefined; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } = {}): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
     for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -171,7 +171,7 @@ export class Api {
       response = await this.fetch(url.toString(), {
         method,
         headers,
-        body: body === undefined ? undefined : multipart || raw ? (body as BodyInit) : JSON.stringify(body),
+        ...(body !== undefined && { body: multipart || raw ? (body as BodyInit) : JSON.stringify(body) }),
         signal: AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000)),
         ...(keepalive && { keepalive })
       });
@@ -192,7 +192,7 @@ export class Api {
     return response;
   }
 
-  async send<T = any>(method: string, path: string, options: { query?: Query; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
+  async send<T = any>(method: string, path: string, options: { query?: Query | undefined; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
     const response = await this.request(method, path, options);
     if (response.status === 204) return null as T;
     const text = await response.text();
@@ -590,18 +590,18 @@ export class Api {
 
   // AI, per user
   aiSettings() { return this.get<AiSettings>("/ai/settings"); }
-  updateAiSettings(attrs: { ai_enabled?: boolean; ai_instructions?: string; ai_about_me?: string; decision_format?: string; decision_base_url?: string; decision_model?: string; decision_api_key?: string; clear_decision_key?: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
-  createAiProvider(attrs: Partial<AiProvider> & { api_key?: string }) { return this.post<AiProvider>("/ai/providers", attrs); }
+  updateAiSettings(attrs: { ai_enabled?: boolean; ai_instructions?: string; ai_about_me?: string; decision_format?: string; decision_base_url?: string; decision_model?: string; decision_api_key?: string | undefined; clear_decision_key?: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
+  createAiProvider(attrs: Partial<AiProvider> & { api_key?: string | undefined }) { return this.post<AiProvider>("/ai/providers", attrs); }
   // A blank `api_key` keeps the saved one; `clear_key` removes it.
-  updateAiProvider(id: string, attrs: Partial<AiProvider> & { api_key?: string; clear_key?: boolean }) { return this.patch<AiProvider>(`/ai/providers/${id}`, attrs); }
+  updateAiProvider(id: string, attrs: Partial<AiProvider> & { api_key?: string | undefined; clear_key?: boolean }) { return this.patch<AiProvider>(`/ai/providers/${id}`, attrs); }
   deleteAiProvider(id: string) { return this.delete(`/ai/providers/${id}`); }
   testAiProvider(id: string) { return this.post<{ ok: boolean; reply: string }>(`/ai/providers/${id}/test`); }
-  saveAiWebSearch(attrs: { kind: AiWebSearch["kind"]; base_url: string | null; api_key?: string }) { return this.patch<AiWebSearch>("/ai/web_search", attrs); }
+  saveAiWebSearch(attrs: { kind: AiWebSearch["kind"]; base_url: string | null; api_key?: string | undefined }) { return this.patch<AiWebSearch>("/ai/web_search", attrs); }
   deleteAiWebSearch() { return this.delete("/ai/web_search"); }
   testAiWebSearch() { return this.post<{ ok: boolean; count: number }>("/ai/web_search/test"); }
   testAiDecision() { return this.post<{ ok: boolean }>("/ai/decision/test"); }
-  createAiServer(attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
-  updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string; allowed_tools?: string[] }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
+  createAiServer(attrs: Partial<AiServer> & { header_value?: string | undefined; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
+  updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string | undefined; oauth_client_secret?: string; allowed_tools?: string[] }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
   deleteAiServer(id: string) { return this.delete(`/ai/servers/${id}`); }
   // Connects and lists the server's tools again.
   refreshAiServer(id: string) { return this.post<AiServer>(`/ai/servers/${id}/refresh`); }
@@ -656,7 +656,7 @@ export class Api {
   runWorkflow(id: string) { return this.post<{ run_id: string }>(`/workflows/${id}/run`); }
   // A device workflow's run whose loop this device drives; with the
   // workflow claimed, it is its due start. No note text is sent.
-  startDeviceLoop(id: string, attrs: { memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds }) {
+  startDeviceLoop(id: string, attrs: { memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
     return this.post<DeviceLoopOffer>(`/workflows/${id}/run`, { loop: "device", ...attrs });
   }
   // The member's own provider settings with the key, for a run this device drives.

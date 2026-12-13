@@ -99,7 +99,7 @@ export function launcherCommands(store: Store, nav: LauncherNav): PaletteItem[] 
   ];
 }
 
-export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: LauncherTab }) {
+export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: LauncherTab | undefined }) {
   const store = useStore(props.store);
   const nav = forwardingNav(props.bridge);
   // As in App: the theme sheets are rewritten only when the look changes.

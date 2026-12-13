@@ -6,15 +6,15 @@ import { floatList } from "~/screens/float_list"
 
 type ChipIcon = Component<{ size?: number; "aria-hidden"?: boolean | "true" }>
 
-type ChipOption = { value: string; label: string; icon?: ChipIcon | null; class?: string; add?: boolean }
+type ChipOption = { value: string; label: string; icon?: ChipIcon | null; class?: string | undefined; add?: boolean }
 
 // How a chosen value shows as a chip.
-type ChipView = { label: string; icon?: ChipIcon | null; class?: string }
+type ChipView = { label: string; icon?: ChipIcon | null | undefined; class?: string }
 
 type BaseProps = {
   id: string
   class?: string
-  placeholder?: string
+  placeholder?: string | undefined
   value: string[]
   onChange: (values: string[]) => void
   // Sizes the input to its text.

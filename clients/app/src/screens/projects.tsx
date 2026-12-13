@@ -144,7 +144,7 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
   });
 }
 
-function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved: string | null) => void }) {
+function ProjectEditor(props: { store: Store; project?: Project | undefined; onClose: (saved: string | null) => void }) {
   const [name, setName] = createSignal(props.project?.name || "");
   const [color, setColor] = createSignal(props.project?.color || "blue");
   const [keyword, setKeyword] = createSignal(props.project?.keyword || "");

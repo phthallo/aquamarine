@@ -586,7 +586,7 @@ export class CollectionKeys {
 // Record search for a collection the server cannot read, matching
 // ExtensionRecord.search: `query` matches any text or tag case-insensitively,
 // `filter` keeps records whose data contains it, `tag` those with that tag.
-export function search(rows: StoredRecord[], { query, filter, tag, limit, offset }: { query?: string; filter?: unknown; tag?: string; limit?: number; offset?: number }) {
+export function search(rows: StoredRecord[], { query, filter, tag, limit, offset }: { query?: string | undefined; filter?: unknown; tag?: string | undefined; limit?: number | undefined; offset?: number | undefined }) {
   const needle = query?.trim().toLowerCase();
   const wanted = tag == null ? "" : tagName(tag);
   let out = rows;

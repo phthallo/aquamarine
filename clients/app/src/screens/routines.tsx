@@ -19,7 +19,7 @@ import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
 
 // A routine's own emoji, or the Repeat icon at the surrounding text size.
-export function RoutineIcon(props: { icon?: string | null }) {
+export function RoutineIcon(props: { icon?: string | null | undefined }) {
   return <>{props.icon || <Repeat size="1em" aria-hidden="true" />}</>;
 }
 
@@ -122,7 +122,7 @@ export function routineEditor(store: Store, id: string | null = null): Promise<v
 // A step as the form holds it; `key` keeps the row stable while it moves.
 interface StepDraft {
   key: number;
-  id?: string;
+  id?: string | undefined;
   name: string;
   icon: string;
   minutes: string;
@@ -135,7 +135,7 @@ const draftStep = (s?: RoutineStep): StepDraft => ({
   key: stepKey++, id: s?.id, name: s?.name || "", icon: s?.icon || "", minutes: s ? String(s.estimated_seconds / 60) : "5", optional: s?.optional || false, pageId: s?.page_id || ""
 });
 
-function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => void }) {
+function RoutineEditor(props: { store: Store; routine?: Routine | undefined; onClose: () => void }) {
   const r = props.routine;
   const [name, setName] = createSignal(r?.name || "");
   const [icon, setIcon] = createSignal(r?.icon || "");
@@ -161,7 +161,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   function attrs(): RoutineAttrs {
     const kept = steps().filter((s) => s.name.trim());
     const steps_attributes: RoutineStepAttrs[] = kept.map((s, position) => ({
-      id: s.id, name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position, page_id: s.pageId || null
+      ...(s.id !== undefined && { id: s.id }), name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position, page_id: s.pageId || null
     }));
     for (const id of removed) steps_attributes.push({ id, _destroy: true });
     return { name: name().trim(), icon: icon().trim() || null, color: color(), days: days(), steps_attributes };

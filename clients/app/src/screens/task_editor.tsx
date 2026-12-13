@@ -32,15 +32,21 @@ function durationChoices(current: number): number[] {
 
 export interface TaskEditorOptions {
   id?: string | null;
-  patch?: Partial<Task>;
+  patch?: Partial<Task> | undefined;
   // False when the patch's title had its day and time read on the device:
   // it is not sent to the server to be parsed unless it is retyped.
   parseTitle?: boolean;
   // Called with the new task's id once one is made.
-  onCreated?: (kind: "task" | "event", id: string) => void;
+  onCreated?: ((kind: "task" | "event", id: string) => void) | undefined;
   // Aborted when the task is gone, as on Undo of the convert that made it:
   // the sheet closes and a Save from it writes nothing.
   signal?: AbortSignal;
+}
+
+// A subtask with the status and completion time a complete or reopen answered.
+export function withCompletion(task: Task, next: Task): Task {
+  const { completed_at: _completedAt, ...rest } = task;
+  return { ...rest, status: next.status, ...(next.completed_at !== undefined && { completed_at: next.completed_at }) };
 }
 
 // Drops a task the server refused to make, held like a delete so the note
@@ -71,7 +77,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
 // While the title is typed the server parses it with the capture rules and
 // fills the fields the person has not set by hand; the title is saved
 // without the parsed fragments.
-function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: (kind: "task", id: string) => void; signal?: AbortSignal; onClose: (result: true | null) => void }) {
+function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void }) {
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
@@ -258,7 +264,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   function toggleSubtask(s: Task) {
     attempt(async () => {
       const next = s.status === "done" ? await props.store.reopenTask(s.id) : await props.store.completeTask(s.id);
-      setSubtasks((list) => list.map((x) => (x.id === s.id ? { ...x, status: next.status, completed_at: next.completed_at } : x)));
+      setSubtasks((list) => list.map((x) => (x.id === s.id ? withCompletion(x, next) : x)));
     });
   }
 

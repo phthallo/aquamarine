@@ -52,7 +52,7 @@ export interface CaptureMessage {
   retrying?: boolean;
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
-  unkept?: boolean;
+  unkept?: boolean | undefined;
 }
 
 // Where the messages not written to the daily note are kept (Store.keptKey),

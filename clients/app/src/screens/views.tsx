@@ -41,7 +41,7 @@ export interface TaskViewsApi {
 
 const SAVE_DELAY = 400;
 
-export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref?: (api: TaskViewsApi) => void } & TaskViewsOptions) {
+export function TaskViews(props: { store: Store; nav: Nav; initial?: string | undefined; ref?: (api: TaskViewsApi) => void } & TaskViewsOptions) {
   const store = useStore(props.store);
   const scope = () => props.scope || "global";
   const [view, setView] = createSignal<ViewId>(isViewId(props.initial) ? props.initial : (isViewId(props.store.pref("task_view")) ? props.store.pref("task_view") as ViewId : "list"));

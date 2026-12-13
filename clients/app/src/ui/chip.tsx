@@ -18,7 +18,7 @@ type ChipProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "
   removable?: boolean
   onRemove?: () => void
   removeLabel?: string
-  title?: string
+  title?: string | undefined
   class?: string
   children?: JSX.Element
 }

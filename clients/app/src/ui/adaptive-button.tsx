@@ -10,11 +10,11 @@ type AdaptiveButtonProps = Omit<ButtonProps, "children"> & {
   icon: Component<LucideProps>
   // The largest tile size at which only the icon shows. The label stays
   // the accessible name and becomes the tooltip.
-  iconOnly?: TileSize
-  title?: string
-  disabled?: boolean
+  iconOnly?: TileSize | undefined
+  title?: string | undefined
+  disabled?: boolean | undefined
   onClick?: JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>
-  "aria-pressed"?: boolean | "true" | "false"
+  "aria-pressed"?: boolean | "true" | "false" | undefined
 }
 
 const AdaptiveButton = (props: AdaptiveButtonProps) => {

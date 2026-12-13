@@ -11,7 +11,7 @@ import { ChipCombobox, type ChipOption, type ChipView } from "~/ui/chip-combobox
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 
 // `self` is the record's own ref, which it cannot link.
-export function RecordLinksField(props: { store: Store; id: string; self?: string; value: string[]; onChange: (refs: string[]) => void; onOpen: (ref: string) => void }) {
+export function RecordLinksField(props: { store: Store; id: string; self?: string | undefined; value: string[]; onChange: (refs: string[]) => void; onOpen: (ref: string) => void }) {
   // A ref maps to null once it is known to be unavailable.
   const [chips, setChips] = createSignal(new Map<string, ChipView | null>());
   const iconNamed = (name: string | null | undefined) => (name && Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : null);

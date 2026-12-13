@@ -107,7 +107,7 @@ export interface AiShown {
 
 // A match the editor already shows, in editor offsets, sent so the server
 // leaves it out.
-export interface KnownSpan { from: number; to: number; kind: string; ref?: string }
+export interface KnownSpan { from: number; to: number; kind: string; ref?: string | undefined }
 
 export interface AiDeps {
   request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;

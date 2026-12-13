@@ -285,14 +285,14 @@ export interface RichOptions {
   // The pill shown from the saved label until referenceLabel answers.
   referenceSaved?: (href: string, saved: string) => Pill;
   // Files pasted or dropped in; `at` is where a drop landed.
-  onFiles?: (files: File[], at: number | null) => void;
+  onFiles?: ((files: File[], at: number | null) => void) | undefined;
   // Where an embedded image's bytes are, or null when there is no such file.
-  imageUrl?: (name: string) => Promise<string | null>;
+  imageUrl?: ((name: string) => Promise<string | null>) | undefined;
   // Calls `fn` when the files change, so an embed that found none asks
   // again; returns the unwatch.
-  watchFiles?: (fn: () => void) => () => void;
+  watchFiles?: ((fn: () => void) => () => void) | undefined;
   // The file's upload from this device, while it goes up or after it failed.
-  uploadState?: (name: string) => { error: string | null } | null;
+  uploadState?: ((name: string) => { error: string | null } | null) | undefined;
 }
 
 // `![[photo.png]]`: the link as text, and in its place the image once it

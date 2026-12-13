@@ -41,7 +41,7 @@ export type Side = "left" | "right" | "top" | "bottom";
 
 // Where a widget goes: a place in a leaf's tab row, or a side of a node to split.
 export type Target =
-  | { leaf: LeafNode; at?: number | null; node?: undefined; side?: undefined }
+  | { leaf: LeafNode; at?: number | null | undefined; node?: undefined; side?: undefined }
   | { node: LayoutNode; side: Side; leaf?: undefined; at?: undefined };
 
 const MIN_SHARE = 0.08;

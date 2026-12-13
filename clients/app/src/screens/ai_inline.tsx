@@ -168,7 +168,7 @@ function taskMeta(store: Store, task: Task, showTime?: boolean) {
 }
 
 // A task the AI proposes to make, drawn where it would land.
-export function PendingTaskRow(props: { store: Store; action: AiAction; showTime?: boolean }) {
+export function PendingTaskRow(props: { store: Store; action: AiAction; showTime?: boolean | undefined }) {
   const store = useStore(props.store);
   const task = () => pendingTask(props.action);
   return (
@@ -314,7 +314,7 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
     void finish([...next.values()].some(Boolean) || !!nextTitle());
   };
   const segments = () => {
-    const out: { hunk?: number; parts: Part[] }[] = [];
+    const out: { hunk?: number | undefined; parts: Part[] }[] = [];
     for (const part of parts()) {
       const last = out.at(-1);
       if (last && last.hunk === part.hunk && part.hunk !== undefined) last.parts.push(part);

@@ -40,16 +40,16 @@ export interface Thread {
   // pressed meanwhile, done once the id comes.
   starting?: boolean;
   stopAsked?: boolean;
-  context?: AiContext;
-  label?: string;
-  anchor?: string;
-  route?: string;
-  parent?: string;
+  context?: AiContext | undefined;
+  label?: string | undefined;
+  anchor?: string | undefined;
+  route?: string | undefined;
+  parent?: string | undefined;
 }
 
 export interface Queued { id: string; prompt: string; context: AiContext }
 
-export interface Branch { context?: AiContext; label?: string; anchor?: string; route?: string; parent?: string }
+export interface Branch { context?: AiContext | undefined; label?: string | undefined; anchor?: string | undefined; route?: string | undefined; parent?: string | undefined }
 
 let threadCount = 0;
 let queuedCount = 0;

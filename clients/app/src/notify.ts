@@ -136,7 +136,7 @@ function hideNote(el: HTMLElement) {
 // note shows the newest; Ctrl+Z (⌘Z) outside a text field walks back through
 // the list however long ago a change was made. A change without `redo` can
 // be undone but not done again.
-interface Change { text: string; undo: () => unknown; redo?: () => unknown; gone: string }
+interface Change { text: string; undo: () => unknown; redo?: (() => unknown) | undefined; gone: string }
 const UNDO_KEPT = 100;
 const undos: Change[] = [];
 const redos: Change[] = [];

@@ -41,10 +41,10 @@ export async function askToNotify(): Promise<boolean> {
 export async function systemNotify(title: string, body?: string) {
   if (inTauri()) {
     const { isPermissionGranted, sendNotification } = await import("@tauri-apps/plugin-notification");
-    if (await isPermissionGranted()) sendNotification({ title, body });
+    if (await isPermissionGranted()) sendNotification({ title, ...(body !== undefined && { body }) });
     return;
   }
-  if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, { body });
+  if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, body === undefined ? {} : { body });
 }
 
 // Leaves the app for another page of the server.

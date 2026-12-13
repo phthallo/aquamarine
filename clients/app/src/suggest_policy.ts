@@ -50,7 +50,7 @@ export const QUIET_BELOW = 0.5;
 
 // `context` is how likely the line's tasks and events are the writer's own
 // (see note_context.ts); below 1 nothing is applied without asking.
-export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy; moment: Moment; counts?: Counts; context?: number }): Decision {
+export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy; moment: Moment; counts?: Counts | undefined; context?: number }): Decision {
   if (input.autonomy === "off") return "hide";
   const context = input.context ?? 1;
   const planned = input.kind === "task" || input.kind === "event";

@@ -28,9 +28,9 @@ export function heldReason(action: AiAction) {
 type DecideProps = {
   store: Store
   action: AiAction
-  icons?: boolean
+  icons?: boolean | undefined
   // Awaited before the decision is sent, such as edits still saving.
-  before?: () => Promise<unknown>
+  before?: (() => Promise<unknown>) | undefined
 }
 
 // Accept and Dismiss for a proposal, or Undo once accepted. Clicks stay off

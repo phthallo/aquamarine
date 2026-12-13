@@ -29,7 +29,7 @@ function oppositeWords(f: SearchFilters, key: FilterKey) {
 // The server's search over pages, tasks, projects and routines; local
 // records only cover what the store has synced. Enter opens the first
 // result. Ask shows only when the workspace has answers on and a key saved.
-export function Search(props: { store: Store; nav: Nav; initial?: string }) {
+export function Search(props: { store: Store; nav: Nav; initial?: string | undefined }) {
   const [query, setQuery] = createSignal(props.initial || "");
   const [results, setResults] = createSignal<SearchResults | null>(null);
   const [error, setError] = createSignal("");

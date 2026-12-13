@@ -371,7 +371,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
-export function Settings(props: { store: Store; extension?: string; workflow?: string; section?: boolean }) {
+export function Settings(props: { store: Store; extension?: string | undefined; workflow?: string | undefined; section?: boolean }) {
   // The capture button would cover the last field or button of a form.
   holdBodyClass("capture-hidden");
   let head!: HTMLElement;
@@ -492,7 +492,7 @@ export function Settings(props: { store: Store; extension?: string; workflow?: s
 }
 
 // A subpage's own content; the tab's content shows while none is open.
-function SubpageBody(props: { store: Store; workflow?: string }) {
+function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
   return (
     <div class="settings-subpage">
       <Switch>
@@ -518,7 +518,7 @@ function SubpageBody(props: { store: Store; workflow?: string }) {
   );
 }
 
-function SectionPanel(props: { store: Store; extension?: string; workflow?: string }) {
+function SectionPanel(props: { store: Store; extension?: string | undefined; workflow?: string | undefined }) {
   return (
     <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} />}>
       <SubpageBody store={props.store} workflow={props.workflow} />
@@ -526,7 +526,7 @@ function SectionPanel(props: { store: Store; extension?: string; workflow?: stri
   );
 }
 
-function SectionBody(props: { store: Store; extension?: string }) {
+function SectionBody(props: { store: Store; extension?: string | undefined }) {
   const store = useStore(props.store);
   return (
     <Switch>

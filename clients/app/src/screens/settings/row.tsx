@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
 
-export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string };
+export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string | undefined };
 
 // The less used actions of a list entry, behind one button.
 export function MoreMenu(props: { label: string; actions: (MenuAction | false | null | undefined)[] }) {
@@ -19,7 +19,7 @@ export function MoreMenu(props: { label: string; actions: (MenuAction | false | 
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <For each={actions()}>{(a) => (
-          <DropdownMenuItem disabled={a.disabled} title={a.title} onSelect={() => a.run()}>{a.label}</DropdownMenuItem>
+          <DropdownMenuItem {...(a.disabled !== undefined && { disabled: a.disabled })} title={a.title} onSelect={() => a.run()}>{a.label}</DropdownMenuItem>
         )}</For>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -75,7 +75,7 @@ export function Secret(props: { value: string }) {
 // control's id; its label then gets the id `<for>-label` for grouped
 // controls to point at with aria-labelledby. `clamp` cuts the hint to two
 // lines; the whole text stays in the DOM and in its title.
-export function Row(props: { label: JSX.Element; hint?: string | null; clamp?: boolean; block?: boolean; for?: string; ref?: (el: HTMLDivElement) => void; children?: JSX.Element }) {
+export function Row(props: { label: JSX.Element; hint?: string | null | undefined; clamp?: boolean; block?: boolean | undefined; for?: string | undefined; ref?: (el: HTMLDivElement) => void; children?: JSX.Element }) {
   return (
     <div class={props.block ? "row block" : "row"} ref={props.ref}>
       <div>
@@ -153,7 +153,7 @@ export function Pager(props: { label: string; page: number; pages: number; size:
 // when it has none, otherwise one page of entries. `focus` turns to the page
 // holding that item once, when it first appears; later reloads leave the
 // page the person chose.
-export function SettingsList<T>(props: { items: T[] | null | undefined; error: string | null; retry: () => void; empty: string; label: string; focus?: T; children: (item: T) => JSX.Element }) {
+export function SettingsList<T>(props: { items: T[] | null | undefined; error: string | null; retry: () => void; empty: string; label: string; focus?: T | undefined; children: (item: T) => JSX.Element }) {
   const paging = usePaging(() => props.items || []);
   let focused = false;
   createEffect(() => {
@@ -171,11 +171,11 @@ export function SettingsList<T>(props: { items: T[] | null | undefined; error: s
 }
 
 // A yes/no setting on its own line, as a switch.
-export function SwitchRow(props: { label: string; hint?: string | null; checked: boolean; disabled?: boolean; title?: string; onChange: (on: boolean) => void }) {
+export function SwitchRow(props: { label: string; hint?: string | null | undefined; checked: boolean; disabled?: boolean; title?: string | undefined; onChange: (on: boolean) => void }) {
   return (
     <Row label={props.label} hint={props.hint}>
       <span class="switch-cell" title={props.title}>
-        <Toggle checked={props.checked} disabled={props.disabled} onChange={props.onChange}>
+        <Toggle checked={props.checked} {...(props.disabled !== undefined && { disabled: props.disabled })} onChange={props.onChange}>
           <SwitchControl size="sm" label={props.label}><SwitchThumb /></SwitchControl>
         </Toggle>
       </span>
@@ -188,7 +188,7 @@ export function SwitchRow(props: { label: string; hint?: string | null; checked:
 export async function removeItem<T extends { id: string }>(
   item: T,
   setList: (update: (list: T[] | null) => T[]) => unknown,
-  ask: { title: string; body?: string; action: string },
+  ask: { title: string; body?: string | undefined; action: string },
   remove: () => Promise<unknown>,
   // Run once removed, also when a "Try again" removes it later.
   after?: () => void
