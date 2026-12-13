@@ -48,13 +48,15 @@ export interface Thread {
   anchor?: string | undefined;
   // Selectors of the other records asked about along with the anchor.
   also?: string[] | undefined;
+  // The labels of the records asked about after the first, in order.
+  others?: string[] | undefined;
   route?: string | undefined;
   parent?: string | undefined;
 }
 
 export interface Queued { id: string; prompt: string; context: AiContext }
 
-export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "route" | "parent">;
+export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent">;
 
 let threadCount = 0;
 let queuedCount = 0;

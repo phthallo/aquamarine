@@ -408,8 +408,10 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   document.addEventListener("focusin", remember);
   onCleanup(() => document.removeEventListener("focusin", remember));
 
-  function open(pointed: Pointed, parent?: string, at?: { x: number; y: number }, also?: string[]) {
-    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, route: pointed.route, parent });
+  function open(pointed: Pointed, parent?: string, at?: { x: number; y: number }, rest: Pointed[] = []) {
+    const also = rest.length ? rest.flatMap((p) => (p.anchor ? [p.anchor] : [])) : undefined;
+    const others = rest.length ? rest.map((p) => p.label) : undefined;
+    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent });
     if (pointed.el) anchors.set(thread.id, pointed.el);
     if (at) moved.set(thread.id, at);
     queueMicrotask(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
@@ -421,7 +423,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     const [first, ...rest] = targets;
     if (!first) return;
     const context = rest.reduce((c, p) => mergeContext(c, p.context), first.context);
-    open({ ...first, context }, undefined, undefined, rest.flatMap((p) => (p.anchor ? [p.anchor] : [])));
+    open({ ...first, context }, undefined, undefined, rest);
     flash(targets.flatMap((p) => (p.el ? [p.el] : [])));
   }
 
@@ -510,7 +512,10 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       <header class="ai-card-head" onPointerDown={grab} onDblClick={props.unpin} title="Drag to move. Double-click to put it back beside what it is about.">
         {/* Only what the card is about; its prompts already show below and behind it. */}
         <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} · ${t.label}` : t.label)}</span>
-        <Show when={(t.also?.length ?? 0) + 1 > MAX_WIRES}><span class="ai-more">+{(t.also?.length ?? 0) + 1 - MAX_WIRES} more</span></Show>
+        {/* The app has no tooltip component; this one shows on hover and on keyboard focus. */}
+        <Show when={t.others?.length ? t.others : undefined}>{(others) => (
+          <span class="ai-others" tabIndex={0} data-tip={others().join("\n")} aria-label={`${others().length} more: ${others().join(", ")}`}>+{others().length} more</span>
+        )}</Show>
         <Show when={t.route}>{(route) => <button type="button" class="link ai-link away" data-tone="quiet" onClick={() => props.nav.go(route())}>Show</button>}</Show>
         <Show when={(store(), t.runs.length)}>
           <IconButton class="x" label="Open in the chat" onClick={props.expand}><Maximize2 size={14} /></IconButton>

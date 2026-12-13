@@ -312,6 +312,10 @@ describe("AI layouts", () => {
     await wait();
     expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
     expect(document.querySelector(".ai-card .ctx")!.textContent).toBe("Calendar · Retro");
+    const more = document.querySelector<HTMLElement>(".ai-card .ai-others")!;
+    expect(more.textContent).toBe("+2 more");
+    expect(more.getAttribute("aria-label")).toBe("2 more: Launch review, Standup");
+    expect(more.tabIndex).toBe(0);
     expect(store.ai.thread.also).toEqual(['[data-ref="event:e2"]', '[data-ref="event:e1"]']);
     expect(picked()).toEqual([]);
     type(document.querySelector<HTMLTextAreaElement>(".ai-card textarea")!, "which of these can move");
