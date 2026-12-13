@@ -228,6 +228,7 @@ type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: numbe
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
 const localId = () => `local-${crypto.randomUUID()}`;
+const LOCAL_IDS = /local-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 // Every local id a create stands for: a capture of several lines has one per line.
 const madeIds = (e: Extract<Entry, { uid: string }>) => [e.id, ...(e.kind === "capture" ? e.more ?? [] : [])];
 // The records an entry names, which the server must have before it is sent.
@@ -4047,10 +4048,42 @@ export class Store extends EventTarget {
         this.outbox = [...kept, ...unkept, ...this.outbox];
         this.changed();
       }
-      if (this.outbox.length) void this.snapshot();
+      const dropped = await this.dropUnqueued(base).catch((e) => {
+        console.warn("The unsent changes of other tabs could not be read", e);
+        return false;
+      });
+      if (this.stale(generation)) return;
+      if (this.outbox.length || dropped) void this.snapshot();
     })().finally(() => { if (this._outboxLoad === load) this._outboxLoad = null; });
     this._outboxLoad = load;
     return load;
+  }
+
+  // Drops the records made on this device whose create no outbox for
+  // `base` holds: the app ended after the offline copy was saved but before
+  // the outbox was. Never kept, the write is gone; if it reached the server
+  // anyway, the change feed brings the server's record.
+  private async dropUnqueued(base: string): Promise<boolean> {
+    if (this._outboxUnread) return false;
+    const queued = new Set<string>();
+    const note = (text: string | null) => { for (const [id] of (text ?? "").matchAll(LOCAL_IDS)) queued.add(id); };
+    for (const key of await this._outboxDb.keys()) if (key === base || key.startsWith(`${base}|`)) note(await this._outboxDb.read(key));
+    // After the reads, so a record made meanwhile counts as queued.
+    note(JSON.stringify(this.outbox));
+    for (const list of this._unkept.values()) note(JSON.stringify(list));
+    let dropped = false;
+    for (const map of [this.tasks, this.pages, this.projects, this.routines] as Map<string, unknown>[]) {
+      for (const id of map.keys()) if (isLocal(id) && !queued.has(id)) dropped = map.delete(id) || dropped;
+    }
+    for (const [parent, list] of this.subtasks) {
+      const left = list.filter((t) => !isLocal(t.id) || queued.has(t.id));
+      if (left.length === list.length) continue;
+      dropped = true;
+      if (left.length) this.subtasks.set(parent, left);
+      else this.subtasks.delete(parent);
+    }
+    if (dropped) this.changed();
+    return dropped;
   }
 
   // Writes held only in memory, as this device could not seal them for
