@@ -30,6 +30,8 @@ set +a
 export AQUAMARINE_ENV=development
 export AQUAMARINE_BIND="${AQUAMARINE_DRIVE_BIND:-127.0.0.1:3971}"
 export AQUAMARINE_MAIL_DIR="$state/mail"
+# `drive.mjs seed --ai` points the AI provider at a stand-in model on 127.0.0.1.
+export AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=true
 export AQUAMARINE_DATABASE_HOST=127.0.0.1
 export AQUAMARINE_DATABASE_PORT=54329
 export AQUAMARINE_DATABASE_USER=aquamarine
