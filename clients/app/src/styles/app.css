@@ -1684,12 +1684,15 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 :is([data-tile="compact"], [data-tile="medium"]) .settings-tab-group + .settings-tab-group { margin-top: 0; }
 /* Absolute, so tabs that wrap line up under the first tab rather than the heading. */
 :is([data-tile="compact"], [data-tile="medium"]) .settings-tab-heading { position: absolute; left: 0; top: 0; padding: 0; line-height: 33px; }
-/* One scrolling row rather than several wrapped ones above the settings. */
-:is([data-tile="compact"], [data-tile-short]) .settings-tabs { flex-direction: row; align-items: center; overflow-x: auto; scrollbar-width: thin; }
-:is([data-tile="compact"], [data-tile-short]) .settings-tab-group { display: contents; }
-:is([data-tile="compact"], [data-tile-short]) .settings-tab-heading { position: static; flex: none; padding: 0 4px 0 12px; line-height: normal; }
-:is([data-tile="compact"], [data-tile-short]) .settings-tab-group:first-child .settings-tab-heading { padding-left: 0; }
-:is([data-tile="compact"], [data-tile-short]) .settings-tabs button { flex: none; }
+/* One scrolling row rather than several wrapped ones above the settings.
+   Width alone decides this: a short but wide tile keeps the column, which
+   scrolls with the page instead of sticking past the bottom edge. */
+[data-tile-short] .settings-tabs { position: static; }
+[data-tile="compact"] .settings-tabs { flex-direction: row; align-items: center; overflow-x: auto; scrollbar-width: thin; }
+[data-tile="compact"] .settings-tab-group { display: contents; }
+[data-tile="compact"] .settings-tab-heading { position: static; flex: none; padding: 0 4px 0 12px; line-height: normal; }
+[data-tile="compact"] .settings-tab-group:first-child .settings-tab-heading { padding-left: 0; }
+[data-tile="compact"] .settings-tabs button { flex: none; }
 /* The section list and back link that replace the tabs on phones and in compact tiles. */
 .settings .settings-list { position: static; display: flex; flex-flow: column nowrap; gap: 20px; }
 .settings-list-heading { margin: 0 0 6px; padding: 0 12px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
