@@ -1046,6 +1046,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
 .tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .tray-log { display: flex; flex-direction: column; gap: 4px; }
+.tray-more { align-self: flex-start; }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry is one line until opened. Narrow, only the newest shows, as the
    tray under the timeline. */
