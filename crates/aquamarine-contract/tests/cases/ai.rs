@@ -57,6 +57,10 @@ pub const CASES: &[Case] = &[
         "ai/capture-ends-without-text-and-without-an-error",
         capture_without_text,
     ),
+    case(
+        "ai/pointed-projects-days-and-records-reach-the-prompt",
+        pointed_context,
+    ),
     case("ai/instructions-and-memory", instructions_and_memory),
     case(
         "ai/system-prompt-lists-enabled-extensions",
@@ -3553,6 +3557,138 @@ fn capture_without_text(env: &Env) -> Outcome {
             "/reply",
             json!("The model sent an empty answer. Try again."),
         )
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// The `<context>` JSON of the first user message a model was sent.
+fn prompt_context(body: &str) -> Result<Value, String> {
+    let body: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let text = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["role"] == json!("user"))
+        .and_then(|m| m["content"].as_str())
+        .ok_or("no user message")?;
+    let inside = text
+        .split_once("<context>\n")
+        .and_then(|(_, rest)| rest.split_once("\n</context>"))
+        .ok_or_else(|| format!("no <context> in {text}"))?;
+    serde_json::from_str(inside.0).map_err(|e| e.to_string())
+}
+
+/// Projects, days and extension records the user pointed at reach the
+/// prompt, each list cut at 20. A record of an encrypted collection is
+/// never read, only labelled as the app sent it, and the label is gone from
+/// the run's context once it ends.
+fn pointed_context(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3943, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3943/v1", "model": "llama3" }),
+        )?;
+        let project = ws.create("/projects", json!({ "name": "Launch" }))?;
+        let late = ws.create("/projects", json!({ "name": "Past the limit" }))?;
+        for title in ["Brief", "Deck", "Kickoff"] {
+            let task = ws.create("/tasks", json!({ "title": title, "project_id": project }))?;
+            if title == "Kickoff" {
+                ws.post(&format!("/tasks/{task}/complete"), json!({}))?;
+            }
+        }
+        let person = super::extensions::person(&ws)?;
+        super::extensions::install(&ws, "recipes")?;
+        env.exec(
+            sqlx::query(
+                "UPDATE extension_installs SET encrypted_collections = '{\"recipes\": 1}' \
+                 WHERE account_id = $1 AND extension_id = 'recipes'",
+            )
+            .bind(ws.account_id),
+        )?;
+        let person_id = person.trim_start_matches("people/").to_string();
+        let sealed = format!("recipes/recipes/{}", Uuid::new_v4());
+        let other = ws.create(
+            "/extensions/people/records/people",
+            json!({ "data": { "name": "Past the limit" } }),
+        )?;
+        let filler = || Uuid::new_v4().to_string();
+
+        let mut project_ids = vec![project.clone()];
+        project_ids.extend((0..19).map(|_| filler()));
+        project_ids.push(late);
+        let mut days = vec![json!("2026-12-14"), json!("tomorrow"), json!("2026-02-30")];
+        days.extend((1..=17).map(|d| json!(format!("2026-11-{d:02}"))));
+        days.push(json!("2026-12-31"));
+        let mut records = vec![
+            json!(format!("people/people/{person_id}")),
+            json!(sealed),
+            json!("people/missing/x"),
+        ];
+        records.extend((0..17).map(|_| json!(format!("people/people/{}", filler()))));
+        records.push(json!(format!("people/people/{other}")));
+        let mut labels = serde_json::Map::new();
+        labels.insert(
+            sealed.clone(),
+            json!(format!("  Grandma's\n lasagne {}", "x".repeat(60))),
+        );
+
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "what about these?", "context": {
+                "project_ids": project_ids, "days": days, "records": records, "labels": labels,
+            } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let context = prompt_context(&sent.first().ok_or("the run reached no model")?.body)?;
+        let want_label: String = format!("Grandma's lasagne {}", "x".repeat(60))
+            .chars()
+            .take(48)
+            .collect();
+        let mut want_days = vec![json!({ "date": "2026-12-14", "weekday": "Monday" })];
+        want_days.extend((1..=17).map(|d| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 11, d).unwrap_or_default();
+            json!({ "date": date.to_string(), "weekday": date.format("%A").to_string() })
+        }));
+        if context["selected_projects"]
+            != json!([{ "id": project, "name": "Launch", "open_tasks": 2 }])
+        {
+            return Err(format!("projects: {}", context["selected_projects"]));
+        }
+        if context["selected_days"] != Value::Array(want_days) {
+            return Err(format!("days: {}", context["selected_days"]));
+        }
+        let shown = context["selected_records"].as_array().ok_or("no records")?;
+        let [lee, recipe] = shown.as_slice() else {
+            return Err(format!("records: {shown:?}"));
+        };
+        if lee["record"]["data"]["name"] != json!("Lee") || lee["extension"] != json!("People") {
+            return Err(format!("person: {lee}"));
+        }
+        if *recipe
+            != json!({ "ref": sealed, "extension": "Recipes", "collection": "recipes",
+                "id": sealed.rsplit('/').next(), "encrypted": true, "label": want_label })
+        {
+            return Err(format!("sealed record: {recipe}"));
+        }
+        let id = Uuid::parse_str(&run).map_err(|e| e.to_string())?;
+        let row: String = env.scalar(
+            sqlx::query_scalar("SELECT context::text FROM ai_runs WHERE id = $1").bind(id),
+        )?;
+        if row.contains("lasagne") {
+            return Err(format!("the run's context kept the label: {row}"));
+        }
+        Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();

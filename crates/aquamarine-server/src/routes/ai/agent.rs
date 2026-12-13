@@ -13,7 +13,7 @@ use aquamarine_core::agent::{
     user_message,
 };
 use axum::http::StatusCode;
-use chrono::NaiveDateTime;
+use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
@@ -30,7 +30,7 @@ use super::providers::{
 };
 use super::runs::RunStatus;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
-use super::{actions, executor, fixed_step, workspace};
+use super::{actions, executor, extension_tools, fixed_step, workspace};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -189,8 +189,8 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// and what the tools read; the next message of the conversation then
 /// starts from the earlier replies (`opening`). The reply and the question
 /// the client shows stay. An unattended run there loses its transcript only.
-/// Any run that ended loses the memory note text and the destination
-/// titles the app sent.
+/// Any run that ended loses the memory note text, and the destination
+/// titles and record labels the app sent.
 pub(crate) async fn forget_sealed_text(
     conn: &mut PgConnection,
     run: Uuid,
@@ -203,9 +203,12 @@ pub(crate) async fn forget_sealed_text(
     let Some(Value::Object(context)) = context else {
         return Ok(());
     };
-    if context.contains_key("memory") || context.contains_key("destinations") {
+    if ["memory", "destinations", "labels"]
+        .iter()
+        .any(|key| context.contains_key(*key))
+    {
         sqlx::query(
-            "UPDATE ai_runs SET context = context - 'memory' - 'destinations' \
+            "UPDATE ai_runs SET context = context - 'memory' - 'destinations' - 'labels' \
              WHERE id = $1 AND status <> 'running'",
         )
         .bind(run)
@@ -1522,6 +1525,9 @@ const RECORD_KEYS: &[&str] = &[
     "task_ids",
     "event_ids",
     "page_ids",
+    "project_ids",
+    "days",
+    "records",
     "screen",
     "extension_id",
 ];
@@ -2694,6 +2700,110 @@ fn context_ids(context: &Map<String, Value>, key: &str) -> Vec<Uuid> {
         .collect()
 }
 
+/// The workspace's projects among `ids`, in that order, each with its name
+/// and how many of its tasks are not done.
+async fn context_projects(
+    conn: &mut PgConnection,
+    account: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<Value>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
+        "SELECT p.id, p.name, (SELECT count(*) FROM tasks t WHERE t.account_id = p.account_id \
+         AND t.project_id = p.id AND t.status <> 'done') \
+         FROM projects p WHERE p.account_id = $1 AND p.id = ANY($2)",
+    )
+    .bind(account)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| rows.iter().find(|(found, _, _)| found == id))
+        .map(|(id, name, open)| json!({ "id": id, "name": name, "open_tasks": open }))
+        .collect())
+}
+
+/// The first `CONTEXT_RECORDS` entries of `days` that are dates, each with
+/// its weekday.
+fn context_days(context: &Map<String, Value>) -> Vec<Value> {
+    workspace::array(context.get("days"))
+        .iter()
+        .take(CONTEXT_RECORDS)
+        .filter_map(|day| {
+            let day = day.as_str()?;
+            let date = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+            (date.format("%Y-%m-%d").to_string() == day)
+                .then(|| json!({ "date": day, "weekday": date.format("%A").to_string() }))
+        })
+        .collect()
+}
+
+/// The first `CONTEXT_RECORDS` entries of `records`, each
+/// `<extension>/<collection>/<id>` of a collection an installed extension
+/// declares. A record of an end-to-end encrypted collection is never read:
+/// it is given with the label the app sent for it, if any.
+async fn context_extension_records(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    context: &Map<String, Value>,
+) -> Result<Vec<Value>, Stop> {
+    let labels = context.get("labels").and_then(Value::as_object);
+    let mut out = Vec::new();
+    for reference in workspace::array(context.get("records"))
+        .iter()
+        .take(CONTEXT_RECORDS)
+    {
+        let Some(reference) = reference.as_str() else {
+            continue;
+        };
+        let mut parts = reference.splitn(3, '/');
+        let (Some(extension), Some(collection), Some(id)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if Uuid::parse_str(id).is_err() {
+            continue;
+        }
+        let Some(install) = crate::routes::extensions::find(conn, ws.account_id, extension).await?
+        else {
+            continue;
+        };
+        if !install.collection_names().iter().any(|c| *c == collection) {
+            continue;
+        }
+        let mut entry = json!({
+            "ref": reference,
+            "extension": &install.name,
+            "collection": collection,
+            "id": id,
+        });
+        if install.encrypted(collection) {
+            entry["encrypted"] = json!(true);
+            if let Some(label) = labels.and_then(|l| l.get(reference)) {
+                entry["label"] = label.clone();
+            }
+        } else {
+            let found = extension_tools::context_record(
+                conn,
+                ws.account_id,
+                ws.zone,
+                install,
+                collection.to_string(),
+                id,
+            )
+            .await?;
+            let Some(record) = found else { continue };
+            entry["record"] = record;
+        }
+        out.push(entry);
+    }
+    Ok(out)
+}
+
 /// `context_records`: the records the user had open or selected, read from
 /// this workspace only.
 async fn context_records(
@@ -2746,6 +2856,18 @@ async fn context_records(
         if !values.is_empty() {
             records.insert(name.into(), Value::Array(values));
         }
+    }
+    let projects = context_projects(conn, account, &context_ids(context, "project_ids")).await?;
+    if !projects.is_empty() {
+        records.insert("selected_projects".into(), Value::Array(projects));
+    }
+    let days = context_days(context);
+    if !days.is_empty() {
+        records.insert("selected_days".into(), Value::Array(days));
+    }
+    let extension_records = context_extension_records(conn, ws, context).await?;
+    if !extension_records.is_empty() {
+        records.insert("selected_records".into(), Value::Array(extension_records));
     }
     if let Some(screen) = context.get("screen").filter(|s| params::present(s)) {
         let screen: String = params::to_s(screen).chars().take(40).collect();

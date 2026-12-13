@@ -88,8 +88,22 @@ const CONTEXT_SCALARS: &[&str] = &[
 const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture", "timezone"];
 // `quick_task_ids`: in a capture run, the tasks the app already made from
 // the message's checkbox lines; the run updates them instead of making them
-// again.
-const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids", "quick_task_ids"];
+// again. `days`: dates as `YYYY-MM-DD`. `records`: extension records as
+// `<extension>/<collection>/<id>`.
+const CONTEXT_LISTS: &[&str] = &[
+    "task_ids",
+    "event_ids",
+    "page_ids",
+    "quick_task_ids",
+    "project_ids",
+    "days",
+    "records",
+];
+// `labels`: what the device shows for records it sent, by the `records`
+// entry, for those in collections the server cannot read.
+const LABELS_LIMIT: usize = 20;
+const LABEL_LIMIT: usize = 48;
+const REFERENCE_LIMIT: usize = 200;
 // `file_autonomy`: the user's setting for filing capture entries.
 const FILE_AUTONOMY: &[&str] = &["off", "suggest", "auto"];
 // `destinations`: in a capture run, the titles of the workspace's folders
@@ -617,6 +631,12 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
             }
             continue;
         }
+        if key == "labels" {
+            if let Some(kept_labels) = labels(value) {
+                kept.insert(key.clone(), kept_labels);
+            }
+            continue;
+        }
         let keep = if key == "file_autonomy" {
             value.as_str().is_some_and(|v| FILE_AUTONOMY.contains(&v))
         } else if CONTEXT_SCALARS.contains(&key.as_str()) {
@@ -667,6 +687,29 @@ fn destinations(sent: &Value) -> Option<Value> {
         .take(DESTINATIONS_LIMIT)
         .collect();
     (!kept.is_empty()).then_some(Value::Array(kept))
+}
+
+/// The first `LABELS_LIMIT` string labels sent, each on one line and cut to
+/// `LABEL_LIMIT` characters.
+fn labels(sent: &Value) -> Option<Value> {
+    let kept: Map<String, Value> = sent
+        .as_object()?
+        .iter()
+        .filter(|(reference, _)| reference.len() <= REFERENCE_LIMIT)
+        .filter_map(|(reference, label)| {
+            let label: String = label
+                .as_str()?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(LABEL_LIMIT)
+                .collect();
+            (!label.is_empty()).then(|| (reference.clone(), json!(label)))
+        })
+        .take(LABELS_LIMIT)
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
 /// A reply's context: what the user has selected or open now, with the
