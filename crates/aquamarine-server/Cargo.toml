@@ -21,7 +21,7 @@ comrak = { version = "=0.59.0", default-features = false }
 flate2 = "1.1.11"
 form_urlencoded = "1"
 futures-util = { version = "0.3.34", default-features = false }
-getrandom = "0.2.17"
+getrandom = "0.4.3"
 hmac = "0.12.1"
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 # Attachment storage, S3 or a directory. Ring, as the rest of the TLS uses:
