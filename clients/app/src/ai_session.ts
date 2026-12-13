@@ -4,6 +4,7 @@ import type { ProposedRecord } from "./extensions/host";
 import { SEALED_NOTE_WRITES, type Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
 import { note } from "./notify";
+import { recordLabelsAllowed } from "./suggest_setting";
 
 export type Verb = "apply" | "reject" | "undo";
 export interface Bulk {
@@ -165,6 +166,9 @@ export class AiSession {
     const thread = this.find(threadId) || this.thread;
     const context = { ...mergeContext(thread.context, screen) };
     for (const part of off) delete context[part];
+    const labels = labelsFor(context.labels, context.records);
+    delete context.labels;
+    if (labels && (await recordLabelsAllowed(this.store))) context.labels = labels;
     return this.send(thread, prompt, context);
   }
 
@@ -582,9 +586,18 @@ export function mergeContext(base: AiContext | undefined, now: AiContext): AiCon
     const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])].slice(0, 20);
     if (ids.length) out[key] = ids;
   }
+  const labels = labelsFor({ ...now.labels, ...base.labels }, out.records);
+  if (labels) out.labels = labels;
+  else delete out.labels;
   const selection = [base.selection, now.selection].filter(Boolean).join("\n\n");
   if (selection) out.selection = selection;
   return out;
+}
+
+// The labels of the records given only, or undefined when none is left.
+function labelsFor(labels: Record<string, string> | undefined, records: string[] | undefined) {
+  const kept = Object.entries(labels || {}).filter(([ref]) => records?.includes(ref));
+  return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);

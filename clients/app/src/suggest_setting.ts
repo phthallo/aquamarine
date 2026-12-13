@@ -150,6 +150,19 @@ export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
   writeJson(CAPTURE_KEY, store, { hosts: [...new Set([...kept, endpoint.host])] });
 }
 
+// Where notes are encrypted, the labels of records asked about go to the
+// AI only under the capture chat's opt-in. Null where notes aren't
+// encrypted; `endpoint` is null when no AI host is set up.
+export async function sealedAiHost(store: Store): Promise<{ endpoint: AiEndpoint | null } | null> {
+  if (!(await notesSealed(store))) return null;
+  try { return { endpoint: providerEndpoint(await store.api.aiSettings()) }; } catch { return { endpoint: null }; }
+}
+
+export async function recordLabelsAllowed(store: Store) {
+  const sealed = await sealedAiHost(store);
+  return !sealed || (!!sealed.endpoint && captureAiAgreed(store, sealed.endpoint));
+}
+
 // Whether paragraphs may go to the model, and whether that needs the
 // encrypted-workspace opt-in sent along. An opt-in given before a host was
 // added no longer counts, so Settings asks again.

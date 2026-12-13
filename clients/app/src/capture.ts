@@ -114,6 +114,13 @@ export class CaptureChat {
     this.store.changed();
   }
 
+  // Asked from elsewhere, such as an AI card about an encrypted record,
+  // even after "Not now".
+  askAi(endpoint: AiEndpoint) {
+    this.consent = endpoint;
+    this.store.changed();
+  }
+
   // Asked again in the next session.
   declineAi() {
     this.consent = null;

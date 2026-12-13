@@ -8,6 +8,7 @@ import { contextAt } from "../src/point_context";
 import { collectContext } from "../src/screens/ai_bar";
 import { saveAiLayout } from "../src/ai_layout";
 import { taskSheet } from "../src/screens/tasks";
+import { keysFor } from "../src/collection_keys";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -23,11 +24,11 @@ const button = (root: ParentNode, text: string) =>
 const content = () => document.querySelector<HTMLElement>(".content")!;
 const addTask = { id: "a1", tool: "tasks_create", summary: "Add task “Call the dentist”", arguments: { title: "Call the dentist" } };
 
-async function open(layout: string, route = "inbox", data: Record<string, unknown> = {}) {
+async function open(layout: string, route = "inbox", data: Record<string, unknown> = {}, aiProviders: unknown[] = []) {
   localStorage.setItem("aquamarine.ai_layout", layout);
   location.hash = `#/${route}`;
   const server = fakeServer(data);
-  const ai = fakeAi(server, [addTask]);
+  const ai = fakeAi(server, [addTask], { aiProviders });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
@@ -44,6 +45,7 @@ function type(input: HTMLTextAreaElement, text: string) {
 afterEach(() => {
   cleanup();
   localStorage.removeItem("aquamarine.ai_layout");
+  localStorage.removeItem("aquamarine.capture-ai.a1");
   document.body.replaceChildren();
   location.hash = "";
 });
@@ -92,7 +94,7 @@ describe("what a new thread is about", () => {
     const cases: [string, object, string | undefined, string][] = [
       ["#project", { project_ids: ["pr1"] }, "Project", "Garden"],
       ["#day", { days: ["2026-11-18"], selection: "The day 2026-11-18 (Wednesday)" }, "Day", new Date("2026-11-18T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })],
-      ["#person", { records: ["people/people/x1"] }, "People", "Ana"],
+      ["#person", { records: ["people/people/x1"], labels: { "people/people/x1": "Ana" } }, "People", "Ana"],
       ["#link", { selection: "Ana" }, undefined, "Ana"]
     ];
     for (const [selector, context, kind, label] of cases) {
@@ -328,6 +330,34 @@ describe("AI layouts", () => {
       fireEvent.click(row, { button: 0, shiftKey: true });
     }
     expect(document.querySelectorAll(".ai-picked")).toHaveLength(20);
+    store.stop();
+  });
+
+  it("beside changes: an encrypted record's name goes with its id only once the workspace's AI opt-in is given from the card", async () => {
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const { store, runs } = await open("anchored", "inbox", {}, [provider]);
+    const keys = keysFor(store);
+    keys.ready = async () => {};
+    keys.encrypted = () => true;
+    store.ai.askAbout("record:people/people/x1", "Ana Lima", "People");
+    await wait();
+    const card = document.querySelector<HTMLElement>(".ai-card")!;
+    expect(card.querySelector(".ai-sealed")!.textContent).toBe("Encrypted. Only its id is sent.Send name too");
+
+    type(card.querySelector("textarea")!, "when did we last talk");
+    await wait(400);
+    expect(runs()[0].body.context.records).toEqual(["people/people/x1"]);
+    expect(runs()[0].body.context).not.toHaveProperty("labels");
+
+    fireEvent.click(button(card, "Send name too"));
+    await wait();
+    fireEvent.click(button(card, "Allow"));
+    await wait();
+    expect(card.querySelector(".ai-sealed")).toBeNull();
+    expect(card.querySelector(".capture-consent")).toBeNull();
+    type(card.querySelector("textarea")!, "and before that");
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    expect(runs()[1].body.context.labels).toEqual({ "people/people/x1": "Ana Lima" });
     store.stop();
   });
 

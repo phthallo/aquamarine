@@ -1084,6 +1084,9 @@ export interface AiContext {
   days?: string[];
   // Extension records as "<extension>/<collection>/<id>".
   records?: string[];
+  // What the app shows for each of `records`, keyed by its entry there.
+  // The server reads it only for records it can't decrypt.
+  labels?: Record<string, string>;
   // The zone the calendar on screen shows; the run uses it over the workspace's.
   timezone?: string;
   // The capture chat: changes save as the AI makes them.

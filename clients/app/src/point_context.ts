@@ -60,10 +60,13 @@ export function recordAt(el: Element | null | undefined): HTMLElement | null {
   return null;
 }
 
-// The context for one record, from its ref alone. An extension record goes
-// as its ref only: its collection may be end-to-end encrypted.
-function refContext(context: AiContext, ref: NonNullable<ReturnType<typeof parseRef>>) {
+// The context for one record, from its ref. An extension record goes as its
+// ref, with the label shown for it: its collection may be end-to-end
+// encrypted, and the label then is all the server learns of it. Whether the
+// label may go is decided when a message is sent.
+function refContext(context: AiContext, ref: NonNullable<ReturnType<typeof parseRef>>, label = "") {
   context[ref.key] = [ref.id];
+  if (ref.kind === "record" && label) context.labels = { [ref.id]: label };
   // Until the server reads `days`, the day also goes as text, as a dropped thread's does.
   if (ref.kind === "day") context.selection = `The day ${ref.id} (${dayName(ref.id)})`;
 }
@@ -76,9 +79,10 @@ export function pointedRef(ref: string, label: string, route: string, doc: Docum
   const el = shown.find((e) => e.closest(".content")) || shown[0];
   if (el) return contextAt(el, route);
   const context = collectContext(route, false);
-  refContext(context, parsed);
+  const shownLabel = cut(squash(label), LABEL_LIMIT);
+  refContext(context, parsed, shownLabel);
   const name = kindName || KIND_NAMES[parsed.kind];
-  return { context, label: cut(squash(label), LABEL_LIMIT) || name, kind: name, anchor: attrIs("data-ref", ref), route };
+  return { context, label: shownLabel || name, kind: name, anchor: attrIs("data-ref", ref), route };
 }
 
 export function contextAt(target: Element | null, fallbackRoute: string): Pointed | null {
@@ -90,8 +94,8 @@ export function contextAt(target: Element | null, fallbackRoute: string): Pointe
   const ref = recordAt(el);
   if (ref) {
     const parsed = parseRef(ref.dataset.ref)!;
-    refContext(context, parsed);
     const label = parsed.kind === "day" ? dayLabel(parsed.id) : cut(labelOf(ref), LABEL_LIMIT);
+    refContext(context, parsed, label);
     const name = ref.dataset.refKind || KIND_NAMES[parsed.kind];
     return { context, label: label || name, kind: name, el: ref, anchor: attrIs("data-ref", ref.dataset.ref!), route };
   }

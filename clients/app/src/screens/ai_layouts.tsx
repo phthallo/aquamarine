@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
 import { Maximize2, MessageSquare, Plus, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -12,6 +12,9 @@ import { fitText } from "../lib/fit_text";
 import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, REF_KEYS, RunError, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
+import { keysFor } from "../collection_keys";
+import { captureAiAgreed, sealedAiHost } from "../suggest_setting";
+import { CaptureConsent } from "./capture_consent";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 // `point`, from the layouts that can, opens a thread beside the records given.
@@ -484,6 +487,15 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   // Escape in a field with text in it only leaves the field; the next one,
   // or one in an empty field, closes the card.
   const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
+  // A card about records in encrypted collections, where notes are
+  // encrypted too, sends their labels only under the capture opt-in.
+  const [sealed] = createResource(() => t.context?.labels, async (labels) => {
+    const host = await sealedAiHost(props.store);
+    const keys = keysFor(props.store);
+    return host && Object.keys(labels).some((ref) => { const [ext, collection] = ref.split("/"); return keys.encrypted(ext, collection); }) ? host : null;
+  });
+  const unsent = () => { store(); const host = sealed(); return host && !(host.endpoint && captureAiAgreed(props.store, host.endpoint)) ? host : null; };
+  const [asking, setAsking] = createSignal(false);
   return (
     <section class="ai-card ai-convo" data-ai-ui aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
       onFocusIn={() => props.store.ai.focus(t.id)}
@@ -505,6 +517,16 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         </Show>
         <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={14} /></IconButton>
       </header>
+      <Show when={unsent()}>{(host) => (
+        <p class="ai-sealed">
+          {Object.keys(t.context?.labels || {}).length > 1 ? "Encrypted. Only their ids are sent." : "Encrypted. Only its id is sent."}
+          <Show when={host().endpoint}>{(endpoint) => (
+            <button type="button" class="link ai-link" data-tone="quiet" onClick={() => { setAsking(true); props.store.captureChat.askAi(endpoint()); }}>Send name too</button>
+          )}</Show>
+        </p>
+      )}</Show>
+      {/* A click on Allow or Not now ends this card's ask. */}
+      <Show when={asking() && unsent()}><div class="ai-consent" onClick={() => setAsking(false)}><CaptureConsent store={props.store} /></div></Show>
       <div class="ai-card-body">
         <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} />
       </div>
