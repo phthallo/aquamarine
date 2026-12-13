@@ -2918,7 +2918,9 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 .calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
 .calendar-page > header .today-btn { margin-inline: 2px; }
 .view-picker .chev { color: var(--ink-3); margin-left: -2px; }
-.filter-btn .badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 700; line-height: 17px; text-align: center; }
+/* On the corner, so setting the first filter does not widen the button and move the header actions. */
+.filter-btn { position: relative; }
+.filter-btn .badge { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 700; line-height: 17px; text-align: center; }
 [data-tile="compact"] .filter-btn .label { display: none; }
 /* Icon-only there, so no border, like the … beside them. A set filter keeps
    its accent border. :root outranks the kit's utilities. */
