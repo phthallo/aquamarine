@@ -179,7 +179,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   createEffect(on(anchor, (day) => props.onDate?.(day === today() ? null : day), { defer: true }));
 
-  const reload = () => setVersion((v) => v + 1);
+  // Writes still in the outbox show at once; the refetch waits for them to send.
+  const reload = () => {
+    const shown = data();
+    if (shown) setData(props.store.withPendingEvents(shown));
+    setVersion((v) => v + 1);
+  };
   const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
 
   // An Autoplan preview of the days shown: its blocks are drawn dashed over

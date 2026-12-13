@@ -2031,7 +2031,7 @@ export class Store extends EventTarget {
     if (event) this.placeOnToday(event.id, event);
   }
 
-  private withPendingEvents(calendar: Calendar): Calendar {
+  withPendingEvents(calendar: Calendar): Calendar {
     const entries = this.outbox.filter((e) => e.kind.startsWith("event."));
     if (!entries.length && !this.holds.size) return calendar;
     // Tasks whose delete is held back leave the days too.
