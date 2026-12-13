@@ -53,6 +53,10 @@ pub const CASES: &[Case] = &[
         "ai/capture-destinations-reach-the-prompt-and-are-forgotten",
         capture_destinations,
     ),
+    case(
+        "ai/capture-ends-without-text-and-without-an-error",
+        capture_without_text,
+    ),
     case("ai/instructions-and-memory", instructions_and_memory),
     case(
         "ai/system-prompt-lists-enabled-extensions",
@@ -3506,6 +3510,49 @@ fn capture_destinations(env: &Env) -> Outcome {
             return Err(format!("the run's row kept the titles: {row}"));
         }
         Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A model that ends with no text.
+const SILENT: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}"#,
+];
+
+/// A capture run whose model ends without text, as its rules ask, finishes
+/// with no reply text and no error; a question that gets no text still
+/// says the answer was empty.
+fn capture_without_text(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3942, requests, stop.clone(), SILENT)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3942/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "walked to the beach", "context": { "capture": true } }),
+        )?;
+        let done = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+        done.same("/status", json!("done"))?;
+        done.same("/error", Value::Null)?;
+        done.same("/reply", json!(""))?;
+        done.same("/blocks", json!([]))?;
+
+        let asked = ws.post("/ai/runs", json!({ "prompt": "what's on tomorrow?" }))?;
+        let asked = finished(&ws, &aquamarine_contract::id_of(&asked.body)?)?;
+        asked.same(
+            "/reply",
+            json!("The model sent an empty answer. Try again."),
+        )
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
