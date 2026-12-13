@@ -734,7 +734,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 
 /* Icon rail: the sidebar dragged narrower than it can show labels. */
 .side.rail .head { flex-direction: column; padding: 6px 0 0; }
-.side.rail .head .workspace { flex: none; width: auto; padding: 6px; }
+.side.rail .head .workspace { position: relative; flex: none; width: auto; padding: 6px; }
+/* Over the logo's corner, so an invitation arriving does not move the logo. */
+.side.rail .workspace .invite-dot { position: absolute; top: 4px; right: 4px; }
 .side.rail .workspace :is(.name, .caret) { display: none; }
 .side.rail nav { padding: 4px 6px; }
 .side.rail nav a { justify-content: center; padding-inline: 0; }
