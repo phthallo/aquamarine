@@ -7,6 +7,7 @@ import { DayTray } from "../src/screens/today_tray";
 import { keysFor } from "../src/collection_keys";
 import { encryptPages } from "./account_key_fixture";
 import { CaptureChat } from "../src/capture";
+import { File as NodeFile } from "node:buffer";
 
 afterEach(() => {
   cleanup();
@@ -457,6 +458,67 @@ describe("another day's tray", () => {
     render(() => <DayTray store={store} nav={nav} date="2026-11-02" offset={-1} />);
     expect(await screen.findByText("This note is archived.")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+    store.stop();
+  });
+});
+
+describe("today's tray photos and files", () => {
+  // Node's File: jsdom's has no arrayBuffer(), which sealing reads.
+  const png = (name: string) => new NodeFile([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }) as unknown as File;
+
+  async function tray(encrypted = false) {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    if (encrypted) await encryptPages(server, store, "");
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    const box = await screen.findByRole("textbox") as HTMLTextAreaElement;
+    const entries = () => store.captureChat.messages.map((m) => m.text);
+    return { store, server, box, entries };
+  }
+  const choose = (label: string, file: File) => {
+    const input = document.querySelector<HTMLInputElement>(`input[type=file][aria-label="${label}"]`)!;
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    fireEvent.change(input);
+  };
+
+  it("sends a chosen photo as its embed followed by the words typed with it, and uploads it", async () => {
+    const { store, server, box, entries } = await tray();
+    fireEvent.input(box, { target: { value: "the view from the ridge" } });
+    choose("Choose photo", png("ridge.png"));
+    await vi.waitFor(() => expect(entries()).toEqual(["![[ridge.png]]\nthe view from the ridge"]));
+    expect(box.value).toBe("");
+    await vi.waitFor(() => expect(server.state.attachments.map((a: { name: string }) => a.name)).toEqual(["ridge.png"]));
+    await store.flush();
+    expect(server.state.pages.find((p: { id: string }) => p.id === "p1").body).toContain("![[ridge.png]]\nthe view from the ridge");
+    store.stop();
+  });
+
+  it("says when a photo couldn't be uploaded, and Try again sends it", async () => {
+    const { store, server } = await tray();
+    server.state.uploadsUnreachable = true;
+    choose("Choose photo", png("ridge.png"));
+    expect(await screen.findByText(/ridge\.png not uploaded/)).toBeTruthy();
+    server.state.uploadsUnreachable = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
+    await vi.waitFor(() => expect(screen.queryByText(/not uploaded/)).toBeNull());
+    store.stop();
+  });
+
+  it("sends a pasted image the same way", async () => {
+    const { store, box, entries } = await tray();
+    fireEvent.paste(box, { clipboardData: { files: [png("image.png")] } });
+    await vi.waitFor(() => expect(entries()).toEqual([expect.stringMatching(/^!\[\[Pasted image \d{14}\.png\]\]$/)]));
+    store.stop();
+  });
+
+  it("uploads the file sealed while notes are encrypted", async () => {
+    const { store, server } = await tray(true);
+    choose("Take photo", png("ridge.png"));
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
+    expect(server.state.attachments[0]).toMatchObject({ ciphertext: expect.any(String) });
+    expect(JSON.stringify(server.state.attachments[0])).not.toContain("ridge");
     store.stop();
   });
 });

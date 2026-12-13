@@ -4,6 +4,7 @@ import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
+import { File as NodeFile } from "node:buffer";
 
 describe("capture chat in a workspace whose notes are encrypted", () => {
   it("sends nothing to the AI until the person allows the host it names", async () => {
@@ -268,6 +269,20 @@ describe("capture chat filing", () => {
     const made = server.state.pages.find((p: any) => p.title === "Dragon heist");
     expect(made?.parent_id ?? null).toBe(parent);
     expect(store.captureChat.messages[0].filed ?? null).toEqual(parent ? expect.objectContaining({ kind: "recipe" }) : null);
+    store.stop();
+  });
+
+  it.each([
+    ["sends only the words typed with a photo to the AI", "the view from the ridge", ["the view from the ridge"]],
+    ["starts no run for a photo sent alone", "", []]
+  ])("%s", async (_, caption, prompts) => {
+    localStorage.clear();
+    const { store, ai, body } = await chat([]);
+    const photo = new NodeFile([new Uint8Array([137, 80, 78, 71])], "ridge.png", { type: "image/png" }) as unknown as File;
+    await store.captureChat.sendFiles([photo], caption);
+    await store.flush();
+    expect(ai.requests.filter((r: any) => r.method === "POST" && r.path === "/ai/runs").map((r: any) => r.body.prompt)).toEqual(prompts);
+    expect(body()).toContain("![[ridge.png]]");
     store.stop();
   });
 

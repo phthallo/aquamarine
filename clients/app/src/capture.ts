@@ -57,6 +57,9 @@ export interface CaptureMessage {
   retrying?: boolean;
   // Where the AI filed the entry besides the daily note, until undone.
   filed?: Filed | null;
+  // What the AI reads in place of `text`, which holds file links; with no
+  // caption the AI doesn't run.
+  prompt?: string;
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
   unkept?: boolean | undefined;
@@ -545,7 +548,7 @@ export class CaptureChat {
   // conversation the one before started, and each journal write reads the
   // note the one before wrote. `chip`: an answer picked from the AI's
   // buttons, which are its words, so it stays out of the journal.
-  send(text: string, { chip = false } = {}) {
+  send(text: string, { chip = false, prompt }: { chip?: boolean; prompt?: string } = {}) {
     text = text.trim();
     if (!text) return this.queue;
     const generation = this.store.generation;
@@ -553,7 +556,8 @@ export class CaptureChat {
     // Kept messages come back after a reload, so ids must not repeat across sessions.
     const message: CaptureMessage = {
       id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
-      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null
+      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null,
+      ...(prompt != null && { prompt })
     };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
@@ -565,6 +569,24 @@ export class CaptureChat {
     return this.queue;
   }
   private queue: Promise<void> = Promise.resolve();
+
+  // Photos and files: each goes up through the attachment store, sealed
+  // where notes are, and the entry is their links followed by `text`.
+  sendFiles(files: File[], text = "") {
+    const store = this.store;
+    const today = store.today?.date;
+    const daily = today ? store.dailyNoteOf(today) : null;
+    const links: string[] = [];
+    for (const file of files) {
+      let link = "";
+      // A rename after upload, or a discard, rewrites the link in the note.
+      const edit = { insert: (markdown: string) => { link = markdown; }, replace() {} };
+      store.attachments.add(file, edit, daily && daily !== "archived" ? daily.id : null);
+      if (link) links.push(link);
+    }
+    // The AI reads the caption only: a sealed file's name stays on the device.
+    return this.send([...links, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim() });
+  }
 
   // Without the AI: the message as a task in place of the journal entry.
   async toTask(id: string) {
@@ -584,6 +606,7 @@ export class CaptureChat {
     }
     if (!message.chip) await this.journal(message, generation);
     if (store.stale(generation) || this.abandoned.has(message.id)) return;
+    if (message.prompt === "") return this.update(message);
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
     if (!store.aiEnabled || store.offline || !(await this.mayRun())) {
       if (store.stale(generation)) return;
@@ -594,7 +617,7 @@ export class CaptureChat {
       }
       return this.update(message);
     }
-    const text = message.text;
+    const text = message.prompt ?? message.text;
     const quick = await this.quickTasks(message, from);
     // The run links tasks by the note's server id, which a note made on
     // this device has once its create is sent, and updates the checkbox

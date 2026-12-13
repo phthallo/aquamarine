@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
-import { Check, Plus, X } from "lucide-solid";
+import { Camera, Check, ImagePlus, Paperclip, Plus, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page } from "../types";
 import type { CaptureMessage, FileFound } from "../capture";
 import type { Filed } from "../filing";
+import { embedMarkdown } from "../attachments";
 import { fmtDate, fmtDay, fmtWeekday } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -163,6 +164,12 @@ export function DayTray(props: {
     const settled = isToday() ? props.store.captureChat.send(text) : writeTo(text);
     props.onSent?.(settled);
   }
+  function sendFiles(files: File[], text: string) {
+    const settled = props.store.captureChat.sendFiles(files, text);
+    props.onSent?.(settled);
+  }
+  // The box's own way to send files with what is typed in it.
+  let attach: ((files: File[]) => void) | undefined;
   const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id));
 
   return (
@@ -192,11 +199,30 @@ export function DayTray(props: {
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
-        <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change} />
+        <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change}
+          onFiles={isToday() ? sendFiles : undefined} attach={(send) => (attach = send)}
+          tools={<Show when={isToday()}><FileTools attach={(files) => attach?.(files)} /></Show>} />
       </Show>
       <p class="tray-preview" aria-live="polite" hidden={!preview.parts()}>{preview.parts()?.join(" · ")}</p>
     </aside>
   );
+}
+
+// Take photo, Choose photo and Add file under the box.
+function FileTools(props: { attach: (files: File[]) => void }) {
+  const tool = (label: string, icon: JSX.Element, input: { accept?: string; capture?: "environment" }) => {
+    let picker!: HTMLInputElement;
+    return (<>
+      <IconButton label={label} onClick={() => picker.click()}>{icon}</IconButton>
+      <input ref={picker} type="file" hidden accept={input.accept} capture={input.capture} multiple={!input.capture} aria-label={label}
+        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; props.attach(files); }} />
+    </>);
+  };
+  return (<>
+    {tool("Take photo", <Camera size={20} />, { accept: "image/*", capture: "environment" })}
+    {tool("Choose photo", <ImagePlus size={20} />, { accept: "image/*" })}
+    {tool("Add file", <Paperclip size={20} />, {})}
+  </>);
 }
 
 const PREVIEW_DELAY = 150;
@@ -342,6 +368,11 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   const m = () => props.message;
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
+  // Files sent with this message that the server didn't take.
+  const failedUploads = () => {
+    const text = m()?.text;
+    return text ? (store(), props.store.attachments.uploads.filter((u) => u.error && text.includes(embedMarkdown(u.name)))) : [];
+  };
   return (
     <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed, earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
@@ -358,6 +389,10 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
         </>}</Show>
         <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
+        <For each={failedUploads()}>{(u) => <>
+          <span class="error">{u.name} not uploaded: {u.error}</span>
+          <Show when={!u.refused}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.attachments.retry(u.id)}>Try again</Button></Show>
+        </>}</For>
         <Show when={m()?.leftOut}>
           <span>Not in today's note</span>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
