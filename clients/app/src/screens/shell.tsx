@@ -459,6 +459,8 @@ export function Shell(props: { store: Store }) {
   const favorites = () => store().pageList.filter((p) => p.favorite).sort((a, b) => (a.title || "").localeCompare(b.title || ""));
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const sidebar = sidebarWidth(s);
+  // The drawer on narrow screens always shows labels.
+  const rail = () => sidebar.collapsed() && !narrow();
   const openLink = (path: string) => {
     const merged = currentRoute(path);
     nav.openTab(merged.route, merged.filter && { filter: merged.filter });
@@ -627,7 +629,7 @@ export function Shell(props: { store: Store }) {
         </div>
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
-      <aside class="side" ref={(el) => { side = el; bridgeTaskDrag(el); }}>
+      <aside class="side" classList={{ rail: rail() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head">
           <button class="workspace" onClick={() => setMenuOpen(true)} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
@@ -656,7 +658,7 @@ export function Shell(props: { store: Store }) {
             <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
           </Show>
         </div>
-        <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} />
+        <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={rail()} />
         <div class="tree-head" id="side-notes">
           Notes
           <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={13} /></IconButton>

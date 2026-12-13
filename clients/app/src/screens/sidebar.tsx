@@ -30,9 +30,12 @@ const WIDTH_DEFAULT = 220;
 // The header (workspace button and three tools) needs this much to stay whole.
 const WIDTH_MIN = 200;
 const WIDTH_MAX = 480;
+// Dragged narrower than this, the sidebar becomes a column of icons.
+const COLLAPSE_BELOW = 140;
+export const RAIL_WIDTH = 56;
 
 // The member's `sidebar` preference, so the layout follows them to every device.
-interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number | undefined }
+interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number | undefined; collapsed?: boolean | undefined }
 
 function saved(store: Store): Saved {
   const value = store.preferences.sidebar;
@@ -65,6 +68,8 @@ export function SidebarNav(props: {
   go(path: string): void;
   openTab(path: string): void;
   editing?: boolean;
+  // Icons only: the label shows as a tooltip.
+  collapsed?: boolean;
 }) {
   const store = useStore(props.store);
   const order = () => list(saved(store()).order);
@@ -158,10 +163,11 @@ export function SidebarNav(props: {
           as="a"
           href={`#/${item.route}`}
           aria-current={active(item.route)}
+          title={props.collapsed ? item.label : undefined}
           ref={(el: HTMLElement) => target(el, item)}
           {...draggable({ type: "route", route: item.route }, item.label)}
         >
-          <Glyph of={item.icon} />{item.label}
+          <Glyph of={item.icon} /><span class="label">{item.label}</span>
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
@@ -230,21 +236,29 @@ export function SidebarNav(props: {
 }
 
 // The sidebar's width, as the `--sidebar` the app grid reads. A drag is
-// saved once, on release.
+// saved once, on release. Past COLLAPSE_BELOW it snaps to the icon rail, and
+// the last full width is kept for when it is dragged open again.
 export function sidebarWidth(store: Store) {
   const live = useStore(store);
   const [dragged, setDragged] = createSignal<number | null>(null);
-  const width = () => {
-    const px = dragged() ?? Number(saved(live()).width);
+  const full = () => {
+    const px = Number(saved(live()).width);
     return px >= WIDTH_MIN && px <= WIDTH_MAX ? px : WIDTH_DEFAULT;
   };
+  const collapsed = () => {
+    const px = dragged();
+    return px === null ? saved(live()).collapsed === true : px === RAIL_WIDTH;
+  };
+  const width = () => (collapsed() ? RAIL_WIDTH : dragged() ?? full());
   const set = (px: number, done: boolean) => {
-    const next = Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, px)));
+    const rail = px < COLLAPSE_BELOW;
+    const next = rail ? RAIL_WIDTH : Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, px)));
     if (!done) return setDragged(next);
     setDragged(null);
-    save(store, { width: next === WIDTH_DEFAULT ? undefined : next });
+    if (rail) return save(store, { collapsed: true });
+    save(store, { width: next === WIDTH_DEFAULT ? undefined : next, collapsed: undefined });
   };
-  return { width, set };
+  return { width, collapsed, set };
 }
 
 // A handle on the sidebar's right edge. Double-click goes back to the default.
@@ -276,16 +290,19 @@ export function SidebarResizer(props: { width: number; set(px: number, save: boo
       aria-orientation="vertical"
       aria-label="Resize sidebar"
       aria-valuenow={props.width}
-      aria-valuemin={WIDTH_MIN}
+      aria-valuemin={RAIL_WIDTH}
       aria-valuemax={WIDTH_MAX}
       tabIndex={0}
       onPointerDown={down}
       onDblClick={() => props.set(WIDTH_DEFAULT, true)}
       onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          props.set(props.width + (e.key === "ArrowRight" ? 16 : -16), true);
-        }
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const right = e.key === "ArrowRight";
+        // One step past the narrowest width collapses to the rail, and one step out of the rail opens it.
+        if (!right && props.width <= WIDTH_MIN) return props.set(RAIL_WIDTH, true);
+        if (right && props.width === RAIL_WIDTH) return props.set(WIDTH_MIN, true);
+        props.set(props.width + (right ? 16 : -16), true);
       }}
     />
   );
