@@ -1797,6 +1797,7 @@ export class Store extends EventTarget {
   // create stays and the delete follows it, moved to the server's id by
   // `adopt`. A capture of several lines also stays for its other lines.
   private enqueueDelete(entry: Entry & { kind: "task.delete" | "project.delete" | "routine.delete" | "event.delete"; id: string }) {
+    entry.id = this.serverId(entry.id);
     const id = entry.id;
     if (!isLocal(id)) return this.enqueue(entry);
     const create = this.outbox.find((e) => isCreate(e) && madeIds(e).includes(id)) as Extract<Entry, { uid: string }> | undefined;
@@ -2072,6 +2073,8 @@ export class Store extends EventTarget {
   // Queues an entry and starts a flush. The local change is already made.
   private enqueue(entry: Entry) {
     entry.at ??= Date.now();
+    // A screen may still hold the local id of a record whose create was answered.
+    for (const [local, id] of this.adopted) relink([entry], local, id);
     this.outbox.push(entry);
     this.snapshot();
     this.changed();
@@ -2760,6 +2763,7 @@ export class Store extends EventTarget {
   // body is kept as a conflict copy when it differs from both that and
   // the body sent.
   async updatePage(id: string, attrs: Partial<Page>, { base }: { base?: string | undefined } = {}) {
+    id = this.serverId(id);
     const known = this.pages.get(id);
     const now = new Date().toISOString();
     const edited = attrs.title != null || attrs.body != null || attrs.icon !== undefined;

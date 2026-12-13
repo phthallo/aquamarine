@@ -17,6 +17,9 @@
 //   wait <ms>
 //   snapshot                print the accessibility tree of the page
 //   screenshot <path>       save a PNG
+//   explore <steps> <seed>  click random controls, sometimes typing or pressing
+//                           Escape; stops on a page error or a 5xx answer. The
+//                           same seed replays the same run on a fresh `seed`.
 //
 // Page errors and failed API calls are printed as they happen, and a step
 // that fails exits 1 after saving a screenshot next to the state folder.
@@ -42,6 +45,8 @@ function psql(sql) {
 }
 
 const AI_PORT = 3972;
+// Controls explore never clicks: they end the session or lose the seeded data.
+const AVOID = "sign out|log out|delete|remove|leave|revoke|disconnect|reset|erase|forget|empty trash|download|export|install|update now|restart";
 
 async function api(session, method, path, body) {
   const res = await fetch(`${session.server}/api/v1${path}`, {
@@ -138,8 +143,18 @@ async function drive(args) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: size, ...(video && { recordVideo: { dir: video, size } }) });
   const page = await context.newPage();
-  page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
-  page.on("response", (r) => { if (r.url().startsWith(server) && r.status() >= 400) console.log(`${r.status()} ${r.request().method()} ${r.url().slice(server.length)}`); });
+  // What explore stops on: a page error or a server error.
+  const faults = [];
+  page.on("pageerror", (e) => { console.log(`page error: ${e.message}`); faults.push(`page error: ${e.message}`); });
+  page.on("console", (m) => { if (m.type() === "error") console.log(`console error: ${m.text()}`); });
+  page.on("response", (r) => {
+    if (!r.url().startsWith(server) || r.status() < 400) return;
+    const line = `${r.status()} ${r.request().method()} ${r.url().slice(server.length)}`;
+    console.log(line);
+    if (r.status() >= 500) faults.push(line);
+  });
+  // Links that open a new window are closed at once.
+  context.on("page", (p) => { if (p !== page) void p.close(); });
   await page.addInitScript((s) => {
     if (localStorage.getItem("token") !== s.token) {
       localStorage.clear();
@@ -166,7 +181,47 @@ async function drive(args) {
     press: async (key) => page.keyboard.press(key),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
     snapshot: async () => console.log(await page.locator("body").ariaSnapshot()),
-    screenshot: async (path) => { await page.screenshot({ path }); console.log(`saved ${path}`); }
+    screenshot: async (path) => { await page.screenshot({ path }); console.log(`saved ${path}`); },
+    explore: async (count, seed) => {
+      let s = Number(seed) || 1;
+      const random = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const trail = [];
+      for (let i = 0; i < Number(count); i++) {
+        const controls = await page.locator("button, a[href], [role=tab], [role=menuitem], [role=checkbox], [role=switch], input[type=checkbox]").evaluateAll((all, avoid) => {
+          const re = new RegExp(avoid, "i");
+          // With a modal open, only its own controls can be reached.
+          const modals = [...document.querySelectorAll("dialog[open], [role=dialog][aria-modal=true], [role=alertdialog]")];
+          const modal = modals.at(-1);
+          return all.flatMap((el, index) => {
+            if (modal && !modal.contains(el)) return [];
+            const box = el.getBoundingClientRect();
+            const name = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 60);
+            const visible = box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden" && !el.closest("[inert]");
+            return visible && !el.disabled && name && !re.test(name) ? [{ index, name }] : [];
+          });
+        }, AVOID);
+        const roll = random();
+        let action;
+        if (!controls.length || roll < 0.08) {
+          action = "press Escape";
+          await page.keyboard.press("Escape");
+        } else {
+          const pick = controls[Math.floor(random() * controls.length)];
+          action = `click "${pick.name}"`;
+          const clicked = await page.locator("button, a[href], [role=tab], [role=menuitem], [role=checkbox], [role=switch], input[type=checkbox]").nth(pick.index).click({ timeout: 2000 }).then(() => true, () => false);
+          if (!clicked) action += " (not clickable)";
+          const typing = clicked && await page.evaluate(() => document.activeElement?.matches("input:not([type=checkbox]), textarea, [contenteditable=true]") ?? false);
+          if (typing && random() < 0.5) {
+            await page.keyboard.type(`explore ${i}`);
+            action += `, type "explore ${i}"`;
+          }
+        }
+        await page.waitForTimeout(150);
+        trail.push(action);
+        console.log(`  ${i + 1}. ${action}  (${new URL(page.url()).hash || "#/"})`);
+        if (faults.length) throw new Error(`explore ${count} ${seed} stopped after step ${i + 1}: ${faults.join("; ")}\n${trail.map((t, n) => `  ${n + 1}. ${t}`).join("\n")}`);
+      }
+    }
   };
 
   let code = 0;
