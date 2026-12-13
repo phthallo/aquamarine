@@ -9,7 +9,7 @@ import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
-import { wallClock } from "../zone";
+import { dayOf, wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
 import { filterTasks } from "../views/task_filters";
@@ -409,18 +409,21 @@ function WeekWidget(props: WidgetProps) {
     const [y, m, d] = ymd.split("-").map(Number);
     return { dow: fmtWeekday(new Date(y, m - 1, d)), date: d };
   };
-  const taskTime = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
+  // A task sits on its due day; its scheduled time belongs to another day
+  // unless it is scheduled on that same day.
+  const timedOn = (t: Task, ymd: string) =>
+    !!t.scheduled_at && t.scheduled_at.length > 10 && dayOf(new Date(t.scheduled_at), store().pref("timezone")) === ymd;
+  const taskTime = (t: Task, ymd: string) => (timedOn(t, ymd) ? store().clock(t.scheduled_at!) : "");
   const empty = (ymd: string) => !(events().get(ymd) || []).length && !(tasks().get(ymd) || []).length;
   // All-day events, then events and tasks by start time, then tasks with no time.
   type Item = { event: CalendarEvent; task?: never } | { task: Task; event?: never };
-  const rank = (item: Item) => {
+  const rank = (item: Item, ymd: string) => {
     if (item.event) return item.event.all_day ? "" : new Date(item.event.starts_at).toISOString();
-    const at = item.task.scheduled_at;
-    return at && at.length > 10 ? new Date(at).toISOString() : "~";
+    return timedOn(item.task, ymd) ? new Date(item.task.scheduled_at!).toISOString() : "~";
   };
   const items = (ymd: string): Item[] =>
     [...(events().get(ymd) || []).map((event) => ({ event })), ...(tasks().get(ymd) || []).map((task) => ({ task }))]
-      .sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
+      .sort((a, b) => (rank(a, ymd) < rank(b, ymd) ? -1 : rank(a, ymd) > rank(b, ymd) ? 1 : 0));
   // A compact tile shows two all-day events a day; the rest count as one
   // "+N more" line in their place, above the timed items.
   const compact = () => props.size() === "compact";
@@ -456,7 +459,7 @@ function WeekWidget(props: WidgetProps) {
               <Show when={item.event} fallback={(() => { const t = item.task!; return (
                 <li class="witem wtask">
                   <button type="button" onClick={() => props.nav.task(t.id)} title={store().draftError(t.id) ? `Not saved: ${store().draftError(t.id)}` : undefined} {...draggable({ type: "task", task_id: t.id }, t.title)}>
-                    <span class="time" classList={{ "not-saved": !!store().draftError(t.id) }}>{store().draftError(t.id) ? "Not saved" : taskTime(t)}</span>
+                    <span class="time" classList={{ "not-saved": !!store().draftError(t.id) }}>{store().draftError(t.id) ? "Not saved" : taskTime(t, ymd)}</span>
                     <span class="title">{t.title}</span>
                   </button>
                 </li>

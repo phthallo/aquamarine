@@ -84,6 +84,21 @@ describe("week widgets", () => {
     done();
   });
 
+  it("shows a task on its due day without the time it is scheduled for on another day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { container, done } = await mountWidget("week", {
+      preferences: { timezone: "UTC", time_format: "24h" },
+      tasks: [
+        { id: "t1", title: "Venue", status: "planned", due_on: "2026-11-05", scheduled_at: "2026-11-03T18:00:00.000Z", tags: [] },
+        { id: "t2", title: "Tax", status: "planned", due_on: "2026-11-04", scheduled_at: "2026-11-04T09:30:00.000Z", tags: [] }
+      ]
+    });
+    await wait(50);
+    const rows = [...container.querySelectorAll(".witem.wtask")].map((li) => [li.querySelector(".title")!.textContent, li.querySelector(".time")!.textContent]);
+    expect(rows).toEqual([["Tax", "09:30"], ["Venue", ""]]);
+    done();
+  });
+
   it.each([
     ["compact", ["Away 1", "Away 2", "+2 more", "Lunch"]],
     ["full", ["Away 1", "Away 2", "Away 3", "Away 4", "Lunch"]]
