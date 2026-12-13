@@ -9,6 +9,7 @@ import { hostFor, type ReferenceEntry, type ReferenceMatch } from "./extensions/
 import { referencesIn } from "./references";
 import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";
+import { ApiError } from "./api";
 
 export const CORE = "aquamarine";
 export type CoreKind = "note" | "task" | "event" | "project" | "routine";
@@ -37,19 +38,33 @@ export async function coreLabel(store: Store, kind: CoreKind, id: string): Promi
     return page && !page.archived_at ? page.title || "Untitled" : null;
   }
   if (kind === "task") {
-    const task = store.tasks.get(id) ?? await store.api.task(id).catch(() => null);
+    const task = store.tasks.get(id) ?? await fetched(`task-${id}`, () => store.api.task(id));
     return task?.title || null;
   }
   if (kind === "project") {
-    const project = store.projects.get(id) ?? await store.api.project(id).catch(() => null);
+    const project = store.projects.get(id) ?? await fetched(`project-${id}`, () => store.api.project(id));
     return project?.name || null;
   }
   if (kind === "routine") {
-    const routine = store.routines.get(id) ?? await store.api.routine(id).catch(() => null);
+    const routine = store.routines.get(id) ?? await fetched(`routine-${id}`, () => store.api.routine(id));
     return routine?.name || null;
   }
-  const event = store.cachedEvents().find((e) => e.id === id) ?? await store.api.event(id).catch(() => null);
+  const event = store.cachedEvents().find((e) => e.id === id) ?? await fetched(`event-${id}`, () => store.api.event(id));
   return event?.title || null;
+}
+
+// Records the server answered 404 for. A note that still links a deleted
+// one would otherwise ask for it again on every render.
+const gone = new Set<string>();
+
+async function fetched<T>(key: string, load: () => Promise<T>): Promise<T | null> {
+  if (gone.has(key)) return null;
+  try {
+    return await load();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) gone.add(key);
+    return null;
+  }
 }
 
 // The app's own claims, so "note:", "task:" and "event:" in a note pick a
