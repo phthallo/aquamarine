@@ -501,6 +501,41 @@ export class CaptureChat {
     await this.settleFound();
   }
 
+  // Files an entry held while filing is set to Suggest.
+  async addFiling(key: string) {
+    const item = this.toFile.find((f) => f.key === key);
+    if (!item || item.filed || this.adding.has(key)) return;
+    this.adding.add(key);
+    try {
+      const filed = await fileEntry(this.store, item.block, item.entry);
+      if (!filed) {
+        note("Couldn't file it: that place is gone.", "error");
+        return;
+      }
+      this.toFile = this.toFile.map((f) => (f.key === key ? { ...f, filed: { ...filed, guess: false } } : f));
+      countSuggestion(this.store, "file", true);
+      recordDecision(this.store, item.entry.dailyId, "file", "accepted", { key, text: item.entry.text.slice(0, 500) });
+      this.store.changed();
+    } finally {
+      this.adding.delete(key);
+    }
+  }
+
+  // Undo takes the filing back; either way the entry leaves the list.
+  async dismissFiling(key: string, openNote?: (pageId: string) => void) {
+    const item = this.toFile.find((f) => f.key === key);
+    if (!item) return;
+    if (item.filed && !(await unfile(this.store, item.filed))) {
+      const pageId = this.store.serverId(item.filed.pageId!);
+      note("Couldn't remove it because it was edited.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+      return;
+    }
+    countSuggestion(this.store, "file", false);
+    recordDecision(this.store, item.entry.dailyId, "file", item.filed ? "undone" : "dismissed", { key, text: item.entry.text.slice(0, 500) });
+    this.toFile = this.toFile.filter((f) => f.key !== key);
+    this.store.changed();
+  }
+
   private putFound(key: string, patch: Partial<SweepFound>) {
     this.found = this.found.map((f) => (f.key === key ? { ...f, ...patch } : f));
     this.store.changed();

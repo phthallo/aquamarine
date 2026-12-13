@@ -4,7 +4,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page } from "../types";
-import type { CaptureMessage } from "../capture";
+import type { CaptureMessage, FileFound } from "../capture";
 import type { Filed } from "../filing";
 import { fmtDate, fmtDay, fmtWeekday } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
@@ -175,7 +175,7 @@ export function DayTray(props: {
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
-      <Show when={isToday()}><Found store={props.store} /></Show>
+      <Show when={isToday()}><Found store={props.store} nav={props.nav} /></Show>
       <div class="tray-log" ref={log} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
@@ -228,12 +228,38 @@ function taskPreview(store: Store, enabled: () => boolean) {
   return { parts, change };
 }
 
-// Tasks the end-of-day sweep found in the journal, each added or dismissed.
-function Found(props: { store: Store }) {
+// Where an entry held unfiled would go.
+function filingPlace(store: Store, item: FileFound) {
+  const { kind, destination_id: id } = item.block;
+  if (kind === "recipe") return "Recipes";
+  if (kind === "project") return (id && store.projects.get(id)?.name) || "a project";
+  const page = id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined;
+  return page ? page.title || "Untitled" : "the top level";
+}
+
+// Tasks the end-of-day sweep found in the journal, each added or dismissed,
+// and entries held unfiled while filing is set to Suggest.
+function Found(props: { store: Store; nav: Pick<Nav, "page"> }) {
   const store = useStore(props.store);
   const chat = () => (store(), props.store.captureChat);
   const when = () => (chat().foundDay === store().today?.date ? "today's" : "yesterday's");
-  return (
+  return (<>
+    <Show when={chat().toFile.length}>
+      <section class="tray-found" aria-label="Entries to file">
+        <p>Not filed yet, from today's journal</p>
+        <For each={chat().toFile}>{(item) => (
+          <div class="tray-found-item">
+            <Show when={item.filed} fallback={<>
+              <Chip size="md" title={item.entry.text} onClick={() => attempt(() => props.store.captureChat.addFiling(item.key))}><Plus size={12} />{item.block.title} in {filingPlace(props.store, item)}</Chip>
+              <IconButton label={`Dismiss ${item.block.title}`} size="sm" onClick={() => attempt(() => props.store.captureChat.dismissFiling(item.key))}><X size={14} /></IconButton>
+            </>}>
+              <span>Filed “{item.block.title}” in {filingPlace(props.store, item)}</span>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.captureChat.dismissFiling(item.key, (id) => props.nav.page(id)))}>Undo</Button>
+            </Show>
+          </div>
+        )}</For>
+      </section>
+    </Show>
     <Show when={chat().found.length}>
       <section class="tray-found" aria-label="Tasks from the journal">
         <p>Not tasks yet, from {when()} journal</p>
@@ -250,7 +276,7 @@ function Found(props: { store: Store }) {
         )}</For>
       </section>
     </Show>
-  );
+  </>);
 }
 
 // A due date in the next week by its weekday, others as fmtDay names them.
