@@ -211,7 +211,7 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
       <Show when={task().scheduled_at} fallback={
         <Show when={dating()} fallback={
           <button type="button" class="ai-due" classList={{ empty: !due() }} onClick={() => setDating(true)}>
-            {due() ? fmtDay(due()!, todayDate(store())) : "add date"}
+            {due() ? `due ${fmtDay(due()!, todayDate(store()))}` : "add date"}
           </button>
         }>
           <input
