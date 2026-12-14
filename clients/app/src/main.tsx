@@ -12,6 +12,7 @@ import { watchAutoEnable } from "./screens/settings/extensions";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
+import { askCrashQuestion } from "./crash_question";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
 import { onError, watchErrors } from "./diagnostics";
@@ -47,28 +48,6 @@ async function startCrashReports(store: Store) {
   askCrashQuestion(store, queue.CRASH_QUESTION);
   await crashes.sendWaiting((report) => store.api.sendCrashReport(report), earlier);
   crashes.keepPanics(panics);
-}
-
-// Someone who never saw onboarding (invited to a workspace, or skipped it)
-// is asked on this device, at the edge of the screen, until they answer or
-// close the question. Onboarding asks the same question, so the note is not
-// shown while onboarding is open. A question that another note replaced is
-// asked again at the next start.
-function askCrashQuestion(store: Store, question: string) {
-  const asked = `aquamarine.crash-question-shown.${store.me?.user.id}`;
-  if (localStorage.getItem(asked)) return;
-  let hide: (() => void) | null = null;
-  const update = () => {
-    if (!store.signedIn || store.diagnosticsConsent != null) { hide?.(); stop(); return; }
-    if (store.needsOnboarding) { hide?.(); hide = null; return; }
-    if (hide || !store.hasWorkspace || store.me == null) return;
-    hide = note(`${question}? It's off until you turn it on.`, "", {
-      label: "Open settings",
-      run: () => { window.location.hash = "#/settings/about/diagnostics"; }
-    }, { stay: true, onDone: () => { localStorage.setItem(asked, "1"); stop(); } });
-  };
-  const stop = store.subscribe(update);
-  update();
 }
 
 async function bootLauncher(store: Store) {
