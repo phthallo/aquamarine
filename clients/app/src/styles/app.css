@@ -3250,7 +3250,9 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 /* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML
    carries every state; these rules pick what shows for the pane. */
 .ext-overflow { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
-.ext-adaptive { display: inline-flex; align-items: center; gap: 6px; }
+.ext-adaptive { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+/* Too narrow for the label, it stays on one line and ends in an ellipsis; the title has all of it. */
+.ext-adaptive > .ext-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-icon { display: inline-flex; }
 .ext-icon:empty { display: none; }
 .ext-more { position: relative; display: none; }
