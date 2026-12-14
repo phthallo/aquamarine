@@ -146,6 +146,28 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
   });
 
+  it("closes without asking after only subtask changes, which saved as they were made", async () => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },
+      { id: "t2", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" }
+    ];
+    const { server, dialog, closed } = await open({ id: "t1" }, { tasks });
+    await wait(10);
+    const socks = q(dialog, ".subtasks .subtask-title");
+    socks.value = "Wool socks";
+    socks.dispatchEvent(new Event("change", { bubbles: true }));
+    const add = q(dialog, "#task-subtask");
+    type(add, "Charger");
+    add.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+    await wait(10);
+    expect(request(server, "POST", "/tasks").body).toMatchObject({ title: "Charger", parent_id: "t1" });
+
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }));
+    await wait(0);
+    expect(document.querySelector(".confirm")).toBeNull();
+    expect(await closed).toBeNull();
+  });
+
   it("sets a repeat to count from completion", async () => {
     const tasks = [{ id: "t1", title: "Water the fig", status: "inbox", position: 1, tags: [], recurrence: "weekly" }];
     const { server, dialog } = await open({ id: "t1" }, { tasks });
