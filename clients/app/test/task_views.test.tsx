@@ -29,10 +29,12 @@ const tasks = [
 const projects = [{ id: "p1", name: "Work", color: "blue" }];
 
 describe("buckets", () => {
-  it("takes the day from the due date, else the scheduled time", () => {
+  it("takes the day from the scheduled time, else the due date", () => {
     expect(taskDay(tasks[0])).toBe("2026-11-01");
     expect(taskDay(tasks[2])).toBe("2026-11-05");
     expect(taskDay(tasks[4])).toBeNull();
+    // Planned for the day before it is due: the calendar's day wins.
+    expect(taskDay(task({ due_on: "2026-11-05", scheduled_at: "2026-11-04T10:00:00Z" }), "UTC")).toBe("2026-11-04");
   });
 
   it("sorts tasks into skyline columns", () => {

@@ -410,8 +410,7 @@ function WeekWidget(props: WidgetProps) {
     const [y, m, d] = ymd.split("-").map(Number);
     return { dow: fmtWeekday(new Date(y, m - 1, d)), date: d };
   };
-  // A task sits on its due day; its scheduled time belongs to another day
-  // unless it is scheduled on that same day.
+  // A task sits on its scheduled day; one scheduled by date alone has no time.
   const timedOn = (t: Task, ymd: string) =>
     !!t.scheduled_at && t.scheduled_at.length > 10 && dayOf(new Date(t.scheduled_at), store().pref("timezone")) === ymd;
   const taskTime = (t: Task, ymd: string) => (timedOn(t, ymd) ? store().clock(t.scheduled_at!) : "");
