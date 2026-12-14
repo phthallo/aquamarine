@@ -1192,6 +1192,53 @@ mod tests {
         assert!(!operator_in(None, "owner@example.com"));
     }
 
+    /// Every `.rs` and `.sql` file under `dir`, lowercased.
+    fn sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs" || e == "sql") {
+                let text = std::fs::read_to_string(&path).unwrap().to_lowercase();
+                out.push((path.display().to_string(), text));
+            }
+        }
+    }
+
+    // `operator` trusts that a stored identity email is the one its owner
+    // proved at sign-in, so no statement may change it afterwards: neither an
+    // UPDATE of identities nor an upsert's DO UPDATE sets email_address.
+    #[test]
+    fn no_statement_changes_an_identity_email() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        sources(&root.join("src"), &mut files);
+        sources(&root.join("migrations"), &mut files);
+        let mut updates = 0;
+        for (file, text) in &files {
+            for start in ["update identities", "into identities"] {
+                for (at, _) in text.match_indices(start) {
+                    // The statement runs to the end of its string literal, or
+                    // of the line in a migration.
+                    let rest = &text[at..];
+                    let statement = &rest[..rest.find(['"', ';']).unwrap_or(rest.len())];
+                    let set = if start == "update identities" {
+                        updates += 1;
+                        Some(statement)
+                    } else {
+                        statement.find("do update").map(|i| &statement[i..])
+                    };
+                    let set = set.map(|s| s.split(" where ").next().unwrap_or(s));
+                    assert!(
+                        !set.is_some_and(|s| s.contains("email_address")),
+                        "{file} changes an identity email: {statement}"
+                    );
+                }
+            }
+        }
+        assert!(updates > 0, "no UPDATE of identities found to check");
+    }
+
     #[test]
     fn token_names_are_cleaned_and_cannot_pass_for_a_workflow() {
         let long = "x".repeat(70);
