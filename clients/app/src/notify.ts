@@ -78,6 +78,11 @@ const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" 
 // Counts the notes shown, so a note's own hide function leaves a later one up.
 let noteCount = 0;
 let noteStays = false;
+// The element this module shows notes in. The timers and the document's
+// listeners act on it alone: tests that share one document load the module
+// more than once, and each copy keeps its own state.
+let noteBox: HTMLElement | null = null;
+let listening = false;
 
 // `action` adds a button, such as Undo, and a close button; the line then
 // stays up longer. Closing only hides the line: it does not run the action
@@ -85,7 +90,7 @@ let noteStays = false;
 // pressed or another note takes its place, and `onDone` runs when a button
 // is pressed. Returns a function that hides this note if it is still shown.
 export function note(text: string, kind = "", action?: { label: string; run: () => void }, opts: { stay?: boolean; onDone?: () => void; primary?: boolean } = {}) {
-  let el = document.getElementById("note");
+  let el = noteBox?.isConnected ? noteBox : null;
   if (!el) {
     el = document.createElement("div");
     el.id = "note";
@@ -101,9 +106,13 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(() => document.documentElement.style.setProperty("--note-h", `${Math.round(box.getBoundingClientRect().height)}px`)).observe(box);
     }
-    document.addEventListener("visibilitychange", () => startNoteTimer());
-    // A pointer resting on the note gets no pointerleave when the window goes.
-    window.addEventListener("blur", () => pauseNote(false));
+    noteBox = el;
+    if (!listening) {
+      listening = true;
+      document.addEventListener("visibilitychange", () => startNoteTimer());
+      // A pointer resting on the note gets no pointerleave when the window goes.
+      window.addEventListener("blur", () => pauseNote(false));
+    }
   }
   const shown = el;
   // New content gets no focusout or pointerleave for the old.
@@ -144,9 +153,9 @@ let noteLeft = 0;
 let noteStarted = 0;
 function startNoteTimer(over = true) {
   clearTimeout(noteTimer);
-  const el = document.getElementById("note");
+  const el = noteBox;
   if (over) noteLeft = noteMs;
-  if (document.hidden || !el || el.hidden || paused || noteStays) return;
+  if (document.hidden || !el?.isConnected || el.hidden || paused || noteStays) return;
   noteStarted = Date.now();
   noteTimer = setTimeout(() => hideNote(el), noteLeft);
 }
