@@ -10,7 +10,7 @@ import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
-import { hostFor, manifestChanges, type AutoEnable, type ExtensionHost, type ExtensionState } from "../../extensions/host";
+import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
 import { chosenOption, effectiveScopes, narrowScope, type IndexEntry, type Manifest } from "../../extensions/manifest";
 
 // Scopes that reach beyond the family name suggests.
@@ -97,31 +97,6 @@ async function changeScopes(host: ExtensionHost, manifest: Manifest) {
   if (choice && choice !== host.choiceOf(manifest.id)) await attempt(() => host.setScopeChoice(manifest.id, choice));
 }
 
-// Notes the extensions that turned on by themselves, with a way to turn
-// them off, or else one that waits for the enable prompt. The status line
-// holds one note, so the events of one load share it.
-export function watchAutoEnable(host: ExtensionHost) {
-  let waiting: AutoEnable[] = [];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  host.addEventListener("auto-enable", (e) => {
-    waiting.push((e as CustomEvent<AutoEnable>).detail);
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const shown = waiting;
-      waiting = [];
-      const on = shown.filter((d) => d.enabled);
-      if (on.length) {
-        const names = on.map((d) => d.name);
-        const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-        note(`${list} turned on from your other devices`, "", { label: "Turn off everywhere", run: () => { for (const d of on) void attempt(() => host.disable(d.id)); } });
-        return;
-      }
-      const manifest = host.installed.get(shown[0].id)?.manifest;
-      if (manifest) note(`Turn on ${manifest.name} here too?`, "", { label: "Review", run: () => void confirmEnable(host, manifest) });
-    }, 300);
-  });
-}
-
 // Marks an extension that ships with Aquamarine, from the server's own index.
 function Verified() {
   return <span class="verified" title="Official extension from Aquamarine"><BadgeCheck size={15} aria-hidden="true" /><span class="sr-only">Official</span></span>;
@@ -199,11 +174,20 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
 
   // The dialog lists what the update changes, so choosing Update also grants
   // the scopes it adds.
-  async function update(state: ExtensionState, entry: IndexEntry) {
+  // With `quiet`, an update that changes no access, tools or workflows goes
+  // ahead without the dialog.
+  async function update(state: ExtensionState, entry: IndexEntry, quiet = false) {
     let next: Manifest | undefined;
-    if (!await attempt(async () => { next = await host()!.preview(entry); }) || !await reviewUpdate(host()!, state, next!)) return;
+    if (!await attempt(async () => { next = await host()!.preview(entry); })) return;
+    const same = quiet && !Object.values(manifestChanges(state.manifest, next!, host()!.choiceOf(state.id))).some((list) => list.length);
+    if (!same && !await reviewUpdate(host()!, state, next!)) return;
     if (!await attempt(() => host()!.install(entry, next))) return;
     if (host()!.missingScopes(entry.id).length) await attempt(() => host()!.grantScopes(entry.id));
+  }
+
+  const updates = () => states().flatMap((state) => { const entry = updateFor(state.id); return entry ? [[state, entry] as const] : []; });
+  async function updateAll() {
+    for (const [state, entry] of updates()) await update(state, entry, true);
   }
 
   async function replace(state: ExtensionState, entry: IndexEntry) {
@@ -246,7 +230,10 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   return (
     <>
       <div class="group" id="extensions">
-        <h2>Installed</h2>
+        <div class="group-head">
+          <h2>Installed</h2>
+          <Show when={updates().length > 1}><Button size="sm" variant="outline" onClick={updateAll}>Update all</Button></Show>
+        </div>
         <Show when={!store().manager}><div class="muted">{MANAGERS_ONLY}</div></Show>
         <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
           <Row
@@ -257,9 +244,9 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
             detail={access(state)}
           >
             <div class="row">
-              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
+              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" variant="outline" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
-              <Show when={state.enabled && host()!.canReconnect(state.id)}><Button size="sm" variant={updateFor(state.id) ? "outline" : "default"} onClick={() => attempt(() => host()!.reconnect(state.id))}>Reconnect</Button></Show>
+              <Show when={state.enabled && host()!.canReconnect(state.id)}><Button size="sm" onClick={() => attempt(() => host()!.reconnect(state.id))}>Reconnect</Button></Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
               <Show when={state.enabled && state.manifest.scopeChoices}>{(choices) => (
                 <Button size="sm" variant="outline" disabled={!store().manager} title={store().manager ? choices().question : MANAGERS_ONLY}

@@ -6,7 +6,8 @@
 //   node script/drive.mjs [--size 1280x800] [--video <dir>] <step>...
 //
 // AQUAMARINE_DRIVE_VITE_PORT runs Vite on that port instead of 5173, so
-// agents driving at once don't collide.
+// agents driving at once don't collide. AQUAMARINE_DRIVE_AI_PORT moves the
+// stand-in model off 3972; give the same value to seed and to every drive.
 //
 // seed makes a user with a workspace in aquamarine_drive and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
@@ -48,7 +49,7 @@ function psql(sql) {
   return execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", "aquamarine_drive", "-v", "ON_ERROR_STOP=1", "-tA"], { input: sql, encoding: "utf8" }).trim();
 }
 
-const AI_PORT = 3972;
+const AI_PORT = Number(process.env.AQUAMARINE_DRIVE_AI_PORT) || 3972;
 // Controls explore never clicks: they end the session or lose the seeded data.
 const AVOID = "sign out|log out|delete|remove|leave|revoke|disconnect|reset|erase|forget|empty trash|download|export|install|update now|restart";
 

@@ -5,7 +5,7 @@ import type { Store } from "../../store";
 import type { TagUse, Workflow, WorkflowBlocks, WorkflowCondition, WorkflowConditions, WorkflowRecordKind, WorkflowStart, WorkflowTrigger } from "../../types";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { fmtTime } from "../../format";
+import { fmtTime, noteTitle } from "../../format";
 import { Field } from "./row";
 
 // The server's limits (routes/workflow_starts.rs, routes/workflow_conditions.rs).
@@ -728,7 +728,7 @@ export function WorkflowBlocksForm(props: Props) {
 
   const names = (): Names => ({
     project: (id) => props.store.projects.get(id)?.name,
-    note: (id) => { const p = props.store.pages.get(id); return p ? p.title || "Untitled" : undefined; },
+    note: (id) => { const p = props.store.pages.get(id); return p ? noteTitle(p) : undefined; },
     records: records()
   });
 

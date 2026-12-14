@@ -2,6 +2,7 @@ import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./a
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
+import { fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
 import { addDays, weekTitle } from "./calendar";
 import { dayOf, validTimezone } from "./zone";
@@ -22,7 +23,7 @@ import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
+const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", link_style: "wikilink", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
@@ -350,6 +351,7 @@ export class Store extends EventTarget {
   set me(me: Me | null) {
     this._me = me;
     setDateFormat(this.pref("date_format"));
+    setLinkStyle(this.pref("link_style"), (title) => this.noteFolders(title));
   }
   get tagColors(): Record<string, string> { return this._me?.tag_colors || {}; }
   // Settings edits tags through their own endpoint; this keeps the chips in
@@ -496,7 +498,7 @@ export class Store extends EventTarget {
   private _sealedEvents = new Set<string>();
   // The last sealed form of each record's text, reused while it is unchanged.
   private _sealCache = new WeakMap<object, { plain: string; form: SavedSeal }>();
-  private _linkCache: { pages: Page[]; names: Map<string, string>; graph: Map<string, LinkEdges>; referrers: Map<string, Set<string>> } | null = null;
+  private _linkCache: { pages: Page[]; resolve: (name: string) => string | undefined; graph: Map<string, LinkEdges>; referrers: Map<string, Set<string>> } | null = null;
   // Bumped on workspace switch and sign-out so a fetch started before
   // the change throws its results away instead of writing them into the
   // new workspace.
@@ -1281,6 +1283,16 @@ export class Store extends EventTarget {
     const account = await this.api.createWorkspace(name, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     this.accounts = [...this.accounts, account];
     await this.switchWorkspace(account.id);
+  }
+
+  async renameWorkspace(name: string) {
+    const id = this.accountId;
+    if (!id) return;
+    const account = await this.api.renameWorkspace(id, name);
+    const named = <T extends { id: string }>(a: T) => (a.id === id ? { ...a, name: account.name } : a);
+    this.accounts = this.accounts.map(named);
+    if (this.me) this.me = { ...this.me, account: named(this.me.account), accounts: this.me.accounts.map(named) };
+    this.changed();
   }
 
   // Deletes the current workspace and moves to another, or to the
@@ -3844,10 +3856,21 @@ export class Store extends EventTarget {
     return this.linkResolver()(name);
   }
 
+  // The titles of the folders the note a link to `title` goes to is in,
+  // root first, as the workspace folder lays them out (vault.ts pagePath).
+  noteFolders(title: string): string[] {
+    const out: string[] = [];
+    const note = this.linkTarget(title);
+    for (let p = note?.parent_id ? this.pages.get(note.parent_id) : undefined; p && out.length < 50; p = p.parent_id ? this.pages.get(p.parent_id) : undefined) {
+      if (p.kind !== "section") out.unshift(p.title);
+    }
+    return out;
+  }
+
   // linkTarget for many names at once, such as every link in a body.
   linkResolver(): (name: string) => Page | null {
-    const names = this.linkNames();
-    return (name) => { const id = names.get(name.trim().toLowerCase()); return (id && this.pages.get(id)) || null; };
+    const resolve = this.linkCache().resolve;
+    return (name) => { const id = resolve(name.trim().toLowerCase()); return (id && this.pages.get(id)) || null; };
   }
 
   // The lowercased names `page` links to.
@@ -3887,11 +3910,6 @@ export class Store extends EventTarget {
     return this.pageList.filter((p) => p.title === wanted);
   }
 
-  // Lowercased name => note id, ranked as linkTarget says.
-  private linkNames() {
-    return this.linkCache().names;
-  }
-
   // `pages` is written from outside the store and even replaced whole, so
   // the cache checks every record against the last build instead of
   // relying on each writer to invalidate it. Page objects are replaced,
@@ -3911,13 +3929,25 @@ export class Store extends EventTarget {
       for (const p of group) add(p.title.trim().toLowerCase(), p.id);
       for (const p of group) for (const a of namesOf(p).aliases) add(a, p.id);
     }
+    // A Markdown link names a note by its file (note_links.ts), which drops
+    // characters such as ":" and may end in " (2)".
+    const files = new Map<string, string>();
+    for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
+      for (const p of group) { const name = fileName(p.title).toLowerCase(); if (!files.has(name)) files.set(name, p.id); }
+    }
+    const resolve = (name: string) => {
+      const found = names.get(name) ?? files.get(name);
+      if (found) return found;
+      const plain = withoutCopyNumber(name);
+      return plain == null ? undefined : names.get(plain) ?? files.get(plain);
+    };
     const graph = new Map<string, LinkEdges>();
     const edges = (id: string) => { let e = graph.get(id); if (!e) graph.set(id, (e = { out: new Set(), in: new Set() })); return e; };
     const referrers = new Map<string, Set<string>>();
     for (const p of pages) {
       const { links, refs } = namesOf(p);
       for (const name of links) {
-        const target = names.get(name);
+        const target = resolve(name);
         if (!target || target === p.id) continue;
         edges(p.id).out.add(target);
         edges(target).in.add(p.id);
@@ -3927,7 +3957,7 @@ export class Store extends EventTarget {
         if (set) set.add(p.id); else referrers.set(ref, new Set([p.id]));
       }
     }
-    return (this._linkCache = { pages, names, graph, referrers });
+    return (this._linkCache = { pages, resolve, graph, referrers });
   }
 
   // Persistence ------------------------------------------------------------

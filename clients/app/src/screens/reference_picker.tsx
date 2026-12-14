@@ -5,6 +5,7 @@ import type { ReferenceEntry, ReferenceMatch } from "../extensions/host";
 import { typedReference } from "../references";
 import { iconElement } from "../extensions/icons";
 import { typedWikilink } from "../editor/note_titles";
+import { noteTitle } from "../format";
 import type { Pill } from "../links";
 import { COARSE, useMedia } from "../ui/responsive";
 
@@ -149,7 +150,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
                 at={at()}
                 row={(r) => (
                   <>
-                    <span class="ref-title">{claim()?.icon ? iconElement(claim()!.icon) : claim()?.prefix}{r.title}</span>
+                    <span class="ref-title">{claim()?.icon ? iconElement(claim()!.icon) : claim()?.prefix}{claim() === WIKILINK_CLAIM ? noteTitle(r) : r.title}</span>
                     <Show when={r.subtitle}><span class="ref-sub">{r.subtitle}</span></Show>
                   </>
                 )}

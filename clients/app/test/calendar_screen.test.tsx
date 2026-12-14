@@ -115,6 +115,43 @@ describe("calendar screen", () => {
   });
 });
 
+describe("tasks on the calendar", () => {
+  it("ticks a planned task done from its block and a due task from the all-day row, and keeps the time of a short block on its title line", async () => {
+    const server = fakeServer({
+      tasks: [
+        { id: "t1", title: "Call mum", status: "planned", scheduled_at: at(3, 9), duration_minutes: 60, tags: [] },
+        { id: "t2", title: "Water plants", status: "planned", scheduled_at: at(3, 14), duration_minutes: 15, tags: [] },
+        { id: "t3", title: "Pay rent", status: "inbox", due_on: "2026-11-04", tags: [] }
+      ]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { task: vi.fn() } as unknown as Nav;
+    screen = calendarScreen(store, nav);
+    document.body.append(screen.el);
+    await wait();
+
+    const block = (id: string) => screen!.el.querySelector<HTMLElement>(`.block[data-ref="task:${id}"]`)!;
+    expect(block("t1").title).toMatch(/^Call mum, /);
+    const short = block("t2");
+    expect(short.classList.contains("short")).toBe(true);
+    expect(short.querySelector(".t")!.textContent).not.toBe("");
+
+    block("t1").querySelector<HTMLButtonElement>("[aria-label='Mark ‘Call mum’ done']")!.click();
+    await vi.waitFor(() => expect(block("t1").classList.contains("done")).toBe(true));
+    expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done");
+    // The tick does not open the task; the rest of the block does.
+    expect(nav.task).not.toHaveBeenCalled();
+    block("t1").querySelector<HTMLButtonElement>("button.open")!.click();
+    expect(nav.task).toHaveBeenCalledWith("t1");
+
+    // A task due that day with no time has the same tick in the all-day row.
+    screen.el.querySelector<HTMLButtonElement>(".allday .block.task [aria-label='Mark ‘Pay rent’ done']")!.click();
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t3").status).toBe("done"));
+    expect(nav.task).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("calendar reload error", () => {
   it("shows a failed reload above the grid with Try again, and clears it once a retry loads", async () => {
     const server = fakeServer();

@@ -116,7 +116,9 @@ export function About(props: { store: Store }) {
           </Row>
         </Show>
         <Show when={inTauri() && serverNewer(server())}>
-          <Row label="Update available" hint={`The server is newer than this app. Install the latest ${inTauriMobile() ? "Android" : "desktop"} app to match it.`} />
+          <Row label="Update available" hint={`The server is newer than this app. Install the latest ${inTauriMobile() ? "Android" : "desktop"} app to match it.`}>
+            <Button size="sm" variant="outline" onClick={() => void openExternal(`${store().server}/download`)}>Download</Button>
+          </Row>
         </Show>
       </div>
       <div class="group">

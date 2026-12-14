@@ -46,6 +46,7 @@ pub const CASES: &[Case] = &[
     ),
     case("auth/profile-checks-and-invitations", profile_rules),
     case("auth/accounts-guard-live-publications", accounts_guard),
+    case("auth/accounts-rename-managers-only", accounts_rename),
 ];
 
 fn health(env: &Env) -> Outcome {
@@ -1028,6 +1029,47 @@ fn accounts_guard(env: &Env) -> Outcome {
         "/accounts",
         json!([{ "id": ws.account(), "name": "Kim's workspace", "onboarded": true }]),
     )
+}
+
+fn accounts_rename(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let path = format!("/accounts/{}", ws.account());
+    let resp = ws.patch(&path, json!({ "name": "  Home  " }))?;
+    resp.status(200)?;
+    resp.same("/name", json!("Home"))?;
+    resp.same("/onboarded", json!(true))?;
+    ws.get("/me")?.same("/account/name", json!("Home"))?;
+    ws.patch(&path, json!({ "name": " " }))?
+        .refused(422, "Name can't be blank")?;
+    ws.patch(
+        &format!("/accounts/{}", Uuid::new_v4()),
+        json!({ "name": "X" }),
+    )?
+    .refused(404, "not found")?;
+    let id = ws.account();
+    let account: Uuid = id.parse().map_err(|_| "bad id")?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(account, ana.expect("a user"), 0)?;
+    let rename = json!({ "name": "Ana's" });
+    env.call(
+        "PATCH",
+        &path,
+        Some(&ana_token),
+        Some(&id),
+        Body::Json(&rename),
+    )?
+    .refused(403, "Only workspace admins can do that.")?;
+    let (_, bo, _, bo_token) = env.identity("bo", Some("Bo"))?;
+    env.member(account, bo.expect("a user"), 1)?;
+    env.call(
+        "PATCH",
+        &path,
+        Some(&bo_token),
+        Some(&id),
+        Body::Json(&rename),
+    )?
+    .status(200)?;
+    ws.get("/me")?.same("/account/name", json!("Ana's"))
 }
 
 fn accounts(env: &Env) -> Outcome {

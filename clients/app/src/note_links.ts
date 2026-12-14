@@ -3,28 +3,84 @@
 // format, and one typed right after the same date in words ("on 21 November
 // [[2026-11-21]]") becomes a link on those words, so the date is not shown
 // twice. A Markdown link to a note's file, `[text](Folder/Note%20name.md)`,
-// as Obsidian writes with wikilinks turned off, opens the note.
-import { fmtDayLabel } from "./format";
+// as Obsidian writes with wikilinks turned off, opens the note. The
+// `link_style` preference says which of the two the app writes.
+// aquamarine-core's markdown/note_links.rs reads and writes them by the same
+// rules.
+import { fmtDayLabel, titleDay } from "./format";
 
-// The title of the note a relative link to a `.md` file names, or null for
-// any other address.
+// The name of the note a relative link to a `.md` file names, as its file
+// is named, without ".md"; null for any other address. Store.linkTarget
+// resolves it by title, then by file name (see fileName), then without the
+// " (2)" the workspace folder adds to a second file of the same name.
 export function notePathTitle(href: string): string | null {
   if (/^([a-z][a-z\d+.-]*:|[#/?]|\\)/i.test(href)) return null;
   const path = href.replace(/[?#].*$/, "");
   let name: string;
   try { name = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1)); } catch { return null; }
-  // The workspace folder names a second note of the same title "Title (2).md".
-  return /^.+\.md$/i.test(name) ? name.slice(0, -3).replace(/ \(\d+\)$/, "") : null;
+  return /^.+\.md$/i.test(name) ? name.slice(0, -3) : null;
 }
 
-const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+// A title of only dots would be "." or ".." on disk. A leading dot would
+// make a hidden file, which the folder scan skips and then takes for deleted.
+export function fileName(title: string | null | undefined) {
+  const name = (title || "").replace(/[\\/:*?"<>|]/g, "-").trim();
+  return /^\.*$/.test(name) ? "Untitled" : name.replace(/^\./, "-");
+}
 
-// The day a daily note's title names, or null for any other title.
-export function titleDay(title: string): Date | null {
-  const m = ISO_DAY.exec(title.trim());
-  if (!m) return null;
-  const d = new Date(+m[1], +m[2] - 1, +m[3]);
-  return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
+// The name without the " (2)" the workspace folder adds to a second file of
+// the same name, or null when it has none.
+export function withoutCopyNumber(name: string): string | null {
+  const m = / \(\d+\)$/.exec(name);
+  return m ? name.slice(0, m.index) : null;
+}
+
+// A path segment as a link address: spaces and characters that would end or
+// change the address are percent-encoded.
+export function encodeSegment(segment: string) {
+  // eslint-disable-next-line no-control-regex
+  return segment.replace(/[\u0000-\u001f\u007f-\u009f %()#?<>[\]\\^`{}|"]/g, (c) => [...new TextEncoder().encode(c)].map((b) => `%${b.toString(16).toUpperCase().padStart(2, "0")}`).join(""));
+}
+
+// Link text with what would end it or start markup escaped.
+export function escapeLabel(text: string) {
+  return text.replace(/[[\]\\|`]/g, "\\$&");
+}
+
+// `[text](Folder/Note%20name.md)` to the note titled `title` inside
+// `folders`, root first.
+export function markdownNoteLink(text: string, folders: string[], title: string) {
+  const href = [...folders.map((f) => encodeSegment(fileName(f))), encodeSegment(`${fileName(title)}.md`)].join("/");
+  return `[${escapeLabel(text)}](${href})`;
+}
+
+// "wikilink" or "markdown": how the editor writes a link to a note, and the
+// folders a note titled so is in, root first. The store sets both when the
+// workspace loads.
+let linkStyle = "wikilink";
+let folders: (title: string) => string[] = () => [];
+export function setLinkStyle(style: string | undefined, noteFolders?: (title: string) => string[]) {
+  linkStyle = style === "markdown" ? "markdown" : "wikilink";
+  if (noteFolders) folders = noteFolders;
+}
+export const writesMarkdownLinks = () => linkStyle === "markdown";
+
+// A link to a note as the workspace writes them: `[[Title]]` or
+// `[[Title|text]]`, or a Markdown link to its file. `text` is the link's
+// words when they are not the title.
+export function noteLinkMarkdown(title: string, text?: string) {
+  return noteLinkParts(title, text).markdown;
+}
+
+// noteLinkMarkdown, with a Markdown link's words and address apart for the
+// rich editor, which holds such a link as text with a link mark.
+export function noteLinkParts(title: string, text?: string): { markdown: string; link?: { text: string; href: string } } {
+  const words = text?.trim() && text.trim().toLowerCase() !== title.toLowerCase() ? text.trim() : "";
+  if (writesMarkdownLinks()) {
+    const markdown = markdownNoteLink(words || title, folders(title), title);
+    return { markdown, link: { text: words || title, href: markdown.slice(markdown.lastIndexOf("](") + 2, -1) } };
+  }
+  return { markdown: words && !/[[\]|]/.test(words) ? `[[${title}|${words}]]` : `[[${title}]]` };
 }
 
 // What a reader sees of a link: its alias, else the date a daily note's
@@ -57,6 +113,33 @@ export function mergeDateWords(before: string, title: string): { before: string;
   const md = MONTH_DAY.exec(before);
   const at = dm && same(dm[1], dm[2], dm[3]) ? dm.index : md && same(md[2], md[1], md[3]) ? md.index : -1;
   return at < 0 ? null : { before: before.slice(0, at), words: before.slice(at).trim() };
+}
+
+// A bare day in running text, "2026-11-21", not part of a path, a file
+// name, a time or a longer number.
+const PROSE_DAY = /(?<![\p{L}\p{N}_/.:-])\d{4}-\d{2}-\d{2}(?![\p{L}\p{N}_/:-]|\.[\p{L}\p{N}])/gu;
+
+function datesIn(text: string) {
+  return text.replace(PROSE_DAY, (ymd) => { const day = titleDay(ymd); return day ? fmtDayLabel(day) : ymd; });
+}
+
+// Plain text from the AI with each bare ISO day shown in the workspace's
+// date format; text between backticks stays as written. For display only.
+export function proseDates(text: string) {
+  return text.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : datesIn(part))).join("");
+}
+
+// proseDates for rendered HTML: every text node outside code and links.
+export function proseDatesIn(root: ParentNode) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!(n.parentElement?.closest("code, pre, a, kbd"))) nodes.push(n as Text);
+  }
+  for (const n of nodes) {
+    const next = datesIn(n.data);
+    if (next !== n.data) n.data = next;
+  }
 }
 
 // The spans of Markdown source that are a day in words read as one with the

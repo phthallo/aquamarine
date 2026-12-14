@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { dayLabel, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, setDateFormat } from "../src/format";
+import { describe, it, expect, vi } from "vitest";
+import { dayLabel, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, noteTitle, setDateFormat } from "../src/format";
 
 describe("format", () => {
   // Today is Tue 3 Nov 2026 on the workspace's clock.
@@ -58,6 +58,32 @@ describe("format", () => {
       expect(fmtDay("2026-11-20", "2026-11-03")).toBe("Fri 20/11/2026");
     } finally {
       setDateFormat("day_month");
+    }
+  });
+
+  // Rows show a daily note's ISO title as its date, the year only when it
+  // isn't this year (2026 here).
+  it.each([
+    ["day_month", "21 Nov", "31 Dec 2025"],
+    ["month_day", "Nov 21", "Dec 31 2025"],
+    ["dmy", "21/11/2026", "31/12/2025"],
+    ["mdy", "11/21/2026", "12/31/2025"],
+    ["iso", "2026-11-21", "2025-12-31"]
+  ])("titles a daily note by its date in the %s format", (format, thisYear, lastYear) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 12));
+    setDateFormat(format);
+    try {
+      expect(noteTitle({ title: "2026-11-21" })).toBe(thisYear);
+      expect(noteTitle({ title: "Plans" })).toBe("Plans");
+      expect(noteTitle({ title: " 2025-12-31 " })).toBe(lastYear);
+      expect(noteTitle({ title: "2026-02-30" })).toBe("2026-02-30");
+      expect(noteTitle({ title: "Trip 2026-11-21" })).toBe("Trip 2026-11-21");
+      expect(noteTitle({ title: "" })).toBe("Untitled");
+      expect(noteTitle(undefined)).toBe("Untitled");
+    } finally {
+      setDateFormat("day_month");
+      vi.useRealTimers();
     }
   });
 

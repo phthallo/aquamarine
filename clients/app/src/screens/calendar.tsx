@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Task } from "../types";
+import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -13,7 +13,8 @@ import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
 import { blockMinutes } from "../store";
-import { attempt, undoNote } from "../notify";
+import { attempt, finishTask, undoNote } from "../notify";
+import { CheckButton } from "~/ui/check-button";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
@@ -50,8 +51,9 @@ const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "w
 // `action` is one the AI proposes.
 type Item = { kind: "event"; event: CalendarEvent; action?: AiAction | undefined } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
 
-// A block takes the colour of its first coloured tag, and right-clicking it
-// opens that tag's menu (or the first tag's, when none is coloured).
+// An event block is filled and a task block outlined with a tick, both in
+// their colour. Right-clicking one opens its first coloured tag's menu (or
+// the first tag's, when none is coloured).
 function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
   const color = (tags || []).map((t) => colors[t]).find(Boolean);
   return color ? ` tagged c-${color}` : "";
@@ -61,8 +63,11 @@ const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : ite
 function eventClass(event: CalendarEvent, colors: Record<string, string>) {
   return event.feed ? ` tagged c-${event.feed.colour} from-feed` : tagClass(event.tags, colors);
 }
-const blockClass = (item: Item, colors: Record<string, string>) =>
-  item.kind === "event" ? eventClass(item.event, colors) : tagClass(blockTags(item), colors);
+// A task takes its project's colour, else its first coloured tag's.
+function taskClass(task: Task, colors: Record<string, string>, projects: Map<string, Project>) {
+  const color = task.project_id ? projects.get(task.project_id)?.color : null;
+  return color ? ` tagged c-${color}` : tagClass(task.tags, colors);
+}
 const feedTitle = (event: CalendarEvent) => (event.feed ? ` (from ${event.feed.name})` : "");
 function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
   return (tags || []).find((t) => colors[t]) || tags?.[0];
@@ -653,7 +658,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   </div>
                 )}</For>
                 <For each={list.due}>{(task) => (
-                  <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => { setMoreOpen(false); props.nav.task(task.id); }} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
+                  <div class={`block task${task.status === "done" ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} {...draggable({ type: "task", task_id: task.id }, task.title)}>
+                    <CheckButton done={task.status === "done"} label={task.title} onCheck={(e) => { e.stopPropagation(); void (task.status === "done" ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
+                    <button type="button" class="open" onClick={() => { setMoreOpen(false); props.nav.task(task.id); }}><span class="n">{task.title}</span></button>
+                  </div>
                 )}</For>
               </>);
               return (
@@ -698,7 +706,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
                 <For each={blocksOf(date)}>{(block) => block.item.kind === "event" && block.item.action ? (
-                  <div class={`block proposed ai-pending${isShort(block, hourHeight()) ? " short" : ""}`} style={style(block)} title={`Proposed: ${block.item.event.title}`} {...marks(block.item.action)}>
+                  <div class={`block proposed ai-pending${isShort(block, hourHeight()) ? " short" : ""}`} style={style(block)} title={`Proposed: ${block.item.event.title}, ${timeOf(block.start)}`} {...marks(block.item.action)}>
                     <span class="n">{block.item.event.title}</span>
                     <span class="t">{timeOf(block.start)}</span>
                     <Decide store={props.store} action={block.item.action} icons />
@@ -714,40 +722,57 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                       style={style(block)}
                       aria-pressed={!off()}
                       aria-label={`${p.title || "Untitled"}, ${timeOf(block.start)}`}
-                      title={off() ? "Add to plan" : "Remove from plan"}
+                      title={`${p.title || "Untitled"}, ${timeOf(block.start)}`}
                       onClick={() => open(block.item)}
                     >
                       <span class="n">{p.title || "Untitled"}</span>
                       <span class="t">{timeOf(block.start)}</span>
                     </button>
                   );
-                })() : (
-                  <button
-                    type="button"
-                    class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
-                      + blockClass(block.item, store().tagColors)
-                      + (isShort(block, hourHeight()) ? " short" : "")
-                      + (block.item.kind === "event" && struck(block.item.event.id) ? " ai-struck" : "")
-                      + (notSaved(block.item) ? " not-saved" : "")}
-                    data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
-                    style={style(block)}
-                    title={`${block.item.kind === "event" ? block.item.event.title + feedTitle(block.item.event) : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
-                    data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
-                    data-starts={block.item.kind === "event" ? block.item.event.starts_at : undefined}
-                    onClick={() => open(block.item)}
-                    {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
-                      : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
-                  >
-                    <span class="n">
-                      <Show when={block.item.kind === "event" && block.item.event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>
-                      {block.item.kind === "event" ? block.item.event.title : block.item.task.title}
-                    </span>
-                    <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>
-                    <Show when={block.item.kind === "event" && movable(block.item.event) && block.item.event}>{(event) => (
-                      <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event(), date)} onclick={(e) => e.stopPropagation()} />
-                    )}</Show>
-                  </button>
-                )}</For>
+                })() : block.item.kind === "task" ? (() => {
+                  // A div, so the tick is not a button inside a button.
+                  const task = block.item.task;
+                  const done = task.status === "done";
+                  return (
+                    <div
+                      class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${isShort(block, hourHeight()) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
+                      data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
+                      style={style(block)}
+                      title={`${task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
+                      {...draggable({ type: "task", task_id: task.id }, task.title)}
+                    >
+                      <CheckButton done={done} label={task.title} onCheck={(e) => { e.stopPropagation(); void (done ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
+                      <button type="button" class="open" onClick={() => open(block.item)}>
+                        <span class="n">{task.title}</span>
+                        <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>
+                      </button>
+                    </div>
+                  );
+                })() : (() => {
+                  const event = block.item.event;
+                  return (
+                    <button
+                      type="button"
+                      class={`block event${eventClass(event, store().tagColors)}${isShort(block, hourHeight()) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}`}
+                      data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
+                      style={style(block)}
+                      title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}`}
+                      data-ref={`event:${event.id}`}
+                      data-starts={event.starts_at}
+                      onClick={() => open(block.item)}
+                      {...(movable(event) ? eventDrag(event) : {})}
+                    >
+                      <span class="n">
+                        <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>
+                        {event.title}
+                      </span>
+                      <span class="t">{timeOf(block.start)}</span>
+                      <Show when={movable(event)}>
+                        <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event, date)} onclick={(e) => e.stopPropagation()} />
+                      </Show>
+                    </button>
+                  );
+                })()}</For>
               </div>
             )}</For>
           </div>
@@ -1069,7 +1094,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
       </Field>
       <Show when={!existing}>
-        <Segmented class="kind" label="Kind" options={[["event", "Event"], ["task", "Task"]]} value="event" onChange={() => asTask()} />
+        <button type="button" class="link make-task" onClick={asTask}>Make it a task</button>
       </Show>
       <EditorRow icon={<Clock />}>
         <WhenRange starts={starts()} ends={ends()} allDay={allDay()} timeFormat={props.store.timeFormat} onStarts={typed("time", moveStart)} onEnds={typed("time", setEnds)} />

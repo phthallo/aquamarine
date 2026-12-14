@@ -43,6 +43,10 @@ pub const CASES: &[Case] = &[
     case("ai/publish-is-proposed", publish_is_proposed),
     case("ai/day-links-in-note-writes", day_links_in_note_writes),
     case("ai/fixed-step-keeps-day-links", fixed_step_keeps_day_links),
+    case(
+        "ai/markdown-links-in-note-writes",
+        markdown_links_in_note_writes,
+    ),
     case("ai/answer-blocks", answer_blocks),
     case("ai/capture-tasks-link-their-entry", capture_links_entry),
     case(
@@ -56,6 +60,10 @@ pub const CASES: &[Case] = &[
     case(
         "ai/capture-destinations-reach-the-prompt-and-are-forgotten",
         capture_destinations,
+    ),
+    case(
+        "ai/capture-prompt-lists-the-active-projects",
+        capture_projects,
     ),
     case(
         "ai/capture-ends-without-text-and-without-an-error",
@@ -3404,6 +3412,72 @@ fn day_links_in_note_writes(env: &Env) -> Outcome {
     result
 }
 
+/// In a workspace that writes Markdown links, the model's wikilinks in a
+/// note are saved as Markdown links to the notes' files, with their
+/// folders. A whole body sent back keeps the lines the note already had.
+fn markdown_links_in_note_writes(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "link_style": "markdown" } }),
+        )?
+        .status(200)?;
+        let folder = ws.create("/pages", json!({ "title": "Projects", "kind": "folder" }))?;
+        ws.create(
+            "/pages",
+            json!({ "title": "Trip plan", "parent_id": folder }),
+        )?;
+        let mine = "Booked [[Trip plan]].";
+        let page = ws.create("/pages", json!({ "title": "Home", "body": mine }))?;
+        let update = json!({ "id": page, "body": format!("{mine}\nSee [[Trip plan|the plan]].") })
+            .to_string();
+        let append = json!({ "id": page, "text": "| a | [[Someday\\|later]] |" }).to_string();
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_update", "type": "function", "function": { "name": "notes_update", "arguments": update } },
+                { "id": "call_append", "type": "function", "function": { "name": "notes_append", "arguments": append } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Proposed." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3971,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3971/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "note the trip" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same(
+            "/actions/0/arguments/body",
+            json!(format!("{mine}\nSee [the plan](Projects/Trip%20plan.md).")),
+        )?;
+        done.same(
+            "/actions/1/arguments/text",
+            json!("| a | [later](Someday.md) |"),
+        )
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
 /// A model that lists what it found, proposes a task, offers buttons with
 /// its reply, and ends with an empty turn. The run's blocks put the reply,
 /// the lists, the proposals and the buttons in that order; a record of
@@ -3839,6 +3913,51 @@ fn capture_destinations(env: &Env) -> Outcome {
         )?;
         if row.contains("Quillmoor") || row.contains("destinations") {
             return Err(format!("the run's row kept the titles: {row}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A capture run's prompt lists the workspace's active projects with their
+/// ids, so the model can give a task one without looking them up first.
+fn capture_projects(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3945, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3945/v1", "model": "llama3" }),
+        )?;
+        let active: Vec<(Uuid, &str)> = ["Aquamarine releases", "Writing", "Home"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| Ok((super::projects::seed(&ws, name, i as i32, false)?, name)))
+            .collect::<Result<_, String>>()?;
+        super::projects::seed(&ws, "Old garden", 9, true)?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "need to merge the widgets branch tmrw morning, then check prod deploy around 9:30", "context": { "capture": true } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let body = &sent.first().ok_or("the run reached no model")?.body;
+        for (id, name) in &active {
+            let line = format!("- {name} (id: {id})");
+            if !body.contains(&line) {
+                return Err(format!("the prompt lacks {line:?}: {body}"));
+            }
+        }
+        if body.contains("Old garden") {
+            return Err(format!("the prompt lists an archived project: {body}"));
         }
         Ok(())
     })();

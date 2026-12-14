@@ -5,7 +5,7 @@ import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base, type MarkdownSerializerState } from "prosemirror-markdown";
 import { parseReference } from "../references";
-import { linkText } from "../note_links";
+import { linkText, noteLinkParts } from "../note_links";
 import { BREAK, END, FENCE, START, marker, regions, type Marker } from "../columns";
 import { calloutHeader, calloutType, isCalloutKind } from "../callout";
 
@@ -167,6 +167,14 @@ const marks = base.spec.marks
   .addToEnd("highlight", { toDOM: () => ["mark", 0], parseDOM: [{ tag: "mark" }] });
 
 export const schema = new Schema({ nodes, marks });
+
+// A link to the note titled `title` as the rich editor holds it: a
+// wikilink node, or text with a link mark where the workspace writes
+// Markdown links.
+export function noteLinkNode(title: string, text?: string) {
+  const { markdown, link } = noteLinkParts(title, text);
+  return link ? schema.text(link.text, [schema.marks.link.create({ href: link.href })]) : schema.nodes.wikilink.create({ raw: markdown });
+}
 
 export function wikiTarget(raw: string) {
   const inner = raw.replace(/^!?\[\[/, "").replace(/\]\]$/, "");

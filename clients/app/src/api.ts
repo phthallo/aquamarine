@@ -243,6 +243,8 @@ export class Api {
   signOut() { return this.delete("/session"); }
   createProfile(name: string, timezone: string, workspace = "") { return this.post<SignInResult>("/profile", { name, timezone, workspace }); }
   createWorkspace(name: string, timezone: string) { return this.post<Me["accounts"][number]>("/accounts", { name, timezone }); }
+  // The owner or an admin renames a workspace.
+  renameWorkspace(id: string, name: string) { return this.patch<Me["accounts"][number]>(`/accounts/${id}`, { name }); }
   acceptInvitation(id: string) { return this.post<Me["accounts"][number]>(`/invitations/${id}/accept`, {}); }
   declineInvitation(id: string) { return this.delete(`/invitations/${id}`); }
   // Owner only; every record in the workspace goes with it.

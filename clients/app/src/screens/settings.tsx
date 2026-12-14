@@ -8,9 +8,8 @@ import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
-import { confirm, confirmLeave, withUnopenedKeys } from "./confirm";
-import { shortList } from "./takedown";
-import { ApiError } from "../api";
+import { confirm, withUnopenedKeys } from "./confirm";
+import { deleteWorkspace } from "./takedown";
 import { hostFor } from "../extensions/host";
 import { Row, SwitchRow } from "./settings/row";
 import { inTauri } from "../platform";
@@ -41,16 +40,8 @@ import { storageSize } from "../attachments";
 import { DeleteAccount } from "./settings/delete_account";
 import { Progress } from "~/ui/progress";
 
-export const SETTINGS_GROUPS = [
-  { name: "You", tabs: ["General", "Appearance", "Workday"] },
-  { name: "AI", tabs: ["Behaviour", "Models and tools", "History"] },
-  { name: "Workspace", tabs: ["Members and folder", "Tags", "Integrations", "Extensions", "Data"] },
-  { name: "Account", tabs: ["Sign-in and devices", "Encryption", "About"] }
-] as const;
-export type SettingsTab = (typeof SETTINGS_GROUPS)[number]["tabs"][number];
-export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
-// The tab's name in a route and in an element id.
-export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
+import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type SettingsTab } from "./settings_tabs";
+
 // Only the desktop app has a workspace folder.
 const tabLabel = (tab: SettingsTab) => (tab === "Members and folder" && !inTauri() ? "Members" : tab);
 
@@ -127,11 +118,6 @@ function focusOnceShown(el: () => HTMLElement | undefined) {
   });
 }
 
-export async function confirmSignOut(store: Store) {
-  const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
-  if (ok) store.signOut();
-}
-
 function General(props: { store: Store }) {
   const store = useStore(props.store);
   const touchPhone = useMedia(TOUCH_PHONE);
@@ -148,6 +134,7 @@ function General(props: { store: Store }) {
           </div>
         </Row>
         <PrefRow store={props.store} name="week_start" />
+        <PrefRow store={props.store} name="link_style" />
       </ManagersOnly>
       <Show when={!touchPhone()}>
         <Row label="Double-click opens in a new tab" for="pref-double_click_new_tab" hint="A single click then waits a moment before it opens.">
@@ -242,30 +229,19 @@ function Workspace(props: { store: Store }) {
     if (!(await confirm(`Leave ${name}?`, { body: "You lose access to its notes, tasks and calendar. What you added stays.", action: "Leave", danger: true }))) return;
     await attempt(() => withUnopenedKeys(`Leave ${name}?`, "Leave anyway", (go) => props.store.leaveMembership(go)));
   }
-  async function deleteWorkspace() {
-    const offline = (urls: string[]) =>
-      `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline permanently: ${shortList(urls)}.`;
-    const shown = [...store().pages.values()].filter((p) => p.publication?.live).map((p) => store().publicUrl(p.publication!));
-    const title = `Delete the workspace "${store().workspaceName}" and everything in it for every member?`;
-    const typed = store().workspaceName?.trim() || undefined;
-    if (!(await confirm(title, { body: shown.length ? offline(shown) : undefined, action: "Delete workspace", danger: true, typed }))) return;
-    await attempt(async () => {
-      try {
-        await props.store.deleteWorkspace();
-      } catch (e) {
-        if (!(e instanceof ApiError && e.status === 409)) throw e;
-        // The local page list can be partial; the server names every live page.
-        const urls: string[] = (e.data?.publications || []).map((p: { url: string }) => p.url);
-        if (urls.some((u) => !shown.includes(u)) &&
-          !(await confirm(title, { body: offline(urls), action: "Delete workspace", danger: true }))) return;
-        await props.store.deleteWorkspace(true);
-      }
-    });
-  }
   return (
     <>
       <div class="group">
-        <h2>{store().workspaceName}</h2>
+        <h2>Workspace</h2>
+        <Row label="Name" for="workspace-name" hint={store().manager ? undefined : "Only the owner and admins can rename it."}>
+          <input type="text" id="workspace-name" maxLength={100} value={store().workspaceName} disabled={!store().manager || store().offline}
+            onChange={(e) => {
+              const input = e.currentTarget;
+              const name = input.value.trim();
+              if (!name || name === store().workspaceName) { input.value = store().workspaceName; return; }
+              void attempt(() => props.store.renameWorkspace(name)).then((ok) => { if (!ok) input.value = store().workspaceName; });
+            }} />
+        </Row>
         <Show when={vault()?.skipped && !vault().enabled}>
           <Row label="Folder" hint={`None: notes are kept only on the Aquamarine server at ${store().server}, with no copy as files on this phone.`}>
             <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
@@ -310,7 +286,7 @@ function Workspace(props: { store: Store }) {
       <Show when={owner()}>
         <div class="group">
           <Row label="Delete this workspace" hint="Its tasks and notes are deleted and every member loses access.">
-            <Button size="sm" variant="outline" class="text-[color:var(--danger)] hover:text-[color:var(--danger)]" onClick={deleteWorkspace}>Delete workspace</Button>
+            <Button size="sm" variant="outline" class="text-[color:var(--danger)] hover:text-[color:var(--danger)]" onClick={() => deleteWorkspace(props.store)}>Delete workspace</Button>
           </Row>
         </div>
       </Show>

@@ -214,6 +214,36 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  it("shows a task the capture added as a day, time and project, and opens it in the task editor", async () => {
+    const server = fakeServer({ today: "2026-11-03", preferences: { timezone: "UTC" }, projects: [{ id: "pr1", name: "Aquamarine releases" }] });
+    const args = { title: "Check prod deploy", scheduled_at: "2026-11-04T09:30:00Z", due_on: "2026-11-04", project_id: "pr1", page_id: "p-daily", source_anchor: "22:20" };
+    const ai = fakeAi(server, [{ id: "x1", tool: "tasks_create", summary: "Create task “Check prod deploy”", arguments: args, auto_apply: true }]);
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), task: vi.fn(), page: vi.fn() };
+    const screen = todayScreen(store, nav as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = "check prod deploy around 9:30 tmrw";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    const row = () => screen.el.querySelector<HTMLElement>('.tray-reply [data-ai-action="x1"], .tray-reply .ai-item');
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    // The server saves a capture's tasks at once; this stand-in waits to be accepted.
+    button(row()!, "Add task").click();
+    await vi.waitFor(() => expect(row()!.querySelector(".ai-more")).not.toBeNull());
+    row()!.querySelector<HTMLButtonElement>(".ai-more")!.click();
+    const details = row()!.querySelector(".ai-args")!.textContent!;
+    expect(details).toBe(`Tomorrow ${store.clock("2026-11-04T09:30:00Z")} · Aquamarine releases`);
+    row()!.querySelector<HTMLButtonElement>(".name")!.click();
+    expect(nav.task).toHaveBeenCalledWith("t-x1");
+    screen.dispose!();
+    store.stop();
+  });
+
   it("stamps a message left out of the note with its time and answers under it", async () => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
     const ai = fakeAi(server, [], { blocks: [{ type: "not_journal" }, { type: "text", text: "Both are on tomorrow's list." }] });
