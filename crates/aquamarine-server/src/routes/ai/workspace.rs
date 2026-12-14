@@ -1441,11 +1441,12 @@ async fn result(
         "events_create" | "events_update" => {
             let params = event_params(ws, args)?;
             let changes = &mut writes.changes;
-            if name == "events_create" {
+            let event = if name == "events_create" {
                 calendar::create_event(conn, changes, account, ws.zone, &params, None, keys).await?
             } else {
                 calendar::update_event(conn, changes, account, ws.zone, &id, &params, keys).await?
-            }
+            };
+            with_when(event, ws.zone)
         }
         "events_delete" => {
             if args.get("keep_changed").and_then(Value::as_bool) == Some(true) {
@@ -1532,7 +1533,7 @@ async fn result(
                 let tag_names = task.assign(&params, conn, ws).await?;
                 tasks::save(conn, &mut writes.changes, ws, &before, task, tag_names).await?
             };
-            one(conn, ws, "Task", task.id).await?
+            with_when(one(conn, ws, "Task", task.id).await?, ws.zone)
         }
         "tasks_complete" | "tasks_reopen" => {
             let before = tasks::find(conn, ws, &id).await?;
@@ -1737,9 +1738,108 @@ pub(super) async fn search(
     }))
 }
 
+/// A saved task or event with `when`: its day and time as a reply names
+/// them, so a capture reply can't drop "tomorrow". Words relative to today
+/// are only right today, so `when` goes to the model and is never stored.
+fn with_when(mut record: Value, zone: Tz) -> Value {
+    let words = when(&record, zone, time::today(zone));
+    if let (Some(words), Some(fields)) = (words, record.as_object_mut()) {
+        fields.insert("when".into(), json!(words));
+    }
+    record
+}
+
+/// "today at 09:30", "tomorrow at 09:30", "Friday at 14:00",
+/// "Wed 24 Dec at 09:30", "due tomorrow", "Friday" for an all-day event.
+fn when(record: &Value, zone: Tz, today: NaiveDate) -> Option<String> {
+    let text = |key: &str| {
+        record
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let all_day = record.get("all_day").and_then(Value::as_bool) == Some(true);
+    if let Some(at) = text("scheduled_at").or(text("starts_at")) {
+        let local = chrono::TimeZone::from_utc_datetime(&zone, &time::parse_time(at, zone)?);
+        let day = day_words(local.date_naive(), today);
+        return Some(if all_day {
+            day
+        } else {
+            format!("{day} at {}", local.format("%H:%M"))
+        });
+    }
+    let due = time::parse_date(text("due_on")?)?;
+    Some(format!("due {}", day_words(due, today)))
+}
+
+/// "today", "tomorrow", the weekday within the next six days, else
+/// "Wed 24 Dec", with the year when it isn't this year's.
+fn day_words(day: NaiveDate, today: NaiveDate) -> String {
+    match (day - today).num_days() {
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        2..=6 => day.format("%A").to_string(),
+        _ if chrono::Datelike::year(&day) == chrono::Datelike::year(&today) => {
+            day.format("%a %-d %b").to_string()
+        }
+        _ => day.format("%a %-d %b %Y").to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_task_or_event_names_its_day_unless_it_is_today() {
+        let zone: Tz = "Australia/Sydney".parse().unwrap();
+        // A Tuesday.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let cases = [
+            (
+                json!({ "scheduled_at": "2026-12-15T09:30:00.000+11:00" }),
+                Some("today at 09:30"),
+            ),
+            (
+                json!({ "scheduled_at": "2026-12-16T09:30:00.000+11:00" }),
+                Some("tomorrow at 09:30"),
+            ),
+            (
+                json!({ "scheduled_at": "2026-12-15T13:30:00Z" }),
+                Some("tomorrow at 00:30"),
+            ),
+            (json!({ "due_on": "2026-12-16" }), Some("due tomorrow")),
+            (json!({ "due_on": "2026-12-15" }), Some("due today")),
+            (
+                json!({ "starts_at": "2026-12-18T14:00:00.000+11:00", "all_day": false }),
+                Some("Friday at 14:00"),
+            ),
+            (
+                json!({ "starts_at": "2026-12-21T00:00:00.000+11:00", "all_day": true }),
+                Some("Monday"),
+            ),
+            (
+                json!({ "scheduled_at": "2026-12-22T09:30:00.000+11:00" }),
+                Some("Tue 22 Dec at 09:30"),
+            ),
+            (
+                json!({ "starts_at": "2026-12-24T09:30:00.000+11:00", "all_day": false }),
+                Some("Thu 24 Dec at 09:30"),
+            ),
+            (json!({ "due_on": "2026-12-14" }), Some("due Mon 14 Dec")),
+            (
+                json!({ "due_on": "2027-01-05" }),
+                Some("due Tue 5 Jan 2027"),
+            ),
+            (
+                json!({ "scheduled_at": null, "due_on": null, "title": "someday" }),
+                None,
+            ),
+        ];
+        for (record, expected) in cases {
+            assert_eq!(when(&record, zone, today).as_deref(), expected, "{record}");
+        }
+    }
 
     #[test]
     fn a_section_is_replaced_up_to_the_next_heading_of_its_level() {
