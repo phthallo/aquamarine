@@ -13,6 +13,7 @@ import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
+import { ActionArgs } from "./ai_args";
 import { Chip } from "~/ui/chip";
 
 const SELECTION_LIMIT = 8000;
@@ -161,11 +162,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                 <Show when={Object.keys(action().arguments || {}).length}>
                   <details class="ai-args">
                     <summary>{action().remote ? `Sent to ${action().server}` : "Details"}</summary>
-                    <dl>
-                      <For each={Object.entries(action().arguments)}>{([key, value]) => (
-                        <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
-                      )}</For>
-                    </dl>
+                    <ActionArgs action={action()} store={props.store} />
                   </details>
                 </Show>
                 <Show when={action().error}><span class="hint">{action().error}</span></Show>
@@ -279,11 +276,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
         </>
       }>
       <Show when={details() || (action().remote && action().status === "proposed")}>
-        <dl class="ai-args">
-          <For each={Object.entries(action().arguments)}>{([key, value]) => (
-            <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
-          )}</For>
-        </dl>
+        <ActionArgs action={action()} store={props.store} class="ai-args" />
       </Show>
     </ProposalRow>
   );
