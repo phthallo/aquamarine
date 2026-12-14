@@ -749,6 +749,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 @media (hover: hover) and (pointer: fine) { .workspace-actions button:hover { background: var(--state-hover); color: var(--ink); } }
 .workspace-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .workspace-actions svg { flex: none; color: var(--ink-3); }
+.workspace-actions button.danger, .workspace-actions button.danger svg { color: var(--danger); }
 @media (pointer: coarse) { .workspace-actions button { min-height: 48px; } }
 .side .workspace .caret { flex: none; color: var(--ink-3); }
 

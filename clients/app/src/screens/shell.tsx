@@ -26,7 +26,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, CalendarRange, ChartColumn, Ellipsis, Keyboard, LayoutTemplate } from "lucide-solid";
+import { Bug, CalendarRange, ChartColumn, Ellipsis, Keyboard, LayoutTemplate, Pencil, Trash2 } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -41,7 +41,8 @@ import { RecordMenu, menuAt, menuTarget, type MenuAt } from "./record_menu";
 import { taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
-import { NewWorkspaceDialog } from "./gate";
+import { NewWorkspaceDialog, renameWorkspace } from "./gate";
+import { deleteWorkspace } from "./takedown";
 import { NARROW, workspace } from "./workspace";
 import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
@@ -753,6 +754,12 @@ export function Shell(props: { store: Store }) {
       <div class="workspace-actions">
         <button type="button" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}><Plus size={14} aria-hidden="true" />New workspace…</button>
         <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Members and folder")}`); }}><Settings size={14} aria-hidden="true" />Workspace settings</button>
+        <Show when={store().manager && !store().offline}>
+          <button type="button" onClick={() => { setMenuOpen(false); renameWorkspace(s); }}><Pencil size={14} aria-hidden="true" />Rename workspace…</button>
+        </Show>
+        <Show when={store().me?.account?.role === "owner" && !store().offline}>
+          <button type="button" class="danger" onClick={() => { setMenuOpen(false); void deleteWorkspace(s); }}><Trash2 size={14} aria-hidden="true" />Delete workspace…</button>
+        </Show>
       </div>
     </>
   );

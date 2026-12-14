@@ -119,4 +119,28 @@ describe("the phone shell", () => {
     expect(names.map((n) => n.querySelector(".hint")?.textContent ?? null)).toEqual([null, "Not set up"]);
     dispose();
   });
+
+  it("renames the workspace from the workspace sheet, and offers Rename and Delete only to those allowed", async () => {
+    screen(390, 844, "coarse");
+    const { server, store, root, dispose } = await mount();
+    const actions = () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] .workspace-actions button")];
+    root.querySelector<HTMLElement>("button.workspace")!.click();
+    await vi.waitFor(() => expect(actions().map((b) => b.textContent)).toEqual(["New workspace…", "Workspace settings", "Rename workspace…", "Delete workspace…"]));
+    actions().find((b) => b.textContent === "Rename workspace…")!.click();
+    const input = await vi.waitFor(() => document.querySelector<HTMLInputElement>("[role=dialog] input[maxlength='100']") ?? Promise.reject(new Error("no dialog yet")));
+    expect(input.value).toBe("Personal");
+    input.value = "  Home  ";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(store.workspaceName).toBe("Home"));
+    expect(server.state.requests.find((r: any) => r.method === "PATCH" && r.path === "/accounts/a1")?.body).toEqual({ name: "Home" });
+    expect(root.querySelector("button.workspace")!.getAttribute("title")).toBe("Switch workspace: Home");
+    dispose();
+
+    document.body.replaceChildren();
+    const member = await mount({ role: "member" });
+    member.root.querySelector<HTMLElement>("button.workspace")!.click();
+    await vi.waitFor(() => expect(actions().map((b) => b.textContent)).toEqual(["New workspace…", "Workspace settings"]));
+    member.dispose();
+  });
 });
