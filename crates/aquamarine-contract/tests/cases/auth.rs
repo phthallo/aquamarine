@@ -1055,5 +1055,28 @@ fn accounts(env: &Env) -> Outcome {
     .refused(403, "Only the owner can delete a workspace.")?;
     ws.delete(&format!("/accounts/{id}"))?.status(204)?;
     env.call("GET", "/me", Some(&ws.token), Some(&id), Body::None)?
-        .refused(404, "not found")
+        .refused(404, "not found")?;
+
+    // The app sends the device's time zone. Without one, or with one it
+    // does not know, the workspace takes the user's.
+    for (sent, kept) in [
+        (json!("Australia/Sydney"), "Australia/Sydney"),
+        (json!("Mars/Olympus"), "UTC"),
+        (Value::Null, "UTC"),
+    ] {
+        let resp = ws.post("/accounts", json!({ "name": "Zoned", "timezone": sent }))?;
+        resp.status(201)?;
+        let zoned = Uuid::parse_str(&id_of(&resp.body)?).map_err(|e| e.to_string())?;
+        let zone: String = env.scalar(
+            sqlx::query_scalar("SELECT preferences->>'timezone' FROM accounts WHERE id = $1")
+                .bind(zoned),
+        )?;
+        if zone != kept {
+            return Err(format!(
+                "timezone {sent} made a workspace in {zone}, not {kept}"
+            ));
+        }
+        ws.delete(&format!("/accounts/{zoned}"))?.status(204)?;
+    }
+    Ok(())
 }

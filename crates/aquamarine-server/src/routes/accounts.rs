@@ -165,7 +165,8 @@ async fn create_profile(
     Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
-/// `POST /accounts`: a workspace in the user's timezone, which they own.
+/// `POST /accounts`: a workspace, which they own, in `timezone` (the app
+/// sends the device's) or else the user's.
 async fn create(
     ctx: Signed<AccountsController>,
     State(state): State<AppState>,
@@ -179,13 +180,19 @@ async fn create(
     #[serde(default)]
     struct NewAccount {
         name: Option<String>,
+        timezone: Option<String>,
     }
     let p: NewAccount = params.parse()?;
     let mut tx = state.pool.begin().await?;
-    let timezone: String = sqlx::query_scalar("SELECT timezone FROM users WHERE id = $1")
-        .bind(user.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let timezone = match p.timezone.filter(|t| zones::known(t)) {
+        Some(zone) => zone,
+        None => {
+            sqlx::query_scalar("SELECT timezone FROM users WHERE id = $1")
+                .bind(user.id)
+                .fetch_one(&mut *tx)
+                .await?
+        }
+    };
     let name = p.name.unwrap_or_default();
     let account = create_account(&mut tx, &name, &timezone, user.id)
         .await?

@@ -45,6 +45,15 @@ export interface ThemeSnapshot { look: Look; tokens: SchemeTokens; css: string; 
 // names the preset whose CSS applies, so it stays out of the custom CSS.
 export interface Preset { id: string; name: string; base: "light" | "dark" | "system"; tokens: Tokens; family?: string; variant?: string; css?: string }
 
+// The default scheme's own colours (application.css `:root` and
+// `[data-theme="dark"]`, with the orange accent presets keep), so a preset's
+// swatch shows its theme and not the one in use.
+const DEFAULT_COLORS: Record<Scheme, Tokens> = {
+  light: { bg: "#faf7f2", surface: "#f3efe8", line: "#ddd5c9", ink: "#0a1633", accent: "#c4520f" },
+  dark: { bg: "#15181f", surface: "#1b1f27", line: "#323846", ink: "#f4ede4", accent: "#c4520f" }
+};
+export const swatchColors = (p: Preset): Tokens => ({ ...DEFAULT_COLORS[activeScheme(p.base)], ...p.tokens });
+
 // Pickers show presets with CSS apart from the plain colour schemes.
 export const isStyle = (p: Preset) => !!p.css;
 

@@ -12,7 +12,7 @@ import { previewFrameLook } from "../../extensions/frame_host";
 import { MoreMenu, Row } from "./row";
 import {
   TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme, isStyle,
-  contrast, matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs,
+  contrast, matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs, swatchColors,
   type Preset, type Scheme, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens
 } from "../../theme";
 
@@ -23,7 +23,7 @@ const GROUPS = [
 ];
 
 export function PresetButton(props: { preset: Preset; label: string; pressed: boolean; onClick: () => void }) {
-  const t = () => props.preset.tokens;
+  const t = () => swatchColors(props.preset);
   return (
     <button
       type="button"

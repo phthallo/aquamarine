@@ -423,6 +423,19 @@ async fn start(
         };
         let mut conn = state.pool.acquire().await?;
         let accounts = sessions::accounts_of(&mut conn, &user.id.to_string()).await?;
+        // A bare /app names no workspace: the one this browser opened last,
+        // or the only one, else the list.
+        if account_id == "app" {
+            let last = b.get(super::web_app::LAST_WORKSPACE);
+            let open = accounts
+                .iter()
+                .find(|a| Some(a.id.as_str()) == last)
+                .or(accounts.first().filter(|_| accounts.len() == 1));
+            return Ok(redirect(&open.map_or_else(
+                || "/accounts".to_string(),
+                |a| format!("/{}/app", a.id),
+            )));
+        }
         // `find` casts the id to a uuid first, so case and braces do not
         // matter.
         let wanted = uuid::Uuid::parse_str(&account_id)
