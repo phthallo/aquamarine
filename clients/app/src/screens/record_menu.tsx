@@ -6,6 +6,7 @@ import { useStore } from "../solid";
 import { attempt, deleteNote } from "../notify";
 import type { Nav } from "./shell";
 import { archivePage, duplicatePage } from "./page_actions";
+import { attrIs } from "../point_context";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 
 export type MenuTarget =
@@ -34,6 +35,13 @@ export function menuTarget(target: Element | null): MenuTarget | null {
     if (el.dataset.date) return { kind: "day", date: el.dataset.date, el };
   }
   return null;
+}
+
+// An event opens through its own block's click. The calendar may have drawn
+// the block anew while the menu was open, so it is found again by its ref.
+function openEvent(el: HTMLElement) {
+  const block = el.isConnected ? el : document.querySelector<HTMLElement>(attrIs("data-ref", el.dataset.ref!));
+  block?.click();
 }
 
 export interface MenuAt { target: MenuTarget; x: number; y: number; within: Element | null }
@@ -102,7 +110,7 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
             </>}</Show>
           </Match>
           <Match when={t.kind === "event"}>
-            <DropdownMenuItem onSelect={() => t.el.isConnected && t.el.click()}><FileText size={14} />Open</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openEvent(t.el)}><FileText size={14} />Open</DropdownMenuItem>
           </Match>
           <Match when={t.kind === "project"}>
             <DropdownMenuItem onSelect={() => props.nav.open("tasks/list", listOf)}><ListChecks size={14} />Open tasks</DropdownMenuItem>
