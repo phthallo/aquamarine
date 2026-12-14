@@ -20,7 +20,7 @@ import { CalendarFeeds } from "./settings/calendar_feeds";
 import { ProviderConnect } from "./settings/connections";
 import { Import } from "./settings/import";
 import {
-  ANSWER_MAX, FACTS_MAX, HOURS, QUESTIONS, USES, answerLines, answerNames, clock, hoursPreset, suggestedProjects,
+  ANSWER_MAX, FACTS_MAX, HOURS, QUESTIONS, USES, answerNames, answerProjects, clock, hoursPreset, suggestedProjects,
   type DraftTask, type Fact, type FollowUp, type Hours, type MemberAnswers, type Question, type SetupStep, type SetupUpdate, type Use
 } from "../onboarding_plan";
 import { CRASH_HINT, CRASH_QUESTION } from "../crash_queue";
@@ -101,8 +101,8 @@ const WORKDAY_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[
 const LOOK_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["font"]);
 const MODE: PreferenceField = { key: "theme", label: "Mode", type: "segment", options: [["light", "Light"], ["dark", "Dark"]] };
 const SINGLE_CONTROLS = new Set(["time", "select", "timezone", "number", "text"]);
-// Without a model these answers are split as written (answerLines, answerNames).
-const SPLIT_HINT: Partial<Record<string, string>> = { working_on: "One per line", people: "Names, separated by commas" };
+// Without a model these answers are split as written (answerProjects, answerNames).
+const SPLIT_HINT: Partial<Record<string, string>> = { working_on: "One per line, or separated by commas", people: "Names, separated by commas" };
 
 function matchingHours(workday: Record<string, unknown>): Hours | null {
   const days = Array.isArray(workday.work_days) ? workday.work_days.join() : "";
@@ -157,7 +157,7 @@ export function Onboarding(props: { store: Store }) {
   let answered = false;
   let workdaySave: Promise<boolean> | null = null;
 
-  // "Connect your model". `existing` is the model the person had in use
+  // "AI model (optional)". `existing` is the model the person had in use
   // before onboarding, which this step leaves alone; `made` is what this
   // step turned on or added, undone when they skip it after all.
   const [modelChoice, setModelChoice] = createSignal<"skip" | "connect">("skip");
@@ -425,12 +425,12 @@ export function Onboarding(props: { store: Store }) {
   // Projects -----------------------------------------------------------
 
   // What the model made of the answers, where it answered; otherwise the
-  // fixed rules: each line of the first answer is a project, and each
+  // fixed rules of answerProjects for the first answer, and each
   // comma-separated name in the last a person.
   const factsOf = (kind: Fact["kind"]) => facts().filter((f) => f.kind === kind);
   const answeredProjects = (): PictureProject[] => {
     const named = factsOf("project").flatMap((f) => (f.value?.name ? [{ name: f.value.name, ends: f.value.ends ?? null }] : []));
-    return named.length ? named : answerLines(answers().working_on).map((name) => ({ name }));
+    return named.length ? named : answerProjects(answers().working_on).map((name) => ({ name }));
   };
   const answeredPeople = () => {
     const named = factsOf("person").flatMap((f) => (f.value?.name ? [{ name: f.value.name, role: f.value.role }] : []));
@@ -539,7 +539,7 @@ export function Onboarding(props: { store: Store }) {
 
   const title = () => ({
     welcome: firstName() ? `Welcome, ${firstName()}` : "Welcome",
-    model: "Connect your model",
+    model: "AI model (optional)",
     about: asking() ?? question().text,
     look: "Appearance",
     first: joining ? "First tasks" : "Projects"
@@ -651,16 +651,17 @@ export function Onboarding(props: { store: Store }) {
           </Match>
           <Match when={step() === "model"}>
             <div class="stack">
+              <p class="muted">A model adds follow-up questions, the AI bar, note suggestions and workflows. Add one later in Settings, AI.</p>
               <label class="onb-card" classList={{ on: modelChoice() === "skip" }}>
                 <input type="radio" name="onb-model" aria-labelledby="onb-skip" aria-describedby="onb-skip-text" checked={modelChoice() === "skip"} onChange={() => setModelChoice("skip")} />
                 <span class="onb-card-title" id="onb-skip">Skip for now</span>
-                <span class="onb-card-text" id="onb-skip-text">Four questions, each answer kept as typed.</span>
+                <span class="onb-card-text" id="onb-skip-text">Answer four short questions yourself. Answers stay as typed.</span>
               </label>
               <div class="onb-card" classList={{ on: modelChoice() === "connect" }}>
                 <label class="onb-card-pick">
                   <input type="radio" name="onb-model" aria-labelledby="onb-connect" aria-describedby="onb-connect-text" checked={modelChoice() === "connect"} onChange={() => setModelChoice("connect")} />
                   <span class="onb-card-title" id="onb-connect">Connect a model</span>
-                  <span class="onb-card-text" id="onb-connect-text">Asks one follow-up per answer and adds short facts. Remove any.</span>
+                  <span class="onb-card-text" id="onb-connect-text">Asks a follow-up per answer and notes facts you can remove.</span>
                 </label>
                 <Show when={modelChoice() === "connect"}>
                   <Show when={!existing()} fallback={<span class="onb-card-text onb-card-fields">{existing()!.model}</span>}>

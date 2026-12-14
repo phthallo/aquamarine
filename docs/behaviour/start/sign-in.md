@@ -139,6 +139,7 @@ The user is left on sign-in with no token, or signed in.
 - **A GitHub account without a verified primary email** is refused with "Your GitHub account needs a verified primary email address."
 - **A code typed in lowercase or with spaces at the ends** is accepted: the server trims and uppercases it.
 - **An invited address** joins the inviting workspace on first sign-in ([profile and onboarding](profile-and-onboarding.md)).
+- **The first-run steps** "Sign in", "Workspace" and "Set up" show above the server and sign-in screens, and above the workspace list, until a workspace has finished onboarding on this device (or, for the workspace list, until the person has a workspace). The device remembers that through sign-out, so signing in again shows no steps.
 
 ## Open questions and verification
 
