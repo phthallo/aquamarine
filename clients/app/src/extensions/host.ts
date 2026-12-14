@@ -1670,6 +1670,9 @@ const HANDLERS: Record<string, Handler> = {
   async "files.delete"(ext, [handle]) {
     await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
     forgetImage(ext.manifest.id, handle);
+  },
+  async "web.recipe"(ext, [url]) {
+    return ext.api.post("/web/recipe", { url: str(url, "url") });
   }
 };
 

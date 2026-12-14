@@ -161,6 +161,12 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | `files.get(handle)` | none | data: URL | One of the extension's images. To only show it, use `ui.image`. |
 | `files.delete(handle)` | none |  | Deletes an image. Images are not deleted with the record that has their handle, so delete them first. |
 
+### `aquamarine.web`
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `web.recipe(url)` | none | object | The recipe a public web page publishes as schema.org `Recipe` JSON-LD, read by the server (`POST /api/v1/web/recipe`): `name`, `description`, `servings`, `servings_unit`, `prep_minutes`, `cook_minutes`, `ingredients` and `steps` (lists of text, as the page writes them) and `source_url` (the page after redirects). Fails with a sentence to show when the page cannot be read or has no recipe. The server fetches the page like the AI's `web_fetch` (https only, no private or local address, at most 1 MB), keeps nothing of it, and answers each workspace at most 30 pages in 10 minutes. |
+
 ### Registrations
 
 | Call | Arguments | Description |
