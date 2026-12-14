@@ -1325,6 +1325,35 @@ describe("end-to-end encrypted collections", () => {
     expect(server.state.requests.slice(from).some((r) => r.method === "POST" && r.path.endsWith("/calendar_events"))).toBe(false);
   });
 
+  it("keeps an edit to an event this device has no key for as waiting for the key, says so in its sheet, and sends nothing", async () => {
+    const event = { id: "e1", title: "Dinner", starts_at: "2026-11-20T18:00:00Z", ends_at: "2026-11-20T19:00:00Z", all_day: false, source: "aquamarine", tags: [] };
+    const { server, store } = await workspace(undefined, { events: [event] });
+    await keysFor(store).ready(true, true);
+    server.state.encrypted[CORE] = { calendar_events: 1 };
+    await keysFor(store).ready(true);
+    const from = server.state.requests.length;
+    const sheet = async () => {
+      let closed = false;
+      void eventEditor(store, { event: event as never }).then(() => { closed = true; });
+      await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+      return { form: document.querySelector<HTMLFormElement>(".event-editor form")!, closed: () => closed };
+    };
+    const first = await sheet();
+    const title = first.form.querySelector<HTMLInputElement>("#event-title")!;
+    title.value = "Late dinner";
+    title.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await vi.waitFor(() => expect(first.form.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* calendar events/));
+    first.form.requestSubmit();
+
+    await vi.waitFor(() => expect(first.closed()).toBe(true));
+    expect(store.outbox).toEqual([expect.objectContaining({ kind: "event.update", id: "e1", attrs: expect.objectContaining({ title: "Late dinner" }) })]);
+    await vi.waitFor(() => expect(store.eventNotSent("e1")).toBe("waiting for this device's key"));
+    expect(server.state.requests.slice(from).some((r) => r.method === "PATCH")).toBe(false);
+
+    const again = await sheet();
+    expect(again.form.querySelector(".draft-notice")?.textContent).toBe("Not saved yet: waiting for this device's key");
+  });
+
   it("keeps a new note this device has no key for as waiting for the key, and sends nothing", async () => {
     const { server, store } = await workspace();
     await keysFor(store).ready(true, true);
