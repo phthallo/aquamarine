@@ -195,7 +195,6 @@ describe("app", () => {
     await store.refresh();
     await wait();
     const choose = (text: string) => fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!);
-    const checked = (text: string) => [...container.querySelectorAll("label")].find((l) => l.textContent?.trim() === text)!.querySelector("input")!.checked;
     const projectNames = () => [...container.querySelectorAll<HTMLInputElement>("input[aria-label^='Project']")].map((i) => i.value);
 
     choose("Study");
@@ -203,7 +202,7 @@ describe("app", () => {
     choose("Evenings");
     fireEvent.click(button(container, "Change days, time zone or week start"));
     expect((container.querySelector("input[type=time]") as HTMLInputElement).value).toBe("18:00");
-    expect(checked("Sun")).toBe(true);
+    expect(container.querySelector<HTMLInputElement>("input[aria-label='Sunday']")!.checked).toBe(true);
     choose("Personal life");
     fireEvent.click(button(container, "Next"));
     await wait();

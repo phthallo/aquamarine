@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Logo } from "~/ui/logo";
+import { TOUCH_PHONE } from "~/ui/responsive";
 import { fmtRelative, isoDate } from "../format";
 import { attempt, note, redoLast, undoLast } from "../notify";
 import { pageScreen } from "./pages";
@@ -272,7 +273,7 @@ export function Shell(props: { store: Store }) {
 
   const goNow = (path: string) => { location.hash = `#/${path}`; };
   const opener = clickOpener({
-    enabled: () => doubleClickOpensTab(s.preferences),
+    enabled: () => doubleClickOpensTab(s.preferences) && !window.matchMedia?.(TOUCH_PHONE).matches,
     delay: () => doubleClickMs(s.preferences),
     // Through the tab, not the hash: a click that flushes this open may
     // switch tabs before the hashchange arrives.
