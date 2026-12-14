@@ -39,6 +39,11 @@ function rebuild(tr: Transaction, at: CellAt, rows: Node[], row: number, col: nu
   return tr.scrollIntoView();
 }
 
+// An empty table of `rows` rows, the first a header row, and `cols` columns.
+export function newTable(rows = 3, cols = 3) {
+  return n.table.create(null, Array.from({ length: rows }, (_, r) => n.table_row.create(null, Array.from({ length: cols }, () => cell(r)))));
+}
+
 function emptyRow(table: Node, row: number) {
   return n.table_row.create(null, Array.from({ length: width(table) }, (_, c) => cell(row, alignOf(table, c))));
 }

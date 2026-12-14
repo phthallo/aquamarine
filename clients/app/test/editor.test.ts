@@ -3,7 +3,8 @@ import { NodeSelection, TextSelection, type EditorState } from "prosemirror-stat
 import { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
-import { createState, command, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
+import { createState, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
+import { slashHint } from "../src/editor/slash";
 import { cellAt } from "../src/editor/tables";
 import { PULSE_MS } from "../src/editor/pulse";
 import { growSelection, shrinkSelection } from "../src/editor/scopes";
@@ -421,6 +422,86 @@ describe("tables", () => {
     expect(run("Delete column")).toBe(false);
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "b").from)));
     expect(run("Delete row")).toBe(false);
+    view.destroy();
+  });
+});
+
+describe("the insert menu", () => {
+  // A page made from `source` with the caret after `after`, and the slash
+  // hint's Tab sending its slash to `opened`.
+  function slashView(source: string, after: string, shown = true) {
+    const parsed = fromMarkdown(source);
+    const opened: number[] = [];
+    const plugin = slashHint({ shown: () => shown, onOpen: (from) => opened.push(from) });
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "", plugins: [plugin] }) });
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, after).to)));
+    const key = (k: string) => view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: k })));
+    const hint = () => view.dom.querySelector(".slash-hint")?.textContent ?? null;
+    return { view, parsed, opened, key, hint };
+  }
+
+  it.each([
+    ["at a line start", "Intro\n\n/\n", "/", true],
+    ["after a space", "Meet at /\n", "at /", true],
+    ["in a list item", "- buy /\n", "buy /", true],
+    ["in a heading", "## /\n", "/", true],
+    ["after a word, as in a path", "src/\n", "src/", false],
+    ["in a code block", "```\n/\n```\n", "/", false],
+    ["in inline code", "Run `a /` now\n", "a /", false],
+    ["with text typed after it", "Meet /ta\n", "/ta", false]
+  ])("shows Tab to insert after a slash %s: %s", (_name, source, after, shown) => {
+    const { view, hint, key, opened } = slashView(source, after);
+    expect(hint()).toBe(shown ? "Tab to insert" : null);
+    expect(!!key("Tab")).toBe(shown);
+    expect(opened.length).toBe(shown ? 1 : 0);
+    view.destroy();
+  });
+
+  it("opens the menu on Tab at the slash, and on Esc keeps the slash as text with no hint", () => {
+    const opened = slashView("Meet /\n", "/");
+    expect(opened.key("Tab")).toBe(true);
+    expect(opened.opened).toEqual([find(opened.view.state, "/").from]);
+    expect(opened.hint()).toBeNull();
+    opened.view.destroy();
+
+    const { view, parsed, key, hint } = slashView("Meet /\n", "/");
+    expect(key("Escape")).toBe(true);
+    expect(hint()).toBeNull();
+    expect(key("Tab")).toBeFalsy();
+    expect(toMarkdown(view.state.doc, parsed)).toBe("Meet /\n");
+    view.destroy();
+  });
+
+  it("shows no hint where there is no Tab key", () => {
+    const { view, hint } = slashView("/\n", "/", false);
+    expect(hint()).toBeNull();
+    view.destroy();
+  });
+
+  it.each([
+    ["table", "Intro\n\nx\n", "|     |     |     |\n| --- | --- | --- |\n|     |     |     |\n|     |     |     |\n"],
+    ["divider", "Intro\n\nx\n", "---\n"],
+    ["code", "Intro\n\nx\n", "```\n\n```\n"]
+  ] as const)("puts a %s in place of an empty line, and after a line with text", (kind, source, block) => {
+    const empty = viewAt(source, "x");
+    empty.view.dispatch(empty.view.state.tr.insertText(""));
+    expect(insertBlock(kind)(empty.view.state, empty.view.dispatch)).toBe(true);
+    expect(toMarkdown(empty.view.state.doc, empty.parsed)).toBe(`Intro\n\n${block}`);
+    empty.view.destroy();
+
+    const after = viewAt(source, "x");
+    after.view.dispatch(after.view.state.tr.setSelection(TextSelection.create(after.view.state.doc, after.view.state.selection.to)));
+    insertBlock(kind)(after.view.state, after.view.dispatch);
+    expect(toMarkdown(after.view.state.doc, after.parsed)).toBe(`Intro\n\nx\n\n${block}`);
+    after.view.destroy();
+  });
+
+  it("puts the caret in the new table's first cell, so typing fills it", () => {
+    const { view, parsed } = viewAt("x\n", "x");
+    view.dispatch(view.state.tr.insertText(""));
+    insertBlock("table")(view.state, view.dispatch);
+    type(view, "Day");
+    expect(toMarkdown(view.state.doc, parsed).split("\n")[0]).toBe("| Day |     |     |");
     view.destroy();
   });
 });

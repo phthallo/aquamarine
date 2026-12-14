@@ -9,7 +9,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { schema, wikiLabel, wikiTarget } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
-import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, type CellAt } from "./tables";
+import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, type CellAt } from "./tables";
 import { pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
@@ -685,6 +685,32 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     }
   });
   return view;
+}
+
+// The blocks the insert menu adds at the caret.
+export type InsertBlock = "table" | "divider" | "code";
+
+// Puts a new block in place of the caret's empty paragraph, or after its
+// block when that has text, with the caret inside it (or after a divider).
+export function insertBlock(kind: InsertBlock): Command {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    if (!$from.parent.isTextblock || $from.parent.type.spec.code || cellAt(state)) return false;
+    const node = kind === "table" ? newTable() : kind === "divider" ? n.horizontal_rule.create() : n.code_block.create({ params: "" });
+    if (dispatch) {
+      // A list item keeps its first paragraph, so the block goes after it.
+      const firstInItem = $from.depth > 1 && $from.node(-1).type === n.list_item && $from.index(-1) === 0;
+      const empty = $from.parent.content.size === 0 && !firstInItem;
+      const from = empty ? $from.before() : $from.after();
+      const tr = state.tr.replaceWith(from, empty ? $from.after() : from, kind === "divider" ? [node, n.paragraph.create()] : node);
+      // Inside a table, the first cell; inside a code block, its start; after
+      // a divider, the paragraph that follows it.
+      const caret = kind === "table" ? from + 3 : from + 1 + (kind === "divider" ? node.nodeSize : 0);
+      tr.setSelection(TextSelection.create(tr.doc, caret));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
 }
 
 export interface TableAction { label: string; run: Command }

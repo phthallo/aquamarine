@@ -21,6 +21,8 @@ export function CaretMenu<T>(props: {
   at: { top: number; left: number } | null;
   head?: JSX.Element;
   empty?: JSX.Element;
+  // A heading to show above the item, for the first item of a group.
+  group?: (item: T, index: number) => string | undefined;
 }) {
   return (
     <div
@@ -33,9 +35,12 @@ export function CaretMenu<T>(props: {
     >
       {props.head}
       <For each={props.items}>{(item, i) => (
-        <div role="option" class="ref-option" aria-selected={i() === props.index} onMouseEnter={() => props.onHover(i())} onClick={() => props.onPick(i())}>
-          {props.row(item, i)}
-        </div>
+        <>
+          <Show when={props.group?.(item, i())}>{(name) => <div class="ref-head" role="presentation">{name()}</div>}</Show>
+          <div role="option" class="ref-option" aria-selected={i() === props.index} onMouseEnter={() => props.onHover(i())} onClick={() => props.onPick(i())}>
+            {props.row(item, i)}
+          </div>
+        </>
       )}</For>
       <Show when={!props.items.length}>{props.empty}</Show>
     </div>
