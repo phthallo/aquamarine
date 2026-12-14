@@ -9,6 +9,21 @@ import { navigateTo } from "../src/platform";
 vi.mock("../src/platform", async (original) => ({ ...(await original<object>()), navigateTo: vi.fn() }));
 import { SidebarNav } from "../src/screens/sidebar";
 import { PRESETS } from "../src/theme";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ExtensionHost } from "../src/extensions/host";
+import { inlineSandbox } from "../src/extensions/sandbox";
+
+const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../community");
+// The server's extension index and files, from the repository's community folder.
+function communityFetch(url: string) {
+  try {
+    return Promise.resolve(new Response(readFileSync(resolve(COMMUNITY, new URL(url).pathname.replace(/^\/extensions\//, "")), "utf8")));
+  } catch {
+    return Promise.resolve(new Response("not here", { status: 404 }));
+  }
+}
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -239,6 +254,105 @@ describe("app", () => {
     expect(finish).toEqual({ step: "first", projects: ["Work"], starter: true, member: { at: 3, answers: none, follow_ups: none, facts: [] }, answers: { uses: [], hours: null } });
     expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Personal");
     expect(store.projects.get("pr1")?.name).toBe("Work");
+    store.stop();
+  });
+
+  it("gives a member who joins a set-up workspace only the model and question steps, leaving the workspace's onboarding alone", async () => {
+    const server = fakeServer({ setupPending: true, role: "member" });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    expect(container.querySelector(".app")).toBeNull();
+    expect(() => button(container, "Back")).toThrow();
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(heading(container)).toBe("What are you working on right now?");
+    expect(container.textContent).toContain("Your answers go to About me in Settings");
+    expect(button(container, "Back")).toBeTruthy();
+    fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: "Grant report" } });
+    fireEvent.click(button(container, "Next"));
+    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
+    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
+    const patches = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body);
+    // Neither the workspace's step nor its answers are touched.
+    expect(patches.filter((b) => "at" in b || "answers" in b)).toEqual([]);
+    expect(patches.at(-1)).toMatchObject({ step: "first", member: { answers: { working_on: "Grant report", days: null, dropping: null, people: null } } });
+    expect(store.projects.size).toBe(0);
+    expect(store.needsMemberSetup).toBe(false);
+    store.stop();
+  });
+
+  it.each([
+    { who: "an owner who answered", role: "owner", answer: "Grant report", offered: true },
+    { who: "an owner who skipped every question", role: "owner", answer: null, offered: false },
+    { who: "a member who answered", role: "member", answer: "Grant report", offered: false }
+  ])("offers the Personal tab on the last step to $who: $offered", async ({ role, answer, offered }) => {
+    const server = fakeServer({ onboarded: false, role });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.click(button(container, "Next"));
+    if (answer) {
+      fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: answer } });
+      fireEvent.click(button(container, "Next"));
+    } else fireEvent.click(button(container, "Skip"));
+    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
+    fireEvent.click(button(container, "Next"));
+    expect(heading(container)).toBe("Projects");
+    const toggle = [...container.querySelectorAll("label")].find((l) => l.textContent === "Personal tab");
+    expect(!!toggle).toBe(offered);
+    if (!offered) return store.stop();
+
+    // Turning it on installs Personal and asks as Settings does; cancelling leaves it off.
+    fireEvent.click(toggle!);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("What can Personal reach in your other extensions?"), { timeout: 5000 });
+    expect(host.installed.has("personal")).toBe(true);
+    fireEvent.click(button(document.body, "Cancel"));
+    await wait();
+    expect(host.states().find((s) => s.id === "personal")?.enabled).toBe(false);
+    expect(toggle!.closest(".onb-starter")!.querySelector("input")!.checked).toBe(false);
+    store.stop();
+  });
+
+  it("opens a joined workspace's own steps from the Join answer, without the shell, before /me answers", async () => {
+    const server = fakeServer();
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    const fetch = async (url: string, init: RequestInit = {}) => {
+      const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+      if (path === "/invitations/i1/accept") return new Response(JSON.stringify({ id: "a2", name: "Lab", onboarded: true, setup_pending: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (hold && path === "/me") await hold;
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: fetch as typeof globalThis.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
+    server.me.account = { ...server.me.account, id: "a2", name: "Lab", role: "member", setup_pending: true };
+    hold = new Promise((r) => (release = r));
+    void store.acceptInvitation("i1");
+    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    expect(container.querySelector(".app")).toBeNull();
+    release();
+    await wait();
+    expect(heading(container)).toBe("Connect your model");
+    store.stop();
+  });
+
+  it("lets a member who joins skip their steps and land on Today", async () => {
+    const server = fakeServer({ setupPending: true, role: "member" });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    fireEvent.click(button(container, "Skip setup and go to Today"));
+    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
+    expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body)).toEqual([{ step: "first", skip: true }]);
     store.stop();
   });
 
@@ -663,7 +777,7 @@ describe("app", () => {
   it("keeps the sidebar order and hidden links the next time the app opens", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" });
-    const links = (root: HTMLElement) => [...root.querySelectorAll(".side nav a")].map((a) => a.getAttribute("href")!.slice(2));
+    const links = (root: HTMLElement) => [...root.querySelectorAll(".side nav a:not(.nav-add)")].map((a) => a.getAttribute("href")!.slice(2));
     const link = (root: HTMLElement, route: string) => root.querySelector<HTMLElement>(`.side nav a[href="#/${route}"]`)!;
 
     const store = new Store(storage, { fetch: server.fetch });
@@ -713,7 +827,7 @@ describe("app", () => {
     const { container } = render(() => (
       <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} />
     ));
-    const navs = [...container.querySelectorAll("nav")].map((nav) => [...nav.querySelectorAll("a")].map((a) => a.getAttribute("href")));
+    const navs = [...container.querySelectorAll("nav")].map((nav) => [...nav.querySelectorAll("a:not(.nav-add)")].map((a) => a.getAttribute("href")));
     expect(navs).toEqual([["#/today", "#/tasks"], ["#/ext/people/people", "#/ext/recipes/recipes"]]);
     expect(container.querySelector("nav[aria-labelledby]")!.previousElementSibling!.textContent).toBe("Extensions");
 

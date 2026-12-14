@@ -118,6 +118,7 @@ const DialogContent = <T extends ValidComponent = "div">(
           props.class
         )}
         data-fullscreen={sheet() ? "" : undefined}
+        data-dialog=""
         onOpenAutoFocus={opened}
         onCloseAutoFocus={closed}
         {...rest}

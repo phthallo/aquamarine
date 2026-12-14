@@ -23,6 +23,24 @@ const CUT_NOTE: &str = "\n\n[The page is longer. This is the first part.]";
 /// The text of the page at `url` in at most `limit` characters, or the
 /// sentence that says why there is none. Blocks on DNS and HTTP.
 pub(super) fn run(url: &str, limit: usize) -> Result<String, String> {
+    let page = fetch(url)?;
+    let text = match page.kind {
+        Kind::Html => html_text(&page.body),
+        Kind::Text => page.body.trim().to_string(),
+    };
+    Ok(answer(&page.url, &text, limit))
+}
+
+/// A page as it was answered, after any redirect.
+pub(crate) struct Page {
+    pub(crate) url: String,
+    pub(crate) kind: Kind,
+    pub(crate) body: String,
+}
+
+/// The page at `url`, or the sentence that says why there is none. Blocks
+/// on DNS and HTTP.
+pub(crate) fn fetch(url: &str) -> Result<Page, String> {
     if url.chars().count() > URL_LIMIT {
         return Err("The URL is too long.".into());
     }
@@ -78,12 +96,8 @@ pub(super) fn run(url: &str, limit: usize) -> Result<String, String> {
             .take(MAX_BYTES)
             .read_to_end(&mut bytes)
             .map_err(|_| UNREACHABLE)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let text = match kind {
-            Kind::Html => html_text(&text),
-            Kind::Text => text.trim().to_string(),
-        };
-        return Ok(answer(&url, &text, limit));
+        let body = String::from_utf8_lossy(&bytes).into_owned();
+        return Ok(Page { url, kind, body });
     }
 }
 
@@ -112,7 +126,7 @@ fn redirect(url: &str, location: Option<&str>, followed: usize) -> Result<String
 }
 
 #[derive(Debug, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Html,
     Text,
 }
@@ -263,7 +277,7 @@ fn element_len(rest: &str, name: &str, tag_len: usize) -> Option<usize> {
 /// The text of an HTML page: `script`, `style`, `noscript` and `template`
 /// elements, elements with a `hidden` attribute and comments dropped, tags
 /// stripped, entities decoded, one line for each block of text.
-fn html_text(html: &str) -> String {
+pub(crate) fn html_text(html: &str) -> String {
     // Same byte offsets as `html`, and every offset used below is beside an
     // ASCII character, so the slices fall on character boundaries.
     let lower = html.to_ascii_lowercase();

@@ -79,16 +79,22 @@ async fn accept_invitation(
     .await?
     .ok_or_else(ApiError::not_found)?;
     add_member(&mut tx, account, user.id, MEMBER).await?;
-    let (name, onboarded): (String, bool) =
-        sqlx::query_as("SELECT name, onboarded_at IS NOT NULL FROM accounts WHERE id = $1")
-            .bind(account)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (name, onboarded, setup_pending): (String, bool, bool) = sqlx::query_as(
+        "SELECT a.name, a.onboarded_at IS NOT NULL, \
+         a.onboarded_at IS NOT NULL AND coalesce(m.setup->'done' = 'false'::jsonb, false) \
+         FROM accounts a JOIN memberships m ON m.account_id = a.id \
+         WHERE a.id = $1 AND m.user_id = $2",
+    )
+    .bind(account)
+    .bind(user.id)
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(AccountRef {
         id: account.to_string(),
         name,
         onboarded,
+        setup_pending,
     })
     .into_response())
 }
@@ -300,6 +306,7 @@ pub(crate) async fn create_account(
         id: id.to_string(),
         name: name.into(),
         onboarded: false,
+        setup_pending: false,
     }))
 }
 
@@ -327,9 +334,14 @@ async fn add_member(
         .bind(account)
         .execute(&mut *conn)
         .await?;
+    // Joining a workspace that finished onboarding leaves the member's own
+    // steps to do: an explicit `done: false`, where `{}` means nothing is owed.
     sqlx::query(
-        "INSERT INTO memberships (user_id, account_id, role, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $4) ON CONFLICT (user_id, account_id) DO NOTHING",
+        "INSERT INTO memberships (user_id, account_id, role, created_at, updated_at, setup) \
+         SELECT $1, $2, $3, $4, $4, \
+                CASE WHEN onboarded_at IS NULL THEN '{}'::jsonb ELSE '{\"done\": false}'::jsonb END \
+         FROM accounts WHERE id = $2 \
+         ON CONFLICT (user_id, account_id) DO NOTHING",
     )
     .bind(user)
     .bind(account)
@@ -387,6 +399,8 @@ async fn update(
         id: account.to_string(),
         name,
         onboarded,
+        // The response renames; the caller's own steps are in `/me`.
+        setup_pending: false,
     }))
 }
 

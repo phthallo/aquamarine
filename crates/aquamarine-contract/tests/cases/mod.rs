@@ -66,11 +66,6 @@ pub fn all() -> Vec<Case> {
     .collect()
 }
 
-/// Today in UTC, the seeded workspaces' time zone.
-pub fn today() -> chrono::NaiveDate {
-    chrono::Utc::now().date_naive()
-}
-
 /// Queues one job of `kind` and waits until it has ended.
 pub fn run_job(env: &Env, kind: &str, args: serde_json::Value) -> Outcome {
     let job: i64 = env.scalar(
@@ -99,4 +94,9 @@ pub fn run_job(env: &Env, kind: &str, args: serde_json::Value) -> Outcome {
             Some(false) => std::thread::sleep(std::time::Duration::from_millis(100)),
         }
     }
+}
+
+/// Today in UTC, the seeded workspaces' time zone.
+pub fn today() -> chrono::NaiveDate {
+    chrono::Utc::now().date_naive()
 }

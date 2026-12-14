@@ -139,12 +139,21 @@ interface Running {
   widgets: Map<string, WidgetEntry>;
   commands: Map<string, CommandEntry>;
   views: Map<string, ViewEntry>;
+  // The one row it offers Today's tray, once it may show there.
+  tray: TrayOffer | null;
   seq: number;
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>;
   // Commands the person started that have not finished; workspace.open
   // only works while one runs.
   commandsRunning: number;
 }
+
+export interface TrayOffer { extensionId: string; extensionName: string; id: string; text: string; placeholder: string }
+// What the person said to an extension's tray rows in this workspace, kept
+// by the host so the extension can't ask past it: `notNow` counts "Not now"
+// in a row, and the row stays hidden for the day it was pressed.
+interface TrayAnswers { notNow: number; stopped: boolean; hidden: { id: string; on: string } | null }
+const TRAY_NOT_NOW_LIMIT = 2;
 
 const NO_VIEW: View = { route: "", pageId: null };
 const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes", "ext_choice"];
@@ -626,6 +635,7 @@ export class ExtensionHost extends EventTarget {
     this.store.write(this.key("ext", id), null);
     this.store.write(this.key("ext_origin", id), null);
     this.store.write(this.key("ext_settings", id), null);
+    this.store.write(this.key("ext_tray", id), null);
     this.setList(this.installedKey, this.list(this.installedKey).filter((i) => i !== id));
     this.changed();
   }
@@ -829,7 +839,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), seq: 0, pending: new Map(), commandsRunning: 0 };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), tray: null, seq: 0, pending: new Map(), commandsRunning: 0 };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     if (this.store.read(this.key("ext_registered", id)) !== manifest.version) {
@@ -966,6 +976,7 @@ export class ExtensionHost extends EventTarget {
 
   private register(ext: Running, what: unknown, def: unknown) {
     try {
+      if (what === "tray") return this.offerTray(ext, def);
       const d = obj(def, "registration");
       const name = str(d.name, "name").slice(0, 60);
       if (what === "widget") {
@@ -990,6 +1001,76 @@ export class ExtensionHost extends EventTarget {
       this.errors.set(ext.manifest.id, (e as Error).message);
       this.changed();
     }
+  }
+
+  // `null` withdraws the row. With `solo`, the row only shows in a workspace
+  // with one member, for a question whose answer is the person's own.
+  private offerTray(ext: Running, def: unknown) {
+    if (def === null) {
+      ext.tray = null;
+      return this.changed();
+    }
+    const d = obj(def, "tray row");
+    const id = str(d.id, "tray row id");
+    if (!KIND.test(id)) throw new Error("tray row id must be lowercase letters, digits and dashes");
+    const offer: TrayOffer = {
+      extensionId: ext.manifest.id, extensionName: ext.manifest.name, id,
+      text: str(d.text, "tray row text").slice(0, 200),
+      placeholder: typeof d.placeholder === "string" ? d.placeholder.slice(0, 80) : ""
+    };
+    if (d.solo !== true) {
+      ext.tray = offer;
+      return this.changed();
+    }
+    void this.store.alone().then((alone) => {
+      if (!alone || this.running.get(ext.manifest.id) !== ext) return;
+      ext.tray = offer;
+      this.changed();
+    });
+  }
+
+  private trayAnswers(id: string): TrayAnswers {
+    try {
+      const saved = JSON.parse(this.store.read(this.key("ext_tray", id)) || "null");
+      if (saved && typeof saved === "object") return { notNow: Number(saved.notNow) || 0, stopped: saved.stopped === true, hidden: saved.hidden ?? null };
+    } catch { /* starts over */ }
+    return { notNow: 0, stopped: false, hidden: null };
+  }
+
+  private saveTrayAnswers(id: string, answers: TrayAnswers) {
+    this.store.write(this.key("ext_tray", id), JSON.stringify(answers));
+    this.changed();
+  }
+
+  // The rows Today's tray shows: none from an extension the person told to
+  // stop, or after "Not now" twice in a row, and none hidden for today.
+  trayRows(today: string): TrayOffer[] {
+    return [...this.running.values()].flatMap((ext) => {
+      const offer = ext.tray;
+      if (!offer) return [];
+      const answers = this.trayAnswers(ext.manifest.id);
+      if (answers.stopped || answers.notNow >= TRAY_NOT_NOW_LIMIT) return [];
+      if (answers.hidden?.id === offer.id && answers.hidden.on === today) return [];
+      return [offer];
+    });
+  }
+
+  async answerTray(extensionId: string, rowId: string, text: string) {
+    const ext = this.running.get(extensionId);
+    if (!ext) throw new Error(NOT_RUNNING);
+    if (ext.tray?.id !== rowId) throw new Error("That question was replaced. Look in the tray again.");
+    await this.ask(ext, { t: "tray", row: rowId, text: text.slice(0, 4000) }, COMMAND_TIMEOUT);
+    if (ext.tray?.id === rowId) ext.tray = null;
+    this.saveTrayAnswers(extensionId, { ...this.trayAnswers(extensionId), notNow: 0, hidden: null });
+  }
+
+  trayNotNow(extensionId: string, rowId: string, today: string) {
+    const answers = this.trayAnswers(extensionId);
+    this.saveTrayAnswers(extensionId, { ...answers, notNow: answers.notNow + 1, hidden: { id: rowId, on: today } });
+  }
+
+  trayStop(extensionId: string) {
+    this.saveTrayAnswers(extensionId, { ...this.trayAnswers(extensionId), stopped: true });
   }
 
   private ask(ext: Running, message: Record<string, unknown>, timeout = CALL_TIMEOUT) {
@@ -1670,6 +1751,9 @@ const HANDLERS: Record<string, Handler> = {
   async "files.delete"(ext, [handle]) {
     await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
     forgetImage(ext.manifest.id, handle);
+  },
+  async "web.recipe"(ext, [url]) {
+    return ext.api.post("/web/recipe", { url: str(url, "url") });
   }
 };
 

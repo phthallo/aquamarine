@@ -64,6 +64,7 @@ pub mod suggestion_decisions;
 pub mod tasks;
 pub mod views;
 pub mod web_app;
+pub mod web_recipes;
 pub mod workflow_conditions;
 pub mod workflow_keys;
 pub mod workflow_starts;
@@ -232,8 +233,9 @@ async fn me_payload(
     prefs: &Value,
 ) -> Result<Me, ApiError> {
     let accounts = sqlx::query(
-        "SELECT a.id, a.name, a.onboarded_at IS NOT NULL AS onboarded FROM accounts a \
-         JOIN memberships m ON m.account_id = a.id \
+        "SELECT a.id, a.name, a.onboarded_at IS NOT NULL AS onboarded, \
+         a.onboarded_at IS NOT NULL AND coalesce(m.setup->'done' = 'false'::jsonb, false) AS setup_pending \
+         FROM accounts a JOIN memberships m ON m.account_id = a.id \
          WHERE m.user_id = $1 ORDER BY m.created_at, a.id",
     )
     .bind(ctx.user.id)
@@ -245,6 +247,7 @@ async fn me_payload(
             id: row.try_get::<uuid::Uuid, _>("id")?.to_string(),
             name: row.try_get("name")?,
             onboarded: row.try_get("onboarded")?,
+            setup_pending: row.try_get("setup_pending")?,
         })
     })
     .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -294,6 +297,15 @@ async fn me_payload(
         .and_then(|r| usize::try_from(r).ok())
         .and_then(|r| ROLES.get(r))
         .unwrap_or(&"member");
+    let setup_pending: bool = sqlx::query_scalar(
+        "SELECT coalesce(setup->'done' = 'false'::jsonb, false) FROM memberships \
+         WHERE user_id = $1 AND account_id = $2",
+    )
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .unwrap_or(false);
     Ok(Me {
         user: User {
             id: ctx.user.id.to_string(),
@@ -308,6 +320,7 @@ async fn me_payload(
             name: ctx.account.name,
             onboarded: ctx.account.onboarded_at.is_some(),
             role: role.to_string(),
+            setup_pending: ctx.account.onboarded_at.is_some() && setup_pending,
             preferences: preferences::all(prefs),
         },
         accounts,

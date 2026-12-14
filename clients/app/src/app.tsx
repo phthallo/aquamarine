@@ -45,7 +45,7 @@ export function screenFor(store: Store) {
   if (!store.hasWorkspace) return "workspaces";
   if (store.vault?.needsFolder) return "folder";
   if (store.workspacePending) return "loading";
-  if (store.needsOnboarding) return "onboarding";
+  if (store.needsOnboarding || store.needsMemberSetup) return "onboarding";
   return "shell";
 }
 
