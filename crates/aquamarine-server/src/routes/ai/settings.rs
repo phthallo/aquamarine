@@ -86,7 +86,8 @@ async fn payload(
         providers,
         servers: servers(conn, user, zone).await?,
         web_search: web_search::find(conn, user).await?.map(|s| s.json()),
-        ai_instructions: instructions(conn, user).await?,
+        ai_instructions: saved_instructions(conn, user).await?.unwrap_or_default(),
+        ai_instructions_default: DEFAULT_INSTRUCTIONS.to_string(),
         ai_about_me: about_me(conn, user).await?,
         decision_format: decision.format().to_string(),
         decision_base_url: decision.base_url().map(str::to_string),
@@ -100,17 +101,26 @@ async fn payload(
     })
 }
 
-/// The instructions the user saved, or the default ones.
+async fn saved_instructions(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT ai_instructions FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_one(&mut *conn)
+        .await
+}
+
+/// The instructions the user saved, or the default ones when they saved
+/// none or cleared the field.
 pub(super) async fn instructions(
     conn: &mut PgConnection,
     user: Uuid,
 ) -> Result<String, sqlx::Error> {
-    let saved: Option<String> =
-        sqlx::query_scalar("SELECT ai_instructions FROM users WHERE id = $1")
-            .bind(user)
-            .fetch_one(&mut *conn)
-            .await?;
-    Ok(saved.unwrap_or_else(|| DEFAULT_INSTRUCTIONS.to_string()))
+    Ok(saved_instructions(conn, user)
+        .await?
+        .filter(|text| !params::blank(text))
+        .unwrap_or_else(|| DEFAULT_INSTRUCTIONS.to_string()))
 }
 
 /// What the user wrote about themselves, or "".

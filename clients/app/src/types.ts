@@ -679,6 +679,8 @@ export interface AiSettings {
   servers: AiServer[];
   web_search: AiWebSearch | null;
   ai_instructions: string;
+  // What the assistant follows while ai_instructions is empty.
+  ai_instructions_default?: string;
   // What the member wrote about themselves for the assistant; "" when
   // nothing. An older server leaves it out.
   ai_about_me?: string;
