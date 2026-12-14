@@ -19,7 +19,7 @@ import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
-import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
+import { render, properties, setProperties, outline, wordCount, propertyFields } from "../markdown";
 import { aiNoteKind, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
 import { aiSuggestionsOn, noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
@@ -826,10 +826,12 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
+  // Read several times for every keystroke.
+  const fields = createMemo(() => propertyFields(props.body));
   const suggest = suggestSource(props.store, props.nav, {
     pageId: () => props.pageId,
-    self: () => [props.title, ...derivedFields(props.body).aliases],
-    anchor: () => noteDay(props.title, derivedFields(props.body).date),
+    self: () => [props.title, ...fields().aliases],
+    anchor: () => noteDay(props.title, fields().date),
     note: () => ({ title: props.title, body: props.body }),
     open: props.onOpen
   });
