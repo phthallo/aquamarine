@@ -718,6 +718,40 @@ export function Shell(props: { store: Store }) {
   };
   let side: HTMLElement | undefined;
   let app: HTMLDivElement | undefined;
+  let workspaceButton: HTMLButtonElement | undefined;
+  // Escape returns focus to the workspace name; a click elsewhere keeps it there.
+  let escapedMenu = false;
+  const accountsCurrentFirst = () => [...store().accounts].sort((a, b) => Number(b.id === s.accountId) - Number(a.id === s.accountId));
+  const workspaceMenu = () => (
+    <>
+      <div class="workspace-list">
+        <For each={accountsCurrentFirst()}>{(a) => (
+          <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
+            <span class="name">
+              {a.name}
+              <Show when={store().vault?.available}>
+                <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
+                  {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}
+                </Show>
+              </Show>
+            </span>
+            <Show when={a.id === s.accountId}><Check size={14} /></Show>
+          </button>
+        )}</For>
+      </div>
+      <For each={store().me?.invitations || []}>{(invite) => (
+        <div class="workspace-invitation">
+          <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
+          <Button size="sm" onClick={async () => { setMenuOpen(false); if (await confirmLeave(s, "Switch")) void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
+          <Button size="sm" variant="ghost" onClick={() => void attempt(() => s.declineInvitation(invite.id))}>Decline</Button>
+        </div>
+      )}</For>
+      <div class="workspace-actions">
+        <button type="button" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}><Plus size={14} aria-hidden="true" />New workspace…</button>
+        <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Members and folder")}`); }}><Settings size={14} aria-hidden="true" />Workspace settings</button>
+      </div>
+    </>
+  );
   createEffect(() => {
     if (!chatOpen() || !narrow()) return;
     const tray = app?.querySelector<HTMLElement>(":scope > .today-tray");
@@ -758,8 +792,8 @@ export function Shell(props: { store: Store }) {
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" classList={{ rail: rail() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
-        <div class="head">
-          <button class="workspace" onClick={() => setMenuOpen(true)} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
+        <div class="head" classList={{ stacked: !narrow() && !rail() }}>
+          <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
@@ -922,34 +956,16 @@ export function Shell(props: { store: Store }) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>
+      {/* Desktop: a menu under the workspace name. Phones: a sheet. */}
+      <Popover open={!narrow() && menuOpen()} onOpenChange={setMenuOpen} anchorRef={() => workspaceButton} placement="bottom-start" gutter={4}>
+        <PopoverContent class="workspace-menu" aria-label="Workspaces" onInteractOutside={(e: Event) => { if (workspaceButton?.contains(e.target as Node)) e.preventDefault(); }} onEscapeKeyDown={() => { escapedMenu = true; }} onCloseAutoFocus={(e: Event) => { e.preventDefault(); if (escapedMenu) workspaceButton?.focus(); escapedMenu = false; }}>
+          {workspaceMenu()}
+        </PopoverContent>
+      </Popover>
+      <Dialog open={narrow() && menuOpen()} onOpenChange={setMenuOpen}>
         <DialogContent>
           <DialogTitle>Workspaces</DialogTitle>
-          <div class="workspace-list">
-            <For each={store().accounts}>{(a) => (
-              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
-                <span class="name">
-                  {a.name}
-                  <Show when={store().vault?.available}>
-                    <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
-                      {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}
-                    </Show>
-                  </Show>
-                </span>
-                <Show when={a.id === s.accountId}><Check size={14} /></Show>
-              </button>
-            )}</For>
-          </div>
-          <For each={store().me?.invitations || []}>{(invite) => (
-            <div class="workspace-invitation">
-              <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
-              <Button size="sm" onClick={async () => { setMenuOpen(false); if (await confirmLeave(s, "Switch")) void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
-              <Button size="sm" variant="ghost" onClick={() => void attempt(() => s.declineInvitation(invite.id))}>Decline</Button>
-            </div>
-          )}</For>
-          <div class="row">
-            <Button variant="outline" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}>New workspace</Button>
-          </div>
+          {workspaceMenu()}
         </DialogContent>
       </Dialog>
       <NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} />
