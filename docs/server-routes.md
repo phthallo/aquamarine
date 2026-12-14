@@ -446,8 +446,7 @@ pushes. The Google Calendar pull is unit 25's `Integrations::SyncJob`.
 
 Cases: `settings/tags`, `settings/tags-rename-and-refusals`,
 `settings/webhooks`, `settings/webhooks-refusals`,
-`settings/webhooks-delivery`, `settings/ask`,
-`settings/ask-key-kept-and-cleared`. Webhook routes only store the webhook;
+`settings/webhooks-delivery`. Webhook routes only store the webhook;
 delivery happens from the record callbacks described above.
 
 - [x] GET /api/v1/settings/tags
@@ -461,8 +460,8 @@ delivery happens from the record callbacks described above.
 - [x] POST /api/v1/settings/webhooks
 - [x] PATCH and PUT /api/v1/settings/webhooks/:id
 - [x] DELETE /api/v1/settings/webhooks/:id
-- [x] GET /api/v1/settings/ask
-- [x] PATCH and PUT /api/v1/settings/ask
+- [x] GET /api/v1/settings/ask (answers `ai_enabled` and `answering`, the
+  member's own model that answers, or null; `PATCH` and `PUT` no longer exist)
 
 Delivery (`webhooks.rs`) matches `DeliverWebhookJob`: the same body, key
 order, `Content-Type`, `X-Aquamarine-Event` and
@@ -494,7 +493,7 @@ Run Rust with `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS=1` for that case
 `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
 `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` set to
 `aquamarine-test-key-not-for-production` (Rails' test fallback) for the
-`settings/ask` cases. The Ask key is read and written with
+cases that save a model key. Model keys are read and written with
 ActiveRecord encryption (`encryption.rs`).
 
 ### Unit 12: Members, invitations, export and import

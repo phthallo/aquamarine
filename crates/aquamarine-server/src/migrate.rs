@@ -321,6 +321,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261213130000_allow_file_suggestion_decisions.sql"),
     ),
     (
+        "20261214100000",
+        include_str!("../migrations/20261214100000_drop_ai_api_key_from_accounts.sql"),
+    ),
+    (
         "20261214120000",
         include_str!("../migrations/20261214120000_create_instance_stats.sql"),
     ),

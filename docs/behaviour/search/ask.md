@@ -2,11 +2,11 @@
 
 ## Summary
 
-Ask answers a question from the user's notes. On the Search screen the user types a question and presses the Ask button; the server picks the notes whose text matches the question, sends their text to Anthropic with the workspace's own key, and the answer appears with the notes it came from. Ask is off by default and set up in [ask key](../settings/ask-key.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)).
+Ask answers a question from the user's notes. On the Search screen the user types a question and presses the Ask button; the server picks the notes whose text matches the question, sends their text to one of the asking member's own models, and the answer appears with the notes it came from. Ask needs "Use AI" on and a saved model, and the member can pick which model answers in [search answers](../settings/search-answers.md). It is separate from the AI bar ([ai bar](../ai/ai-bar.md)), though both use the member's models.
 
 ## The simple case
 
-The owner has turned Ask on and saved a key. The user types "what did we decide about pricing?" in Search and presses the Ask button. The button shows "Asking". After a few seconds a formatted answer appears, with a "Sources" list of the notes it used.
+The user has "Use AI" on and a saved model. The user types "what did we decide about pricing?" in Search and presses the Ask button. The button shows "Asking". After a few seconds a formatted answer appears, with a "Sources" list of the notes it used.
 
 ## The interaction, event by event
 
@@ -23,7 +23,7 @@ stateDiagram-v2
 
 ### Starting
 
-The Ask button shows only when the workspace has answers turned on and a key saved. The screen reads this from `/settings/ask` and reads it again when the device is back online. Pressing the button with text asks. The button is disabled when the box is empty, while a question is in flight and while the device is offline, where its tooltip reads "Asking needs the server". Enter never asks: it opens the first result, or does nothing when there are none ([search](search.md)).
+The Ask button shows only when the member's "Use AI" is on and the member has a model. The screen reads this from `/settings/ask` and reads it again when the device is back online. When "Use AI" is on and the member has no model, typing in the search box shows the line "Set up a model to get answers." with the link "Settings, Models" (`#/settings/models-and-tools/models`). When "Use AI" is off, neither the button nor the line shows. Pressing the button with text asks. The button is disabled when the box is empty, while a question is in flight and while the device is offline, where its tooltip reads "Asking needs the server". Enter never asks: it opens the first result, or does nothing when there are none ([search](search.md)).
 
 ### Ending at once
 
@@ -35,7 +35,7 @@ While the server works the button shows "Asking". Typing again is allowed and do
 
 ### While extended
 
-The server chooses at most 8 active notes whose title and text together contain every non-trivial word of the question (English full-text search with word stemming), best match first. Archived notes, folders and sections are not used. Each note is cut to 6000 characters. If no note matches, nothing is sent to the model. A sealed note's text is not readable on the server, so in an encrypted workspace it adds nothing ([privacy model](../../privacy-model.md)). The model is told to use only the notes given and to name them in square brackets.
+The server chooses at most 8 active notes whose title and text together contain every non-trivial word of the question (English full-text search with word stemming), best match first. Archived notes, folders and sections are not used. Each note is cut to 6000 characters. If no note matches, nothing is sent to the model. A sealed note's text is not readable on the server, so in an encrypted workspace it adds nothing ([privacy model](../../privacy-model.md)). The model is told to use only the notes given and to name them in square brackets. The answering model is the one set as `ask_model` when it is one of the member's own models; otherwise it is the one chosen under "Models" (the selected one, or the oldest). The request streams from the provider, so a long answer fails only when the provider stops sending, not after a fixed time.
 
 ### Finishing
 
@@ -43,14 +43,15 @@ The answer shows as formatted text above the search results, which stay visible 
 
 When nothing in the notes matched, the server answers 422 "Nothing in your notes matched." and the screen shows that message in place of an answer. The server's note list is not shown.
 
-When the workspace has not turned Ask on or has no key, the server answers 403 and the screen says "Answers in search need a key. Add one under Settings, Search answers." with a link to the "Search answers" subpage of the "Models and tools" tab; the Ask button is hidden from then on, until the screen is rebuilt. This happens only when the setting changed after the screen read it, because the button is otherwise not shown. A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other failures show the server's message in place of the answer: "The model key was rejected. Check it in Settings > Models and tools.", "The model declined to answer that.", "Could not reach the model. Try again in a moment." or "The model returned an error (<status>)." The server retries a failed call to the model twice before giving up. The question and answer are not kept; leaving the screen loses them.
+When the member's "Use AI" is off, the server answers 403 "Turn on Use AI in Settings > Behaviour first."; when the member has no model, it answers 403 "Set up a model to get answers." On a 403 the screen reads `/settings/ask` again, so the Ask button goes away and the line "Set up a model to get answers." shows if it applies. This happens only when the setting changed after the screen read it, because the button is otherwise not shown. A blank question is refused with 422 "Ask something first." A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other failures show the provider's message in place of the answer, worded as in the AI bar, for example "<name> rejected the key. Check it in Settings > Models and tools." The question and answer are not kept; leaving the screen loses them.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Ask on, key saved | Asks. | No effect. |
-| Ask off or no key | No Ask button. | No effect. |
+| "Use AI" on, a model saved | Asks. | No effect. |
+| "Use AI" on, no model | No Ask button; the line "Set up a model to get answers." shows while typing. | No effect. |
+| "Use AI" off | No Ask button and no line. | No effect. |
 | Token with `read:notes` | May ask. Without it, refused. | No effect. |
 | Encrypted workspace | Sealed notes add nothing. | No effect. |
 | Narrow window | Same. | No effect. |
@@ -74,7 +75,7 @@ When the workspace has not turned Ask on or has no key, the server answers 403 a
 
 ## Interactions with other systems
 
-**Permissions.** Owner sets the key; any member may ask once on.
+**Permissions.** Any member may ask once "Use AI" is on and they have a model. Each member's questions run on their own models; no workspace key exists. A workspace key saved before this change moved to the workspace's owner as their own Anthropic model, named "Anthropic", with the workspace's old model, and became their model that answers (migration `20261214100000`, contract case `ai/ask-key-moves-to-owner`). An owner who already had an Anthropic model kept theirs, and the workspace key was dropped.
 
 **Encryption.** Sealed notes do not reach the model.
 
@@ -94,21 +95,21 @@ When the workspace has not turned Ask on or has no key, the server answers 403 a
 
 **Extensions.** No interaction.
 
-**AI and MCP.** The AI bar has its own model and key.
+**AI and MCP.** Ask uses the member's models from "Models" ([models and servers](../ai/models-and-servers.md)), the same ones as the AI bar, with the same provider error messages.
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** Ask on or off, the model and the key ([ask key](../settings/ask-key.md)).
+**Preferences.** The member's "Use AI" switch and `ask_model`, which model answers ([search answers](../settings/search-answers.md)).
 
 ## Edge cases
 
-- Ask sends note text to Anthropic whenever it is on.
+- Ask sends note text to the member's chosen model provider whenever it is on.
 - A long question can match nothing because one of its words is in no note, even when other words match. Wording that differs from the note's ("cost" for "pricing") does not match. The user then sees the 422 message, not an answer.
-- Several questions in a row each spend the key; the limit is 20 a minute per person.
+- Several questions in a row each spend the member's own key; the limit is 20 a minute per person.
 
 ## Open questions and verification
 
 - Not confirmed: what a sealed note contributes to the notes the server picks.
-- Kept tests: `clients/app/test/search.test.tsx` "does nothing on Enter when nothing matches, and hides Ask without a key"; "keeps the results under an answer from the Ask button". Server, `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/ask-refusals` (including the 403 "ask not set up" and the 422 when nothing matches). The settings rows are owned by [ask key](../settings/ask-key.md).
+- Kept tests: `clients/app/test/search.test.tsx` "does nothing on Enter when nothing matches"; "offers Ask only on a model of the member's own, and says where to add one while Use AI is on"; "keeps the results under an answer from the Ask button". Server, `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/ask-key-moves-to-owner`; `ai/ask-own-model` (including the two 403 refusals and the 422 when nothing matches). The settings page is owned by [search answers](../settings/search-answers.md).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -57,13 +57,6 @@ export const PREFERENCE_GROUPS = [
       { key: "weekly_report_email", label: "Email the weekly report on Sunday", type: "check" },
       { key: "sync_interval_minutes", label: "Sync integrations every", type: "number", min: 5, max: 120, unit: "min" }
     ]
-  },
-  {
-    name: "Search answers",
-    fields: [
-      { key: "ai_enabled", label: "Answer questions about this workspace with Claude", type: "check" },
-      { key: "ai_model", label: "Model", type: "text" }
-    ]
   }
 ];
 

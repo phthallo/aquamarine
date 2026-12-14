@@ -9,14 +9,14 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 | Heading | Tabs | Owning documents |
 |---|---|---|
 | "You" | "General", "Appearance", "Workday" | This document; the theme editor on "Appearance" is in [theme](theme.md) |
-| "AI" | "Behaviour", "Models and tools", "History" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [AI history](../ai/ai-history.md); the key row is in [ask key](ask-key.md) |
+| "AI" | "Behaviour", "Models and tools", "History" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [AI history](../ai/ai-history.md); the Search answers page is in [search answers](search-answers.md) |
 | "Workspace" | "Members and folder" ("Members" on the web, which has no workspace folder), "Tags", "Integrations", "Extensions", "Data" | [members](members.md), [tags](tags.md), [connections](connections.md), [manage extensions](../extensions/manage-extensions.md), [workspaces](../start/workspaces.md) |
 | "Account" | "Sign-in and devices", "Encryption", "About" | [passkeys and devices](passkeys-and-devices.md), [webhooks](webhooks.md), [sign out](../start/sign-out.md); "About" is described below |
 
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
-- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, and the two report emails.
-- **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Focus length, Default task length), "Tasks from the journal", the integration sync interval and the "Search answers" settings.
+- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails and the model that answers on the Search page (`ask_model`).
+- **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Focus length, Default task length), "Tasks from the journal" and the integration sync interval.
 
 Every member can change their own. Only the owner and admins can change the workspace's; a plain member sees those controls greyed out under "Only the workspace owner and admins can change these." ([members](members.md) for roles).
 
@@ -141,7 +141,7 @@ The two "Email" rows sit in their own group headed "Email", below the rows above
 
 **"Models and tools" tab.** The tab holds only rows that open subpages: "Models", "Decision model", "Workflows", "Web search", "MCP servers" and "Search answers". Each list is on its own subpage ([models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [workflows](../workflows.md)).
 
-**"Models and tools" tab, "Search answers" subpage.** The line "A workspace setting for every member, on an Anthropic key the workspace shares. Your models under "Models" are only yours." comes first. Then "Answer questions typed on the Search page" (switch, default off), "Model" (shown only while the switch is on; text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
+**"Models and tools" tab, "Search answers" subpage.** The line "Questions typed on the Search page are answered from your notes by one of your own models." comes first. Then, with "Use AI" off, "Turn on Use AI under Behaviour to get answers."; with "Use AI" on and no models, "Set up a model under Models to get answers."; otherwise the row "Model that answers", a select whose first option is "Same as Models (<chosen model's name>)" (blank value) followed by one option "<name> · <model>" per model. Choosing saves `ask_model`, each member's own preference: the id of one of the member's own models, or blank. An id that is not one of the member's own models is ignored. The server refuses a value that is neither blank nor a UUID with 422 "Ask model is invalid". Every member can change it. Ask works only when "Use AI" is on and the member has a model ([search answers](search-answers.md), [ask](../search/ask.md)).
 
 **"About" tab.** It changes no preference. It shows the "Client" and "Server" versions ("Loading" until the server answers, "Unreachable" if it does not). On the web app, when the server's version differs from the page's, a row "The server has a different version" offers "Reload". On the desktop app, a server newer than the app shows "The server is newer than this app". Under "Sync" a row named after the server's address shows the sync state as its hint ("Offline", "Syncing", or "Synced <time>", with ", N waiting to send" when writes are queued) and a "Sync now" button that reads "Syncing" and is disabled while a sync runs. Under the heading "Developer" two rows open subpages: "Webhooks" ([webhooks](webhooks.md)) and "Diagnostics", which holds "Copy diagnostics" and "Recent failures". "MCP clients" is the last row of the "Sign-in and devices" tab ([MCP server](../external/mcp-server.md)). The decision model is on the "Models and tools" tab, and the extension sources are in the "Sources" group at the end of the "Extensions" tab ([manage extensions](../extensions/manage-extensions.md)).
 
@@ -200,7 +200,7 @@ After any of these the user is left on the Settings screen, or the screen they w
 
 **Extensions.** Extensions can read the workspace's time zone. Font, density, panels and the theme apply to extension views and widgets; custom CSS applies only if the switch "Apply it to extension views and widgets" is on ([theme](theme.md)).
 
-**AI and MCP.** The switch and "Model" on the "Search answers" subpage are what Ask uses. An MCP client with `write:settings` can change any preference its user may change.
+**AI and MCP.** The member's "Use AI" switch and `ask_model` decide which model Ask uses. An MCP client with `write:settings` can change any preference its user may change.
 
 **Notifications and webhooks.** The two report emails are switched under "Email" on the "Workday" tab, by each member for themselves. Changing a preference writes to the change feed so other devices read it; no webhook fires for it.
 

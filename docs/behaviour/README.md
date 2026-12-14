@@ -246,7 +246,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - settings/passkeys-and-devices.md: passkeys, signed-in devices.
 - settings/webhooks.md: adding, disabling, enabling and removing webhooks. There is no test delivery.
 - settings/connections.md: connecting Slack, Todoist and Google Calendar.
-- settings/ask-key.md: the key used for Ask.
+- settings/search-answers.md: which of the member's own models answers on the Search page.
 
 ### Encryption
 
@@ -382,7 +382,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | settings/passkeys-and-devices | drafted |
 | settings/webhooks | drafted |
 | settings/connections | drafted |
-| settings/ask-key | drafted |
+| settings/search-answers | drafted |
 | encryption/account-key | drafted |
 | encryption/approve-a-device | drafted |
 | encryption/encrypt-a-collection | drafted |

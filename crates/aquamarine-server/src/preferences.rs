@@ -30,6 +30,7 @@ const MEMBER_KEYS: &[&str] = &[
     "sidebar",
     "extensions",
     "workflow_fallback",
+    "ask_model",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -71,7 +72,6 @@ pub(crate) fn split(merged: &Value) -> (Value, Value) {
 const BOOLEANS: &[&str] = &[
     "daily_report_email",
     "weekly_report_email",
-    "ai_enabled",
     "double_click_new_tab",
     "custom_css_in_extensions",
 ];
@@ -109,7 +109,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 37] {
+fn defaults() -> [(&'static str, Value); 36] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -138,8 +138,6 @@ fn defaults() -> [(&'static str, Value); 37] {
         ("double_click_ms", json!(225)),
         ("custom_css", json!("")),
         ("custom_css_in_extensions", json!(false)),
-        ("ai_enabled", json!(false)),
-        ("ai_model", json!("claude-opus-5-5")),
         ("task_filter", json!({})),
         ("layout", json!({})),
         ("today_dashboard", json!({})),
@@ -160,6 +158,9 @@ fn defaults() -> [(&'static str, Value); 37] {
         // "Run workflows while my devices are off", by
         // "<extension_id>|<collection>": false when off, missing when on.
         ("workflow_fallback", json!({})),
+        // The member's model that answers on the Search page, by id;
+        // blank means their chosen one.
+        ("ask_model", json!("")),
     ]
 }
 
@@ -338,13 +339,9 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     if !style.is_match(&text("theme_style")) {
         add("theme_style", "is invalid");
     }
-    let model = text("ai_model");
-    let word = regex::Regex::new(r"^[A-Za-z0-9_.-]+$").expect("a valid pattern");
-    if !word.is_match(&model) {
-        add("ai_model", "is invalid");
-    }
-    if model.chars().count() > 80 {
-        add("ai_model", "is too long (maximum is 80 characters)");
+    let asks = text("ask_model");
+    if !asks.is_empty() && uuid::Uuid::parse_str(&asks).is_err() {
+        add("ask_model", "is invalid");
     }
     for (key, max) in [
         ("layout", 50_000),
@@ -451,7 +448,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 37);
+        assert_eq!(prefs.len(), 36);
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);

@@ -597,11 +597,11 @@ export interface ImportResult {
   failed_files?: number;
 }
 
+// Whether the member can ask on the Search page, and which of their own
+// models answers; null when they have none set up.
 export interface AskSettings {
   ai_enabled: boolean;
-  ai_model: string;
-  key_set: boolean;
-  key_hint: string | null;
+  answering: { id: string; name: string; model: string } | null;
 }
 
 // A model endpoint the user added for the AI bar. The key never comes back.
