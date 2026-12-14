@@ -837,9 +837,10 @@ describe("the aquamarine object", () => {
     // A fresh launch of the app on the same device and workspace.
     const launch = async (store: Store) => { const h = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }); await h.load(); return h; };
     const asked = (store: Store, host: ExtensionHost) => host.trayRows(store.today!.date).map((r) => r.text);
-    async function personal(options: Record<string, unknown> = {}) {
+    const questions = (store: Store) => (store.me?.account.preferences?.extension_state as any)?.personal?.state?.questions;
+    async function personal(options: Record<string, unknown> = {}, on = 3) {
       vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(day(3));
+      vi.setSystemTime(day(on));
       const made = await workspace(undefined, options);
       await made.host.install((await made.host.index()).find((e) => e.id === "personal")!);
       await made.host.enable("personal", false, "none");
@@ -876,13 +877,11 @@ describe("the aquamarine object", () => {
     });
 
     it("after the first week asks one a week", async () => {
-      const { store, host } = await personal();
-      await vi.waitFor(() => expect(asked(store, host)).toHaveLength(1));
-      store.write("ext_settings:a1:personal", JSON.stringify({ questions: { first: "2026-11-01", shown: "2026-11-10", answered: ["people"], answeredOn: "2026-11-10" } }));
-      vi.setSystemTime(day(16));
-      const early = await launch(store);
+      const state = { personal: { state: { questions: { first: "2026-11-01", shown: "2026-11-10", answered: ["people"], answeredOn: "2026-11-10" } } } };
+      const { store, host } = await personal({ preferences: { extension_state: state } }, 16);
       await settle();
-      expect(asked(store, early)).toEqual([]);
+      await settle();
+      expect(asked(store, host)).toEqual([]);
       vi.setSystemTime(day(17));
       const due = await launch(store);
       await vi.waitFor(() => expect(asked(store, due)).toEqual(["What city or town do you live in?"]));
@@ -914,10 +913,56 @@ describe("the aquamarine object", () => {
         { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" },
         { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-01T10:00:00Z" }
       ] });
-      await vi.waitFor(() => expect(store.read("ext_settings:a1:personal")).toContain("shown"));
+      await vi.waitFor(() => expect(questions(store)?.shown).toBe("2026-11-03"));
       await settle();
       await settle();
       expect(asked(store, host)).toEqual([]);
+      expect(await host.renderView("personal", "personal", "")).not.toContain("Questions");
+    });
+
+    it("carries on from what another device asked, and asks nothing before this one syncs", async () => {
+      const { server, store, host } = await personal();
+      await vi.waitFor(() => expect(asked(store, host)).toHaveLength(1));
+      await store.flush();
+      const other = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await other.refresh();
+      const otherHost = await launch(other);
+      await otherHost.install((await otherHost.index()).find((e) => e.id === "personal")!);
+      await otherHost.enable("personal", false, "none");
+      await vi.waitFor(() => expect(asked(other, otherHost)).toEqual(["Who are the people you see or talk to most?"]));
+      await otherHost.answerTray("personal", "people", "Sam, my sister");
+      await other.flush();
+
+      // This device launches again and has not reached the server yet.
+      vi.setSystemTime(day(4));
+      const relaunched = new Store(store.storage, { fetch: server.fetch });
+      const before = server.state.requests.length;
+      const unsynced = await launch(relaunched);
+      for (let i = 0; i < 4; i++) await settle();
+      expect(unsynced.trayRows("2026-11-04")).toEqual([]);
+      expect(server.state.requests.slice(before).some((r: any) => r.method === "PATCH" && r.path === "/me")).toBe(false);
+      await relaunched.refresh();
+      await vi.waitFor(() => expect(unsynced.trayRows("2026-11-04").map((r) => r.id)).toEqual(["home"]));
+      expect(questions(relaunched)).toMatchObject({ first: "2026-11-03", answered: ["people"] });
+      unsynced.trayStop("personal");
+      await relaunched.flush();
+
+      await other.refresh();
+      const later = await launch(other);
+      for (let i = 0; i < 4; i++) await settle();
+      expect(later.trayRows("2026-11-04")).toEqual([]);
+    });
+
+    it("lists the unanswered questions on the Personal tab and saves an answer to the memory note", async () => {
+      const { server, host } = await personal();
+      await vi.waitFor(async () => expect(await host.renderView("personal", "personal", "")).toContain("12 questions left for your memory note."));
+      expect(await host.renderView("personal", "personal", "questions")).toContain("What city or town do you live in?");
+      const done = await host.viewAction("personal", "personal", "answer_question", { question: "home", answer: "Leeds" }, "questions");
+      expect(done.toast).toMatchObject({ text: "Saved to your memory note" });
+      expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("## Where I live\n\nLeeds\n");
+      const page = await host.renderView("personal", "personal", "questions");
+      expect(page).not.toContain("What city or town do you live in?");
+      expect(page).toContain("Who are the people you see or talk to most?");
     });
   });
 
@@ -1929,6 +1974,19 @@ describe("extension tabs", () => {
     const sealed = JSON.parse(await cc.decrypt(pagesKey, post.ciphertext, cc.recordAad("a1", CORE, "pages", post.id, 1)));
     expect(sealed).toEqual({ title: "Untitled", body: "---\ntags: [personal]\ncategory: theme\n---\n\n" });
     expect(opened).toEqual([`page/${post.id}`]);
+  });
+
+  it("sends an extension's saved state only encrypted where notes are encrypted", async () => {
+    const { host, server, store } = await community("personal");
+    await encryptPages(server, store, "Lunch with Anna");
+    const from = server.state.requests.length;
+    const note = await host.call("personal", "notes.get", [server.state.pages[0].id]) as { body: string };
+    await host.call("personal", "state.set", [{ copied: note.body }]);
+    await store.flush();
+    const sent = server.state.requests.slice(from).filter((r: any) => r.method === "PATCH" && r.path === "/me" && r.body?.preferences?.extension_state);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const r of sent) expect(JSON.stringify(r.body)).not.toContain("Lunch with Anna");
+    expect(await host.call("personal", "state.get", [])).toEqual({ copied: "Lunch with Anna" });
   });
 
   it("files new Personal pages and the pages a finished daily update made into the chosen folder, on this device where notes are encrypted", async () => {
