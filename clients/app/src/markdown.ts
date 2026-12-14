@@ -558,12 +558,17 @@ function list(value: string | undefined) {
 // What the server parses from a body (Page#apply_frontmatter), for a body
 // it cannot read because the device encrypted it.
 export function derivedFields(source: string) {
-  const props = properties(source);
   const links = [...new Set(noteWikilinks(source).map((l) => l.title).filter(Boolean))];
+  return { links, ...fieldsWithoutLinks(source) };
+}
+
+// derivedFields without the links, which take most of its time.
+export function fieldsWithoutLinks(source: string) {
+  const props = properties(source);
   const code = withoutFrontmatter(source).replace(/```[\s\S]*?```|`[^`]*`/g, "");
   const inline = [...code.matchAll(TAG)].map((m) => m[1]);
   const tags = [...new Set([...list(props.tags ?? props.tag).map((t) => t.replace(/^#/, "")), ...inline].filter(Boolean))];
-  return { links, tags, category: props.category?.replace(/^["']|["']$/g, "") || null, ...fieldsOf(props) };
+  return { tags, category: props.category?.replace(/^["']|["']$/g, "") || null, ...fieldsOf(props) };
 }
 
 // The aliases and date of derivedFields, read from the properties alone:
