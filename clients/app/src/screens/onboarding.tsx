@@ -101,6 +101,8 @@ const WORKDAY_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[
 const LOOK_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["font"]);
 const MODE: PreferenceField = { key: "theme", label: "Mode", type: "segment", options: [["light", "Light"], ["dark", "Dark"]] };
 const SINGLE_CONTROLS = new Set(["time", "select", "timezone", "number", "text"]);
+// Without a model these answers are split as written (answerLines, answerNames).
+const SPLIT_HINT: Partial<Record<string, string>> = { working_on: "One per line", people: "Names, separated by commas" };
 
 function matchingHours(workday: Record<string, unknown>): Hours | null {
   const days = Array.isArray(workday.work_days) ? workday.work_days.join() : "";
@@ -678,7 +680,7 @@ export function Onboarding(props: { store: Store }) {
           </Match>
           <Match when={step() === "about"}>
             <div class="stack">
-              <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
+              <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} placeholder={withModel() || asking() ? undefined : SPLIT_HINT[question().id]} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
               <Show when={joining && qAt() === 0 && !asking()}>
                 <p class="muted">Your answers go to About me in Settings, which only you see.</p>
               </Show>
