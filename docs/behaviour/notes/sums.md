@@ -24,6 +24,8 @@ An answer with a unit shows two decimals at most (`3.11 mi`); a plain number up 
 
 A line that only states an amount (`$4.50`, `2 h`, `350 kcal`) shows nothing, since there is nothing to work out.
 
+A line that ends in `=` may start with a label: words with a `:` or without one, before the first number or amount. `Total: 4 + 6 + 5 =`, `Total 4 + 6 + 5 =` and `rent: $1,200 * 12 =` offer the answer of what follows the label. Without the `=` such a line is a sentence and shows nothing, and `Total: $4.50 =` shows nothing, like `$4.50 =`.
+
 ## Nothing is shown for
 
 - a bare number, a date or a time (`42`, `2026-12-11`, `11/20`, `2-4pm`, `9-10:30`, `fri 3pm`, `next friday`). Day and time phrases are left to the date underlines;

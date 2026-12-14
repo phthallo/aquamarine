@@ -66,6 +66,8 @@ export interface SuggestSource {
   // The keys of the note's suggestions dismissed on any device.
   dismissed: () => Set<string>;
   open: (ref: SuggestionRef) => void;
+  // Settings › Models and tools, from "AI didn't answer".
+  settings?: () => void;
   request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;
   // The model's answers kept on the device; null in an encrypted workspace.
   answers: () => AnswerStore | null;
@@ -327,6 +329,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       else if (ref.kind === "record") page.open({ href: referenceHref(ref.extensionId, ref.recordId), text: referenceLabel(ref.prefix, ref.name) });
       else if (ref.kind === "tag") nav.go(`tag/${encodeURIComponent(ref.name)}`);
     },
+    settings: () => nav.go("settings/models-and-tools"),
     request: (body) => store.api.aiSuggestions(body),
     values: {
       spec: () => readValuesSpec(properties(page.note?.().body ?? "").values),
@@ -1073,7 +1076,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
     const lines: Line[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
-    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}) });
+    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}), ...(status.status === "failed" && s.settings ? { action: "Settings" } : {}) });
     // An Auto line goes once its paragraph is written in again: the record
     // was kept.
     autos = autos.filter((a) => {
@@ -1470,7 +1473,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       setOpen({ key, ...placeAt(anchor) });
       actions().find((a) => a.batch || a.card)?.run();
     },
-    onLine: (key) => void undo(key),
+    onLine: (key) => (key === "status" ? source()?.settings?.() : void undo(key)),
     // The plan item of a task or event opens the grouped card of its
     // lead-in, else its own card, with the day or time ready to fill when
     // the item lacks one.
@@ -1580,7 +1583,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (s.kind === "date") {
       const when = s.refs[0] as DateRef;
       const today = isoDate(new Date());
-      const head = [when.date ? dayLabel(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null].filter(Boolean).join(" ");
+      const head = [when.date ? dayLabel(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null, when.weekdayDiffers ? "(not the weekday written)" : null].filter(Boolean).join(" ");
       const day = when.date ?? (when.time ? src.anchor() ?? today : null);
       const block = blockAt(s.from);
       frameRecords = null;
