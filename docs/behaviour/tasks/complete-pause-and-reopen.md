@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **Complete or reopen.** Click the round check button on a row or card. A task row has the label "Done" for an open task and "Reopen" for a done one. On a row focused with the arrow keys or J and K, Space or X presses it ([actions and input](../foundations/actions-and-input.md#starting)). Rows are in Today, task lists, search results, the tag screen and task widgets.
+- **Complete or reopen.** Click the round check button on a row or card. A task row has the label "Done" for an open task and "Reopen" for a done one. On a row focused with the arrow keys or J and K, Space or X presses it ([actions and input](../foundations/actions-and-input.md#starting)). Rows are in Today, task lists, search results, the tag screen and task widgets. In a task view (Lists, a project, a task widget) a row just completed with the pointer stays where it was, ticked and struck through, until the pointer leaves the view or 1.5 seconds pass, and only then moves to "Done"; so the next row does not slide under the pointer and take a quick second click. Clicking its check button again in that time reopens it. The arrow keys, J, K and F skip a row held this way. A row completed with Space or X moves to "Done" at once, and Down or J goes on to the next open row.
 - **The task editor.** "Done" completes and "Reopen" reopens. "Pause" and "Resume" pause and resume. "Delete" starts a delete. Each closes the dialog when it works.
 - **Focus.** Finishing a focus session as done completes its task. Checking the last subtask in Focus completes the task too ([focus sessions](../focus/focus-sessions.md)).
 

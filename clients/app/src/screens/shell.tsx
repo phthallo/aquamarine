@@ -23,7 +23,7 @@ import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
-import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
+import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug, CalendarRange, ChartColumn, Ellipsis, Keyboard, LayoutTemplate, Pencil, Trash2 } from "lucide-solid";
@@ -669,10 +669,10 @@ export function Shell(props: { store: Store }) {
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
-      ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
+      ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
-      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: Circle, run: () => taskSheet(s, t.id) }))
+      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, aliases: dayWords(t.due_on), kind: "Task", glyph: Circle, run: () => taskSheet(s, t.id) }))
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
@@ -873,7 +873,7 @@ export function Shell(props: { store: Store }) {
           <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
         </button>
         <Show when={updateAvailable()}>
-          <a href="#/settings/about" class="update" title={versionsTitle()}><span class="dot" aria-hidden="true" />Update available</a>
+          <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>
         </Show>
         <span class="spacer" />
         <Show when={store().aiEnabled && aiLayout() === "inplace"}>
@@ -936,7 +936,7 @@ export function Shell(props: { store: Store }) {
               <Settings size={18} aria-hidden="true" /><span class="label">Settings</span>
             </a>
             <Show when={updateAvailable()}>
-              <a class="more-row" href="#/settings/about"><span class="update-dot" aria-hidden="true" /><span class="label">Update available</span></a>
+              <button type="button" class="more-row" onClick={reloadApp}><span class="update-dot" aria-hidden="true" /><span class="label">Reload to update</span></button>
             </Show>
           </nav>
           <section class="more-tabs" aria-labelledby="more-tabs-head">

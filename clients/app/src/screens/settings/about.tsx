@@ -111,7 +111,7 @@ export function About(props: { store: Store }) {
           <Button size="sm" variant="outline" onClick={reportBug}>Report a bug</Button>
         </Row>
         <Show when={updateAvailable()}>
-          <Row label="Update available" hint="Reload to use the version the server has.">
+          <Row label="Update available" hint="Reload to get the latest version.">
             <Button size="sm" onClick={reloadApp}>Reload</Button>
           </Row>
         </Show>

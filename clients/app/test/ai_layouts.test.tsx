@@ -33,6 +33,8 @@ async function open(layout: string, route = "inbox", data: Record<string, unknow
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
   await store.refresh();
+  // The shell mounts once /me has answered, and its screen loads after that.
+  await vi.waitFor(() => expect(document.querySelector(".app")).not.toBeNull());
   await wait();
   return { store, ai, runs: () => ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST") };
 }
@@ -250,8 +252,8 @@ describe("AI layouts", () => {
   });
 
   it("beside changes: Ctrl+J asks about the calendar block under the pointer, else the focused one, and over empty space focuses the pill", async () => {
-    const start = new Date();
-    start.setHours(10, 0, 0, 0);
+    // The fake server's today, which the calendar opens on.
+    const start = new Date(2026, 10, 3, 10);
     const events = [{ id: "e1", title: "Launch review", starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 3600000).toISOString(), all_day: false, source: "aquamarine" }];
     const { store, runs } = await open("anchored", "calendar", { events });
     const block = content().querySelector<HTMLElement>('[data-ref="event:e1"]')!;
@@ -309,7 +311,7 @@ describe("AI layouts", () => {
   });
 
   it("beside changes: Shift+click picks calendar blocks without opening them, Ctrl+J asks about all of them in one card, and Escape, a plain click or Shift+Space change the set", async () => {
-    const day = new Date();
+    const day = new Date(2026, 10, 3);
     const at = (h: number) => { const d = new Date(day); d.setHours(h, 0, 0, 0); return d.toISOString(); };
     const events = ["Standup", "Launch review", "Retro"].map((title, i) => ({ id: `e${i + 1}`, title, starts_at: at(9 + i * 2), ends_at: at(10 + i * 2), all_day: false, source: "aquamarine" }));
     const { store, runs } = await open("anchored", "calendar", { events });

@@ -780,7 +780,7 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root :is(.tl-fold, .tl-now-title, .tray-head-actions .link, .more-sync .link, .gate .link) { position: relative; }
   :root :is(.tl-fold, .tl-now-title, .tray-head-actions .link, .more-sync .link, .gate .link)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   /* Above the next timeline row, which is positioned and would cover its lower half. */
-  :root .tl-fold { z-index: 1; }
+  :root .tl-fold { z-index: var(--z-raised); }
   /* The 44px add button would leave baseline-aligned text at the top. */
   :root :is(.vlist .vgroup, .vcol) > h2 { align-items: center; }
   :root .publish-url { height: auto; }

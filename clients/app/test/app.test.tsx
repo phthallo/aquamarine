@@ -70,6 +70,7 @@ function withAi(server: ReturnType<typeof fakeServer>, routes: { followUp?: (bod
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   cleanup();
   document.getElementById("note")?.remove();
   location.hash = "";
@@ -181,9 +182,13 @@ describe("app", () => {
   });
 
   it("walks a new workspace through onboarding before the shell", async () => {
+    vi.stubEnv("TZ", "Australia/Sydney");
     const server = fakeServer({ onboarded: false });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
+    // Until the server says whether it is onboarded, no shell and no stand-in name.
+    expect(container.querySelector(".app")).toBeNull();
+    expect(container.querySelector(".app-loading")).not.toBeNull();
     await store.refresh();
     await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
     expect(container.querySelector("input[type=time]")).toBeNull();
@@ -198,6 +203,8 @@ describe("app", () => {
     const workday = server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body;
     expect(workday.step).toBe("workday");
     expect(workday.preferences.time_format).toBe("12h");
+    // Left alone, the time zone is this device's.
+    expect(workday.preferences.timezone).toBe("Australia/Sydney");
     expect(heading(container)).toBe("Connect your model");
     fireEvent.click(button(container, "Next"));
     expect(heading(container)).toBe("What are you working on right now?");
@@ -213,6 +220,8 @@ describe("app", () => {
 
     fireEvent.click(button(container, "Catppuccin Mocha"));
     await wait();
+    // Each swatch keeps its own theme's colours, not the scheme in use.
+    expect(button(container, "Default Dark").style.getPropertyValue("--p-accent")).toBe("#c4520f");
     fireEvent.click(button(container, "Light"));
     await wait();
     const look = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
@@ -293,7 +302,8 @@ describe("app", () => {
     store.stop();
   });
 
-  it("skips onboarding without creating anything", async () => {
+  it("skips onboarding without creating anything, keeping only this device's time zone", async () => {
+    vi.stubEnv("TZ", "Australia/Sydney");
     const server = fakeServer({ onboarded: false });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
@@ -304,7 +314,8 @@ describe("app", () => {
     await wait(50);
     expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body))
       .toEqual([{ step: "first", skip: true, answers: { uses: ["work"], hours: null } }]);
-    expect(server.state.requests.some((r) => r.path === "/me" && r.method === "PATCH")).toBe(false);
+    await vi.waitFor(() => expect(server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").map((r) => r.body.preferences))
+      .toEqual([{ timezone: "Australia/Sydney" }]));
     expect(store.needsOnboarding).toBe(false);
     expect(container.querySelector(".side nav a[aria-current=page]")?.textContent).toContain("Today");
     store.stop();
@@ -497,6 +508,7 @@ describe("app", () => {
   });
 
   it("walks a workspace switched to from another through every step, with that workspace's hours and a way back", async () => {
+    vi.stubEnv("TZ", "Australia/Sydney");
     const server = fakeServer({ preferences: { work_start: "07:00", work_end: "15:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday"] } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
@@ -506,6 +518,7 @@ describe("app", () => {
     server.me.account = { ...server.me.account, id: "a2", name: "Thesis", onboarded: false, preferences: { theme: "system", time_format: "24h" } };
     await store.createWorkspace("Thesis");
     await wait();
+    expect(server.state.requests.find((r) => r.method === "POST" && r.path === "/accounts")?.body).toEqual({ name: "Thesis", timezone: "Australia/Sydney" });
     expect(heading(container)).toBe("Welcome, Ada");
     expect(container.querySelector(".setup-steps li[aria-current='step']")?.textContent).toBe("Set up");
     expect([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Early weekdays"))!.querySelector("input")!.checked).toBe(true);
@@ -514,7 +527,7 @@ describe("app", () => {
     expect(button(container, "Back to Personal")).toBeTruthy();
     fireEvent.click(button(container, "Next"));
     await wait();
-    expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences).toMatchObject({ work_start: "07:00", work_end: "15:00" });
+    expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences).toMatchObject({ work_start: "07:00", work_end: "15:00", timezone: "Australia/Sydney" });
     expect(heading(container)).toBe("Connect your model");
     fireEvent.click(button(container, "Next"));
     for (const q of ["What are you working on right now?", "What does a usual day hold?", "What do you keep losing track of?", "Who do you deal with most?"]) {

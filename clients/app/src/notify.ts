@@ -84,7 +84,7 @@ let noteStays = false;
 // or end an Undo window. `stay` keeps the line until one of its buttons is
 // pressed or another note takes its place, and `onDone` runs when a button
 // is pressed. Returns a function that hides this note if it is still shown.
-export function note(text: string, kind = "", action?: { label: string; run: () => void }, opts: { stay?: boolean; onDone?: () => void } = {}) {
+export function note(text: string, kind = "", action?: { label: string; run: () => void }, opts: { stay?: boolean; onDone?: () => void; primary?: boolean } = {}) {
   let el = document.getElementById("note");
   if (!el) {
     el = document.createElement("div");
@@ -117,6 +117,7 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = action.label;
+    if (opts.primary) button.className = "primary";
     button.addEventListener("click", () => { hideNote(shown); action.run(); opts.onDone?.(); }, { once: true });
     const close = document.createElement("button");
     close.type = "button";

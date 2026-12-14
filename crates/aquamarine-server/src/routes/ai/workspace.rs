@@ -297,10 +297,11 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_list",
             "read:tasks",
-            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50.",
+            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` on every day through `to` (a week: date is its first day, to its last). `limit` defaults to 50.",
             json!({
                 "status": { "type": "string", "enum": STATUSES },
                 "date": { "type": "string", "description": "YYYY-MM-DD" },
+                "to": { "type": "string", "description": "YYYY-MM-DD, at most 31 days after date" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
             }),
             &[],
@@ -1454,17 +1455,36 @@ async fn result(
         }
         "tasks_list" => {
             let status = present(args, "status").then(|| text(args, "status"));
-            let range = if present(args, "date") {
-                let date =
+            // Days, first and last: a task is on them when it is scheduled
+            // or due on one, so a task due with no time is not left out.
+            let days = if present(args, "date") {
+                let from =
                     time::parse_date(&text(args, "date")).ok_or_else(|| refused("invalid date"))?;
-                Some(tasks::day_range(date, ws.zone))
+                let to = if present(args, "to") {
+                    time::parse_date(&text(args, "to")).ok_or_else(|| refused("invalid to"))?
+                } else {
+                    from
+                };
+                if to < from || (to - from).num_days() > 31 {
+                    return Err(refused(
+                        "to must be on or after date, at most 31 days later",
+                    ));
+                }
+                Some((from, to))
             } else {
                 None
             };
+            let range = days.map(|(from, to)| {
+                (
+                    tasks::day_range(from, ws.zone).0,
+                    tasks::day_range(to, ws.zone).1,
+                )
+            });
             let rows = sqlx::query(&format!(
                 "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
                  AND ($2::text IS NULL OR status = $2) \
-                 AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4) \
+                 AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4 \
+                      OR due_on BETWEEN $6 AND $7) \
                  ORDER BY position, created_at LIMIT $5",
                 tasks::COLUMNS
             ))
@@ -1473,6 +1493,8 @@ async fn result(
             .bind(range.map(|r| r.0))
             .bind(range.map(|r| r.1))
             .bind(arg(args, "limit").map_or(50, to_i).clamp(1, 200))
+            .bind(days.map(|d| d.0))
+            .bind(days.map(|d| d.1))
             .fetch_all(&mut *conn)
             .await?;
             task_values(conn, ws, &tasks::rows(&rows)?).await?

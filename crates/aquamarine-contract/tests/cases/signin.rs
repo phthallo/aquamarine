@@ -427,6 +427,7 @@ fn magic_link(env: &Env) -> Outcome {
         identity,
     )?;
     redirect_to(&made, &format!("/{first}/app"))?;
+    redirect_to(&browser.get("/app")?, &format!("/{first}/app"))?;
     redirect_to(&browser.get("/profile/new")?, "/accounts")?;
     redirect_to(&browser.get("/accounts")?, &format!("/{first}/start"))?;
 
@@ -441,6 +442,20 @@ fn magic_link(env: &Env) -> Outcome {
     )?;
     redirect_to(&second, &format!("/{second_id}/app"))?;
     page(&browser.get("/accounts")?)?;
+    // A bare /app names no workspace: with two and neither opened here it
+    // lists them, with no error, and after one is opened it opens that one.
+    redirect_to(&browser.get("/app")?, "/accounts")?;
+    let list = browser.get("/accounts")?;
+    page(&list)?;
+    if list
+        .body
+        .as_str()
+        .is_some_and(|b| b.contains("not available"))
+    {
+        return Err("a bare /app said the workspace is not available".into());
+    }
+    browser.get(&format!("/{first}/app"))?;
+    redirect_to(&browser.get("/app")?, &format!("/{first}/app"))?;
 
     let out = browser.form("DELETE", "/session", "")?;
     redirect_to(&out, "/session/new")?;

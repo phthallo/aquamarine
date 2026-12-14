@@ -2753,7 +2753,7 @@ describe("note references", () => {
     typeAtEnd("meet with alice on friday\n");
 
     const task = await vi.waitFor(() => {
-      const t = server.state.tasks.find((x: { title: string }) => x.title === "Meet Alice");
+      const t = server.state.tasks.find((x: { title: string }) => x.title === "meet Alice");
       expect(t).toBeDefined();
       return t;
     }, { timeout: 5000 });
@@ -2771,8 +2771,8 @@ describe("note references", () => {
     typeAtEnd("call alice on friday\n");
 
     const task = await vi.waitFor(() => {
-      expect(server.state.tasks.map((x: { title: string }) => x.title)).toContain("Call alice");
-      return server.state.tasks.find((x: { title: string }) => x.title === "Call alice");
+      expect(server.state.tasks.map((x: { title: string }) => x.title)).toContain("call alice");
+      return server.state.tasks.find((x: { title: string }) => x.title === "call alice");
     }, { timeout: 5000 });
     expect(task.record_refs).toEqual([`people/${alice}`]);
     screen.dispose!();

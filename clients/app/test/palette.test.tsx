@@ -85,6 +85,35 @@ describe("command palette", () => {
     expect(options.slice(2).some((li) => li.querySelector(".kind")?.textContent !== "Recent")).toBe(true);
   });
 
+  it.each([
+    ["dec"],
+    ["Dec"],
+    [" dec "],
+    ["decem"],
+    ["DECEMBER"]
+  ])("ranks December's notes and tasks above letters-in-order matches on commands: %s", async (query) => {
+    await boot({
+      pages: [
+        { id: "p1", title: "2026-12-14", body: "", icon: null, updated_at: "2026-12-14T10:00:00Z" },
+        { id: "p2", title: "Release plan", body: "Ship before 19 Dec.", icon: null, updated_at: "2026-12-01T10:00:00Z" }
+      ],
+      tasks: [{ id: "t1", title: "Merge widgets branch", status: "inbox", due_on: "2026-12-16", position: 1, tags: [] }]
+    });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    fireEvent.input(input, { target: { value: query } });
+    // The server's search answers after the palette's debounce.
+    await wait(400);
+    const labels = [...palette()!.querySelectorAll('[role="option"]')].map((li) => li.textContent!);
+    const at = (label: string) => labels.findIndex((l) => l.startsWith(label));
+    const loose = labels.findIndex((l) => /^Settings: /.test(l));
+    const wanted = ["14 Dec", "Merge widgets branch", ...(query.trim().length <= 3 ? ["Release plan"] : [])];
+    for (const label of wanted) {
+      expect(at(label), `${label} in ${labels.join(" | ")}`).toBeGreaterThanOrEqual(0);
+      if (loose >= 0) expect(at(label), `${label} before ${labels[loose]}`).toBeLessThan(loose);
+    }
+  });
+
   it("asks before archiving a published page and archives once confirmed", async () => {
     const { store } = await boot({
       pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/home", live: true, stale: false, published_at: "2026-11-02T10:00:00Z" } }]
@@ -105,7 +134,7 @@ describe("today's tray on another page", () => {
   it("opens today's capture while Today shows yesterday, and gives focus back on close", async () => {
     await boot();
     location.hash = "#/today";
-    await wait(50);
+    await waitFor(() => expect(document.querySelector('[aria-label="Previous day"]')).not.toBeNull(), { timeout: SLOW });
     fireEvent.click(document.querySelector<HTMLElement>('[aria-label="Previous day"]')!);
     await wait();
     expect(document.querySelector(".content .today-tray h2")?.textContent).toContain("Yesterday's note");
@@ -130,7 +159,8 @@ describe("today's tray on another page", () => {
     render(() => <App store={store} />);
     await store.refresh();
     location.hash = "#/tasks";
-    await wait(50);
+    // The shell mounts once /me has answered or failed.
+    await waitFor(() => expect(document.querySelector(".app .side")).not.toBeNull(), { timeout: SLOW });
     expect(store.today).toBeFalsy();
     fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
     await wait();
