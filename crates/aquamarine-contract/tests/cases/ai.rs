@@ -3450,14 +3450,14 @@ fn markdown_links_in_note_writes(env: &Env) -> Outcome {
         .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
         .collect();
         model = Some(listen_in_turn(
-            3971,
+            3950,
             requests.clone(),
             stop.clone(),
             Box::leak(answers.into_boxed_slice()),
         )?);
         ws.create(
             "/ai/providers",
-            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3971/v1", "model": "llama3" }),
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3950/v1", "model": "llama3" }),
         )?;
         let started = ws.post("/ai/runs", json!({ "prompt": "note the trip" }))?;
         let run = aquamarine_contract::id_of(&started.body)?;
