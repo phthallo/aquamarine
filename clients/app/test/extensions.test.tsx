@@ -1256,7 +1256,7 @@ describe("end-to-end encrypted collections", () => {
     expect(reopened).toMatchObject({ title: "Lunch", record_refs: ["people/ada-1", "recipes/soup"] });
   });
 
-  it("keeps the event sheet open with the reason when this device has no key for encrypted events", async () => {
+  it("keeps a new event this device has no key for as waiting for the key, and sends nothing", async () => {
     const { server, store } = await workspace();
     await keysFor(store).ready(true, true);
     server.state.encrypted[CORE] = { calendar_events: 1 };
@@ -1269,14 +1269,15 @@ describe("end-to-end encrypted collections", () => {
     const title = form.querySelector<HTMLInputElement>("#event-title")!;
     title.value = "Dinner";
     title.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    // Said before anything is typed.
+    await vi.waitFor(() => expect(form.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* calendar events/));
     form.requestSubmit();
 
-    await vi.waitFor(() => expect(form.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* calendar events/));
-    expect(closed).toBe(false);
-    expect(store.outbox).toEqual([]);
-    expect(server.state.requests.slice(from).some((r) => r.method === "POST" && r.path.endsWith("/calendar_events"))).toBe(false);
-    document.querySelector<HTMLAnchorElement>(".form-error a")!.click();
     await vi.waitFor(() => expect(closed).toBe(true));
+    const [made] = store.outbox;
+    expect(made).toMatchObject({ kind: "event.create", attrs: { title: "Dinner" } });
+    await vi.waitFor(() => expect(store.eventNotSent((made as { id: string }).id)).toBe("waiting for this device's key"));
+    expect(server.state.requests.slice(from).some((r) => r.method === "POST" && r.path.endsWith("/calendar_events"))).toBe(false);
   });
 
   it("keeps a new note this device has no key for as waiting for the key, and sends nothing", async () => {

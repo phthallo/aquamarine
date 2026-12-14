@@ -19,6 +19,26 @@ afterEach(() => {
 });
 
 describe("calendar screen", () => {
+  it("marks an event made while the server is down as not saved yet until it is sent", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    server.state.down = true;
+    store.createEvent({ title: "Physio", starts_at: at(3, 15), ends_at: at(3, 16), all_day: false });
+    await store.flush();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const block = () => [...screen!.el.querySelectorAll<HTMLElement>(".block.event")].find((b) => b.textContent?.includes("Physio"));
+    expect(block()?.classList.contains("not-sent")).toBe(true);
+    expect(block()?.textContent).toContain("Not saved yet");
+
+    server.state.down = false;
+    await store.flush();
+    await vi.waitFor(() => expect(block()?.classList.contains("not-sent")).toBe(false));
+    expect(block()?.textContent).not.toContain("Not saved yet");
+  });
+
   it("moves an event dragged to another day, keeping its length, and leaves connected and extension events where they are", async () => {
     const server = fakeServer({
       events: [
