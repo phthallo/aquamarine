@@ -90,12 +90,18 @@ describe("what a new thread is about", () => {
         <div data-ref="day:2026-11-18" id="day">Wed<small>18</small></div>
         <iframe data-ref="record:people/people/x1" data-ref-label="Ana" data-ref-kind="People" id="person"></iframe>
         <p><a class="ref" data-ref="people/x1" id="link">Ana</a></p>
+        <li data-ref="task:t2" id="now"><time>11:35 am</time><button class="tl-now-title">Review the tutor</button></li>
+        <button data-ref="task:t3" class="tl-pick" id="gap"><span>Email the printer</span><small>30 min</small></button>
+        <div data-ref="task:t4" id="plain"><b>Call mum</b><small>30 min</small></div>
       </main>`);
     const cases: [string, object, string | undefined, string][] = [
       ["#project", { project_ids: ["pr1"] }, "Project", "Garden"],
       ["#day", { days: ["2026-11-18"], selection: "The day 2026-11-18 (Wednesday)" }, "Day", new Date("2026-11-18T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })],
       ["#person", { records: ["people/people/x1"], labels: { "people/people/x1": "Ana" } }, "People", "Ana"],
-      ["#link", { selection: "Ana" }, undefined, "Ana"]
+      ["#link", { selection: "Ana" }, undefined, "Ana"],
+      ["#now", { task_ids: ["t2"] }, "Task", "Review the tutor"],
+      ["#gap", { task_ids: ["t3"] }, "Task", "Email the printer"],
+      ["#plain", { task_ids: ["t4"] }, "Task", "Call mum 30 min"]
     ];
     for (const [selector, context, kind, label] of cases) {
       const pointed = at(selector)!;

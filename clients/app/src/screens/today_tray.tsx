@@ -128,14 +128,16 @@ export function DayTray(props: {
         const right = innerWidth - (window.matchMedia?.(NARROW).matches ? 84 : 16);
         const bottom = innerHeight - 36;
         under = r.right > right - 36 && r.left < right && r.bottom > bottom - 36 && r.top < bottom;
+        if (under) document.body.style.setProperty("--ai-pill-bottom", `${Math.round(innerHeight - r.top + 8)}px`);
       }
       document.body.classList.toggle("tray-under-ai", under);
+      if (!under) document.body.style.removeProperty("--ai-pill-bottom");
     };
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     watch?.observe(tray);
     addEventListener("resize", place);
     place();
-    onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); });
+    onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); document.body.style.removeProperty("--ai-pill-bottom"); });
   });
   // Messages a reload left unwritten; read once the workspace's person is known.
   const known = createMemo(() => !!store().me && isToday());

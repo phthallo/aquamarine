@@ -106,7 +106,7 @@ describe("AI changes in place", () => {
     expect(server.state.pages[0].body).toBe("Buy milk today");
     expect(content().querySelector(".ai-diff")).toBeNull();
     expect(content().textContent).toContain("Buy milk today");
-    expect(content().querySelector(".ai-proposal-bar.applied")!.textContent).toContain("Edited");
+    expect(content().querySelector(".ai-proposal-bar.applied")!.textContent).toContain("Edited by the assistant");
 
     // The server refuses Undo after a later edit, so the bar goes.
     void store.updatePage("p1", { body: "Buy milk today and bread" });

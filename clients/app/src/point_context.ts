@@ -28,8 +28,18 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimE
 // A selector matching an attribute's exact value, whatever it contains.
 export const attrIs = (name: string, value: string) => `[${name}="${value.replace(/["\\]/g, "\\$&")}"]`;
 
+// The text of `el` with a space between elements, which `textContent` runs
+// together ("11:35 amReview").
+function wordsOf(el: Element) {
+  const parts: string[] = [];
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) parts.push(n.nodeValue || "");
+  return squash(parts.join(" "));
+}
+
 function labelOf(el: Element) {
-  return squash(el.getAttribute("data-ref-label")) || squash(el.getAttribute("aria-label")) || squash(el.querySelector(".title, .vtitle, .tl-title, .block > .n, h1, h2, h3, .name")?.textContent) || squash(el.textContent);
+  const title = el.querySelector(".title, .vtitle, .tl-title, .tl-now-title, .tl-pick > span, .block > .n, h1, h2, h3, .name");
+  return squash(el.getAttribute("data-ref-label")) || squash(el.getAttribute("aria-label")) || squash(title?.textContent) || wordsOf(el);
 }
 
 function dayLabel(date: string) {
