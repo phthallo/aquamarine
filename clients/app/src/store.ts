@@ -974,8 +974,9 @@ export class Store extends EventTarget {
 
   private begin() {
     this.restore();
-    // Signed out, possibly in a tab that no longer held storage's session.
-    if (!this.signedIn) forgetKeyAnswers(this);
+    // Signed out, possibly in a tab that no longer held storage's session:
+    // no token stored. A keychain that could not be read says nothing.
+    if (inTauri() ? this._keychainToken === null : !this.signedIn) forgetKeyAnswers(this);
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
       this.start();

@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { CORE, keysFor } from "../src/collection_keys";
 import * as cc from "../src/collection_crypto";
@@ -212,6 +213,38 @@ describe("encryption keys after a restart with no network", () => {
     } finally {
       store.stop();
     }
+  });
+
+  describe("on a start with no network and a session still stored", () => {
+    // clearMocks leaves the marker that says the app runs in Tauri.
+    afterEach(() => { clearMocks(); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
+
+    it.each([
+      ["in a browser", null],
+      ["in the desktop app", "tok"],
+      ["in the desktop app, with a keychain that can't be read", new Error("no keychain")]
+    ] as const)("keeps the cached key answers %s", async (_, keychain) => {
+      const { storage, server } = await synced();
+      const answers = storage.getItem("key_answers");
+      expect(answers).not.toBeNull();
+      if (keychain != null) {
+        // The desktop app keeps its token in the keychain, not in storage.
+        storage.removeItem("token");
+        mockIPC((cmd) => {
+          if (cmd !== "session_token_get") return null;
+          if (keychain instanceof Error) throw keychain;
+          return keychain;
+        });
+      }
+      server.state.down = true;
+      const store = await Store.open(storage, { fetch: server.fetch });
+      try {
+        await store.refresh().catch(() => {});
+        expect(storage.getItem("key_answers")).toBe(answers);
+      } finally {
+        store.stop();
+      }
+    });
   });
 
   it("deletes the cached key answers on a start with no session", async () => {
