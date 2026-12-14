@@ -60,6 +60,16 @@ On profile a blank name (only spaces) shows "Enter your name." and sends nothing
 - **Profile already exists (conflict).** The server refuses a second profile with "profile already set up"; the app shows it.
 - **"Open Today" or "Skip setup and go to Today".** The app goes to Today, then the server marks the workspace onboarded and the app refreshes it. If an earlier background save of the hours failed, finishing waits for it and stops on its error. Non-blank project names are created (the app sends each name once; the server keeps at most 5). If the switch is on, the starter content is added: the note "Start here" always, and, depending on the uses ticked (everything when none is ticked): "Weekly review" (a template) and the task "Plan tomorrow" for Work; "Drafts" for Writing and notes; "Plan a study session" for Study; the routine "Morning" for Personal life; "Try a focus session" only when no use is ticked. Finishing again does not add anything again. If the finish call fails, the user stays on "Projects".
 
+### Server: steps, member answers, first tasks and skipping
+
+The client screens for the steps below are not built yet; this is what the server accepts.
+
+- **Steps.** The server records `workday`, `model`, `about`, `look` and `first` as the step reached.
+- **Member answers.** Besides the workspace's answers, each member has their own answers to four questions: what they are working on (`working_on`), what a usual day holds (`days`), what they keep losing track of (`dropping`) and who they deal with most (`people`). `GET /onboarding` answers them as `member` to the asking member only; another member sees their own. `PATCH /onboarding` saves `member` with any of `at` (the question reached, 0 to 3), `answers`, `follow_ups` and `facts`. A question left out of `answers` or `follow_ups` keeps its saved value, null clears it, and `facts` replaces the saved list. An answer is at most 2,000 characters, a follow-up question at most 200 and its answer at most 2,000, and there are at most 40 facts of at most 200 characters each. Anything past these limits is refused with 422 and nothing is saved. Once the member has finished, a `member` sent again is ignored.
+- **First tasks.** Finishing takes `tasks`, at most 5, each with a title of at most 200 characters, 1 to 480 minutes, and a project named in the same request's `projects` or none. They are created after the projects. A task outside these limits refuses the whole finish with 422, and nothing is created.
+- **Where the answers go.** When the member finishes, whether or not starter content was asked for, their answers are written under the headings "Working on", "Most days", "Losing track of" and "People": the facts for that question one per line, or, with no facts, the answer as typed followed by the follow-up's answer. A question with nothing to write gets no heading. In a workspace with one member the text is added to the end of the newest note titled "memory", which is created when there is none. With more than one member it is added to the end of that member's "About me" ([models and servers](../ai/models-and-servers.md)), and the part past 2,000 characters is cut off. A member who answered nothing gets no note and no change. The member's saved answers are then removed; only the fact that they finished is kept.
+- **Skipping.** Finishing with `skip: true` marks the workspace onboarded and creates nothing (no projects, tasks or starter content, whatever else was sent), writes no note and no "About me", and removes the member's saved answers.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
@@ -92,7 +102,7 @@ The user is left on the same step, or past the gate.
 
 ## Interactions with other systems
 
-**Permissions.** Onboarding belongs to the workspace, not the member: any member who opens a workspace that was never onboarded sees it, and the server accepts its steps from any member.
+**Permissions.** Onboarding belongs to the workspace, not the member: any member who opens a workspace that was never onboarded sees it, and the server accepts its steps from any member. The answers to the four questions belong to the member who gave them.
 
 **Encryption.** None; workspaces start unencrypted.
 
@@ -112,7 +122,7 @@ The user is left on the same step, or past the gate.
 
 **Extensions.** None.
 
-**AI and MCP.** None.
+**AI and MCP.** `POST /onboarding/follow_up` sends the member's answers so far to their model and answers one follow-up question for the question just answered (none when that question already has one) and the facts its answers give. `POST /onboarding/draft_tasks` sends the answers, follow-ups, facts, project names and any titles the client includes, and answers at most 5 first tasks; a task whose project is not one of those sent gets no project. Both need "Use AI" on and a model chosen, give the model no tools, save nothing, and refuse tokens made in Settings. Facts and tasks that do not fit the limits above are left out of the answer. A model that fails answers 502 with a message that starts with the model's name. The memory note written at finish is read by the assistant like any other memory note.
 
 **Notifications and webhooks.** None.
 
@@ -130,6 +140,6 @@ The user is left on the same step, or past the gate.
 - The server's look step reads only `theme`, `font`, `theme_style` and `theme_tokens` (`crates/aquamarine-server/src/routes/onboarding.rs`; contract case in `crates/aquamarine-contract/tests/cases/workspace.rs`), so the client leaves `accent` out of a preset it saves there. Test: `clients/app/test/app.test.tsx` "walks a new workspace through onboarding before the shell".
 - Product question: should a person who already has a profile be told when they are added to a workspace? They are listed in the "Workspaces" dialog with "Join" and "Decline", but nothing tells them until they open it (the workspace button shows a dot).
 - Not confirmed: what happens when the workspace is deleted elsewhere during onboarding.
-- Kept tests: `clients/app/test/app.test.tsx` "resumes onboarding at the step another device reached, with its answers"; "shows an onboarding load failure with Try again instead of loading forever"; "walks a new workspace through onboarding before the shell"; "pre-fills onboarding from what the workspace is for and lands on Today with it"; "skips onboarding without creating anything"; "returns to the first step when its background save is refused". `clients/app/test/store.test.js` "asks for a profile when GitHub sign-in made a new identity" (listed in [sign in](sign-in.md)); "picks up a theme and onboarding finished on another device". Contract cases (`crates/aquamarine-contract/tests/cases/workspace.rs`): "workspace/onboarding-show", "workspace/onboarding-update", "workspace/onboarding-first-step", "workspace/onboarding-starter-follows-uses", "workspace/onboarding-validates"; and "signin/magic-link-profile-and-workspaces" (`signin.rs`) for the profile.
+- Kept tests: `clients/app/test/app.test.tsx` "resumes onboarding at the step another device reached, with its answers"; "shows an onboarding load failure with Try again instead of loading forever"; "walks a new workspace through onboarding before the shell"; "pre-fills onboarding from what the workspace is for and lands on Today with it"; "skips onboarding without creating anything"; "returns to the first step when its background save is refused". `clients/app/test/store.test.js` "asks for a profile when GitHub sign-in made a new identity" (listed in [sign in](sign-in.md)); "picks up a theme and onboarding finished on another device". Contract cases (`crates/aquamarine-contract/tests/cases/workspace.rs`): "workspace/onboarding-show", "workspace/onboarding-update", "workspace/onboarding-first-step", "workspace/onboarding-starter-follows-uses", "workspace/onboarding-validates", "workspace/onboarding-finish-writes-member-answers", "workspace/onboarding-model-routes"; and "signin/magic-link-profile-and-workspaces" (`signin.rs`) for the profile.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

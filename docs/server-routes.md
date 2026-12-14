@@ -140,7 +140,9 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 `auth/session-github-web-token-hands-over-once`,
 `auth/profile-checks-and-invitations`, `auth/accounts-guard-live-publications`,
 `workspace/onboarding-show`, `workspace/onboarding-update`,
-`workspace/onboarding-first-step`, `workspace/onboarding-validates`.
+`workspace/onboarding-first-step`, `workspace/onboarding-validates`,
+`workspace/onboarding-finish-writes-member-answers`,
+`workspace/onboarding-model-routes`.
 
 - [x] POST /api/v1/session (new in Rust: needs `pending`, the token
   `POST /session/code` answered, or the emailed link's `proof`; a guess
@@ -187,8 +189,17 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
   server that stops before the task ends leaves the rest: the daily file
   sweep deletes leftover files in production, and nothing revokes a grant
   later)
-- [x] GET /api/v1/onboarding
-- [x] PATCH and PUT /api/v1/onboarding
+- [x] GET /api/v1/onboarding (Rust only: `member`, the asking member's own
+  answers from `memberships.setup`, migration `20261214120000`)
+- [x] PATCH and PUT /api/v1/onboarding (Rust only: `member`; finishing takes
+  `tasks` and `skip`, and writes the member's answers to the "memory" note
+  or their `ai_about_me`)
+- [x] POST /api/v1/onboarding/follow_up (Rust only: one follow-up and facts
+  from the member's model; 403 with AI off or for a token made in Settings,
+  422 without a provider, 429 past 40 requests an hour, 502 when the model
+  fails; stores nothing. Case `workspace/onboarding-model-routes`)
+- [x] POST /api/v1/onboarding/draft_tasks (Rust only: up to 5 first tasks
+  from the member's model; the same refusals and storage as `follow_up`)
 
 The `rate_limit`s (10 sign-in requests per 3 minutes and 30 GitHub polls per
 minute, per address) are kept in memory, so a restart clears them, as
