@@ -8,7 +8,6 @@ import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
-import { newWorkspace } from "./gate";
 import { confirm, confirmLeave, withUnopenedKeys } from "./confirm";
 import { shortList } from "./takedown";
 import { ApiError } from "../api";
@@ -263,20 +262,7 @@ function Workspace(props: { store: Store }) {
   return (
     <>
       <div class="group">
-        <Row label="Workspace" for={store().accounts.length > 1 ? "switch-workspace" : undefined}>
-          <div class="row">
-            <Show when={store().accounts.length > 1} fallback={<span>{store().workspaceName}</span>}>
-              <select id="switch-workspace" onChange={async (e) => {
-                const select = e.currentTarget;
-                if (await confirmLeave(props.store, "Switch")) props.store.switchWorkspace(select.value);
-                else select.value = props.store.accountId ?? "";
-              }}>
-                <For each={store().accounts}>{(a) => <option value={a.id} selected={a.id === store().accountId}>{a.name}</option>}</For>
-              </select>
-            </Show>
-            <Button size="sm" variant="outline" onClick={() => newWorkspace(props.store)}>New workspace</Button>
-          </div>
-        </Row>
+        <h2>{store().workspaceName}</h2>
         <Show when={vault()?.skipped && !vault().enabled}>
           <Row label="Folder" hint={`None: notes are kept only on the Aquamarine server at ${store().server}, with no copy as files on this phone.`}>
             <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
