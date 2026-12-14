@@ -42,6 +42,11 @@ const RENDER_LIMIT = 200 * 1024;
 const KEPT_RENDERS = 30;
 const renderKey = (extensionId: string, viewId: string, path: string) => `${extensionId}\n${viewId}\n${path}`;
 const SETTINGS_LIMIT = 64 * 1024;
+// The server refuses an `extension_state` preference over 40,000 bytes.
+const STATE_LIMIT = 4 * 1024;
+const STATE_TOTAL_LIMIT = 36_000;
+const SYNC_WAIT = 10_000;
+const NOT_SYNCED = "Your saved answers haven't synced to this device yet. Try again once you're online.";
 const CALL_TIMEOUT = 5000;
 // A command may read every note; a render must not hold a pane that long.
 const COMMAND_TIMEOUT = 120_000;
@@ -154,6 +159,7 @@ export interface TrayOffer { extensionId: string; extensionName: string; id: str
 // in a row, and the row stays hidden for the day it was pressed.
 interface TrayAnswers { notNow: number; stopped: boolean; hidden: { id: string; on: string } | null }
 const TRAY_NOT_NOW_LIMIT = 2;
+type StatePart = "state" | "sealed" | "tray";
 
 const NO_VIEW: View = { route: "", pageId: null };
 const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes", "ext_choice"];
@@ -259,6 +265,9 @@ export class ExtensionHost extends EventTarget {
     } else if (this.loaded) {
       this.followApprovals();
     }
+    if (this.syncWaiters.length && this.syncedState()) {
+      for (const resolve of this.syncWaiters.splice(0)) resolve();
+    }
     if (this.changeQueued) return;
     this.changeQueued = true;
     queueMicrotask(() => {
@@ -344,6 +353,81 @@ export class ExtensionHost extends EventTarget {
       const scopes = Array.isArray(a.scopes) ? a.scopes.filter((s: unknown) => typeof s === "string") : [];
       return [[id, { scopes, source: a.source, ...(typeof a.choice === "string" ? { choice: a.choice } : {}) }]];
     }));
+  }
+
+  // The member's `extension_state` preference, or null until this
+  // workspace's preferences have come from the server: before that it reads
+  // as empty, and a write from it would start a second device over.
+  private syncedState(): Record<string, unknown> | null {
+    const me = this.store.me;
+    if (!me || !this.store.syncedAt || me.account?.id !== this.store.accountId) return null;
+    const value = me.account.preferences?.extension_state;
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  }
+
+  private syncWaiters: (() => void)[] = [];
+
+  private whenSynced() {
+    if (this.syncedState()) return Promise.resolve();
+    if (this.store.offline) return Promise.reject(new Error(NOT_SYNCED));
+    return new Promise<void>((resolve, reject) => {
+      const done = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => {
+        this.syncWaiters = this.syncWaiters.filter((w) => w !== done);
+        reject(new Error(NOT_SYNCED));
+      }, SYNC_WAIT);
+      this.syncWaiters.push(done);
+    });
+  }
+
+  // One extension's part of `extension_state`: `state` is what it saved
+  // with `state.set`, or `sealed` the same encrypted, and `tray` what the
+  // member answered to its tray rows, which the host writes.
+  private partOf(id: string, part: StatePart): Record<string, unknown> | null {
+    const all = this.syncedState();
+    if (!all) return null;
+    const value = (all[id] as Record<string, unknown> | undefined)?.[part];
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  }
+
+  // Where notes are end-to-end encrypted, an extension that reads them could
+  // copy their text into its state, so the state is sealed on this device
+  // with the notes' key. Its id puts the extension and the member into the
+  // associated data, so a server cannot move it to another of either.
+  private stateRecordId(extensionId: string) {
+    return `extension_state|${extensionId}|${this.store.me?.user?.id ?? ""}`;
+  }
+
+  private async readState(extensionId: string): Promise<Record<string, unknown>> {
+    const sealed = this.partOf(extensionId, "sealed");
+    if (!sealed?.ciphertext) return this.partOf(extensionId, "state") ?? {};
+    const row = { id: this.stateRecordId(extensionId), extension_id: CORE, collection: "pages", ciphertext: sealed.ciphertext, key_version: sealed.key_version } as StoredRecord;
+    const opened = await keysFor(this.store).open(row);
+    return opened.data && typeof opened.data === "object" ? opened.data as Record<string, unknown> : {};
+  }
+
+  private async writeState(extensionId: string, values: Record<string, unknown>) {
+    if (!(await this.store.api.sealing?.encrypts("pages"))) return this.savePart(extensionId, "state", values);
+    // Each seal differs, so an unchanged state would otherwise be sent again.
+    if (this.partOf(extensionId, "sealed")?.ciphertext && JSON.stringify(await this.readState(extensionId)) === JSON.stringify(values)) return;
+    const { ciphertext, key_version } = await keysFor(this.store).seal(CORE, "pages", this.stateRecordId(extensionId), values);
+    this.savePart(extensionId, "sealed", { ciphertext, key_version });
+  }
+
+  // Each write starts from the current preference, since the server replaces
+  // the whole of it.
+  private savePart(id: string, part: StatePart, value: Record<string, unknown>) {
+    const all = this.syncedState();
+    if (!all) throw new Error(NOT_SYNCED);
+    const kept = all[id];
+    const { state: _s, sealed: _e, ...mine } = kept && typeof kept === "object" && !Array.isArray(kept) ? kept as Record<string, unknown> : {};
+    const extension = part === "tray" ? { ...(kept as Record<string, unknown>), tray: value } : { ...mine, [part]: value };
+    const next = { ...all, [id]: extension };
+    const json = JSON.stringify(next);
+    if (json === JSON.stringify(all)) return;
+    if (new TextEncoder().encode(json).length > STATE_TOTAL_LIMIT) throw new Error("Extensions have saved too much state for this account");
+    void this.store.updatePreferences({ extension_state: next });
+    this.changed();
   }
 
   private approve(id: string, approval: Approval | null) {
@@ -623,7 +707,8 @@ export class ExtensionHost extends EventTarget {
     }
     this.autoTried.delete(`${this.store.accountId}:${id}`);
     const approvals = this.approvals();
-    // The server keeps the records, so installing it again brings them back.
+    // The server keeps the records and the synced state, so installing it
+    // again brings them back.
     if (approvals && !approvals[id] && this.store.read(this.key("ext_registered", id))) {
       try { await this.store.api.delete(`/extensions/${id}`); } catch { /* its MCP tools stay until it is uninstalled again */ }
     }
@@ -635,7 +720,6 @@ export class ExtensionHost extends EventTarget {
     this.store.write(this.key("ext", id), null);
     this.store.write(this.key("ext_origin", id), null);
     this.store.write(this.key("ext_settings", id), null);
-    this.store.write(this.key("ext_tray", id), null);
     this.setList(this.installedKey, this.list(this.installedKey).filter((i) => i !== id));
     this.changed();
   }
@@ -1029,17 +1113,22 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
-  private trayAnswers(id: string): TrayAnswers {
-    try {
-      const saved = JSON.parse(this.store.read(this.key("ext_tray", id)) || "null");
-      if (saved && typeof saved === "object") return { notNow: Number(saved.notNow) || 0, stopped: saved.stopped === true, hidden: saved.hidden ?? null };
-    } catch { /* starts over */ }
-    return { notNow: 0, stopped: false, hidden: null };
+  // Null until synced, so this device shows no row that "Stop asking" on
+  // another device turned off.
+  private trayAnswers(id: string): TrayAnswers | null {
+    const saved = this.partOf(id, "tray");
+    if (!saved) return null;
+    const hidden = saved.hidden as Partial<NonNullable<TrayAnswers["hidden"]>> | null | undefined;
+    return {
+      notNow: Number(saved.notNow) || 0,
+      stopped: saved.stopped === true,
+      hidden: typeof hidden?.id === "string" && typeof hidden.on === "string" ? { id: hidden.id, on: hidden.on } : null
+    };
   }
 
-  private saveTrayAnswers(id: string, answers: TrayAnswers) {
-    this.store.write(this.key("ext_tray", id), JSON.stringify(answers));
-    this.changed();
+  private saveTrayAnswers(id: string, change: (answers: TrayAnswers) => TrayAnswers) {
+    const answers = this.trayAnswers(id);
+    if (answers) this.savePart(id, "tray", { ...change(answers) });
   }
 
   // The rows Today's tray shows: none from an extension the person told to
@@ -1049,7 +1138,7 @@ export class ExtensionHost extends EventTarget {
       const offer = ext.tray;
       if (!offer) return [];
       const answers = this.trayAnswers(ext.manifest.id);
-      if (answers.stopped || answers.notNow >= TRAY_NOT_NOW_LIMIT) return [];
+      if (!answers || answers.stopped || answers.notNow >= TRAY_NOT_NOW_LIMIT) return [];
       if (answers.hidden?.id === offer.id && answers.hidden.on === today) return [];
       return [offer];
     });
@@ -1061,16 +1150,16 @@ export class ExtensionHost extends EventTarget {
     if (ext.tray?.id !== rowId) throw new Error("That question was replaced. Look in the tray again.");
     await this.ask(ext, { t: "tray", row: rowId, text: text.slice(0, 4000) }, COMMAND_TIMEOUT);
     if (ext.tray?.id === rowId) ext.tray = null;
-    this.saveTrayAnswers(extensionId, { ...this.trayAnswers(extensionId), notNow: 0, hidden: null });
+    this.saveTrayAnswers(extensionId, (a) => ({ ...a, notNow: 0, hidden: null }));
+    this.changed();
   }
 
   trayNotNow(extensionId: string, rowId: string, today: string) {
-    const answers = this.trayAnswers(extensionId);
-    this.saveTrayAnswers(extensionId, { ...answers, notNow: answers.notNow + 1, hidden: { id: rowId, on: today } });
+    this.saveTrayAnswers(extensionId, (a) => ({ ...a, notNow: a.notNow + 1, hidden: { id: rowId, on: today } }));
   }
 
   trayStop(extensionId: string) {
-    this.saveTrayAnswers(extensionId, { ...this.trayAnswers(extensionId), stopped: true });
+    this.saveTrayAnswers(extensionId, (a) => ({ ...a, stopped: true }));
   }
 
   private ask(ext: Running, message: Record<string, unknown>, timeout = CALL_TIMEOUT) {
@@ -1617,6 +1706,7 @@ const HANDLERS: Record<string, Handler> = {
   },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
   "workspace.dateFormat"() { return this.store.pref("date_format") || "day_month"; },
+  "workspace.solo"() { return this.store.alone(); },
   "workspace.view"() { return this.view?.() || NO_VIEW; },
   "workspace.open"(ext, [route]) {
     if (!ext.commandsRunning) throw new Error("workspace.open only works while one of the extension's commands runs");
@@ -1682,6 +1772,17 @@ const HANDLERS: Record<string, Handler> = {
     const json = JSON.stringify(obj(values, "settings"));
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
     this.store.write(`ext_settings:${this.store.accountId}:${ext.manifest.id}`, json);
+    return JSON.parse(json);
+  },
+  async "state.get"(ext) {
+    await this.whenSynced();
+    return this.readState(ext.manifest.id);
+  },
+  async "state.set"(ext, [values]) {
+    const json = JSON.stringify(obj(values, "state"));
+    if (new TextEncoder().encode(json).length > STATE_LIMIT) throw new Error(`state is larger than ${STATE_LIMIT / 1024} KB`);
+    await this.whenSynced();
+    await this.writeState(ext.manifest.id, JSON.parse(json));
     return JSON.parse(json);
   },
   // An end-to-end encrypted collection reaches the server as ciphertext:
