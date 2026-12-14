@@ -2150,6 +2150,15 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 .run-row[open] > .ai-run { padding: 0 0 12px 16px; }
 .run-older { margin-top: 8px; font-size: var(--text-sm); }
 .history-search { margin: 4px 0 8px; }
+.tag-search { margin: 4px 0 8px; }
+.tag-row { border-bottom: 1px solid var(--line); }
+.tag-open { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tag-open:hover .tag-name { text-decoration: underline; }
+.tag-open .tag-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tag-open .hint { font-size: var(--text-sm); color: var(--ink-3); }
+.tag-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.tag-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 12px 20px; }
+.tag-edit input[type="text"] { width: auto; flex: 1 1 160px; }
 .token-group { margin-top: 8px; }
 .token-group > summary { padding: 6px 0; cursor: pointer; font-size: var(--text-sm); color: var(--ink-3); }
 .history-day { margin: 14px 0 2px; font-size: var(--text-xs); font-weight: 500; color: var(--ink-3); }

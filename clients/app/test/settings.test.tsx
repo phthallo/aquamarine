@@ -28,6 +28,12 @@ async function open(preferences: Record<string, unknown>, tab?: string, options:
   return { server, store, el, show, button, rowOf };
 }
 
+const tagNames = (el: ParentNode) => [...el.querySelectorAll(".tag-name")].map((n) => n.textContent!.replace(/^#/, ""));
+const openTag = (el: ParentNode, name: string) => {
+  const row = [...el.querySelectorAll<HTMLButtonElement>(".tag-open")].find((b) => b.querySelector(".tag-name")?.textContent === `#${name}`)!;
+  if (row.getAttribute("aria-expanded") !== "true") row.click();
+};
+
 const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
   Object.assign(input, patch);
   input.dispatchEvent(new Event("change"));
@@ -568,6 +574,7 @@ describe("settings lists", () => {
     const { el, server } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }] });
     await tick();
     server.state.refuse = true;
+    openTag(el, "work");
     const field = el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!;
     change(field, { value: "job" });
     await tick(); await tick();
@@ -581,15 +588,17 @@ describe("settings lists", () => {
     await tick();
     const noteButton = () => document.querySelector<HTMLButtonElement>("#note button");
     server.state.deadlocks = 1;
+    openTag(el, "work");
     change(el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!, { value: "job" });
     await vi.waitFor(() => expect(document.querySelector("#note")!.textContent).toContain("The tag or a record that uses it changed meanwhile. Try again."));
     expect(noteButton()!.textContent).toBe("Try again");
     noteButton()!.click();
-    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #job"]')).not.toBeNull());
+    await vi.waitFor(() => expect(tagNames(el)).toContain("job"));
     expect(server.state.tasks[0].tags).toEqual(["job", "home"]);
 
     server.state.deadlocks = 1;
-    [...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Delete").at(-1)!.click();
+    openTag(el, "home");
+    [...el.querySelectorAll<HTMLButtonElement>(".tag-edit button")].find((b) => b.textContent === "Delete")!.click();
     await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
     [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Delete")!.click();
     await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "DELETE")).toBe(true));
@@ -597,7 +606,7 @@ describe("settings lists", () => {
     expect(noteButton()!.textContent).toBe("Try again");
     expect(el.querySelector('input[aria-label="Rename #home"]')).not.toBeNull();
     noteButton()!.click();
-    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #home"]')).toBeNull());
+    await vi.waitFor(() => expect(tagNames(el)).not.toContain("home"));
     expect(server.state.tasks[0].tags).toEqual(["job"]);
     expect(server.state.requests.filter((r) => r.path.startsWith("/settings/tags/")).map((r) => `${r.method} ${r.path}`)).toEqual([
       "PATCH /settings/tags/work", "PATCH /settings/tags/work", "DELETE /settings/tags/home", "DELETE /settings/tags/home"
@@ -609,7 +618,7 @@ describe("settings lists", () => {
     const tags = Array.from({ length: 10 }, (_, i) => `tag${i}`);
     const { el, button } = await open({}, "tags", { tasks: tags.map((t, i) => ({ id: `t${i}`, title: t, status: "inbox", position: i, tags: [t] })) });
     await tick();
-    const names = () => [...el.querySelectorAll<HTMLInputElement>('input[aria-label^="Rename #"]')].map((f) => f.value);
+    const names = () => tagNames(el);
     const range = () => el.querySelector(".pager-range")!.textContent;
     expect(names()).toEqual(tags.slice(0, 8));
     expect(range()).toBe("1–8 of 10");
