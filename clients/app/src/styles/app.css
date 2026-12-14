@@ -1374,6 +1374,12 @@ button.notif { position: relative; padding-right: 32px; }
 /* A long project name is cut to the bar's width; the chip's title has it whole. */
 .project-bar .chip.project { max-width: 100%; min-width: 0; }
 .project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* On a phone the chips are one row that scrolls sideways, + last. */
+@media (max-width: 600px) {
+  .project-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .project-bar .chip { flex: none; }
+  .project-bar .chip.project { max-width: 60vw; }
+}
 .vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): projects are picked in the Filter bar, and each task is

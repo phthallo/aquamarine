@@ -110,10 +110,10 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
           <span class="dot" /><span class="name">{p.name}</span><Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
         </Chip>
       )}</For>
-      <Chip size="md" class="add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></Chip>
       <Show when={store().archivedProjects.length}>
         <Chip size="md" class="quiet" onClick={() => archivedProjects(props.store)}>Archived<span class="count">{store().archivedProjects.length}</span></Chip>
       </Show>
+      <Chip size="md" class="add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></Chip>
       <Show when={active()}>{(p) => (
         <span class="project-tools">
           <Show when={p().page_id}>{(pageId) => (
