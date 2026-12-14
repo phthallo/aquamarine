@@ -94,9 +94,13 @@ pub struct AiSettings {
     pub providers: Vec<Provider>,
     pub servers: Vec<McpServer>,
     pub web_search: Option<WebSearch>,
-    /// Added to the assistant's system prompt; the default ones until the
-    /// user saves their own.
+    /// What the user saved; empty when they saved nothing or cleared it, and
+    /// then the assistant follows `ai_instructions_default`.
     pub ai_instructions: String,
+    /// The instructions the assistant follows while `ai_instructions` is
+    /// empty.
+    #[serde(default)]
+    pub ai_instructions_default: String,
     /// What the user wrote about themselves for the assistant; empty when
     /// they wrote nothing.
     #[serde(default)]

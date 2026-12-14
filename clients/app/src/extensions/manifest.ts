@@ -192,9 +192,12 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   const rawReferences = m.references ?? [];
   if (!Array.isArray(rawReferences)) throw new Error('manifest.json "references" must be a list');
   const references = rawReferences.map((r: Record<string, unknown> | null) => {
-    const prefix = String(r?.prefix ?? "");
-    if (prefix.length !== 1 || !PREFIXES.includes(prefix)) throw new Error(`manifest.json reference prefix must be one of ${PREFIXES.split("").join(" ")}`);
-    if (!Object.hasOwn(collections, String(r!.collection))) throw new Error(`manifest.json reference ${prefix} must name a declared collection`);
+    // Without a prefix the reference names its records' links but nothing
+    // typed in a note opens its picker.
+    const typed = r?.prefix != null;
+    const prefix = typed ? String(r!.prefix) : "";
+    if (typed && (prefix.length !== 1 || !PREFIXES.includes(prefix))) throw new Error(`manifest.json reference prefix must be one of ${PREFIXES.split("").join(" ")}`);
+    if (!Object.hasOwn(collections, String(r?.collection))) throw new Error(`manifest.json reference ${prefix} must name a declared collection`);
     const field = (key: string, required: boolean) => {
       const value = r![key];
       if (value == null && !required) return null;
@@ -203,7 +206,9 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
     };
     const usable = (word: string) => KEYWORD.test(word) && !RESERVED_KEYWORDS.includes(word);
     let keyword: string | null = null;
-    if (r!.keyword != null) {
+    if (!typed) {
+      if (r!.keyword != null) throw new Error(`manifest.json reference for ${String(r!.collection)} needs a prefix to have a keyword`);
+    } else if (r!.keyword != null) {
       keyword = String(r!.keyword);
       if (!usable(keyword)) throw new Error(`manifest.json reference ${prefix} needs "keyword", 2 to 20 lowercase letters that do not start a link such as "https"`);
     } else if (usable(singular(String(r!.collection)))) {
@@ -213,7 +218,8 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
     if (icon != null && !Object.hasOwn(EXTENSION_ICONS, icon)) throw new Error(`manifest.json reference ${prefix} names an unknown icon ${JSON.stringify(icon)}`);
     return { prefix, keyword, icon, collection: String(r!.collection), title: field("title", true)!, subtitle: field("subtitle", false), view: field("view", true)! };
   });
-  if (new Set(references.map((r) => r.prefix)).size < references.length) throw new Error("manifest.json claims one reference prefix twice");
+  const prefixes = references.map((r) => r.prefix).filter(Boolean);
+  if (new Set(prefixes).size < prefixes.length) throw new Error("manifest.json claims one reference prefix twice");
   const rawLinks = m.links ?? [];
   if (!Array.isArray(rawLinks) || rawLinks.length > 10) throw new Error('manifest.json "links" must be a list of at most 10');
   const links = rawLinks.map((l: Record<string, unknown> | null) => {

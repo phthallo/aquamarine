@@ -381,13 +381,16 @@ function row(r, size) {
   return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}</span></span>${aside}</button></li>`;
 }
 
-function listPage(records, size) {
+async function listPage(records, size) {
   const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
   notice = "";
-  const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   if (!records.length) {
-    return header + shown + html`<div class="ext-empty"><p>No subscriptions yet. Add what you pay for, or press Ctrl+J and ask the AI to add them.</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
+    const aiOn = (await aquamarine.workspace.info().catch(() => null))?.ai_off === false;
+    const text = aiOn ? "No subscriptions yet. Add what you pay for, or press Ctrl+J and ask the AI to add them." : "No subscriptions yet. Add what you pay for.";
+    // The empty state has its own add button.
+    return html`<header><h1>Subscriptions</h1></header>` + shown + html`<div class="ext-empty"><p>${text}</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
   }
+  const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   const active = records.filter((r) => isActive(r.data));
   const groups = new Map();
   for (const r of active.sort(byName)) {
