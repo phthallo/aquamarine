@@ -163,6 +163,10 @@ export interface StoreOptions {
 // events, bound to `id`. `loaded`: a page's body is its own, not a blank
 // stand-in for one never fetched.
 interface SavedSeal { id: string; ciphertext: string; key_version: number; loaded?: boolean }
+// The records a held delete took out or changed (Store.holds), as they were.
+// `under`: the subtask lists it was taken out of, and where. `projectTasks`:
+// the tasks a held project's delete took out of it.
+interface Held { tasks: Task[]; children: [string, Task[]][]; under: { parent: string; at: number; sub: Task }[]; projects: Project[]; projectTasks: string[]; routines: Routine[] }
 type Sealable = "pages" | "calendar_events";
 
 // How long leaving a workspace waits for a sealed save of the outbox, a
@@ -1820,7 +1824,9 @@ export class Store extends EventTarget {
   // workspace, signing out and a 401 end the window early and queue them.
   // `closing`: the page is going, so a request sent now must outlive it.
   // `dead`: the session's token no longer works, so nothing is sent.
-  private holds = new Map<string, { commit: (closing?: boolean, dead?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void>; end?: () => unknown }; until?: Promise<unknown> }>();
+  // `saved`: the records the delete took out, which the saved copy keeps
+  // until the delete is queued, so a crash meanwhile undoes it.
+  private holds = new Map<string, { commit: (closing?: boolean, dead?: boolean) => unknown; handle: { undo: () => void; settled: Promise<void>; end?: () => unknown }; until?: Promise<unknown>; saved?: Held }>();
 
   // Commits the holds whose Undo window has run out while a timer of the
   // page, put in the background, was stopped: a mobile browser may close it
@@ -1844,7 +1850,7 @@ export class Store extends EventTarget {
     if (already) return already.handle;
     const until = wait ?? undoWindow();
     const generation = this._generation;
-    const restore = this.removeForHold(kind, id);
+    const { restore, saved } = this.removeForHold(kind, id);
     let settle!: () => void;
     const settled = new Promise<void>((done) => (settle = done));
     const current = () => this.holds.get(id)?.commit === commit;
@@ -1868,7 +1874,7 @@ export class Store extends EventTarget {
       },
       settled
     };
-    this.holds.set(id, { commit, handle, until });
+    this.holds.set(id, { commit, handle, until, saved });
     void until.then(commit, commit);
     this.snapshot();
     this.changed();
@@ -1960,22 +1966,29 @@ export class Store extends EventTarget {
 
   // Takes a record out of the maps as its delete would, and answers how to
   // put it back under its id at that time.
-  private removeForHold(kind: "task" | "project" | "routine", id: string): (now: string) => void {
+  private removeForHold(kind: "task" | "project" | "routine", id: string): { restore: (now: string) => void; saved: Held } {
+    const saved: Held = { tasks: [], children: [], under: [], projects: [], projectTasks: [], routines: [] };
     if (kind === "routine") {
       const routine = this.routines.get(id);
+      if (routine) saved.routines.push(routine);
       this.routines.delete(id);
-      return (now) => { if (routine) this.routines.set(now, { ...routine, id: now }); };
+      return { saved, restore: (now) => { if (routine) this.routines.set(now, { ...routine, id: now }); } };
     }
     if (kind === "project") {
       const project = this.projects.get(id);
+      if (project) saved.projects.push(project);
       const tasks = [...this.tasks.values()].filter((t) => t.project_id === id).map((t) => t.id);
+      saved.projectTasks = tasks;
       this.projects.delete(id);
       for (const t of tasks) this.tasks.set(t, { ...this.tasks.get(t)!, project_id: null });
-      return (now) => {
-        if (project) this.projects.set(now, { ...project, id: now });
-        for (const t of tasks) {
-          const task = this.tasks.get(this.serverId(t));
-          if (task && task.project_id == null) this.tasks.set(task.id, { ...task, project_id: now });
+      return {
+        saved,
+        restore: (now) => {
+          if (project) this.projects.set(now, { ...project, id: now });
+          for (const t of tasks) {
+            const task = this.tasks.get(this.serverId(t));
+            if (task && task.project_id == null) this.tasks.set(task.id, { ...task, project_id: now });
+          }
         }
       };
     }
@@ -1985,9 +1998,12 @@ export class Store extends EventTarget {
       const at = list.findIndex((t) => t.id === id);
       return at < 0 ? [] : [{ parent, at, sub: list[at] }];
     });
+    if (task) saved.tasks.push(task);
+    if (children) saved.children.push([id, children]);
+    saved.under = under;
     this.tasks.delete(id);
     this.dropSubtask(id);
-    return (now) => {
+    return { saved, restore: (now) => {
       if (task) this.tasks.set(now, { ...task, id: now });
       if (children) this.subtasks.set(now, children.map((t) => ({ ...t, parent_id: now })));
       for (const { parent, at, sub } of under) {
@@ -1995,7 +2011,36 @@ export class Store extends EventTarget {
         const list = this.subtasks.get(key) ?? [];
         if (!list.some((t) => t.id === now)) this.subtasks.set(key, [...list.slice(0, at), { ...sub, id: now, parent_id: key }, ...list.slice(at)]);
       }
-    };
+    } };
+  }
+
+  // The tasks, subtasks, projects and routines to save: held deletes are
+  // not queued yet, so their records are saved as they were.
+  private withHeld() {
+    const tasks = new Map(this.tasks);
+    const subtasks = new Map(this.subtasks);
+    const projects = new Map(this.projects);
+    const routines = new Map(this.routines);
+    const now = <T extends { id: string }>(r: T) => ({ ...r, id: this.serverId(r.id) });
+    for (const { saved } of this.holds.values()) {
+      if (!saved) continue;
+      for (const t of saved.tasks) tasks.set(this.serverId(t.id), now(t));
+      for (const [parent, list] of saved.children) subtasks.set(this.serverId(parent), list);
+      for (const { parent, at, sub } of saved.under) {
+        const key = this.serverId(parent);
+        const list = subtasks.get(key) ?? [];
+        if (!list.some((t) => t.id === this.serverId(sub.id))) subtasks.set(key, [...list.slice(0, at), now(sub), ...list.slice(at)]);
+      }
+      for (const p of saved.projects) {
+        projects.set(this.serverId(p.id), now(p));
+        for (const t of saved.projectTasks) {
+          const task = tasks.get(this.serverId(t));
+          if (task && task.project_id == null) tasks.set(task.id, { ...task, project_id: this.serverId(p.id) });
+        }
+      }
+      for (const r of saved.routines) routines.set(this.serverId(r.id), now(r));
+    }
+    return { tasks: [...tasks.values()], subtasks: [...subtasks], projects: [...projects.values()], routines: [...routines.values()] };
   }
 
   // Events of the days this device last fetched, each once.
@@ -3826,11 +3871,8 @@ export class Store extends EventTarget {
     const data = {
       me: this.me,
       today: this.today,
-      tasks: [...this.tasks.values()],
-      subtasks: [...this.subtasks],
-      projects: [...this.projects.values()],
+      ...this.withHeld(),
       pages: [...this.pages.values()],
-      routines: [...this.routines.values()],
       focusSessions: [...this.focusSessions.values()],
       notifications: [...this.notifications.values()],
       calendars: [...this.calendars],

@@ -370,10 +370,22 @@ export interface ContextDay { date: string; week: boolean; text: string }
 
 export function contextDay(blocks: Block[], place: Place, anchor: string): ContextDay | null {
   for (const j of [...place.chain].reverse()) {
-    const phrase = datePhrases(maskText(blocks[j].text), anchor).find((p) => p.date);
-    if (phrase) return { date: phrase.date!, week: phrase.day === "week", text: blocks[j].text.slice(phrase.from, phrase.to) };
+    const day = dayIn(blocks[j].text, anchor);
+    if (day) return day;
   }
   return null;
+}
+
+// Asked for the same headings by every line under them, on each key.
+const dayCache = new Map<string, ContextDay | null>();
+function dayIn(text: string, anchor: string) {
+  const key = `${anchor}\n${text}`;
+  if (dayCache.has(key)) return dayCache.get(key)!;
+  if (dayCache.size >= 5000) dayCache.clear();
+  const phrase = datePhrases(maskText(text), anchor).find((p) => p.date);
+  const day = phrase ? { date: phrase.date!, week: phrase.day === "week", text: text.slice(phrase.from, phrase.to) } : null;
+  dayCache.set(key, day);
+  return day;
 }
 
 // The day a note is about: its title when that is a date, as a daily

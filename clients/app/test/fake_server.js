@@ -1137,13 +1137,14 @@ export function fakeServer(options = {}) {
     }
     if (path === "/captures") {
       if (body.page_id && !state.pages.some((p) => p.id === body.page_id)) return json({ error: "not found" }, 404);
-      if (body.id && captures.has(body.id)) return json({ tasks: captures.get(body.id) });
+      // A repeat answers with the capture's tasks that still exist.
+      if (body.id && captures.has(body.id)) return json({ tasks: captures.get(body.id).filter((t) => state.tasks.some((s) => s.id === t.id)) });
       // One task per line, or per bulleted line when there are any, as the server splits it.
       const bullet = /^\s*(?:[-*•]|\d+[.)]|\[ \]|\[x\])\s+/i;
       const lines = body.text.split("\n").map((l) => l.trim()).filter(Boolean);
       const picked = lines.some((l) => bullet.test(l)) ? lines.filter((l) => bullet.test(l)) : lines;
       const made = picked.map((line) => {
-        const task = { id: `t${state.tasks.length + 1}`, title: line.replace(bullet, ""), status: "inbox", position: 99, tags: [], page_id: body.page_id ?? null, source_anchor: body.source_anchor ?? null };
+        const task = { id: nextTaskId(), title: line.replace(bullet, ""), status: "inbox", position: 99, tags: [], page_id: body.page_id ?? null, source_anchor: body.source_anchor ?? null };
         state.tasks.push(task);
         return task;
       });
@@ -1215,7 +1216,7 @@ export function fakeServer(options = {}) {
       if (known) return json(known);
       // A task made with the person's own token names no maker.
       // An extension's task gets a UUID, as the host refuses any other id.
-      const task = { id: tokenExtension ? crypto.randomUUID() : `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body, ...(tokenExtension ? { extension_id: tokenExtension } : {}) };
+      const task = { id: tokenExtension ? crypto.randomUUID() : nextTaskId(), status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body, ...(tokenExtension ? { extension_id: tokenExtension } : {}) };
       state.tasks.push(task);
       return json(task, 201);
     }
@@ -1369,6 +1370,14 @@ export function fakeServer(options = {}) {
       });
     }
     return { ...current, ...rest, id, steps, predicted_seconds: steps.reduce((sum, s) => sum + (s.predicted_seconds || 0), 0), updated_at: "2026-11-03T12:00:00Z" };
+  }
+
+  // Never the id of a task deleted since.
+  let taskSeq = 0;
+  function nextTaskId() {
+    const numbered = state.tasks.map((t) => Number(String(t.id).match(/^t(\d+)$/)?.[1] ?? 0));
+    taskSeq = Math.max(taskSeq, state.tasks.length, ...numbered) + 1;
+    return `t${taskSeq}`;
   }
 
   // Appends a change-feed entry, with the action names the server uses.
