@@ -65,8 +65,14 @@ function placeOf(store: Store, action: AiAction): { path?: string; task?: string
 // Reveals the change on this screen, or opens the screen it lives on and
 // reveals it there. Answers false when it has no place to go.
 export function showChange(store: Store, nav: Pick<Nav, "go" | "task" | "page">, action: AiAction) {
-  if (revealOnScreen(action)) return true;
   const place = placeOf(store, action);
+  // A task already saved opens in its editor, as a list row does; the row
+  // found on screen may be the one clicked.
+  if (action.status === "applied" && place?.task) {
+    nav.task(place.task);
+    return true;
+  }
+  if (revealOnScreen(action)) return true;
   if (!place) return false;
   if (place.task) nav.task(place.task);
   else if (place.page) nav.page(place.page);
