@@ -9,7 +9,7 @@ interface Flight { pos: number; vel: number; to: number; last: number; frame: nu
 
 const flights = new WeakMap<Element, Flight>();
 
-function scroller(el: Element): Element {
+export function scroller(el: Element): Element {
   for (let p = el.parentElement; p; p = p.parentElement) {
     const y = getComputedStyle(p).overflowY;
     if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight) return p;
