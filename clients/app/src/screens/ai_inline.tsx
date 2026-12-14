@@ -359,7 +359,7 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
       )}</Show>
       <Show when={!latest() && undoable()}>{(action) => (
         <div class="ai-proposal-bar applied" {...marks(action())}>
-          <span class="label">Edited</span>
+          <span class="label">Edited by the assistant</span>
           <Decide store={props.store} action={action()} />
         </div>
       )}</Show>

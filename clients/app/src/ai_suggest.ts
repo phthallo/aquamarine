@@ -166,7 +166,14 @@ export class AiSuggester {
 
   private now() { return this.deps.now?.() ?? Date.now(); }
 
-  private sendable(blocks: Block[]) { return sendable(blocks, this.deps.anchor?.() ?? null); }
+  // Asked once for each to-do line when a frame is drawn, so a long note
+  // would otherwise be walked once per line.
+  private lastSent: { blocks: Block[]; anchor: string | null; sent: Sent[] } | null = null;
+  private sendable(blocks: Block[]) {
+    const anchor = this.deps.anchor?.() ?? null;
+    if (this.lastSent?.blocks !== blocks || this.lastSent.anchor !== anchor) this.lastSent = { blocks, anchor, sent: sendable(blocks, anchor) };
+    return this.lastSent.sent;
+  }
 
   // Called with each frame the editor draws. `pending` is true while a
   // match at the caret is still being typed (the stability rule).

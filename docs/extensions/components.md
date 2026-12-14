@@ -240,8 +240,10 @@ aquamarine.ui.overflowMenu([
 ], { label: "More book actions" });
 ```
 
-Each action has a `label` and exactly one of `action`, `go` or `command`.
-Views use `action` and `go`; widgets use `command`. The other fields are
+Each action has a `label` and exactly one of `action`, `go`, `command` or
+`ask: true`. Views use `action` and `go`; widgets use `command`. In a view,
+`ask: true` makes an "Ask about this" action that asks the app's AI about the
+record marked by the closest `data-record` around the menu. The other fields are
 `icon`, `value`, `key`, `confirm`, `danger` and `primary`, which work as
 they do on [ui.confirm](#uiconfirm) and [keyboard shortcuts](#keyboard-shortcuts),
 and `title`, the tooltip (the label by default).

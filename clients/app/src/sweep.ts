@@ -57,7 +57,10 @@ export async function journalSweep(store: Store, day: string, after: string | nu
   const later = journalEntries(body).filter((e) => after == null || e.anchor > after);
   // An entry edited by hand can sit out of order.
   const through = later.map((e) => e.anchor).sort().at(-1) ?? null;
-  const entries = later.filter((e) => !linked.has(e.anchor) && e.text.length <= MAX_CHARS);
+  const entries = later
+    .filter((e) => !linked.has(e.anchor) && e.text.length <= MAX_CHARS)
+    .map((e) => ({ ...e, sent: withoutFiles(e.text) }))
+    .filter((e) => e.sent);
   if (!entries.length) return { items: [], through };
   const dismissed = dismissedKeys(await store.api.suggestionDecisions(page.id).catch(() => []));
   // Titles of an encrypted workspace's tasks stay on the device.
@@ -72,7 +75,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
     const answer = await store.api.aiSuggestions({
       page_id: page.id,
       // Hashed as the note editor hashes a paragraph with no lines above it.
-      paragraphs: batch.map((e, i) => ({ id: String(i), text: e.text, hash: paragraphHash(`${day}\n\n${e.text}`) })),
+      paragraphs: batch.map((e, i) => ({ id: String(i), text: e.sent, hash: paragraphHash(`${day}\n\n${e.text}`) })),
       anchor_date: day,
       note: { title: page.title },
       ...(candidates.length ? { candidates } : {}),
@@ -81,7 +84,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
     for (const s of answer.suggestions) {
       const entry = batch[Number(s.paragraph_id)];
       if (!entry || !wanted(s)) continue;
-      const quote = entry.text.slice(s.span[0], s.span[1]);
+      const quote = entry.sent.slice(s.span[0], s.span[1]);
       const key = `ai|task|${quote.toLowerCase()}`;
       if (dismissed.has(key) || seen.has(key)) continue;
       seen.add(key);
@@ -89,6 +92,13 @@ export async function journalSweep(store: Store, day: string, after: string | nu
     }
   }
   return { items, through };
+}
+
+// File names stay on the device, as when the entry was sent: embeds and
+// links to attachments are left out.
+const FILE_LINK = /!\[\[[^\]]*\]\]|\[\[[^\]|#]+\.[a-z0-9]{1,5}(?:\|[^\]]*)?\]\]/gi;
+function withoutFiles(text: string) {
+  return text.replace(FILE_LINK, "").replace(/ {2,}/g, " ").trim();
 }
 
 function wanted(s: AiSuggestion) {

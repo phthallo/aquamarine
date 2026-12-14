@@ -327,4 +327,18 @@ describe("kept outbox", () => {
     expect(server.state.requests.filter((r) => r.path === "/tasks")).toHaveLength(2);
     expect(store.syncing).toBe(false);
   });
+
+  it("sends a write made with a record's local id after its create was answered to the server's id", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    // A rename field keeps the id the section had when it opened.
+    const { id: local } = store.createPage("New section", "", null, "section");
+    await store.flush();
+    await store.updatePage(local, { title: "Trips" });
+    await store.flush();
+    expect(server.state.requests.filter((r) => r.path.includes("local-"))).toEqual([]);
+    expect(server.state.pages.find((p) => p.kind === "section")?.title).toBe("Trips");
+    expect([...store.pages.values()].filter((p) => p.kind === "section").map((p) => p.title)).toEqual(["Trips"]);
+  });
 });

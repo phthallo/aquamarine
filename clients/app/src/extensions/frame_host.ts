@@ -192,9 +192,14 @@ export interface FrameHandlers {
   ref?(extensionId: string, recordId: string): void;
   tag?(name: string): void;
   height?(px: number): void;
+  // The frame's own record under the pointer or with focus, as
+  // "<collection>/<id>", or null when there is none.
+  point?(ref: string | null, label: string): void;
+  ask?(ref: string, label: string): void;
 }
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
+const OWN_RECORD = /^[a-z][a-z0-9_]{0,30}\/[\w-]{1,64}$/;
 
 const str = (v: unknown, max = 2000) => (typeof v === "string" && v.length <= max ? v : null);
 const strings = (v: unknown, count: number, max: number) =>
@@ -257,6 +262,16 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       }
       case "ref": { const ref = REF.exec(str(m.ref, 200) ?? ""); if (ref && activated()) handlers.ref?.(ref[1], ref[2]); break; }
       case "tag": { const name = str(m.name, 40)?.trim(); if (name && activated()) handlers.tag?.(name); break; }
+      case "point": {
+        const ref = str(m.ref, 100) ?? "";
+        if (!ref || OWN_RECORD.test(ref)) handlers.point?.(ref || null, str(m.label, 200) ?? "");
+        break;
+      }
+      case "ask": {
+        const ref = str(m.ref, 100) ?? "";
+        if (OWN_RECORD.test(ref) && activated()) handlers.ask?.(ref, str(m.label, 200) ?? "");
+        break;
+      }
       case "keys": keys = strings(m.keys, 200, 20); break;
       // Never 0: browsers skip rendering for a cross-origin frame with no
       // visible area, which holds back the resize observer that grows it.

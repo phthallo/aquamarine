@@ -19,7 +19,7 @@ import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
-import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
+import { render, properties, setProperties, outline, wordCount, propertyFields } from "../markdown";
 import { aiNoteKind, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
 import { aiSuggestionsOn, noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
@@ -751,6 +751,9 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
     <DropdownMenu>
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
+        <Show when={props.store.aiEnabled}>
+          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, props.title || "Untitled")}>Ask about this</DropdownMenuItem>
+        </Show>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={!!props.store.pages.get(props.pageId)?.template} onChange={(on: boolean) => setTemplate(props.store, props.pageId, on)}>Use as template</DropdownMenuCheckboxItem>
@@ -823,10 +826,12 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
+  // Read several times for every keystroke.
+  const fields = createMemo(() => propertyFields(props.body));
   const suggest = suggestSource(props.store, props.nav, {
     pageId: () => props.pageId,
-    self: () => [props.title, ...derivedFields(props.body).aliases],
-    anchor: () => noteDay(props.title, derivedFields(props.body).date),
+    self: () => [props.title, ...fields().aliases],
+    anchor: () => noteDay(props.title, fields().date),
     note: () => ({ title: props.title, body: props.body }),
     open: props.onOpen
   });

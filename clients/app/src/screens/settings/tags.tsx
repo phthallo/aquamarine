@@ -1,3 +1,4 @@
+import { createMemo, createSignal, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { TagUse } from "../../types";
 import { Button } from "~/ui/button";
@@ -7,6 +8,7 @@ import { ColorSwatches } from "~/ui/color-swatches";
 import { removeItem, SettingsList, useLoad } from "./row";
 
 export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
+const SEARCH_FROM = 10;
 
 const deleteTagAsk = (tag: TagUse) => ({ title: `Delete #${tag.name} from ${tag.uses} ${tag.uses === 1 ? "item" : "items"}?`, action: "Delete" });
 
@@ -48,18 +50,37 @@ export function Tags(props: { store: Store }) {
       void props.store.sync();
     });
   }
+  // Most used first; past SEARCH_FROM tags a search box narrows them.
+  const [query, setQuery] = createSignal("");
+  const shown = createMemo(() => {
+    const list = tags();
+    if (!list) return list;
+    const words = query().trim().replace(/^#/, "").toLowerCase();
+    return [...list].filter((t) => !words || t.name.toLowerCase().includes(words)).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
+  });
+  // One tag at a time opens to rename, recolour or delete.
+  const [open, setOpen] = createSignal<string | null>(null);
   return (
-    <SettingsList items={tags()} error={error()} retry={load} empty="No tags yet. Type #name in a task or page to add one." label="Tags">{(tag) => (
-      <div class="row">
-        <div>
-          <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget)} />
-          <div class="hint">{tag.uses} {tag.uses === 1 ? "use" : "uses"}</div>
+    <>
+      <Show when={(tags()?.length ?? 0) > SEARCH_FROM}>
+        <input type="search" class="tag-search" placeholder="Search tags" aria-label="Search tags" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+      </Show>
+      <SettingsList items={shown()} error={error()} retry={load} empty={query() ? "No tag matches" : "No tags yet. Type #name in a task or page to add one."} label="Tags">{(tag) => (
+        <div class="tag-row">
+          <button type="button" class="tag-open" aria-expanded={open() === tag.id} onClick={() => setOpen(open() === tag.id ? null : tag.id)}>
+            <span class={`tag-dot c-${tag.color || "gray"}`} aria-hidden="true" />
+            <span class="tag-name">#{tag.name}</span>
+            <span class="hint">{tag.uses} {tag.uses === 1 ? "use" : "uses"}</span>
+          </button>
+          <Show when={open() === tag.id}>
+            <div class="tag-edit">
+              <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget)} />
+              <ColorSwatches colors={TAG_COLORS} value={tag.color} label={`Colour of #${tag.name}`} onChange={(c) => recolor(tag, c)} />
+              <Button size="sm" variant="outline" onClick={() => remove(tag)}>Delete</Button>
+            </div>
+          </Show>
         </div>
-        <div class="row">
-          <ColorSwatches colors={TAG_COLORS} value={tag.color} label={`Colour of #${tag.name}`} onChange={(c) => recolor(tag, c)} />
-          <Button size="sm" variant="outline" onClick={() => remove(tag)}>Delete</Button>
-        </div>
-      </div>
-    )}</SettingsList>
+      )}</SettingsList>
+    </>
   );
 }

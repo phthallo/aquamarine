@@ -80,17 +80,22 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Behaviour
 - **Route:** `go settings/behaviour`
-- **Contains:** AI and notification behaviour options; subpage History.
-- **Proof:** `settings.test.tsx`, `ai_history.test.tsx`, `notifications.test.tsx`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
+- **Contains:** AI and notification behaviour options.
+- **Proof:** `settings.test.tsx`, `notifications.test.tsx`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
 
 ### Models and tools
 - **Route:** `go settings/models-and-tools`
 - **Contains:** subpages Models, Decision model, Workflows, Web search, MCP servers, Search answers.
 - **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; `node script/drive.mjs go settings/models-and-tools screenshot /tmp/x.png`
 
+### History
+- **Route:** `go settings/history`
+- **Contains:** past AI conversations, with show, hide, delete and undo.
+- **Proof:** `ai_history.test.tsx`; `node script/drive.mjs go settings/history screenshot /tmp/x.png`
+
 ### Members and folder
 - **Route:** `go settings/members-and-folder`
-- **Contains:** workspace members and roles, the local workspace folder.
+- **Contains:** workspace members and roles, the local workspace folder (desktop app only; the web names the tab "Members").
 - **Proof:** `workspace.test.js`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/members-and-folder screenshot /tmp/x.png`
 
 ### Tags
@@ -123,12 +128,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Contains:** account key and per-collection encryption.
 - **Proof:** `account_keys.test.ts`, `collection_crypto.test.ts`, `ai_sealed_notes.test.tsx`; `node script/drive.mjs go settings/encryption screenshot /tmp/x.png`
 
-### Developer
-- **Route:** `go settings/developer`
-- **Contains:** subpages Webhooks, Diagnostics.
-- **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/developer screenshot /tmp/x.png`
-
 ### About
 - **Route:** `go settings/about`
-- **Contains:** version and app information.
-- **Proof:** `settings_sections.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`
+- **Contains:** version and app information; under "Developer", subpages Webhooks, Diagnostics.
+- **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`

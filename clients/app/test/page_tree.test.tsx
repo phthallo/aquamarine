@@ -78,4 +78,35 @@ describe("page tree", () => {
     const input = tree.root.querySelector<HTMLInputElement>("input.rename")!;
     expect(input.maxLength).toBe(200);
   });
+
+  it("keeps a new folder's name field open with what was typed when the server answers its create", async () => {
+    const server = fakeServer({ pages });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    let tree: { create(kind: "folder" | "section"): void } | undefined;
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={nav} register={(handle) => { tree = handle; }} />, root);
+    let release = () => {};
+    server.state.hold = new Promise<void>((r) => { release = r; });
+    tree!.create("folder");
+    const field = () => root.querySelector<HTMLInputElement>("input.rename");
+    await vi.waitFor(() => expect(field()).not.toBeNull());
+    field()!.value = "Tr";
+    field()!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+
+    server.state.hold = null;
+    release();
+    await store.flush();
+    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    expect(field()!.value).toBe("Tr");
+    field()!.value = "Trips";
+    field()!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await store.flush();
+
+    expect(server.state.requests.filter((r: { path: string }) => r.path.includes("local-"))).toEqual([]);
+    expect(server.state.pages.filter((p: { kind?: string }) => p.kind === "folder").map((p: { title: string }) => p.title).sort()).toEqual(["Home", "Trips", "Work"]);
+    store.stop();
+  });
 });
