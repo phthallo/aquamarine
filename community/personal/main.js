@@ -399,8 +399,22 @@ function questionsBlock(left) {
   return html`<section class="section personal-questions"><h2>Questions</h2><p>${plural(left, "question")} left for your memory note. <button type="button" class="ext-link" data-go="questions">Answer</button></p></section>`;
 }
 
+// Questions answered since the page was opened stay in their place, so the
+// Save under the pointer stays the same row's. They go once Personal shows
+// another page.
+let savedHere = new Set();
+
+// A saved row keeps the height of an open one: the box and the button stay,
+// hidden, under the note.
+function questionRow(q) {
+  if (savedHere.has(q.id)) {
+    return html`<div class="ext-form personal-question saved"><div class="ext-field"><span>${q.text}</span><div class="personal-answer"><textarea class="personal-ghost" rows="2" tabindex="-1" aria-hidden="true" disabled></textarea><p class="personal-saved">Saved to your memory note</p></div></div><div class="form-actions"><button type="button" class="btn personal-ghost" tabindex="-1" aria-hidden="true" disabled>Save</button></div></div>`;
+  }
+  return html`<form class="ext-form personal-question" data-action="answer_question"><input type="hidden" name="question" value="${q.id}"><label class="ext-field"><span>${q.text}</span><textarea name="answer" rows="2" maxlength="4000" placeholder="e.g. ${q.placeholder}"></textarea></label><div class="form-actions"><button type="submit" class="btn">Save</button></div></form>`;
+}
+
 function questionsPage(left) {
-  const forms = left.map((q) => html`<form class="ext-form personal-question" data-action="answer_question"><input type="hidden" name="question" value="${q.id}"><label class="ext-field"><span>${q.text}</span><textarea name="answer" rows="2" maxlength="4000" placeholder="e.g. ${q.placeholder}"></textarea></label><div class="form-actions"><button type="submit" class="btn">Save</button></div></form>`);
+  const forms = left.map(questionRow);
   const body = forms.length ? forms : html`<p class="muted">You've answered every question.</p>`;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1></header>` +
     html`<div class="personal-page"><p class="muted">Each answer goes into your memory note, under its own heading.</p>${body}</div>`;
@@ -533,8 +547,13 @@ aquamarine.views.register({
   icon: "book",
   wide: true,
   async render({ path }) {
+    if (path === "questions") {
+      if (!(await solo())) return questionsPage([]);
+      const answered = (await loadAsked()).answered || [];
+      return questionsPage(QUESTIONS.filter((q) => !answered.includes(q.id) || savedHere.has(q.id)));
+    }
+    savedHere = new Set();
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
-    if (path === "questions") return questionsPage((await solo()) ? unanswered(await loadAsked()) : []);
     if (path === "settings") {
       const { folder } = await aquamarine.settings.get();
       return settingsPage(folder || "", folder ? await folderState(folder) : "ok");
@@ -573,7 +592,8 @@ aquamarine.views.register({
       const question = QUESTIONS.find((q) => q.id === data.question);
       if (!question) throw new Error("That question was removed");
       await answerQuestion(question, data.answer);
-      return { go: "questions", toast: "Saved to your memory note" };
+      savedHere.add(question.id);
+      return { go: "questions" };
     }
     if (name === "save_settings") {
       const folder = typeof data.folder === "string" && data.folder ? data.folder : null;
