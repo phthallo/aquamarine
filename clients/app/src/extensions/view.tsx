@@ -217,7 +217,12 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   return (
     <div ref={body} class="ext-view-body" classList={{ "ext-wide": entry()?.wide === true }} aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
-      <Show when={entry()} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
+      {/* Code is installed per device; turning it on is synced. */}
+      <Show when={entry()} fallback={
+        <Show when={host() && !host()!.installed.has(props.extensionId)} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
+          <p class="empty">This tab's extension isn't installed on this device. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Install it</a></p>
+        </Show>
+      }>
         <ExtensionProposals store={props.store} extensionId={props.extensionId} />
         <Show when={html() === null}><p class="empty">Loading</p></Show>
         <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />

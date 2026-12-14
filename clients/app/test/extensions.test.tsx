@@ -1283,6 +1283,25 @@ describe("end-to-end encrypted collections", () => {
     again.el.remove();
   });
 
+  it("says when a tab's extension is not installed on this device, apart from when it is off", async () => {
+    const { store, host } = await workspace();
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const text = async () => {
+      const screen = extensionViewScreen(store, nav, viewRoute("recipes", "recipes"));
+      document.body.append(screen.el);
+      await settle();
+      const shown = screen.el.textContent;
+      screen.dispose?.();
+      screen.el.remove();
+      return shown;
+    };
+    expect(await text()).toContain("This tab's extension isn't installed on this device. Install it");
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.disable("recipes");
+    await settle();
+    expect(await text()).toContain("This tab's extension is off. Turn it on");
+  });
+
   it("keeps an extension that reads encrypted notes from writing plain tasks", async () => {
     const reader = await running("", ["read:notes", "write:tasks"]);
     const writer = await running("", ["write:tasks"]);
