@@ -1273,8 +1273,7 @@ describe("end-to-end encrypted collections", () => {
     const nav = { go: vi.fn() } as unknown as Nav;
     const open = () => { const screen = extensionViewScreen(store, nav, viewRoute("recipes", "recipes")); document.body.append(screen.el); return screen; };
     const first = open();
-    for (let i = 0; i < 5; i++) await settle();
-    expect(first.el.textContent).not.toContain("Loading");
+    await vi.waitFor(() => expect(first.el.textContent).not.toContain("Loading"));
     first.dispose?.();
     first.el.remove();
     const again = open();
