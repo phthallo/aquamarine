@@ -1,11 +1,11 @@
 // Personal: an index over the notes tagged "personal", grouped by their
 // frontmatter `category` into themes, years and projects, under the first
-// paragraph of the note titled "memory". Paths: "" (the index),
+// paragraph of the note titled "Memory" in any case. Paths: "" (the index),
 // "relationships" (the old relationships, to copy into People by hand) and
 // "settings" (the folder for new pages).
 const TAG = "personal";
 const SECTIONS = [["theme", "Themes"], ["year", "Years"], ["project", "Projects"]];
-const MEMORY = "memory";
+const MEMORY = "Memory";
 // The manifest's "Update Personal pages" workflow.
 const WORKFLOW = "daily";
 // What the assistant reads of the memory note (agent.rs MEMORY_LIMIT).

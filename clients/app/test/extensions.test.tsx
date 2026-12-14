@@ -970,7 +970,7 @@ describe("the aquamarine object", () => {
       expect(before[1]).toMatchObject({ text: "What city or town do you live in?", save: true, saved: null });
 
       await host.viewAction("personal", "personal", "answer_question", { question: "home", answer: "Leeds" }, "questions");
-      expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("## Where I live\n\nLeeds\n");
+      expect(server.state.pages.find((p: { title: string }) => p.title === "Memory").body).toBe("## Where I live\n\nLeeds\n");
       const after = await rows();
       expect(after.map((r) => r.text)).toEqual(before.map((r) => r.text));
       expect(after[1]).toEqual({ text: "What city or town do you live in?", save: false, saved: "Saved to your memory note", kept: true });

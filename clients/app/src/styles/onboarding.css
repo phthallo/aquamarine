@@ -13,7 +13,7 @@
   .gate.with-picture .gate-actions { bottom: 0; }
 }
 
-/* "Connect your model": two choices as cards. */
+/* "AI model (optional)": two choices as cards. */
 .onb-card { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
 .onb-card.on { border-color: var(--ink-2); }
 .onb-card:has(> .onb-card-pick) { display: flex; flex-direction: column; gap: 0; cursor: default; }

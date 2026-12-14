@@ -737,6 +737,10 @@ export class Store extends EventTarget {
   get signedIn() { return this.token != null || this.keychainLocked; }
   get hasWorkspace() { return this.accountId != null; }
 
+  // Someone finished setting up a workspace on this device. Kept through
+  // sign-out, so signing in again skips the first-run steps.
+  get setUpBefore() { return this.read("set_up") === "true"; }
+
   // Signed in, but the identity has no name or workspace yet.
   get needsProfile() { return this.read("needs_profile") === "true"; }
 
@@ -1793,6 +1797,7 @@ export class Store extends EventTarget {
       if (entry.kind === "ext_approvals") preferences = { ...preferences, extensions: withApprovals(preferences?.extensions, entry.approvals) };
     }
     this.me = !preferences || preferences === me.account.preferences ? me : { ...me, account: { ...me.account, preferences } };
+    if (me.account.onboarded && !me.account.setup_pending && !this.setUpBefore) this.write("set_up", "true");
     if (this.aiEnabled) void this.ai.loadProposals();
   }
 
