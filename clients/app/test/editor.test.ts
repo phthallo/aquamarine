@@ -828,11 +828,59 @@ describe("typing Markdown in the rich editor", () => {
   });
 
   it.each([
+    ["mid-line", "See ![cat](cat.png) here", "cat.png", "cat"],
+    ["with no alt text", "![](https://x.io/a.png) here", "https://x.io/a.png", ""]
+  ])("makes a typed ![alt](src) an image: %s", (_name, keys, src, alt) => {
+    const { markdown, doc } = typed(keys);
+    const images: [string, string][] = [];
+    doc.descendants((node) => { if (node.type === schema.nodes.image) images.push([node.attrs.src, node.attrs.alt || ""]); });
+    expect(images).toEqual([[src, alt]]);
+    expect(markdown).toBe(`${keys}\n`);
+  });
+
+  it.each([
+    ["inside inline code", "`![a](b)` x"]
+  ])("makes no image of a typed ![alt](src) %s", (_name, keys) => {
+    const { markdown, doc } = typed(keys);
+    let image = false;
+    doc.descendants((node) => { if (node.type === schema.nodes.image) image = true; });
+    expect(image).toBe(false);
+    expect(markdown).toBe(`${keys}\n`);
+  });
+
+  it.each([
     ["with a language", "```js\nconst x = 1;", "```js\nconst x = 1;\n```\n"],
     ["without one", "```\nplain", "```\nplain\n```\n"],
     ["after a paragraph", "intro\n```sh\nls", "intro\n\n```sh\nls\n```\n"]
   ])("starts a code block when Enter follows a typed ``` line: %s", (_name, keys, markdown) => {
     expect(typed(keys).markdown).toBe(markdown);
+  });
+
+  it.each([
+    ["header, separator, one row", "| Item | Cost |\n| --- | --- |\n| VPS | 12 |\nnext", [["Item", "Cost"], ["VPS", "12"]], ["", ""], "next"],
+    ["two rows", "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\nnext", [["a", "b"], ["1", "2"], ["3", "4"]], ["", ""], "next"],
+    ["aligned columns", "| a | b |\n| :-- | --: |\n| 1 | 2 |\nnext", [["a", "b"], ["1", "2"]], ["left", "right"], "next"],
+    ["after a paragraph", "Costs:\n| a |\n| --- |\n| 1 |\nnext", [["a"], ["1"]], [""], "next"],
+    ["a header only, then text", "| a | b |\n| --- | --- |\nafter", [["a", "b"]], ["", ""], "after"]
+  ])("makes typed table rows a table: %s", (_name, keys, rows, align, after) => {
+    const { doc, markdown } = typed(keys);
+    const tables = [...Array(doc.childCount).keys()].map((i) => doc.child(i)).filter((node) => node.type === schema.nodes.table);
+    expect(tables).toHaveLength(1);
+    expect(tables[0].children.map((row) => row.children.map((cell) => cell.textContent))).toEqual(rows);
+    expect(tables[0].children.map((row) => row.child(0).attrs.header)).toEqual(rows.map((_, i) => i === 0));
+    expect(tables[0].children.at(-1)!.children.map((cell) => cell.attrs.align)).toEqual(align);
+    expect(doc.lastChild!.textContent).toBe(after);
+    // What is saved reads back as the same table.
+    expect(fromMarkdown(markdown).doc.toJSON()).toEqual(doc.toJSON());
+  });
+
+  it.each([
+    ["a separator with fewer cells than the header", "| a | b |\n| --- |\nx"],
+    ["a pipe row with no table above it", "| just text |\nx"]
+  ])("leaves typed lines as text for %s", (_name, keys) => {
+    let table = false;
+    typed(keys).doc.descendants((node) => { if (node.type === schema.nodes.table) table = true; });
+    expect(table).toBe(false);
   });
 
   it("writes the release checklist as typed", () => {

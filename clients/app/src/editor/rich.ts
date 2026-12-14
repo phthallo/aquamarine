@@ -6,7 +6,7 @@ import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { schema, wikiLabel, wikiTarget } from "./markdown_doc";
+import { fromMarkdown, schema, wikiLabel, wikiTarget } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
 import { dateWords } from "./date_words";
@@ -270,6 +270,13 @@ function rules() {
         const from = start + match[1].length;
         return state.tr.replaceWith(from, end, schema.text(match[2], [m.link.create({ href: match[3] })])).removeStoredMark(m.link);
       }, { inCodeMark: false }),
+      new InputRule(/(^|[^\\])!\[([^[\]\n]*)\]\(([^()\s]+)\)$/, (state, match, start, end) => {
+        const from = start + match[1].length;
+        // After an unclosed backtick the words become inline code.
+        const $from = state.doc.resolve(from);
+        if ((state.doc.textBetween($from.start(), from).split("`").length - 1) % 2) return null;
+        return state.tr.replaceWith(from, end, n.image.create({ src: match[3], alt: match[2] || null }));
+      }, { inCodeMark: false }),
       markRule(/(^|[^*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, m.strong),
       markRule(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*$/, m.em),
       markRule(/(^|[^_\w])_([^_\s](?:[^_]*[^_\s])?)_$/, m.em),
@@ -422,6 +429,45 @@ const enterAfterFence: Command = (state, dispatch) => {
   if (dispatch) {
     const start = $cursor.start();
     dispatch(state.tr.delete(start, $cursor.pos).setBlockType(start, start, n.code_block, { params: fence[1] }).scrollIntoView());
+  }
+  return true;
+};
+
+const PIPE_ROW = /^\s*\|.*\|\s*$/;
+const SEPARATOR_ROW = /^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?\s*)?$/;
+
+// The table Markdown `source` reads as, or null when it is not one.
+function tableFrom(source: string): Node | null {
+  const first = fromMarkdown(source).doc.firstChild;
+  return first?.type === n.table ? first : null;
+}
+
+// Table rows typed one line at a time: Enter after a separator row under a
+// header row makes them a table, and Enter after a row right below a table
+// adds it to the table. The caret goes to a new line after the table.
+const enterTypedTable: Command = (state, dispatch) => {
+  const { $cursor } = state.selection as TextSelection;
+  if (!$cursor || $cursor.parent.type !== n.paragraph || $cursor.parentOffset !== $cursor.parent.content.size) return false;
+  const line = $cursor.parent.textContent;
+  const index = $cursor.index($cursor.depth - 1);
+  const before = index > 0 ? $cursor.node($cursor.depth - 1).child(index - 1) : null;
+  let table: Node | null = null;
+  if (before?.type === n.paragraph && SEPARATOR_ROW.test(line) && PIPE_ROW.test(before.textContent)) {
+    table = tableFrom(`${before.textContent}\n${line}\n`);
+  } else if (before?.type === n.table && PIPE_ROW.test(line)) {
+    const header = before.firstChild!;
+    const width = header.childCount;
+    const row = tableFrom(`|${" x |".repeat(width)}\n|${" --- |".repeat(width)}\n${line}\n`)?.child(1);
+    if (row) {
+      const cells = Array.from({ length: width }, (_, c) => n.table_cell.create({ header: false, align: header.child(c).attrs.align }, row.maybeChild(c)?.content));
+      table = n.table.create(before.attrs, [...before.children, n.table_row.create(null, cells)]);
+    }
+  }
+  if (!table || !before) return false;
+  if (dispatch) {
+    const from = $cursor.before() - before.nodeSize;
+    const tr = state.tr.replaceWith(from, $cursor.after(), [table, n.paragraph.create()]);
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, from + table.nodeSize + 1)).scrollIntoView());
   }
   return true;
 };
@@ -631,7 +677,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
         "Mod-Shift-z": redo,
         Backspace: chainCommands(undoInputRule, selectWhole(-1)),
         Delete: selectWhole(1),
-        Enter: chainCommands(enterInCell, enterAfterSelectedNode, enterAfterFence, splitListItem(n.list_item)),
+        Enter: chainCommands(enterInCell, enterAfterSelectedNode, enterAfterFence, enterTypedTable, splitListItem(n.list_item)),
         "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;
