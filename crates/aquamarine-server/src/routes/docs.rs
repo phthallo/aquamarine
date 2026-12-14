@@ -22,7 +22,7 @@ use comrak::nodes::NodeValue;
 use comrak::{Arena, Options, create_formatter, parse_document};
 use serde_json::Value;
 
-use super::home::{SitePage, connect_agent, nonce, self_host, site_response};
+use super::home::{Section, SitePage, connect_agent, nonce, self_host, site_response};
 use crate::browser::{Browser, esc};
 use crate::{ApiError, AppState};
 
@@ -284,7 +284,7 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
             title: Some(title),
             description: None,
             head: &head,
-            docs: true,
+            section: Section::Docs,
             body: &body,
         },
     )

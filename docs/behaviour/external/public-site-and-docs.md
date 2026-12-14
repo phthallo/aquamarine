@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening `/` or `/docs`. Nothing is asked of the visitor. The header has "Docs", a theme picker and "Sign in" or "Open app". The home page's last section, "Host it yourself", lists the license (GPL-3.0-or-later), what it runs on (Docker and Postgres), the sign-in methods (GitHub, email code or passkey), the apps and the providers it connects to. The footer's Docs column links Using Aquamarine, Overview, REST API, MCP server and Extensions.
+Opening `/`, `/docs` or `/download`. Nothing is asked of the visitor. Every public page has the same header, footer, page width and type sizes. The header has "Docs", "GitHub", "Sign in" or "Open app", and a filled "Download" button. On `/download` that button is outlined and marked as the current page. On phones the links, Download and the theme picker sit in the menu button. The home page's last section, "Host it yourself", lists the license (GPL-3.0-or-later), what it runs on (Docker and Postgres), the sign-in methods (GitHub, email code or passkey), the apps and the providers it connects to. The footer's Docs column links Using Aquamarine, Overview, REST API, MCP server and Extensions.
 
 ### Ending at once
 
