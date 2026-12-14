@@ -157,6 +157,15 @@ describe("layoutLocal", () => {
     expect((top + bottom) / 2).toBeCloseTo(height / 2, 0);
     if (orientation === "across" && width >= 600) expect(placed.slice(1).map((p) => p.label?.text)).toEqual(graph.nodes.slice(1).map((n) => n.label));
   });
+
+  it("keeps short titles whole at the ends of a row on a phone sheet", () => {
+    const titles = ["Budget", "Itinerary", "Packing", "Visa"];
+    const graph = fixedGraph(5, false);
+    graph.nodes = graph.nodes.map((n, i) => (i ? { ...n, side: "out", label: titles[i - 1] } : n));
+    const placed = layoutLocal(graph, 358, 480, "stacked").nodes;
+    expect(placed.slice(1).map((p) => p.label?.text)).toEqual(titles);
+    for (const l of placed.flatMap((p) => (p.label ? [labelBox(p.label)] : []))) expect(l.left >= 0 && l.right <= 358).toBe(true);
+  });
 });
 
 describe("Links widget", () => {

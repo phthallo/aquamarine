@@ -163,13 +163,16 @@ async function drive(args) {
   });
   // Links that open a new window are closed at once.
   context.on("page", (p) => { if (p !== page) void p.close(); });
+  // Init scripts also run in the sandboxed extension frames, which have no localStorage.
   await page.addInitScript((s) => {
-    if (localStorage.getItem("token") !== s.token) {
-      localStorage.clear();
-      localStorage.setItem("server", s.server);
-      localStorage.setItem("token", s.token);
-      localStorage.setItem("account", s.account);
-    }
+    try {
+      if (localStorage.getItem("token") !== s.token) {
+        localStorage.clear();
+        localStorage.setItem("server", s.server);
+        localStorage.setItem("token", s.token);
+        localStorage.setItem("account", s.account);
+      }
+    } catch { /* a sandboxed frame */ }
   }, session);
   await page.goto(url);
 

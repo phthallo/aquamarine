@@ -413,9 +413,13 @@ function place(graph: LocalGraph, width: number, height: number, orientation: Or
       return { ...fitted, x: p.x, y: p.y, anchor: sign > 0 ? "start" : "end" };
     }
     if (room < LABEL_HEIGHT + PAD) return null;
-    const fitted = fitLabel(text, Math.min(spacing, 2 * v, 2 * (vSpan - v)) - PAD);
+    // A label may take the space halfway to each neighbour, moved inward
+    // from the box's edge, so one at an end of the row is not cut short.
+    const lo = Math.max(0, v - spacing / 2), hi = Math.min(vSpan, v + spacing / 2);
+    const fitted = fitLabel(text, hi - lo - PAD);
     if (!fitted) return null;
-    const p = point(sign, uStart + LABEL_HEIGHT / 2, v);
+    const half = (fitted.width + PAD) / 2;
+    const p = point(sign, uStart + LABEL_HEIGHT / 2, Math.min(Math.max(v, lo + half), hi - half));
     return { ...fitted, x: p.x, y: p.y, anchor: "middle" };
   }
 
