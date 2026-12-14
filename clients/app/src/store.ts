@@ -731,6 +731,9 @@ export class Store extends EventTarget {
 
   // The workspace has not been through onboarding. Unknown until `me` loaded.
   get needsOnboarding() { return this.me?.account?.onboarded === false; }
+  // The open workspace is known by its id alone (no copy on this device and
+  // `me` not back yet), so whether it needs onboarding is not known either.
+  get workspacePending() { return this.me?.account?.onboarded === undefined && !this.offline && !this.error; }
 
   // Sign-in methods the server offers, learned when the server was set.
   get signInKnown() { return this.read("signin_github") != null; }
@@ -1275,8 +1278,9 @@ export class Store extends EventTarget {
     this.changed();
   }
 
+  // In this device's time zone, not the one the person's profile was made in.
   async createWorkspace(name: string) {
-    const account = await this.api.createWorkspace(name);
+    const account = await this.api.createWorkspace(name, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     this.accounts = [...this.accounts, account];
     await this.switchWorkspace(account.id);
   }
@@ -1376,7 +1380,9 @@ export class Store extends EventTarget {
     }
     // With no copy here yet, the person stays known, but not the last
     // workspace's settings.
-    if (this.me && this.me.account.id !== id) this.me = { ...this.me, account: this.me.accounts.find((a) => a.id === id) ?? { id, name: "" } };
+    // A workspace created a moment ago is only in `accounts`, with its name
+    // and onboarded false from the create response.
+    if (this.me && this.me.account.id !== id) this.me = { ...this.me, account: [...this.me.accounts, ...accounts].find((a) => a.id === id) ?? { id, name: "" } };
     if (this._snapshot) void this.openSaved();
     this.start();
   }

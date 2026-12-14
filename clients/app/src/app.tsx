@@ -44,6 +44,7 @@ export function screenFor(store: Store) {
   if (store.needsProfile) return "profile";
   if (!store.hasWorkspace) return "workspaces";
   if (store.vault?.needsFolder) return "folder";
+  if (store.workspacePending) return "loading";
   if (store.needsOnboarding) return "onboarding";
   return "shell";
 }
@@ -90,6 +91,7 @@ export function App(props: { store: Store }) {
       <Match when={screen() === "workspaces"}><Workspaces store={props.store} /></Match>
       <Match when={screen() === "folder"}><Suspense fallback={<Loading />}><WorkspaceFolder store={props.store} /></Suspense></Match>
       <Match when={screen() === "onboarding"}><Suspense fallback={<Loading />}><Onboarding store={props.store} /></Suspense></Match>
+      <Match when={screen() === "loading"}><Loading /></Match>
       <Match when={screen() === "shell"}><Shell store={props.store} /></Match>
     </Switch>
   );
