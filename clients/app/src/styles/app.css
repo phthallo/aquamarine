@@ -3137,7 +3137,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 [data-tile-short] .page > .focus { gap: 10px; padding: 0; }
 .page:has(> .focus.run) { height: 100%; }
 .focus.run { max-height: none; }
-[data-tile="medium"] .settings .row, [data-tile="compact"] .settings .row { flex-wrap: wrap; row-gap: 6px; }
+/* Not a block row: wrapping a column makes each item as tall as it is at its narrowest. */
+[data-tile="medium"] .settings .row:not(.block), [data-tile="compact"] .settings .row:not(.block) { flex-wrap: wrap; row-gap: 6px; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }

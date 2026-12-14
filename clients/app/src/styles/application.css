@@ -520,6 +520,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcol .vcards { display: flex; flex-direction: column; gap: calc(var(--space) - 2px); min-height: 40px; flex: 1; }
 .vcol.over, .vcal-day.over { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .vnone { min-height: 36px; border: 1px dashed var(--line); border-radius: var(--radius); }
+.vnone:not(:empty) { display: grid; place-items: center; color: var(--ink-3); font-size: var(--text-sm); }
 .vadd { margin-left: auto; align-self: center; color: var(--ink-3); }
 .vadd:focus-visible { color: var(--accent-text); background: var(--state-hover); }
 @media (hover: hover) and (pointer: fine) { .vadd:hover { color: var(--accent-text); background: var(--state-hover); } }

@@ -4,7 +4,7 @@ import "./styles/ui.css";
 import { render } from "solid-js/web";
 import { Store } from "./store";
 import { Vault } from "./vault";
-import { inTauri, inTauriMobile, localFs } from "./platform";
+import { clientKind, inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
@@ -28,7 +28,8 @@ watchKeyboardInset();
 // its own, and no workspace folder, extensions, device workflows or task
 // reminders: those run once, in the main window.
 const launcher = inTauri() && (await import("@tauri-apps/api/window")).getCurrentWindow().label === "launcher";
-const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount(), ownOutbox: launcher });
+const DEVICE_NAMES = { web: "Web browser", desktop: "Desktop app", android: "Android app" } as const;
+const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount(), ownOutbox: launcher, deviceName: DEVICE_NAMES[clientKind()] });
 if (launcher) await bootLauncher(store);
 else await bootApp(store);
 
