@@ -16,6 +16,9 @@ import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference
 import { fileName } from "../vault";
 import { PRESETS, activeScheme, isStyle, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
 import { PresetButton } from "./settings/theme";
+import { CalendarFeeds } from "./settings/calendar_feeds";
+import { ProviderConnect } from "./settings/connections";
+import { Import } from "./settings/import";
 import {
   ANSWER_MAX, FACTS_MAX, HOURS, QUESTIONS, USES, answerLines, answerNames, clock, hoursPreset, suggestedProjects,
   type DraftTask, type Fact, type FollowUp, type Hours, type MemberAnswers, type Question, type SetupStep, type SetupUpdate, type Use
@@ -127,6 +130,7 @@ export function Onboarding(props: { store: Store }) {
   // The hours brought from the last workspace show as their choice, when one matches.
   const [hours, setHours] = createSignal<Hours | null>(from ? matchingHours(workday()) : null);
   const [moreHours, setMoreHours] = createSignal(false);
+  const [bringing, setBringing] = createSignal(false);
   const [projects, setProjects] = createSignal<string[]>([]);
   // Suggestions follow the answers until the step they fill is edited.
   let projectsEdited = false;
@@ -633,6 +637,19 @@ export function Onboarding(props: { store: Store }) {
               <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
               <Show when={withModel() && qAt() === 0 && !asking() && providerHost(model()!)}>
                 <p class="muted">Answers are sent to {providerHost(model()!)} to write follow-ups.</p>
+              </Show>
+              <Show when={qAt() === QUESTIONS.length - 1 && !asking()}>
+                <Show when={bringing()} fallback={
+                  <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={() => setBringing(true)}>Bring a calendar, Todoist or notes</Button></div>
+                }>
+                  <div class="stack onb-bring">
+                    <Show when={props.store.manager}>
+                      <CalendarFeeds store={props.store} />
+                      <ProviderConnect store={props.store} provider="todoist" />
+                    </Show>
+                    <Import store={props.store} />
+                  </div>
+                </Show>
               </Show>
               {actions(
                 <>

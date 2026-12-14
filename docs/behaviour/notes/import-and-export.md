@@ -2,7 +2,7 @@
 
 ## Summary
 
-Export saves the workspace's data as a file. Import reads Markdown notes from a zip or from separate files and turns them into pages. Both are on the "Data" tab of Settings, in two groups, "Export" and "Import". There is no keyboard shortcut and no palette entry for either.
+Export saves the workspace's data as a file. Import reads Markdown notes from a zip or from separate files and turns them into pages. Both are on the "Data" tab of Settings, in two groups, "Export" and "Import". Import is also offered during onboarding under the last question ([profile and onboarding](../start/profile-and-onboarding.md)). There is no keyboard shortcut and no palette entry for either.
 
 Export offers two rows. "Everything as JSON" has a "Download" button. "Pages as Markdown" (hint: "A zip that opens in Obsidian, one folder per page with subpages.") has a "Download" button. Import has one row, "Markdown zip or files" (hint: "Folders become subpages, and a note with the same name as a different note is imported as a copy."), with a "Choose files" button. After files are chosen, a dialog "Import notes" previews what the import would do before anything is written.
 

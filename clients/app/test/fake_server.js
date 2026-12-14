@@ -376,6 +376,7 @@ export function fakeServer(options = {}) {
       return new Response(zipSync({ "Home.md": strToU8("# Home\n") }), { headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="ws-notes.zip"' } });
     }
     if (path === "/settings/connections" && method === "GET") return json(state.connections);
+    if (path === "/calendar_feeds" && method === "GET") return json([]);
     if (path === "/settings/connections" && method === "POST") return json({ url: `https://${body.provider}.test/oauth` });
     if (path === "/settings/tags" && method === "GET") {
       const uses = new Map();

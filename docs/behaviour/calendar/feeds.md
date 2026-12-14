@@ -2,7 +2,7 @@
 
 ## Summary
 
-A calendar feed is a calendar the workspace subscribes to by its ICS or webcal link: public holidays, a school timetable, a shared rota. The server fetches the link, and the feed's events show on the calendar, on Today and to the AI in the feed's colour. They are read-only: the calendar they come from is the only place they change. Feeds are added and managed under Settings → Integrations, in "Calendar feeds", and in the calendar's "Calendars" dialog. Only the workspace owner and admins can add, change or remove one.
+A calendar feed is a calendar the workspace subscribes to by its ICS or webcal link: public holidays, a school timetable, a shared rota. The server fetches the link, and the feed's events show on the calendar, on Today and to the AI in the feed's colour. They are read-only: the calendar they come from is the only place they change. Feeds are added and managed under Settings → Integrations, in "Calendar feeds", in the calendar's "Calendars" dialog, and during onboarding under the last question ([profile and onboarding](../start/profile-and-onboarding.md)). Only the workspace owner and admins can add, change or remove one.
 
 ## The simple case
 

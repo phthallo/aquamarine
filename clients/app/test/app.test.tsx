@@ -331,6 +331,36 @@ describe("app", () => {
     store.stop();
   });
 
+  it("offers the existing ways to bring things in under the last question, by role", async () => {
+    const connections = [
+      { provider: "todoist", name: "Todoist", summary: "Tasks and projects", configured: true, settings: [], connection: null },
+      { provider: "outlook_calendar", name: "Outlook Calendar", summary: "", configured: true, settings: [], connection: null }
+    ];
+    for (const role of ["owner", "member"]) {
+      const server = fakeServer({ onboarded: false, role, connections });
+      server.state.onboardingStep = "about";
+      server.state.member = { at: 2, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+      const { container, unmount } = render(() => <App store={store} />);
+      await store.refresh();
+      await wait();
+      const link = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Bring a calendar, Todoist or notes");
+      expect(link()).toBeUndefined();
+      fireEvent.click(button(container, "Skip"));
+      await wait();
+      fireEvent.click(link()!);
+      await wait();
+      const bring = container.querySelector(".onb-bring")!;
+      const buttons = [...bring.querySelectorAll("button")].map((b) => b.textContent);
+      expect(buttons.includes("Choose files")).toBe(true);
+      expect(bring.textContent!.includes("Calendar feeds")).toBe(role === "owner");
+      expect(buttons.filter((b) => b === "Connect")).toHaveLength(role === "owner" ? 1 : 0);
+      expect(bring.textContent).not.toContain("Outlook");
+      store.stop();
+      unmount();
+    }
+  });
+
   it("returns to the first step when its background save is refused", async () => {
     const server = fakeServer({ onboarded: false });
     const fetch = (url: RequestInfo | URL, init?: RequestInit) =>
