@@ -906,8 +906,10 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
 :where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(.ext-empty)) { max-width: var(--reading-max); }
-/* An empty state spans the pane, so its header does too. */
-.ext-html:has(> .ext-empty) > header { max-width: none; }
+/* An empty state spans the pane, so its header does too. Under tabs it is
+   one tab's content, so it stays in the column with the header. */
+.ext-html:has(> .ext-empty):not(:has(> .ext-tabs)) > header { max-width: none; }
+.ext-html:has(> .ext-tabs) > .ext-empty { max-width: var(--reading-max); }
 .ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
