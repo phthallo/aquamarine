@@ -2366,7 +2366,9 @@ describe("extension tabs", () => {
   });
 
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
-    const { host, server, store } = await community("people");
+    // A zone no test machine is in, so a birthday drawn at the device's
+    // midnight would show on two days.
+    const { host, server, store } = await community("people", undefined, { preferences: { timezone: "Pacific/Kiritimati" } });
     const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("people", "people", name, data, path)).path;
     const ada = await act("save", {
       full_name: "Ada", birthday: "2000-12-10", birthday_no_year: "1", photo: `data:image/jpeg;base64,${btoa("a portrait")}`,
@@ -2377,7 +2379,10 @@ describe("extension tabs", () => {
     const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
     expect(adaData()).toMatchObject({ birthday: "--12-10", contacts: [{ type: "email", label: "work", value: "ada@example.test" }] });
     expect(JSON.stringify(server.state.files)).not.toContain(btoa("a portrait"));
-    expect(server.state.events).toEqual([expect.objectContaining({ title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada })]);
+    expect(server.state.events).toEqual([expect.objectContaining({
+      title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada,
+      starts_at: "2000-12-09T10:00:00.000Z", ends_at: "2000-12-10T10:00:00.000Z"
+    })]);
 
     const overview = await host.renderView("people", "people", ada);
     expect(overview).toContain(`data-image="${adaData().photo}"`);
