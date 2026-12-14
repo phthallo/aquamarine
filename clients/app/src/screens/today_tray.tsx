@@ -139,9 +139,14 @@ export function DayTray(props: {
     place();
     onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); document.body.style.removeProperty("--ai-pill-bottom"); });
   });
-  // Messages a reload left unwritten; read once the workspace's person is known.
+  // Messages a reload left unwritten, and entries held for filing; read once
+  // the workspace's person is known.
   const known = createMemo(() => !!store().me && isToday());
-  createEffect(on(known, (ready) => { if (ready) void props.store.captureChat.restore(); }));
+  createEffect(on(known, (ready) => {
+    if (!ready) return;
+    void props.store.captureChat.restore();
+    void props.store.captureChat.restoreToFile();
+  }));
   onCleanup(() => {
     const now = document.activeElement;
     if (!(before instanceof HTMLElement) || !before.isConnected || tray.contains(before)) return;
