@@ -23,6 +23,8 @@ export interface TimelineInput {
   // The work window today, as instants; null when today has none.
   workStart: number | null;
   workEnd: number | null;
+  // Midnight at the end of today. No block runs past it.
+  dayEnd?: number;
   events: CalendarEvent[];
   // Top-level tasks with a time today, done or not.
   scheduled: Task[];
@@ -54,8 +56,20 @@ function byUrgency(a: Task, b: Task) {
   return due(a).localeCompare(due(b)) || (b.priority || 0) - (a.priority || 0) || made(a).localeCompare(made(b));
 }
 
+// Minutes until midnight, unrounded so a capped block ends on it. Past
+// midnight, today's date is stale until the next refresh, so there is no
+// limit yet.
+export function minutesLeftToday(now: number, dayEnd: number | undefined) {
+  return dayEnd == null || dayEnd <= now ? Infinity : (dayEnd - now) / MINUTE;
+}
+
+// With less time left in the day than the shortest free time shown, "Later
+// today" has no later to move a task to.
+export const tooLateForLater = (now: number, dayEnd: number | undefined) => minutesLeftToday(now, dayEnd) < MIN_GAP;
+
 export function buildTimeline(input: TimelineInput): Timeline {
   const { now, defaultMinutes } = input;
+  const dayLeft = minutesLeftToday(now, input.dayEnd);
   const rows: Row[] = [];
   const open = input.scheduled.filter((t) => t.status !== "done");
   const done = [...input.doneToday, ...input.scheduled.filter((t) => t.status === "done")];
@@ -93,7 +107,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
   // Free time from now (or the work start) to the work end, between fixed things.
   let cursor = Math.max(now, input.workStart ?? now);
   if (current?.scheduled_at) cursor =Math.max(cursor, startOf(current) + minutesOf(current, defaultMinutes) * MINUTE);
-  const end = input.workEnd;
+  const end = input.workEnd == null || input.dayEnd == null ? input.workEnd : Math.min(input.workEnd, input.dayEnd);
   const gaps: { at: number; minutes: number }[] = [];
   if (end != null && cursor < end) {
     for (const f of fixed) {
@@ -109,25 +123,30 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const first = gaps[0];
   const startsNow = first && first.at - now < MIN_GAP * MINUTE;
   if (!current) {
-    const fits = startsNow ? first.minutes : end == null ? Infinity : 0;
+    const fits = startsNow ? first.minutes : end == null ? dayLeft : 0;
     current = fits > 0 ? take(fits, 1, input.skipped)[0] : undefined;
   }
+  // A picked task gets only the time left in the day.
+  const nowMinutes = current && (current.scheduled_at ? minutesOf(current, defaultMinutes) : Math.min(minutesOf(current, defaultMinutes), dayLeft));
   if (current && !current.scheduled_at) {
     used.add(current.id);
     if (startsNow) {
-      const m = minutesOf(current, defaultMinutes);
-      first.at += m * MINUTE;
-      first.minutes -= m;
+      first.at += nowMinutes! * MINUTE;
+      first.minutes -= nowMinutes!;
       if (first.minutes < MIN_GAP) gaps.shift();
     }
   }
-  if (current) rows.push({ kind: "now", at: current.scheduled_at ? startOf(current) : now, task: current, minutes: minutesOf(current, defaultMinutes) });
+  if (current) rows.push({ kind: "now", at: current.scheduled_at ? startOf(current) : now, task: current, minutes: nowMinutes! });
 
-  gaps.forEach((g, i) => rows.push({ kind: "gap", at: g.at, minutes: g.minutes, tasks: take(g.minutes, PER_GAP), last: i === gaps.length - 1 }));
+  // A second task with the Now task's title would read as the same task
+  // twice; it stays in the tasks without a time.
+  const title = (t: Task) => t.title.trim().toLowerCase();
+  const twins: ReadonlySet<string> = new Set(current ? pool.filter((t) => t.id !== current!.id && title(t) === title(current!)).map((t) => t.id) : []);
+  gaps.forEach((g, i) => rows.push({ kind: "gap", at: g.at, minutes: g.minutes, tasks: take(g.minutes, PER_GAP, twins), last: i === gaps.length - 1 }));
   // Outside work hours there is no free time to fill, but unscheduled tasks
   // still show, in a row with no length.
   if (!gaps.length) {
-    const rest = take(Infinity, PER_GAP);
+    const rest = take(Infinity, PER_GAP, twins);
     if (rest.length) rows.push({ kind: "gap", at: now, minutes: 0, tasks: rest, last: true });
   }
 
