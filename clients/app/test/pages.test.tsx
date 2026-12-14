@@ -916,6 +916,53 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
+  // Typed one line at a time, each left before the next is written. The
+  // model answers only the lines without typos; the device reads the rest.
+  it.each([
+    ["two items", ["- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks · Undo"]],
+    ["four items", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "- [ ] ask Sam to try sign in", "- [ ] write release notes"], ["Added 4 tasks · Undo"]],
+    ["a ticked item among them", ["- [x] book the room", "- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks · Undo"]],
+    ["a paragraph between two checklists", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "That's the release.", "- [ ] water the fig", "- [ ] call mum"], ["Added 2 tasks · Undo", "Added 2 tasks · Undo"]],
+    ["typos in the items", ["- [ ] mrege teh lazy chnuk", "- [ ] aks Sma to try sigin", "- [ ] chekc the bundel"], ["Added 3 tasks · Undo"]]
+  ])("on Auto makes a task of every open box of a checklist typed item by item, under one Undo line per checklist: %s", async (_name, lines, said) => {
+    const typo = (text: string) => /mrege|aks|chekc/.test(text);
+    const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("- [ ] ") && !typo(p.text)).map((p) => ({ paragraph_id: p.id, span: [6, p.text.length], kind: "task", fields: { title: p.text.slice(6) }, blanks: ["due_on"], confidence: 0.8, label: "Task" }));
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "auto");
+    const screen = pageScreen(store, nav, "p1");
+    onTestFinished(() => { screen.dispose!(); localStorage.clear(); });
+    document.body.append(screen.el);
+    await wait(20);
+    await showMode(screen, "Source");
+    const view = source(screen.el);
+    typeSource(screen.el, "Written before today.\n");
+    const open = lines.filter((l) => l.startsWith("- [ ] "));
+    let made = 0;
+    for (const line of lines) {
+      view.dispatch({ changes: { from: view.state.doc.length, insert: `${line}\n` }, selection: { anchor: view.state.doc.length + line.length + 1 } });
+      if (line.startsWith("- [ ] ")) made++;
+      await vi.waitFor(() => expect(server.state.tasks).toHaveLength(made), { timeout: 6000 });
+    }
+    expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(open.map((l) => l.slice(6)).sort());
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"))).toEqual(said));
+    // The words stay as typed, each now a link to its task.
+    const body = view.state.doc.toString();
+    for (const line of open) expect(body).toContain(`- [ ] [${line.slice(6)}](aquamarine:aquamarine/task-`);
+    expect(body).toContain(lines.find((l) => l.startsWith("- [x]")) ?? "Written before today.");
+
+    q<HTMLButtonElement>(screen.el, ".source-host .suggest-line .suggest-line-action").click();
+    const first = said.length > 1 ? 2 : open.length;
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(open.length - first));
+  }, 60000);
+
   it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
     const { server, screen } = await writeLeadInList("suggest");
 
