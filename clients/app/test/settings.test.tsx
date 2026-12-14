@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
-import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
+import { settingsScreen, settingsTabSlug, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";
@@ -22,7 +22,7 @@ async function open(preferences: Record<string, unknown>, tab?: string, options:
   await store.refresh();
   const el = settingsScreen(store, tab).el;
   document.body.append(el);
-  const show = (name: string) => [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
+  const show = (name: string) => el.querySelector<HTMLElement>(`#settings-tab-${settingsTabSlug(name)}`)!.click();
   const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
   const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
   return { server, store, el, show, button, rowOf };
@@ -43,7 +43,8 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 describe("settings", () => {
   it("gives every preference a control on some tab or one of its subpages", async () => {
     const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
-    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
+    // The web has no workspace folder, so that tab is named for its members.
+    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(SETTINGS_TABS.map((t) => (t === "Members and folder" ? "Members" : t)));
     const shown = new Set<string>();
     const collect = () => { for (const n of el.querySelectorAll("[id^=pref-]")) shown.add(n.id.slice("pref-".length)); };
     for (const tab of SETTINGS_TABS) {
@@ -564,7 +565,7 @@ describe("settings lists", () => {
 
   it("shows a webhook's last answer", async () => {
     const webhook = { id: "w1", url: "https://hooks.test/a", events: ["task.created"], enabled: true, last_delivered_at: new Date().toISOString(), last_status: 500, created_at: "2026-11-01T10:00:00Z" };
-    const { el, rowOf } = await open({}, "developer/webhooks", { webhooks: [webhook] });
+    const { el, rowOf } = await open({}, "about/webhooks", { webhooks: [webhook] });
     await tick();
     expect(rowOf("https://hooks.test/a").querySelector(".hint")!.textContent).toBe("task.created. Last answer 500, just now");
     el.remove();

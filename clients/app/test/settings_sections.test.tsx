@@ -1663,7 +1663,7 @@ describe("settings sections", () => {
 
   it("shows a new webhook's secret once", async () => {
     const { el, server, show } = await open();
-    await show("Developer");
+    await show("About");
     button(el, "Webhooks").click();
     await tick();
     button(el, "Add webhook").click();
