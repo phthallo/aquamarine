@@ -376,8 +376,9 @@ function row(r, size) {
   const price = `${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}`;
   // One template: joining html values with + makes a plain string, which the
   // list's own template would then escape.
-  const renews = active && DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
-  return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}</span></span>${renews}</button><label class="ext-check"><input type="checkbox" data-action="active" data-value="${r.id}"${active ? aquamarine.ui.raw(" checked") : ""}><span class="ext-sr">Active</span></label></li>`;
+  const aside = !active ? html`<span class="ext-aside"><span class="chip">Paused</span></span>`
+    : DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
+  return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}</span></span>${aside}</button></li>`;
 }
 
 function listPage(records, size) {
@@ -409,7 +410,8 @@ function detailPage(record) {
   notice = "";
   return html`<button type="button" class="ext-back" data-go="">Subscriptions</button>` +
     html`<header><h1>${d.name}</h1><div class="actions">${aquamarine.ui.overflowMenu([
-      { label: "Delete subscription", action: "delete", value: record.id, confirm: `Delete ${d.name}?`, body: "Its renewals leave your calendar.", danger: true, collapse: "always" },
+      { label: isActive(d) ? "Pause" : "Resume", action: "active", value: record.id, collapse: "always" },
+      { label: "Delete subscription", action: "delete", value: record.id, danger: true, collapse: "always" },
       { label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true }
     ])}</div></header>` +
     shown +
@@ -529,7 +531,8 @@ aquamarine.views.register({
       return { go: saved };
     }
     if (name === "active") {
-      await aquamarine.records.update(SUBS, String(data.item), { active: data.value ? null : false });
+      const record = await aquamarine.records.get(SUBS, String(data.value));
+      await aquamarine.records.update(SUBS, record.id, { active: isActive(record.data) ? false : null });
       await reconcile().catch(() => {});
       return;
     }

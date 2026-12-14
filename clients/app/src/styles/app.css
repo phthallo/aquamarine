@@ -1241,11 +1241,19 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .week .block.tagged:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg)); } }
 .block .feed-mark { display: inline; margin-right: 3px; vertical-align: -1px; opacity: 0.7; }
-/* Too short for two lines or too narrow for title and time: the title alone,
-   the time stays in the block's title and label. */
-.week .block.short { display: flex; align-items: center; padding-block: 0; line-height: 1.2; }
+/* Too short for two lines: the time follows the title on one line. */
+.week .block.short { display: flex; align-items: center; gap: 4px; padding-block: 0; line-height: 1.2; }
 .week .block.short .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.week .block.short .t { display: none; }
+.week .block.short .t { flex: none; order: 1; }
+/* A task block: its tick, then a button that opens it. */
+.week .block.task { display: flex; align-items: flex-start; gap: 4px; padding-left: 3px; }
+.week .block.task.short { align-items: center; }
+.week .block.task .check-btn { width: 14px; height: 14px; margin-top: 1px; }
+.week .block.task.short .check-btn { margin-top: 0; }
+.week .block.task .check-btn svg { width: 9px; height: 9px; }
+.week .block.task .open { flex: 1; min-width: 0; display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: inherit; overflow: hidden; }
+.week .block.task.short .open { display: flex; align-items: center; gap: 4px; }
+.week .block.done .n { text-decoration: line-through; }
 @container (max-width: 90px) { .week .block .t { display: none; } }
 /* Autoplan preview and AI proposals: proposed blocks are dashed; a dropped
    one fades until it is clicked back in. */
@@ -1930,6 +1938,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row.loading { color: var(--ink-3); font-size: var(--text-base); opacity: 0; animation: settings-loading 1ms 250ms forwards; }
 @keyframes settings-loading { to { opacity: 1; } }
 .settings .group h2.spaced { margin-top: 16px; }
+.settings .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+.settings .group-head h2 { margin: 0; }
 .settings .group h3 { font-size: var(--text-sm); color: var(--ink-2); margin: 14px 0 2px; font-weight: 600; }
 .settings .row .hint { font-size: var(--text-xs); color: var(--ink-3); }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -2507,11 +2517,12 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
    border on hover and focus. */
 .sheet form.stack { gap: 4px; }
 .sheet .field { margin: 0; }
-.sheet .field.title, .sheet .kind, .sheet .form-actions { margin-left: 36px; }
+.sheet .field.title, .sheet .make-task, .sheet .form-actions { margin-left: 36px; }
 .sheet .field.title input { min-height: 44px; padding: 4px 11px; font-size: var(--text-3xl); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
 .sheet .field.title input:focus { outline: none; border-bottom-color: var(--accent); }
 .sheet .field.title > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.sheet .kind { align-self: flex-start; margin-bottom: 4px; }
+/* Lined up with the title's text, past the input's own padding. */
+.sheet .make-task { align-self: flex-start; margin-bottom: 4px; padding-left: 11px; font-size: var(--text-sm); }
 .sheet .form-actions { flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .sheet .form-actions .end { margin-left: auto; font-size: var(--text-sm); }
 .sheet .form-actions .danger { color: var(--danger); }

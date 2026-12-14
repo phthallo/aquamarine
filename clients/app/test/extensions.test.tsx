@@ -416,6 +416,31 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
+  it("updates every out-of-date extension with Update all, asking only about updates that change access", async () => {
+    const { store, host } = await workspace();
+    const index = await host.index();
+    for (const id of ["people", "recipes"]) {
+      await host.install(index.find((e) => e.id === id)!);
+      const saved = JSON.parse(store.read(`ext:${id}`)!);
+      store.write(`ext:${id}`, JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1" } }));
+    }
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    try {
+      const all = await vi.waitFor(() => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Update all") ?? Promise.reject(new Error("not shown yet")));
+      all.click();
+      await vi.waitFor(() => expect(again.states().map((s) => [s.id, s.manifest.version]).sort())
+        .toEqual(["people", "recipes"].map((id) => [id, index.find((e) => e.id === id)!.version])));
+      expect(document.querySelector(".update-changes")).toBeNull();
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
   // A second device of the same person on the same server, with its own storage.
   async function secondDevice(server: ReturnType<typeof fakeServer>, install: (host: ExtensionHost, store: Store) => Promise<void>) {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -794,7 +819,7 @@ describe("the aquamarine object", () => {
     expect(host.canReconnect("probe")).toBe(true);
 
     // In Settings the reason has its own line under the name, and the description goes.
-    // With an update offered too, Reconnect is the row's second, outlined, button.
+    // With an update offered too, Reconnect stays the row's filled button and Update is outlined.
     const fetchBefore = host.fetchFn;
     const newer = { ...MANIFEST, scopes: ["write:tasks"], description: "Counts words", version: "1.1.0" };
     host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(newer) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/", version: "1.1.0" }]) : ""))) as typeof fetch;
@@ -812,7 +837,7 @@ describe("the aquamarine object", () => {
         if (!list.some((b) => b.textContent?.startsWith("Update to"))) throw new Error("no update yet");
         return list;
       });
-      expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([["Update to 1.1.0", "default"], ["Reconnect", "outline"]]);
+      expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([["Update to 1.1.0", "outline"], ["Reconnect", "default"]]);
     } finally {
       dispose();
       el.remove();
@@ -1612,8 +1637,14 @@ describe("extension tabs", () => {
     expect(page).toContain(`data-image="${photo}"`);
     expect(page).toContain(`data-mentions="${id}"`);
 
-    expect((await host.viewAction("recipes", "recipes", "delete", {}, `${id}/delete`)).path).toBe("");
+    // The photo stays while Undo can still bring the recipe back.
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    expect((await host.viewAction("recipes", "recipes", "delete", {}, id)).path).toBe("");
     expect(server.state.records).toEqual([]);
+    expect(server.state.files).not.toEqual([]);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    vi.useRealTimers();
+    await settle();
     expect(server.state.files).toEqual([]);
 
     await host.disable("recipes");
@@ -2066,7 +2097,7 @@ describe("extension tabs", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 20));
     try {
-      await act("remind", { value: "0" }, ada);
+      await act("remind", { value: "birthday" }, ada);
     } finally {
       vi.useRealTimers();
     }
@@ -2141,11 +2172,15 @@ describe("extension tabs", () => {
 
     await act("log", { kind: "trip", date: "2099-02-01", calendar: "1" }, ada);
     server.state.records.find((r: any) => r.data.kind === "trip")!.data.person_ids = [ada, grace];
-    expect(await act("delete", {}, `${ada}/delete`)).toBe("");
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    expect(await act("delete", {}, ada)).toBe("");
     expect(server.state.records.map((r: any) => r.data.name || r.data.kind || r.data.title || r.data.reason)).toEqual(["Grace", "met", "Board game", "Pizza", "Tickets", "Cab", "trip"]);
     const game = server.state.records.find((r: any) => r.data.title === "Board game")!.data;
     expect([game.person_id, game.person_ids]).toEqual([grace, undefined]);
     expect(server.state.events).toEqual([expect.objectContaining({ record_id: grace, starts_at: expect.stringContaining("2099-0") })]);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    vi.useRealTimers();
+    await settle();
     expect(server.state.files).toEqual([]);
     expect(await host.renderView("people", "people", ada)).toContain("This person was deleted");
   });

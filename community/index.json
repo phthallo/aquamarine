@@ -12,7 +12,7 @@
     "name": "Recipes",
     "description": "A Recipes tab with photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe. MCP clients can import recipes from the web.",
     "author": "Aquamarine",
-    "version": "1.7.3",
+    "version": "1.8.0",
     "url": "recipes/"
   },
   {
@@ -20,7 +20,7 @@
     "name": "People",
     "description": "A People tab with photos, ways to reach them, birthdays on your calendar, hangouts, who knows whom, what the people close to you are to you, gift ideas, money owed and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.6.3",
+    "version": "2.7.0",
     "url": "people/"
   },
   {
@@ -28,7 +28,7 @@
     "name": "Personal",
     "description": "Your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.0.10",
+    "version": "2.0.11",
     "url": "personal/"
   },
   {
@@ -36,7 +36,7 @@
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.0.3",
+    "version": "1.1.0",
     "url": "subscriptions/"
   }
 ]
