@@ -2014,6 +2014,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ai-item[data-status="applied"]:is(:hover, :focus-within) .ai-decide { visibility: visible; }
 @media (hover: none) { .ai-item[data-status="applied"] .ai-decide { visibility: visible; } }
 .ai-item .ai-args { flex-basis: 100%; }
+/* The tray column is narrow: a title wraps to a second line before it's cut. */
+.tray-reply .ai-item .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .ai-more { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
 .ai-more[aria-expanded="true"] { color: var(--ink); background: var(--state-hover); }
 @media (hover: hover) and (pointer: fine) { .ai-more:hover { color: var(--ink); background: var(--state-hover); } }

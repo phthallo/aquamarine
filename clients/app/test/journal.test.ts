@@ -8,6 +8,15 @@ describe("journal entries in the daily note", () => {
     expect(journalEntry(new Date(2026, 10, 21, 9, 5), "  saw sam at the park \n")).toBe(E);
   });
 
+  // One of the two zones differs from any device's, so a stamp on the
+  // device clock fails one row wherever this runs.
+  it.each([
+    ["Asia/Tokyo", "**09:30** late train"],
+    ["America/New_York", "**19:30** late train"]
+  ])("stamps the time on the workspace clock in %s, not the device's", (tz, expected) => {
+    expect(journalEntry(new Date("2026-11-03T00:30:00Z"), "late train", "", tz)).toBe(expected);
+  });
+
   // Tasks link to an entry by its stamp, so no two entries share one.
   it.each([
     ["a free minute", "## Journal\n\n**09:04** coffee\n", "**09:05** rain"],
