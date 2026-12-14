@@ -355,8 +355,9 @@ function listPage(everyone, interactions, ideas) {
       : everyone.length
         ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn" data-go="new">Add person</button></div>`
         : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn" data-go="new">Add your first person</button></div>`;
-  const actions = aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }]);
-  return `<header><h1>People</h1><div class="actions">${actions}</div></header>` +
+  // The empty state has its own add button.
+  const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }])}</div>` : "";
+  return `<header><h1>People</h1>${actions}</header>` +
     (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
 }
 

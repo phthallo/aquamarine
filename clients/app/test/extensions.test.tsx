@@ -2375,6 +2375,20 @@ describe("extension tabs", () => {
     expect((await render(toast)).querySelector("button.chip.tag[data-tag=breakfast]")).not.toBeNull();
   });
 
+  it.each([
+    ["people", { name: "Ada" }],
+    ["recipes", { name: "Toast", steps: [{ instruction: "Toast" }] }],
+    ["subscriptions", { name: "Netflix", amount: 16.99, currency: "AUD", cycle: "monthly", next_renewal: "2030-01-20" }]
+  ])("shows one add button on an empty %s list, in the empty state, and the header's once there is a record", async (id, data) => {
+    const { host, server } = await community(id);
+    const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView(id, id, "")); return el; };
+    const empty = await render();
+    expect([empty.querySelectorAll("header .actions").length, empty.querySelectorAll(".ext-empty [data-go=new]").length]).toEqual([0, 1]);
+    server.state.records.push({ id: "r1", extension_id: id, collection: id, data });
+    const listed = await render();
+    expect([listed.querySelectorAll("header .actions").length, listed.querySelectorAll(".ext-empty").length]).toEqual([1, 0]);
+  });
+
   it("links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", async () => {
     const { host, server, store } = await community("people");
     await host.install((await host.index()).find((e) => e.id === "recipes")!);
