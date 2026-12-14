@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from "vitest";
-import { render, cleanup } from "@solidjs/testing-library";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import {
   VIEW_IDS, TaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, type ViewOptions
 } from "../src/views/task_views";
@@ -148,6 +149,55 @@ describe("reordering", () => {
     drag(card(node, "b"), todayGroup, 10);
     drag(card(node, "c"), todayGroup, 10);
     expect(orders).toEqual([["b", "a"]]);
+  });
+});
+
+describe("ticking a task in the List", () => {
+  afterEach(() => vi.useRealTimers());
+
+  // A List whose tick marks the task done at once, as the store does.
+  function liveList() {
+    const [list, setList] = createSignal([task({ id: "a", title: "A", due_on: today }), task({ id: "b", title: "B", due_on: today })]);
+    const onToggle = (t: Task) => setList((all) => all.map((x) => (x.id === t.id ? { ...x, status: x.status === "done" ? "inbox" : "done", completed_at: "2026-11-03T10:00:00Z" } : x)));
+    const node = render(() => <TaskView view="list" tasks={list()} today={today} onToggle={onToggle} />).container.firstElementChild as HTMLElement;
+    const groupOf = (id: string) => node.querySelector(`.vcard[data-id="${id}"]`)!.closest(".vgroup")!.querySelector("h2")!.firstChild!.textContent;
+    const check = (id: string) => node.querySelector<HTMLButtonElement>(`.vcard[data-id="${id}"] .check-btn`)!;
+    // A pointer click has a click count; a keyboard press on the button has none.
+    return { node, list, groupOf, tick: (id: string) => fireEvent.click(check(id), { detail: 1 }), keyTick: (id: string) => check(id).click() };
+  }
+
+  it("keeps a ticked row in place, struck through, for 1.5 s so the next row doesn't slide under the pointer", () => {
+    vi.useFakeTimers();
+    const { node, list, groupOf, tick } = liveList();
+    tick("a");
+    expect(list().find((t) => t.id === "a")!.status).toBe("done");
+    expect(groupOf("a")).toBe("Today");
+    expect(node.querySelector(`.vcard[data-id="a"]`)!.classList.contains("done")).toBe(true);
+    expect(groupOf("b")).toBe("Today");
+    vi.advanceTimersByTime(1499);
+    expect(groupOf("a")).toBe("Today");
+    vi.advanceTimersByTime(1);
+    expect(groupOf("a")).toBe("Done");
+  });
+
+  it("lets the row go as soon as the pointer leaves the list, and a second tick on it reopens it", () => {
+    vi.useFakeTimers();
+    const { node, list, groupOf, tick } = liveList();
+    tick("a");
+    node.dispatchEvent(new Event("pointerleave"));
+    expect(groupOf("a")).toBe("Done");
+
+    tick("b");
+    tick("b");
+    expect(list().find((t) => t.id === "b")!.status).toBe("inbox");
+    expect(groupOf("b")).toBe("Today");
+  });
+
+  it("moves a row ticked from the keyboard to Done at once, so the cursor goes on to the next open row", () => {
+    const { node, groupOf, keyTick } = liveList();
+    keyTick("a");
+    expect(groupOf("a")).toBe("Done");
+    expect(node.querySelector("[data-settling]")).toBeNull();
   });
 });
 

@@ -21,8 +21,10 @@ export function screenKey(e: KeyboardEvent) {
   return !e.defaultPrevented && !isTyping(e.target) && !inAi(e.target) && !overlayOpen();
 }
 
+// A row held in place after a tick (data-settling) is skipped, so the cursor,
+// Focus and the other row keys never land on a task that is already done.
 const rowsIn = (scope: HTMLElement) =>
-  [...scope.querySelectorAll<HTMLElement>(ROW)].filter((r) => !r.closest("[hidden], [inert]") && (r.checkVisibility?.() ?? r.isConnected));
+  [...scope.querySelectorAll<HTMLElement>(ROW)].filter((r) => !r.closest("[hidden], [inert]") && !r.hasAttribute("data-settling") && (r.checkVisibility?.() ?? r.isConnected));
 
 // The pane the keyboard is in: the one holding focus, else `fallback`.
 export function activePane(fallback: HTMLElement) {
