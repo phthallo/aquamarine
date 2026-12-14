@@ -36,12 +36,13 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const [searching, setSearching] = createSignal(false);
   const [answer, setAnswer] = createSignal<Answer | null>(null);
   const [asking, setAsking] = createSignal(false);
-  const [notSetUp, setNotSetUp] = createSignal(false);
   const [filters, setFilters] = createSignal<SearchFilters>({});
   const store = useStore(props.store);
   // Fetched again when the server is back after being offline.
-  const [askSettings] = createResource(() => !store().offline || null, () => props.store.api.askSettings().catch(() => null));
-  const canAsk = () => !notSetUp() && !!askSettings()?.ai_enabled && !!askSettings()?.key_set;
+  const [askSettings, { refetch: refetchAsk }] = createResource(() => !store().offline || null, () => props.store.api.askSettings().catch(() => null));
+  const canAsk = () => !!askSettings()?.ai_enabled && !!askSettings()?.answering;
+  // With Use AI on and no model of their own, the member is told where to add one.
+  const needsModel = () => !!askSettings()?.ai_enabled && !askSettings()?.answering;
   const tags = () => {
     const names = new Set<string>();
     for (const t of store().tasks.values()) for (const name of t.tags || []) names.add(name);
@@ -94,7 +95,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       setAnswer(await props.store.api.ask(q));
     } catch (e) {
       setAnswer(null);
-      if (e instanceof ApiError && e.status === 403) setNotSetUp(true);
+      // Use AI was turned off, or the model removed, since the page opened.
+      if (e instanceof ApiError && e.status === 403) refetchAsk();
       else { retry = ask; setError(errorText(e)); }
     } finally {
       setAsking(false);
@@ -183,8 +185,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <Show when={notSetUp()}>
-        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/models-and-tools/search-answers">Settings, Search answers</a>.</p>
+      <Show when={needsModel() && query().trim()}>
+        <p class="hint">Set up a model to get answers. <a href="#/settings/models-and-tools/models">Settings, Models</a></p>
       </Show>
       <Show when={error()}><LoadState error={error()} retry={() => retry()} /></Show>
       <Show when={answer()}>{(a) => (

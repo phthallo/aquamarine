@@ -26,7 +26,7 @@ import { Passkeys } from "./settings/passkeys";
 import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
 import { Import } from "./settings/import";
-import { AskKey } from "./settings/ask_key";
+import { AskModel } from "./settings/ask_model";
 import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } from "./settings/ai";
 import { AiHistory } from "./settings/ai_history";
 import { Tags } from "./settings/tags";
@@ -212,20 +212,11 @@ function Email(props: { store: Store }) {
   );
 }
 
-// Answers on the Search page are a workspace setting on a key the workspace
-// shares, so they cannot run on a member's own models.
 function SearchAnswers(props: { store: Store }) {
-  const store = useStore(props.store);
   return (
     <div class="group">
-      <p class="group-hint">A workspace setting for every member, on an Anthropic key the workspace shares. Your models under "Models" are only yours.</p>
-      <ManagersOnly store={props.store}>
-        <PrefRow store={props.store} name="ai_enabled" label="Answer questions typed on the Search page" />
-        <Show when={store().preferences.ai_enabled}>
-          <PrefRow store={props.store} name="ai_model" label="Model" />
-        </Show>
-        <AskKey store={props.store} />
-      </ManagersOnly>
+      <p class="group-hint">Questions typed on the Search page are answered from your notes by one of your own models.</p>
+      <AskModel store={props.store} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 //! `POST /ask` (`Api::V1::AsksController` and `NoteQuery`): answers a
-//! question from the workspace's notes with the model and key chosen in
-//! Settings > Models and tools. Notes are picked by a plain full-text search.
+//! question from the workspace's notes with the asking member's own model,
+//! the one picked under Settings > Search answers or else their chosen one.
+//! Notes are picked by a plain full-text search.
 use std::time::Duration;
 
 use axum::extract::State;
@@ -13,10 +14,11 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::{answer, http_config, internal};
+use super::providers::{self, Stored, text_reply};
+use super::{internal, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, encryption, outbound, preferences};
+use crate::{ApiError, AppState, preferences};
 
 pub struct AsksController;
 
@@ -32,11 +34,10 @@ pub fn router() -> Router<AppState> {
 
 const NOTE_LIMIT: i64 = 8;
 const NOTE_CHARS: usize = 6_000;
-const MAX_TOKENS: i64 = 8_192;
-const TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_TOKENS: u32 = 8_192;
 const RATE: u32 = 20;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
-const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+const NO_MODEL: &str = "Set up a model to get answers.";
 const SYSTEM: &str = "You answer questions about a person's own notes. Use only the notes given.
 Name the notes you drew on with their titles in square brackets, like [Reading list].
 If the notes do not cover the question, say so in one sentence.
@@ -78,16 +79,10 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
     let mut conn = state.pool.acquire().await?;
-    let stored: Option<String> =
-        sqlx::query_scalar("SELECT ai_api_key FROM accounts WHERE id = $1")
-            .bind(ctx.account.id)
-            .fetch_one(&mut *conn)
-            .await?;
-    let key = stored.map(|s| encryption::decrypt(&s)).transpose()?;
-    let enabled = preferences::get(&ctx.account.preferences, "ai_enabled") == Value::Bool(true);
-    let Some(key) = key.filter(|k| enabled && !params::blank(k)) else {
-        return Err(ApiError::forbidden("ask not set up"));
+    let Some(provider) = answering(&mut conn, &ctx).await? else {
+        return Err(ApiError::forbidden(NO_MODEL));
     };
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -99,7 +94,7 @@ async fn create(
     if question.is_empty() {
         return Ok(failed("Ask something first.", &[]));
     }
-    // Each question spends the workspace's model key.
+    // Each question spends the member's own model key.
     if state
         .rate_limits
         .exceeded_for("ai/ask", None, Some(ctx.user.id), RATE, RATE_WINDOW)
@@ -114,16 +109,11 @@ async fn create(
     if notes.is_empty() {
         return Ok(failed("Nothing in your notes matched.", &[]));
     }
-    let model = preferences::text(&preferences::get(&ctx.account.preferences, "ai_model"));
-    let body = json!({
-        "model": model,
-        "max_tokens": MAX_TOKENS,
-        "system": SYSTEM,
-        "messages": [{ "role": "user", "content": prompt(&question, &notes) }],
-    });
-    let asked = tokio::task::spawn_blocking(move || ask(&key, &body))
-        .await
-        .map_err(|_| internal("the Ask request panicked"))?;
+    let user = prompt(&question, &notes);
+    let asked =
+        tokio::task::spawn_blocking(move || text_reply(&provider, SYSTEM, &user, MAX_TOKENS))
+            .await
+            .map_err(|_| internal("the Ask request panicked"))?;
     Ok(match asked {
         Ok(text) => Json(json!({
             "answer": text,
@@ -132,6 +122,16 @@ async fn create(
         .into_response(),
         Err(message) => failed(&message, &notes),
     })
+}
+
+/// The member's model that answers: the one their `ask_model` preference
+/// names, or else their chosen one.
+pub(crate) async fn answering<C: Controller>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+) -> Result<Option<Stored>, ApiError> {
+    let picked = preferences::text(&preferences::get(&ctx.account.preferences, "ask_model"));
+    providers::own_or_chosen(conn, ctx.user.id, &picked).await
 }
 
 /// `pick`: the active notes that match the question, best first.
@@ -172,65 +172,6 @@ fn prompt(question: &str, notes: &[Note]) -> String {
         })
         .collect();
     format!("{}\n\nQuestion: {question}", notes.join("\n\n"))
-}
-
-/// The Anthropic SDK's request: the key in `x-api-key`, two retries on a
-/// transport error, 408, 409, 429 or 5xx. Answers the text or the message
-/// the user sees.
-fn ask(key: &str, body: &Value) -> Result<String, String> {
-    let base = std::env::var("ANTHROPIC_BASE_URL")
-        .ok()
-        .filter(|b| !params::blank(b))
-        .unwrap_or_else(|| "https://api.anthropic.com".into());
-    let url = format!("{}/v1/messages", base.trim_end_matches('/'));
-    let unreachable = || "Could not reach the model. Try again in a moment.".to_string();
-    let body = body.to_string();
-    let mut attempt = 0;
-    let (status, text) = loop {
-        let agent =
-            outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT)).map_err(|_| unreachable())?;
-        let got = answer(
-            agent
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .header("Accept", "application/json")
-                .header("anthropic-version", "2023-06-01")
-                .header("x-api-key", key)
-                .send(body.as_str()),
-        );
-        let retry = match &got {
-            None => true,
-            Some((status, _)) => matches!(*status, 408 | 409 | 429 | 500..),
-        };
-        if retry && attempt < 2 {
-            attempt += 1;
-            std::thread::sleep(Duration::from_millis(500 * attempt));
-            continue;
-        }
-        break got.ok_or_else(unreachable)?;
-    };
-    match status {
-        200..=299 => {}
-        401 => {
-            return Err(
-                "The model key was rejected. Check it in Settings > Models and tools.".into(),
-            );
-        }
-        status => return Err(format!("The model returned an error ({status}).")),
-    }
-    let message: Value = serde_json::from_str(&text).map_err(|_| unreachable())?;
-    if message.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
-        return Err("The model declined to answer that.".into());
-    }
-    Ok(message
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-        .map(|b| b.get("text").map(params::to_s).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n"))
 }
 
 #[cfg(test)]

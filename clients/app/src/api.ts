@@ -325,7 +325,7 @@ export class Api {
   deleteAttachment(id: string) { return this.delete(`/attachments/${encodeURIComponent(id)}`); }
   // The week holding `date` (YYYY-MM-DD); this week without one.
   report(date?: string) { return this.get<Report>("/report", date ? { date } : undefined); }
-  // 403 with "ask not set up" until the workspace adds a model key in Settings.
+  // 403 while Use AI is off or the member has no model of their own.
   ask(question: string) { return this.post<Answer>("/ask", { question }); }
 
   // Records
@@ -572,10 +572,6 @@ export class Api {
     return this.send<ImportResult>("POST", "/settings/import", { body: form });
   }
   askSettings() { return this.get<AskSettings>("/settings/ask"); }
-  // A blank key keeps the saved one; `clear_key` removes it.
-  updateAskSettings(attrs: { ai_enabled?: boolean; ai_model?: string; ai_api_key?: string; clear_key?: boolean }) {
-    return this.patch<AskSettings>("/settings/ask", attrs);
-  }
   tagUses() { return this.get<TagUse[]>("/settings/tags"); }
   updateTag(id: string, attrs: { name?: string; color?: string }) { return this.patch<TagUse>(`/settings/tags/${id}`, attrs); }
   deleteTag(id: string, keepalive = false) { return this.delete(`/settings/tags/${id}`, keepalive); }

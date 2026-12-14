@@ -17,10 +17,10 @@ Features that other products hand to a model are done with plain rules:
 
 ## The one optional feature: Ask
 
-Settings > Ask lets a workspace add its own Anthropic API key and switch on
-an Ask page that answers questions from the workspace's pages. It is off by
-default, the key is stored encrypted per workspace and is never read
-anywhere else, and the only call to the model (`NoteQuery`) happens when
+The Ask button on the Search page answers questions from the member's
+pages. It is off unless the member has switched on Use AI and set up a model
+under Settings > Models and tools > Models. The key is the member's own and
+is never read anywhere else, and the only call to the model happens when
 someone submits a question on that page. The pages sent with the question
 are chosen by a Postgres full-text search, not by the model. Nothing is
 cached, logged or sent in the background.

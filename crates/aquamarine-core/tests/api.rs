@@ -74,7 +74,7 @@ fn response_type(fixture: &str) -> Option<Check> {
         "settings_webhooks_create" | "settings_webhooks_update" => round_trip::<settings::Webhook>,
         "settings_connections_index" => round_trip::<Vec<settings::Connection>>,
         "settings_connections_update" => round_trip::<settings::Connection>,
-        "settings_ask_show" | "settings_ask_update" => round_trip::<settings::AskSettings>,
+        "settings_ask_show" => round_trip::<settings::AskSettings>,
 
         "ai_settings_show" | "ai_settings_update" => round_trip::<ai::AiSettings>,
         "ai_providers_index" => round_trip::<Vec<ai::Provider>>,
