@@ -42,7 +42,7 @@ export function AskKey(props: { store: Store }) {
       <div class="row">
         <input type="password" id="ask-key" autocomplete="off" placeholder={state()?.key_set ? "Replace key" : "sk-ant-…"} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
         <Button size="sm" variant="outline" disabled={!draft().trim()} onClick={save}>Save</Button>
-        <Show when={state()?.key_set}><Button size="sm" variant="destructive" onClick={clear}>Remove</Button></Show>
+        <Show when={state()?.key_set}><Button size="sm" variant="danger-quiet" onClick={clear}>Remove</Button></Show>
       </div>
     </Row>
   );
