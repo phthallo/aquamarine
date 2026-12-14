@@ -30,7 +30,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 - **Deleted elsewhere**: the same record is archived or removed elsewhere.
 - **Input changes**: the pointer is cancelled by the system, a key is pressed during a drag, or a different input device takes over.
 
-**Note (status note).** The short message at the bottom of the window that reports what just happened ("Saved", "Back online.", an error). It disappears by itself. Not to be confused with a *note* page, which is always written "note page" where the two could be confused.
+**Note (status note).** The short message at the bottom of the window (along the top edge on a phone) that reports what just happened ("Saved", "Back online.", an error). It disappears by itself. Not to be confused with a *note* page, which is always written "note page" where the two could be confused.
 
 **Confirmation.** A dialog that asks before something that cannot be undone, with the action's own button and Cancel. Escape, a click outside or Cancel all mean no.
 

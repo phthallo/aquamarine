@@ -32,7 +32,8 @@ import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
-import { Extensions, watchAutoEnable } from "../src/screens/settings/extensions";
+import { Extensions } from "../src/screens/settings/extensions";
+import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 
