@@ -1,5 +1,6 @@
-import { createEffect, createSignal, on, onCleanup, For, Show } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
+import { CaretMenu, stepIndex } from "./caret_menu";
 import type { ReferenceEntry, ReferenceMatch } from "../extensions/host";
 import { typedReference } from "../references";
 import { iconElement } from "../extensions/icons";
@@ -38,8 +39,6 @@ const SEARCH_DELAY = 120;
 // with `update`, hands it keys with `key`, and inserts what is chosen.
 export function referencePicker(source: () => ReferenceSource | null, insert: (from: number, to: number, claim: ReferenceEntry, match: ReferenceMatch) => void) {
   const [open, setOpen] = createSignal<Open | null>(null);
-  // Below the caret it would sit under the docked toolbar and the keyboard,
-  // so touch screens dock it above the toolbar instead.
   const coarse = useMedia(COARSE);
   // The extension chosen when several claim the prefix.
   const [chosen, setChosen] = createSignal<ReferenceEntry | null>(null);
@@ -122,12 +121,9 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     if (e.key === "Escape") {
       dismissedAt = o.from;
       close();
-    } else if (e.key === "ArrowDown" && n) {
+    } else if (stepIndex(e.key, index(), n) != null) {
       moved = true;
-      setIndex((index() + 1) % n);
-    } else if (e.key === "ArrowUp" && n) {
-      moved = true;
-      setIndex((index() - 1 + n) % n);
+      setIndex(stepIndex(e.key, index(), n)!);
     } else if ((e.key === "Enter" || e.key === "Tab") && n && !bare) {
       pick(index());
     } else {
@@ -139,32 +135,41 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
 
   const view = (
     <Show when={open()}>
-      {(o) => (
-        <Portal>
-          <div class="ref-picker" classList={{ docked: coarse() }} role="listbox" aria-label={choosingClaim() ? "Refer to" : `${claim()?.extensionName ?? ""} records`} style={coarse() ? undefined : { top: `${o().top}px`, left: `${o().left}px` }} onMouseDown={(e) => e.preventDefault()}>
+      {(o) => {
+        const at = () => (coarse() ? null : { top: o().top, left: o().left });
+        return (
+          <Portal>
             <Show when={choosingClaim()} fallback={
-              <>
-                <For each={results()}>{(r, i) => (
-                  <div role="option" class="ref-option" aria-selected={i() === index()} onMouseEnter={() => setIndex(i())} onClick={() => pick(i())}>
+              <CaretMenu
+                label={`${claim()?.extensionName ?? ""} records`}
+                items={results()}
+                index={index()}
+                onHover={setIndex}
+                onPick={pick}
+                at={at()}
+                row={(r) => (
+                  <>
                     <span class="ref-title">{claim()?.icon ? iconElement(claim()!.icon) : claim()?.prefix}{r.title}</span>
                     <Show when={r.subtitle}><span class="ref-sub">{r.subtitle}</span></Show>
-                  </div>
-                )}</For>
-                <Show when={!results().length}>
-                  <div class="ref-empty">{searching() ? "Searching" : o().query ? `No ${claim()?.extensionName ?? ""} match` : "Type a name"}</div>
-                </Show>
-              </>
+                  </>
+                )}
+                empty={<div class="ref-empty">{searching() ? "Searching" : o().query ? `No ${claim()?.extensionName ?? ""} match` : "Type a name"}</div>}
+              />
             }>
-              <div class="ref-head">Several kinds of record use {o().prefix}. Which one?</div>
-              <For each={claims()}>{(c, i) => (
-                <div role="option" class="ref-option" aria-selected={i() === index()} onMouseEnter={() => setIndex(i())} onClick={() => pick(i())}>
-                  <span class="ref-title">{c.extensionName}</span>
-                </div>
-              )}</For>
+              <CaretMenu
+                label="Refer to"
+                items={claims()}
+                index={index()}
+                onHover={setIndex}
+                onPick={pick}
+                at={at()}
+                head={<div class="ref-head">Several kinds of record use {o().prefix}. Which one?</div>}
+                row={(c) => <span class="ref-title">{c.extensionName}</span>}
+              />
             </Show>
-          </div>
-        </Portal>
-      )}
+          </Portal>
+        );
+      }}
     </Show>
   );
 

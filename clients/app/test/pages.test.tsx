@@ -252,6 +252,30 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("docks the [[ list above the toolbar on a touch screen instead of placing it at the caret", async () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    onTestFinished(() => { window.matchMedia = matchMedia; });
+    const { screen, el } = await open([
+      { id: "n1", title: "Met", body: "", updated_at: "2026-11-03T10:00:00Z" },
+      { id: "n2", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ], "n1");
+    await showMode(screen, "Source");
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const view = source(el);
+    view.focus();
+    view.dispatch({ changes: { from: 0, insert: "See [[tr" }, selection: { anchor: 8 } });
+    const picker = await vi.waitFor(() => {
+      const p = document.querySelector<HTMLElement>(".ref-picker");
+      expect(p?.textContent).toBe("Trip");
+      return p!;
+    });
+    expect(picker.classList.contains("docked")).toBe(true);
+    expect(picker.style.top).toBe("");
+    screen.dispose!();
+  });
+
   it("keeps a rename made elsewhere while the body has an unsaved edit", async () => {
     const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await showMode(screen, "Source");

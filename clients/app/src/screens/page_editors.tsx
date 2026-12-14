@@ -14,6 +14,7 @@ import type { NoteEdit } from "../attachments";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
+import { CaretMenu, stepIndex } from "./caret_menu";
 import { IconButton } from "~/ui/icon-button";
 import { COARSE, useMedia } from "~/ui/responsive";
 import "prosemirror-view/style/prosemirror.css";
@@ -467,8 +468,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                       onKeyDown={(e) => {
                         const n = linkRows();
                         if (e.key === "Escape") { e.preventDefault(); setLinking(null); view?.focus(); }
-                        else if (e.key === "ArrowDown" && n) { e.preventDefault(); setLinkIndex((linkIndex() + 1) % n); }
-                        else if (e.key === "ArrowUp" && n) { e.preventDefault(); setLinkIndex((linkIndex() - 1 + n) % n); }
+                        else if (stepIndex(e.key, linkIndex(), n) != null) { e.preventDefault(); setLinkIndex(stepIndex(e.key, linkIndex(), n)!); }
                       }}
                       onBlur={(e) => { if (!menuEl?.contains(e.relatedTarget as globalThis.Node)) setLinking(null); }}
                     />
@@ -497,18 +497,15 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               </Show>
             </div>
             <Show when={linking() != null && linkRows() > 0}>
-              <div class="ref-picker" classList={{ docked: !at() }} role="listbox" aria-label="Link to" style={at() ? { top: `${at()!.top + 40}px`, left: `${at()!.left}px` } : undefined} onMouseDown={(e) => e.preventDefault()}>
-                <For each={linkNotes()}>{(n, i) => (
-                  <div role="option" class="ref-option" aria-selected={i() === linkIndex()} onMouseEnter={() => setLinkIndex(i())} onClick={() => pickLink(i())}>
-                    <span class="ref-title">{n.title}</span>
-                  </div>
-                )}</For>
-                <Show when={linkAddress()}>
-                  <div role="option" class="ref-option" aria-selected={linkIndex() === linkNotes().length} onMouseEnter={() => setLinkIndex(linkNotes().length)} onClick={() => pickLink(linkNotes().length)}>
-                    <span class="ref-title">Link to {linkAddress()}</span>
-                  </div>
-                </Show>
-              </div>
+              <CaretMenu
+                label="Link to"
+                items={[...linkNotes().map((n) => n.title), ...(linkAddress() ? [`Link to ${linkAddress()}`] : [])]}
+                index={linkIndex()}
+                onHover={setLinkIndex}
+                onPick={pickLink}
+                at={at() ? { top: at()!.top + 40, left: at()!.left } : null}
+                row={(text) => <span class="ref-title">{text}</span>}
+              />
             </Show>
           </Portal>
   );
