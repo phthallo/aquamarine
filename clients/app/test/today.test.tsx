@@ -163,12 +163,12 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
-  it("folds only past rows into Earlier, keeping a task ticked before its time at that time", async () => {
+  it("folds only past rows into Earlier, keeping a task for tonight ticked last night at its time tonight", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 9, 45));
     const { screen } = await mount({
       tasks: [
-        { id: "t1", title: "Book the dentist", status: "done", scheduled_at: new Date(2026, 10, 3, 23, 5).toISOString(), completed_at: null, tags: [] },
+        { id: "t1", title: "Book the dentist", status: "done", scheduled_at: new Date(2026, 10, 3, 23, 5).toISOString(), completed_at: new Date(2026, 10, 2, 23, 5).toISOString(), tags: [] },
         { id: "t2", title: "Water the plants", status: "done", completed_at: new Date(2026, 10, 3, 8, 30).toISOString(), tags: [] }
       ]
     });

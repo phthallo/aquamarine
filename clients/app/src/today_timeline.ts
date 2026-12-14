@@ -25,6 +25,8 @@ export interface TimelineInput {
   workEnd: number | null;
   // Midnight at the end of today. No block runs past it.
   dayEnd?: number;
+  // Midnight at the start of today.
+  dayStart?: number;
   events: CalendarEvent[];
   // Top-level tasks with a time today, done or not.
   scheduled: Task[];
@@ -98,7 +100,14 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const rows: Row[] = [];
   const open = input.scheduled.filter((t) => t.status !== "done");
   const done = [...input.doneToday, ...input.scheduled.filter((t) => t.status === "done")];
-  for (const t of done) rows.push({ kind: "done", at: Date.parse(t.completed_at || t.scheduled_at || "") || now, task: t });
+  // A done row sits at when it was finished, unless that was on another day,
+  // such as a task for today ticked last night: then at its time today.
+  const today = (at: number) => (input.dayStart == null || at >= input.dayStart) && (input.dayEnd == null || at < input.dayEnd);
+  const doneAt = (t: Task) => {
+    const finished = Date.parse(t.completed_at || "");
+    return Number.isFinite(finished) && (today(finished) || !t.scheduled_at) ? finished : Date.parse(t.scheduled_at || "") || now;
+  };
+  for (const t of done) rows.push({ kind: "done", at: doneAt(t), task: t });
 
   const pool = [...input.unscheduled].sort(byUrgency);
   const used = new Set<string>();

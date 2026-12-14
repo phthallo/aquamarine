@@ -258,7 +258,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const window = workWindow(s, today(), tz());
     const { scheduled, doneToday, unscheduled } = sorted();
     return buildTimeline({
-      now: now(), workStart: window.start, workEnd: window.end, dayEnd: dayEnd(),
+      now: now(), workStart: window.start, workEnd: window.end, dayStart: instant(today(), 0, 0, tz()).getTime(), dayEnd: dayEnd(),
       events: day().events || [], scheduled, doneToday,
       unscheduled: unscheduled.filter((t) => !asking().includes(t.id)),
       skipped: props.later.ids(), picked: picked(),
@@ -272,11 +272,12 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     return { done, total: done + left };
   });
   // Rows whose time has passed fold into one line: tasks and events once they
-  // end, done rows at once. A done row with no completed_at sits at its
+  // end, done rows at once. A done row not finished today sits at its
   // scheduled time, which can still be ahead, so it waits for that time.
   // `now` ticks once a minute, so a task just finished is not compared to it.
   const split = createMemo(() => {
-    const over = (r: Row) => (r.kind === "done" && (!!r.task.completed_at || r.at <= now())) || ((r.kind === "task" || r.kind === "event") && rowEnd(r) <= now());
+    const finishedAt = (r: Extract<Row, { kind: "done" }>) => r.at === Date.parse(r.task.completed_at || "");
+    const over = (r: Row) => (r.kind === "done" && (finishedAt(r) || r.at <= now())) || ((r.kind === "task" || r.kind === "event") && rowEnd(r) <= now());
     const rows = timeline().rows;
     return { earlier: rows.filter(over), rest: rows.filter((r) => !over(r)) };
   });
