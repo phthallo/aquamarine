@@ -964,10 +964,8 @@ describe("page", () => {
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(open.length - first));
   }, 60000);
 
-  it.each([
-    ["a redo in the editor", "redo"],
-    ["Undo on the notice", "notice"]
-  ] as const)("removes Auto's tasks when an editor undo takes their links out, and makes them again with %s", async (_name, back) => {
+  // Source editor where Auto has made and linked "pay rent" and "book flights".
+  async function autoTwoTasks() {
     const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
     server.me.user.ai_enabled = true;
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
@@ -994,9 +992,20 @@ describe("page", () => {
     const added = () => [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"));
 
     await vi.waitFor(() => expect(added()).toEqual(["Added 2 tasks · Undo"]));
-    for (let i = 0; i < 6 && linked(); i++) { undo(view); await wait(50); }
-    expect(linked()).toBe(0);
-    expect(view.state.doc.toString()).toContain("- [ ] pay rent\n- [ ] book flights");
+    const undoAll = async () => {
+      for (let i = 0; i < 6 && linked(); i++) { undo(view); await wait(50); }
+      expect(linked()).toBe(0);
+      expect(view.state.doc.toString()).toContain("- [ ] pay rent\n- [ ] book flights");
+    };
+    return { server, store, screen, view, linked, added, undoAll };
+  }
+
+  it.each([
+    ["a redo in the editor", "redo"],
+    ["Undo on the notice", "notice"]
+  ] as const)("removes Auto's tasks when an editor undo takes their links out, and makes them again with %s", async (_name, back) => {
+    const { server, store, view, linked, added, undoAll } = await autoTwoTasks();
+    await undoAll();
     await vi.waitFor(async () => { await store.flush(); expect(server.state.tasks).toHaveLength(0); });
     await vi.waitFor(() => expect(added()).toEqual([]));
     expect(document.getElementById("note")?.textContent).toMatch(/^Removed \d tasks?/);
@@ -1010,6 +1019,23 @@ describe("page", () => {
       expect(ids).toEqual(server.state.tasks.map((t: { id: string }) => t.id).sort());
     }, { timeout: 6000 });
     await vi.waitFor(() => expect(added().length).toBeGreaterThan(0));
+  }, 60000);
+
+  it.each([
+    ["ticked", (store: Store, id: string) => store.completeTask(id)],
+    ["renamed", (store: Store, id: string) => store.updateTask(id, { title: "pay the rent" })],
+    ["given notes", (store: Store, id: string) => store.updateTask(id, { notes: "landlord wants cash" })],
+    ["not on this device", async (store: Store, id: string) => { store.tasks.delete(id); }]
+  ] as const)("keeps an Auto task that was %s when an editor undo takes its link out", async (_name, change) => {
+    const { server, store, undoAll } = await autoTwoTasks();
+    const rent = server.state.tasks.find((t: { title: string }) => t.title === "pay rent").id as string;
+    await change(store, rent);
+    await store.flush();
+
+    await undoAll();
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toMatch(/^Removed 1 task(?!s)/));
+    await store.flush();
+    expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual([rent]);
   }, 60000);
 
   it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {

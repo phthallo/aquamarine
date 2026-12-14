@@ -141,18 +141,20 @@ export async function removeMade(store: Store, made: Made) {
   }
 }
 
-// Takes back a record made by Auto, as removeMade does, and returns what
-// makes a task again with the fields it had. Null for other records and
-// for a task not on this device.
-export async function takeBack(store: Store, made: Made): Promise<(() => Promise<Made>) | null> {
-  const task = made.type === "task" ? store.tasks.get(store.serverId(made.id)) : undefined;
+// Removes a task Auto made, as removeMade does, only while it is as Auto
+// made it: on this device, open, without notes or subtasks, in no project,
+// and with the title and dates of `written`. Returns what makes it again;
+// null when the task was left alone.
+export async function takeBack(store: Store, made: Made, written: Fields | null): Promise<(() => Promise<Made>) | null> {
+  if (made.type !== "task" || !written) return null;
+  const task = store.tasks.get(store.serverId(made.id));
+  const now = currentFields(store, made);
+  const untouched = !!task && !!now && task.status !== "done" && !task.completed_at && !task.notes?.trim() && !task.project_id && !task.parent_id
+    &&!task.subtasks_total && !store.subtasks.get(task.id)?.length
+    && Object.keys(now).every((k) => now[k] === (written[k] ?? ""));
+  if (!untouched) return null;
   await removeMade(store, made);
-  if (!task) return null;
-  return async () => {
-    const copy = await store.createTask({ ...restoredFields(task), status: task.status === "done" ? "inbox" : task.status });
-    if (task.status === "done") await store.completeTask(copy.id);
-    return { type: "task", id: copy.id };
-  };
+  return async () => ({ type: "task", id: (await store.createTask({ ...restoredFields(task!), status: task!.status })).id });
 }
 
 // A task or event made from a suggestion, kept so a later edit of its

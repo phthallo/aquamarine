@@ -88,7 +88,7 @@ export interface SuggestSource {
   linkSaved: (pageId: string, words: string, markdown: string) => boolean;
   remove: (made: Made) => Promise<void>;
   // remove, returning what makes a task again; null for other records.
-  takeBack: (made: Made) => Promise<(() => Promise<Made>) | null>;
+  takeBack: (made: Made, written: Fields | null) => Promise<(() => Promise<Made>) | null>;
   // The server's id of a task or event made here, once its create is sent,
   // or null when that takes too long. A link holding the id the device
   // gave it would break once the record has the server's.
@@ -382,7 +382,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       return true;
     },
     remove: (m) => removeMade(store, m),
-    takeBack: (m) => takeBack(store, m),
+    takeBack: (m, w) => takeBack(store, m, w),
     settled: (m) => new Promise((done) => {
       const sent = () => { const id = store.serverId(m.id); return isLocal(id) ? null : id; };
       if (sent()) { done(sent()); return; }
@@ -488,7 +488,7 @@ type Placed =
 // the entries it then linked, which undo takes back. Records Auto made share
 // one line: those under one lead-in or heading (`lead`), else those from one
 // checklist (`list`, its first line), else those made in one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; list?: number; pass?: number }
+interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; list?: number; pass?: number }
 type Undoable = Pick<Auto, "link" | "linked">;
 const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
 const MADE_PLACE: Record<Made["type"], string> = { task: "Lists", event: "Calendar", note: "Notes", person: "People" };
@@ -1383,6 +1383,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!s) return;
     const sug = item.suggestion;
     let made: Made | null = null;
+    let written: Fields | null = null;
     let link: Auto["link"] = null;
     let linked: Auto["linked"];
     if (same) {
@@ -1401,14 +1402,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     } else {
       made = await s.make(sug.kind, plan.fields, plan.who).catch(() => null);
       if (!made) return;
-      const written = made.type === "task" || made.type === "event" ? s.current(made) : null;
+      written = made.type === "task" || made.type === "event" ? s.current(made) : null;
       if (written) s.accepted.save([...s.accepted.load(), { quote: item.text, made, written }]);
       if (made.type === "note") link = linkOver(item, linkFor({ kind: "note", id: made.id, title: sug.fields.title }, item.text));
     }
     const lead = same ? null : plan.lead;
     const list = same ? null : plan.list;
     const record = made?.type === "task" || made?.type === "event";
-    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, written, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
     autos.push(entry);
     edit.refresh();
     if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
@@ -1437,7 +1438,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!s) return;
     const made = await s.make("task", a.fields, a.who).catch(() => null);
     if (!made) return;
-    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
+    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, written: s.current(made), link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
     autos.push(entry);
     edit.refresh();
     await linkMade(s, made, a.title, a.words, entry);
@@ -1485,11 +1486,16 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (a.kind) s.count(a.kind, "undone", { key: a.key, text: blocks[a.block]?.text ?? "" });
       if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
     }
-    unlinked.push({ entries: gone, remake: await Promise.all(gone.map((a) => s.takeBack(a.made!).catch(() => null))) });
+    // A task changed since it was made, or not on this device, is kept and
+    // only loses the link.
+    const remake = await Promise.all(gone.map((a) => s.takeBack(a.made!, a.written ?? null).catch(() => null)));
+    edit.refresh();
+    const entries = gone.filter((_, i) => remake[i]);
+    if (!entries.length) return;
+    unlinked.push({ entries, remake: remake.filter((r) => r) });
     // One notice for undos in a row; its Undo makes all of them again.
     const removed = unlinked.reduce((n, g) => n + g.entries.length, 0);
     undoNote(`Removed ${removed} ${removed === 1 ? "task" : "tasks"}`, () => Promise.all(unlinked.map((g) => remakeUnlinked(s, g, false))));
-    edit.refresh();
   }
 
   // With `written`, a redo put the old links back: they point at the
