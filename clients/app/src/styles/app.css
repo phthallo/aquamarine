@@ -958,13 +958,13 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 .tl:has(> .tl-empty)::before { display: none; }
 .tl-row.tl-earlier > i { background: var(--ok); border-color: var(--ok); }
-.tl-fold { justify-self: start; margin-left: 8px; padding: 2px 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.tl-fold { justify-self: start; margin-left: 8px; padding: 2px 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .tl-fold:hover { color: var(--ink); } }
 .tl-row.missed > i { border-color: var(--warn); }
 .tl-row.missed .tl-title { color: var(--ink-2); }
 .tl-row.missed > small { color: var(--warn); }
-.tl-extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px 40px; padding-top: 20px; border-top: 1px solid var(--line); }
-.tl-extras h3 { margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.tl-extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px 40px; padding-top: 12px; }
+.tl-extras h3 { margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
 .tl-extras h3 .count { margin-left: 6px; color: var(--ink-3); font-weight: 400; }
 .tl-left-row { display: flex; align-items: center; gap: 4px; }
 .tl-left-row .tl-pick { flex: 1; min-width: 0; margin-left: 0; }
@@ -987,7 +987,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    code's whole-pixel checks for a fractional width such as 340.4px. */
 @container pane (width < 341px) {
   .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
-  .tl-main > .tl-progress { white-space: nowrap; }
+  .tl-main > .tl-progress { display: flex; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
   .tl-main > .tl::before { display: none; }
@@ -1001,9 +1001,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
   .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
   .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
-  .tl-main > .tl > .tl-row.now { grid-template-columns: minmax(0, 1fr); }
-  .tl-main > .tl > .tl-row.now > time { display: none; }
-  .tl-main .tl-now { grid-column: 1 / -1; margin-left: 0; padding: 10px 12px; }
+  .tl-main .tl-now { padding: 10px 12px; }
   .tl-main .tl-now-title { font-size: var(--text-base); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
   .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
@@ -1015,6 +1013,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
 .tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
+/* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
+.tl-progress-today { display: none; }
+@container not (min-width: 1000px) { .tl-head h1 { font-size: var(--text-2xl); } }
 .tl { --tl-time: 42px; list-style: none; margin: 0; padding: 0; position: relative; }
 .tl[data-clock="12h"] { --tl-time: 60px; }
 .tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 1px; background: var(--line); }
@@ -1035,12 +1036,23 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-lg); font-weight: 600; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
+.tl-now-when { display: none; color: var(--accent-text); font-size: var(--text-sm); }
+/* On a phone the Now card takes the full width and carries its own time. */
+@container (width < 560px) {
+  .tl-row.now { grid-template-columns: minmax(0, 1fr); }
+  .tl-row.now > :is(time, i), .tl-now .tl-until { display: none; }
+  .tl-now { grid-column: 1 / -1; margin-left: 0; }
+  .tl-now-when { display: block; }
+}
 .tl-due { display: inline-flex; align-items: center; gap: 4px; }
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tl-row.gap { align-items: start; }
 .tl-row.gap time { padding-top: 9px; }
 .tl-row.gap > i { visibility: hidden; }
 .tl-gap { grid-column: 3 / -1; margin-left: 8px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: var(--radius-lg); display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+/* Free time with nothing to suggest is a line of text, not an empty box. */
+.tl-gap.tl-gap-empty { padding: 0 0 0 8px; border-color: transparent; }
+.tl-row.gap:has(.tl-gap-empty) time { padding-top: 0; }
 .tl-pick { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--radius); padding: 4px 6px; margin-left: -6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 .tl-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-pick small { color: var(--ink-3); font-size: var(--text-xs); }
@@ -1051,6 +1063,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-gap-task > :last-child { flex: none; }
 /* A text action in the accent, the row's title stays the thing to read. :root outranks the kit's utilities. */
 :root .tl-do-now { color: var(--accent-text); }
+/* Beside a Now card, the card's Start focus is the one accented action. */
+:root .tl:has(> .now) .tl-do-now, :root .tl-left > button { color: var(--ink-2); }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
 .empty-state { display: flex; align-items: center; gap: 16px; max-width: 52ch; padding: 20px 0; }
 .empty-state-art { display: block; flex: none; width: 56px; height: 56px; border-radius: var(--radius-lg); }
@@ -1060,7 +1074,10 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: var(--text-base); color: var(--ink-2); }
 .zone-notice > span:first-child { flex: 1; min-width: 0; }
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
-.tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
+/* Only the Now card uses the accent on Today. */
+.tray-head-actions > button { color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }
 .tray-log { display: flex; flex-direction: column; gap: 4px; }
 .tray-more { align-self: flex-start; }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
@@ -1124,6 +1141,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* Outranks the Button's height utility, which ui.css loads later; a shorter
    button sits low in the box. */
 .composer-box > .composer-action { flex: none; height: 44px; padding: 0 16px 0 14px; border-radius: 999px; }
+/* An empty box's Send is not a second filled button beside the page's primary one. */
+.composer button.composer-action[type="submit"]:disabled { background: none; color: var(--ink-3); opacity: 1; }
 .composer-tools { display: flex; align-items: center; gap: 4px; }
 .composer-tools > * { min-width: 44px; min-height: 44px; color: var(--ink-3); }
 
