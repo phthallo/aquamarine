@@ -21,7 +21,7 @@ import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
-import { render, properties, setProperties, outline, wordCount, propertyFields } from "../markdown";
+import { render, properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { aiNoteKind, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
 import { aiSuggestionsOn, noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
@@ -746,7 +746,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
-        <span>{body().length} {body().length === 1 ? "character" : "characters"}</span>
+        <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
         <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
     </Show>
