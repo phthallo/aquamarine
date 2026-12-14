@@ -1545,6 +1545,7 @@ button.notif { position: relative; padding-right: 32px; }
 @media (hover: hover) and (pointer: fine) { .doc .suggest:hover { text-decoration-color: var(--accent); } }
 .doc .suggest-plan { margin-left: 12px; color: var(--ink-3); font-size: var(--text-xs); font-style: normal; font-weight: 400; opacity: 0.8; user-select: none; pointer-events: none; }
 .doc .suggest-plan > span { white-space: nowrap; }
+.doc .suggest-plan[data-under-handle] { visibility: hidden; }
 .doc .suggest-plan [data-plan] { pointer-events: auto; cursor: pointer; }
 .doc .suggest-plan [data-plan] .suggest-add { color: var(--accent-text); }
 @media (hover: hover) and (pointer: fine) { .doc .suggest-plan [data-plan]:hover { color: var(--accent-text); } }

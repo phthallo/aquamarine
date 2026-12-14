@@ -29,8 +29,10 @@ const RATE_PAUSE = 60_000;
 const ERROR_PAUSE = 30_000;
 const SENTENCE_DONE = /[.!?]["')\]]?\s?$/;
 
-export type AiStatus = "checking" | "nothing" | "paused";
-export const AI_STATUS_TEXT: Record<AiStatus, string> = { checking: "checking…", nothing: "nothing found", paused: "checking paused" };
+// "failed": an error other than a rate limit; a rate limit shows nothing,
+// and either asks again after its pause.
+export type AiStatus = "checking" | "nothing" | "failed";
+export const AI_STATUS_TEXT: Record<AiStatus, string> = { checking: "checking…", nothing: "nothing found", failed: "AI didn't answer" };
 
 // An earlier answer's suggestions after one edit to its paragraph, until
 // the new text is answered: those before the edit stay, those after it
@@ -266,10 +268,12 @@ export class AiSuggester {
     const caret = this.caret ?? 0;
     if (this.off) return;
     if (this.now() < this.pausedUntil) {
-      if (toCheck) return;
+      // After an error the line being written shows it too.
+      const failed = this.state?.status === "failed" ? this.state : null;
+      if (toCheck || !failed) return;
       const block = this.caretBlock();
       const at = block ? this.sendable(blocks).find((s) => s.block === block) : null;
-      if (at) { this.state = { hash: at.hash, status: "paused" }; this.deps.changed(); }
+      if (at && at.hash !== failed.hash) { this.state = { ...failed, hash: at.hash }; this.deps.changed(); }
       return;
     }
     const allowed = this.deps.allowed();
@@ -318,9 +322,13 @@ export class AiSuggester {
       if (status === 403 || status === 409 || status === 422) {
         this.off = true;
         this.state = null;
+      } else if (status === 429) {
+        this.pausedUntil = this.now() + RATE_PAUSE;
+        this.state = null;
       } else {
-        this.pausedUntil = this.now() + (status === 429 ? RATE_PAUSE : ERROR_PAUSE);
-        this.state = { hash: wanted[0].hash, status: "paused" };
+        this.pausedUntil = this.now() + ERROR_PAUSE;
+        const reason = e instanceof Error && e.message ? e.message : "No answer";
+        this.state = { hash: wanted[0].hash, status: "failed", detail: reason };
       }
       this.deps.changed();
       return;
@@ -406,7 +414,7 @@ export class AiSuggester {
   status(blocks: Block[]): { at: number; status: AiStatus; detail?: string } | null {
     if (!this.state) return null;
     const { hash, status, detail } = this.state;
-    if (status === "paused" && this.now() >= this.pausedUntil) return null;
+    if (status === "failed" && this.now() >= this.pausedUntil) return null;
     const block = this.sendable(blocks).find((s) => s.hash === hash)?.block;
     return block ? { at: block.from + block.text.length, status, ...(detail ? { detail } : {}) } : null;
   }

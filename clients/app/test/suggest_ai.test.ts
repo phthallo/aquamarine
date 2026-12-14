@@ -214,14 +214,39 @@ describe("AiSuggester", () => {
     [403, null],
     [409, null],
     [422, null],
-    [429, "paused"],
-    [502, "paused"]
+    [429, null],
+    [500, "failed"],
+    [502, "failed"]
   ])("after %i the status is %s", async (status, shown) => {
-    const { ai } = setup(() => Promise.reject(new ApiError(status, "no")));
+    const { ai } = setup(() => Promise.reject(new ApiError(status, "The model timed out")));
     const b = block("Call Ada tomorrow about the plan.");
     ai.observe({ blocks: [], caret: null, changed: false }, [], false);
     ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(ai.status([b])?.status ?? null).toBe(shown));
+    if (shown) expect(ai.status([b])?.detail).toBe("The model timed out");
+  });
+
+  it("shows nothing for a rate limit and asks again once it has passed", async () => {
+    vi.useFakeTimers();
+    let limited = true;
+    const request = vi.fn(async () => {
+      if (limited) throw new ApiError(429, "Too many requests");
+      return { suggestions: [] as AiSuggestion[] };
+    });
+    const { ai } = setup(request);
+    const b = block("Call Ada tomorrow about the plan.");
+    ai.observe({ blocks: [], caret: null, changed: false }, [], false);
+    ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(ai.status([b])).toBeNull();
+    limited = false;
+    void ai.send();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(request).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    void ai.send();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    vi.useRealTimers();
   });
 
   it("sends the lines a paragraph sits under and the note's day, and asks again when they change", async () => {
