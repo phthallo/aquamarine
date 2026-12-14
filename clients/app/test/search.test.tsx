@@ -75,6 +75,14 @@ describe("search", () => {
     screen.dispose!();
   });
 
+  it("starts a note's line a few whole words before the match, which a phone shows the front of", async () => {
+    const page = { id: "p1", title: "Memory", updated_at: "2026-11-01T10:00:00Z", body: "My memory: working on Finishing my thesis draft and moving flats in January" };
+    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
+    type("flats");
+    await vi.waitFor(() => expect(screen.el.querySelector(".snippet")?.textContent).toBe("…draft and moving flats in January"));
+    screen.dispose!();
+  });
+
   it("does nothing on Enter when nothing matches", async () => {
     const empty = await open({});
     empty.type("when is the review?");

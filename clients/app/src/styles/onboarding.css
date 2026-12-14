@@ -11,6 +11,7 @@
   .gate.with-picture > .gate-foot { padding: 8px 28px calc(24px + env(safe-area-inset-bottom)); }
   .gate.with-picture > .gate-band > .gate-art { display: none; }
   .gate.with-picture .gate-actions { bottom: 0; }
+  .gate.with-picture .gate-actions > .onb-back { flex: none; }
 }
 
 /* "Connect your model": two choices as cards. */

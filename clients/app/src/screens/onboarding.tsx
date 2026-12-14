@@ -554,10 +554,14 @@ export function Onboarding(props: { store: Store }) {
     return <div class="field" role="group" aria-labelledby={id}><span class="label" id={id}>{f.label}</span>{control}</div>;
   };
 
-  const actions = (primary: JSX.Element) => <div class="row gate-actions">{primary}</div>;
-
   const back = () => steps[steps.indexOf(step()) - 1];
   const goBack = () => (step() === "about" ? backFromQuestion() : go(back()!));
+  const actions = (primary: JSX.Element) => (
+    <div class="row gate-actions">
+      <Show when={step() === "about" || back()}><Button size="lg" variant="ghost" class="onb-back" onClick={goBack} disabled={finishing() || connecting() || thinking()}>Back</Button></Show>
+      {primary}
+    </div>
+  );
 
   // The person as the answers so far describe them.
   const picture = (
@@ -576,7 +580,6 @@ export function Onboarding(props: { store: Store }) {
 
   const foot = () => (
     <div class="gate-foot">
-      <Show when={step() === "about" || back()}><Button variant="ghost" size="sm" onClick={goBack} disabled={finishing() || connecting() || thinking()}>Back</Button></Show>
       <div class="row">
         <Show when={step() !== "first"}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={skip} disabled={finishing() || connecting()}>Skip setup and go to Today</Button>

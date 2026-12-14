@@ -85,6 +85,24 @@ describe("the phone shell", () => {
     dispose();
   });
 
+  it("signs out from the end of the More sheet, after asking", async () => {
+    screen(390, 844, "coarse");
+    const { store, root, dispose } = await mount();
+    const signOut = vi.spyOn(store, "signOut").mockResolvedValue(undefined);
+    root.querySelector<HTMLElement>(".mobile-bar button[aria-label='More']")!.click();
+    const last = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[role=dialog].more-sheet > .more-sync ~ button.more-row");
+      expect(el?.textContent).toBe("Sign out");
+      return el!;
+    });
+    last.click();
+    const confirm = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button, [role=dialog] button")].find((b) => b.textContent === "Sign out" && b !== last) ?? Promise.reject(new Error("no confirm")));
+    expect(signOut).not.toHaveBeenCalled();
+    confirm.click();
+    await vi.waitFor(() => expect(signOut).toHaveBeenCalled());
+    dispose();
+  });
+
   it("shows unread notifications on the top bar's bell, which opens them in a sheet", async () => {
     screen(390, 844, "coarse");
     const notification = { id: "n1", kind: "workflow_review", title: "Weekly review is waiting", body: null, path: "/a1/tasks/t1", data: null, read_at: null, created_at: new Date().toISOString() };
@@ -120,12 +138,12 @@ describe("the phone shell", () => {
     dispose();
   });
 
-  it("renames the workspace from the workspace sheet, and offers Rename and Delete only to those allowed", async () => {
+  it("renames the workspace from the workspace sheet, and offers Rename and Delete only to those allowed, Delete only with another workspace", async () => {
     screen(390, 844, "coarse");
     const { server, store, root, dispose } = await mount();
     const actions = () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] .workspace-actions button")];
     root.querySelector<HTMLElement>("button.workspace")!.click();
-    await vi.waitFor(() => expect(actions().map((b) => b.textContent)).toEqual(["New workspace…", "Workspace settings", "Rename workspace…", "Delete workspace…"]));
+    await vi.waitFor(() => expect(actions().map((b) => b.textContent)).toEqual(["New workspace…", "Workspace settings", "Rename workspace…"]));
     actions().find((b) => b.textContent === "Rename workspace…")!.click();
     const input = await vi.waitFor(() => document.querySelector<HTMLInputElement>("[role=dialog] input[maxlength='100']") ?? Promise.reject(new Error("no dialog yet")));
     expect(input.value).toBe("Personal");
@@ -135,6 +153,10 @@ describe("the phone shell", () => {
     await vi.waitFor(() => expect(store.workspaceName).toBe("Home"));
     expect(server.state.requests.find((r: any) => r.method === "PATCH" && r.path === "/accounts/a1")?.body).toEqual({ name: "Home" });
     expect(root.querySelector("button.workspace")!.getAttribute("title")).toBe("Switch workspace: Home");
+    server.me.accounts.push({ id: "a2", name: "Side project" });
+    await store.refresh();
+    root.querySelector<HTMLElement>("button.workspace")!.click();
+    await vi.waitFor(() => expect(actions().map((b) => b.textContent)).toEqual(["New workspace…", "Workspace settings", "Rename workspace…", "Delete workspace…"]));
     dispose();
 
     document.body.replaceChildren();

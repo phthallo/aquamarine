@@ -13,7 +13,7 @@ import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
 import { blockMinutes, SWITCHED } from "../store";
-import { attempt, finishTask, undoNote } from "../notify";
+import { attempt, finishTask, note, undoNote } from "../notify";
 import { CheckButton } from "~/ui/check-button";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
@@ -348,7 +348,20 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   const editEvent = (options: EventEditorOptions) => {
     const locations = (data()?.days || []).flatMap((d) => d.events.map((e) => e.location || ""));
-    eventEditor(props.store, { ...options, locations, zone: zone() }).then((changed) => { if (changed) reload(); });
+    let saved: Partial<CalendarEvent> | undefined;
+    void eventEditor(props.store, { ...options, locations, zone: zone(), onSaved: (a) => { saved = a; } }).then((changed) => {
+      if (!changed) return;
+      reload();
+      if (saved) showSavedDay(saved, !options.event);
+    });
+  };
+  // An event saved to a day out of view would seem to vanish.
+  const showSavedDay = (a: Partial<CalendarEvent>, made: boolean) => {
+    const start = parseTime(a.starts_at);
+    if (!start) return;
+    const day = dayIn(start, a.all_day ? a.timezone || zone() : zone());
+    if (day >= range().from && day <= range().to) return;
+    note(`${made ? "Added to" : "Moved to"} ${fmtDate(localDate(day))}`, "", { label: "Show", run: () => setAnchor(day) });
   };
   const open = (item: Item) => {
     if (item.kind === "proposed") toggleDrop(item.placement.id);
@@ -803,6 +816,8 @@ export interface EventEditorOptions {
   parseTitle?: boolean;
   // Called with the new event's id, or the task's when it was made a task.
   onCreated?: ((kind: "task" | "event", id: string) => void) | undefined;
+  // Called with what a Save wrote, before the sheet closes.
+  onSaved?: ((attrs: Partial<CalendarEvent>) => void) | undefined;
   // Locations of the events on screen, offered as suggestions.
   locations?: string[];
   // The zone the calendar is shown in: a new event's zone.
@@ -1022,6 +1037,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const id = props.store.createEvent(withRule(a, repeat()));
       props.options.onCreated?.("event", id);
     }
+    props.options.onSaved?.(a);
     props.onClose(true);
     return true;
   }

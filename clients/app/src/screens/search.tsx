@@ -42,7 +42,9 @@ function snippetOf(page: SearchResults["pages"][number], query: string) {
   const text = page.body.split(/\s+/).filter(Boolean).join(" ");
   const at = text.toLowerCase().indexOf(query.toLowerCase());
   if (at < 0) return "";
-  const start = Math.max(0, at - 40);
+  const reach = Math.max(0, at - 20);
+  const space = text.indexOf(" ", reach);
+  const start = reach === 0 || text[reach - 1] === " " || space < 0 || space >= at ? reach : space + 1;
   const end = Math.min(text.length, at + query.length + 80);
   return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }
