@@ -134,6 +134,8 @@ body.site:has(.docs) .site-header::after { content: ""; display: block; height: 
 .docs-body h3 { font-size: 16px; margin: 28px 0 8px; scroll-margin-top: 72px; }
 .docs-body p { margin: 10px 0; }
 .docs-body pre { margin: 12px 0; font-size: 13px; line-height: 1.5; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.docs-body table { display: block; max-width: 100%; overflow-x: auto; margin: 12px 0; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.docs-body td code { white-space: nowrap; }
 .docs-lede { font-size: 17px; color: var(--ink-2); }
 .docs-list { list-style: disc; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 ol.docs-list { list-style: decimal; }

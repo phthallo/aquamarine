@@ -6,7 +6,7 @@ Aquamarine is a self-hosted app for notes, tasks and a calendar, with routines, 
 
 Today is the first screen in the sidebar. Open it with `Alt+1` in the web app or `Ctrl+1` (`Cmd+1` on macOS) in the desktop app. It lists the day as one timeline: finished tasks, the task to do now, events, scheduled tasks and the free time between them. Arrows in the header move to other days.
 
-On the right, "Today's note" has a write box with the placeholder "Write anything: tasks, plans, how the day went". Each message you send is added word for word to today's daily note under a "Journal" heading, with the time. With the AI on, it also saves tasks, events and people from the message, each with Undo. With the AI off, a line written as `- [ ] call mum` becomes a task.
+Beside the timeline, or below it on a phone, "Today's note" has a write box with the placeholder "Add to today's note". Each message you send is added word for word to today's daily note under a "Journal" heading, with the time. With the AI on, it also saves tasks, events and people from the message, each with Undo. With the AI off, a line written as `- [ ] call mum` becomes a task.
 
 `Ctrl+N` (`Alt+N` in the web app) opens the same write box under any page. The daily note is titled with the ISO date and kept in a "Daily notes" folder. "Daily note" in the sidebar opens it.
 

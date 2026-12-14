@@ -196,7 +196,10 @@ fn docs(env: &Env) -> Outcome {
     contains(&guide, r#"href="/docs/extension-components#uitabs""#)?;
     contains(&guide, r#"href="/extensions/recipes/main.js""#)?;
     contains(&guide, r#"<pre lang="json"><code>"#)?;
-    status(&visitor.get("/docs/nope")?, 404)
+    let missing = visitor.get("/docs/nope")?;
+    status(&missing, 404)?;
+    contains(&missing, r#"<nav class="docs-nav""#)?;
+    contains(&missing, r#"<a href="/docs">See all docs pages</a>"#)
 }
 
 fn start(env: &Env) -> Outcome {
