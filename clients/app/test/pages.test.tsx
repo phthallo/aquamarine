@@ -7,6 +7,7 @@ import { setDateFormat } from "../src/format";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
+import { redo, undo } from "@codemirror/commands";
 import { encryptPages } from "./account_key_fixture";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import type { Autonomy } from "../src/suggest_policy";
@@ -961,6 +962,54 @@ describe("page", () => {
     q<HTMLButtonElement>(screen.el, ".source-host .suggest-line .suggest-line-action").click();
     const first = said.length > 1 ? 2 : open.length;
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(open.length - first));
+  }, 60000);
+
+  it.each([
+    ["a redo in the editor", "redo"],
+    ["Undo on the notice", "notice"]
+  ] as const)("removes Auto's tasks when an editor undo takes their links out, and makes them again with %s", async (_name, back) => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("- [ ] ")).map((p) => ({ paragraph_id: p.id, span: [6, p.text.length], kind: "task", fields: { title: p.text.slice(6) }, blanks: ["due_on"], confidence: 0.8, label: "Task" }));
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "auto");
+    const screen = pageScreen(store, nav, "p1");
+    onTestFinished(() => { screen.dispose!(); localStorage.clear(); document.getElementById("note")?.remove(); });
+    document.body.append(screen.el);
+    await wait(20);
+    await showMode(screen, "Source");
+    const view = source(screen.el);
+    const typed = "- [ ] pay rent\n- [ ] book flights\n";
+    view.dispatch({ changes: { from: view.state.doc.length, insert: typed }, selection: { anchor: view.state.doc.length + typed.length } });
+    for (const words of ["pay rent", "book flights"]) await vi.waitFor(() => expect(view.state.doc.toString()).toContain(`[${words}](aquamarine:aquamarine/task-`), { timeout: 6000 });
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(["book flights", "pay rent"]);
+    const linked = () => (view.state.doc.toString().match(/aquamarine:aquamarine\/task-/g) ?? []).length;
+    const added = () => [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"));
+
+    await vi.waitFor(() => expect(added()).toEqual(["Added 2 tasks · Undo"]));
+    for (let i = 0; i < 6 && linked(); i++) { undo(view); await wait(50); }
+    expect(linked()).toBe(0);
+    expect(view.state.doc.toString()).toContain("- [ ] pay rent\n- [ ] book flights");
+    await vi.waitFor(async () => { await store.flush(); expect(server.state.tasks).toHaveLength(0); });
+    await vi.waitFor(() => expect(added()).toEqual([]));
+    expect(document.getElementById("note")?.textContent).toMatch(/^Removed \d tasks?/);
+
+    if (back === "redo") for (let i = 0; i < 6 && linked() < 2; i++) { redo(view); await wait(50); }
+    else q<HTMLButtonElement>(document.getElementById("note")!, "button").click();
+    await vi.waitFor(async () => {
+      await store.flush();
+      expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(["book flights", "pay rent"]);
+      const ids = [...view.state.doc.toString().matchAll(/aquamarine:aquamarine\/task-([\w-]+)/g)].map((m) => m[1]).sort();
+      expect(ids).toEqual(server.state.tasks.map((t: { id: string }) => t.id).sort());
+    }, { timeout: 6000 });
+    await vi.waitFor(() => expect(added().length).toBeGreaterThan(0));
   }, 60000);
 
   it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {

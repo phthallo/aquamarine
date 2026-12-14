@@ -1,6 +1,7 @@
 import { Plugin, PluginKey, type EditorState as RichState } from "prosemirror-state";
 import { Decoration as RichDecoration, DecorationSet as RichDecorations, type EditorView as RichView } from "prosemirror-view";
 import type { Node } from "prosemirror-model";
+import { isHistoryTransaction } from "prosemirror-history";
 import { Prec, StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
@@ -212,13 +213,13 @@ function richValues(frame: ValueFrame) {
   return decos;
 }
 
-function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean, vs: ValueState) {
+function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean, vs: ValueState, history = false) {
   const blocks = richBlocks(state.doc);
   const sel = state.selection;
   const caret = hooks.focused() && sel.empty ? sel.head : null;
   const days = [...dateSpans(blocks).map((d) => RichDecoration.inline(d.from, d.to, unchecked)), ...richValues(valueFrame(hooks, vs, blocks, caret))];
   if (!hooks.on()) { hooks.onResult(EMPTY); return RichDecorations.create(state.doc, days); }
-  const result = resultFor(hooks, { blocks, caret: hooks.focused() ? sel.head : null, changed });
+  const result = resultFor(hooks, { blocks, caret: hooks.focused() ? sel.head : null, changed, history });
   hooks.onResult(result);
   const decos = [...days, ...result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key, spellcheck: "false" }))];
   for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key, spellcheck: "false" }));
@@ -240,7 +241,7 @@ export function richSuggestions(hooks: SuggestHooks) {
       init: (_config, state) => richDecorations(state, hooks, false, vs),
       apply(tr, old, _before, state) {
         if (hooks.composing()) return old.map(tr.mapping, tr.doc);
-        if (tr.docChanged || tr.selectionSet || tr.getMeta(richSuggestKey)) return richDecorations(state, hooks, tr.docChanged, vs);
+        if (tr.docChanged || tr.selectionSet || tr.getMeta(richSuggestKey)) return richDecorations(state, hooks, tr.docChanged, vs, isHistoryTransaction(tr));
         return old.map(tr.mapping, tr.doc);
       }
     },
@@ -322,12 +323,12 @@ export function refreshSourceSuggestions(view: EditorView) {
 // The source editor's version; dispatch `refreshSource` to recompute it.
 export function sourceSuggestions(hooks: SuggestHooks) {
   const vs: ValueState = { frame: NO_VALUES, dismissed: null };
-  const compute = (doc: string, head: number, empty: boolean, changed: boolean): DecorationSet => {
+  const compute = (doc: string, head: number, empty: boolean, changed: boolean, history = false): DecorationSet => {
     const blocks = sourceBlocks(doc);
     const caret = hooks.focused() && empty ? head : null;
     const days = [...dateSpans(blocks).map((d) => Decoration.mark({ attributes: unchecked }).range(d.from, d.to)), ...sourceValues(valueFrame(hooks, vs, blocks, caret))];
     if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.set(days, true); }
-    const result = resultFor(hooks, { blocks, caret: hooks.focused() ? head : null, changed });
+    const result = resultFor(hooks, { blocks, caret: hooks.focused() ? head : null, changed, history });
     hooks.onResult(result);
     const ranges: Range<Decoration>[] = [...days, ...result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key, spellcheck: "false" } }).range(s.from, s.to))];
     for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key, spellcheck: "false" } }).range(x.from, x.to));
@@ -340,7 +341,7 @@ export function sourceSuggestions(hooks: SuggestHooks) {
       const refresh = tr.effects.some((e) => e.is(refreshSource));
       if (hooks.composing() || !(tr.docChanged || tr.selection || refresh)) return value.map(tr.changes);
       const sel = tr.state.selection.main;
-      return compute(tr.state.doc.toString(), sel.head, sel.empty, tr.docChanged);
+      return compute(tr.state.doc.toString(), sel.head, sel.empty, tr.docChanged, tr.isUserEvent("undo") || tr.isUserEvent("redo"));
     },
     provide: (f) => EditorView.decorations.from(f)
   });

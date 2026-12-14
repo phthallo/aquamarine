@@ -520,6 +520,8 @@ export interface Frame {
   caret: number | null;
   // The text changed since the last frame; selection moves do not count.
   changed: boolean;
+  // The change was the editor's undo or redo.
+  history?: boolean;
 }
 
 // Underlines from outside the tracker: the AI's proposals ("ai") and

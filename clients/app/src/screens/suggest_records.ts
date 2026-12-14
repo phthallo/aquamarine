@@ -2,6 +2,7 @@ import type { Store } from "../store";
 import type { AiSuggestion } from "../types";
 import { hostFor, type ReferenceEntry } from "../extensions/host";
 import { coreRef } from "../links";
+import { restoredFields } from "../task_restore";
 
 // The records an accepted note suggestion made, read back and changed in
 // the suggestion's own field names: title, due_on, scheduled_at, starts_at,
@@ -138,6 +139,20 @@ export async function removeMade(store: Store, made: Made) {
     const claim = peopleClaim(store);
     if (claim) await hostFor(store)!.deleteReference(claim, made.id);
   }
+}
+
+// Takes back a record made by Auto, as removeMade does, and returns what
+// makes a task again with the fields it had. Null for other records and
+// for a task not on this device.
+export async function takeBack(store: Store, made: Made): Promise<(() => Promise<Made>) | null> {
+  const task = made.type === "task" ? store.tasks.get(store.serverId(made.id)) : undefined;
+  await removeMade(store, made);
+  if (!task) return null;
+  return async () => {
+    const copy = await store.createTask({ ...restoredFields(task), status: task.status === "done" ? "inbox" : task.status });
+    if (task.status === "done") await store.completeTask(copy.id);
+    return { type: "task", id: copy.id };
+  };
 }
 
 // A task or event made from a suggestion, kept so a later edit of its
