@@ -161,7 +161,7 @@ export function DayTray(props: {
   const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id));
 
   return (
-    <aside class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined}
+    <aside class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined} data-clock={store().timeFormat}
       onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
       {/* The tray has its own write box, so the capture button goes. */}
       <Show when={!hidden()}><BodyClass name="capture-hidden" /></Show>

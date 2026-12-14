@@ -51,7 +51,7 @@ describe("today timeline", () => {
     button(screen.el, "Done").click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done"));
     // Done rows fold into one line before the rest of the day.
-    await vi.waitFor(() => expect(screen.el.querySelector(".tl-fold")?.textContent).toBe("Earlier · 1 done"));
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-fold")?.textContent).toBe("Earlier · 1 of 1 done"));
     screen.el.querySelector<HTMLButtonElement>(".tl-fold")!.click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Send invoice"));
     screen.dispose!();
