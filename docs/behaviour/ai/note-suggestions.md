@@ -8,7 +8,9 @@ While the user writes a note, the app sends the paragraphs that changed to the s
 
 The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. Underlined words are left out of the browser's spell check, so a name has one underline, not two. The plan label after the paragraph reads "task · add due date": the app shows each ___ in the server's label as "add" and the missing field. Clicking the underline opens a menu with "Create task…" and "Add to People".
 
-The plan label is shown while the caret is in the paragraph. Each part names one underline, for example "event · Fri · add time" for "on friday", or "link Ada Lovelace". A day inside the AI's task or event is named once, by the AI's part. Clicking a task or event part opens the same card as "Create task…" or "Create event…" on its underline, with When or Due already open for input when the part says "add" a day, time or date. Clicking any other part opens the underline's menu. The label is hidden from screen readers; Alt+Enter on the underline opens the same menu.
+The plan label is shown while the caret is in the paragraph. Each part names one underline, for example "event · Fri · add time" for "on friday", or "link Ada Lovelace". A day inside the AI's task or event is named once, by the AI's part. Clicking a task or event part opens the same card as "Create task…" or "Create event…" on its underline, with When or Due already open for input when the part says "add" a day, time or date. Clicking any other part opens the underline's menu. The label is hidden from screen readers; Alt+Enter on the underline opens the same menu. Where a block's drag handle shows over the label, as it can in a narrow pane, the label hides until the handle goes.
+
+A weekday written just before a date ("Saturday 19 Dec", "Saturday, 19 Dec", "Fri 19 Dec") is one day with one underline. When the weekday is not that date's ("Friday 19 Dec" for a Saturday), the date is kept and its menu names the date followed by "(not the weekday written)".
 
 Where the plan label and the lines after a paragraph ("checking…", "Added automatically · Undo", "Added 3 tasks · Undo") appear depends on the width of the editor's pane, not the window:
 - 1,000 pixels or wider, which leaves at least 180 pixels beside the 720-pixel page: in the empty margin to the left of the text, right-aligned against it and level with the paragraph's first line, one under another when a paragraph has several. They move with the paragraph when it scrolls or reflows, and the text column keeps its width.
@@ -142,7 +144,7 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 
 - A paragraph the server has already read today with the same context, note day, provider, model, decision model and candidates is answered from memory, without asking a model. A restart forgets these answers.
 - A user can make 30 requests that reach a model per minute. Past that the server answers "Too many suggestion requests. Try again in a minute."
-- A quiet status after the paragraph says "checking…", "nothing found" or "checking paused". "nothing found" fades out 2 seconds after it appears (it disappears at once when the system asks for reduced motion) and shows again while the pointer is over its paragraph. Hovering "nothing found" shows which model sorted the paragraphs and how many were flagged, proposed and kept, or "Answered from memory". It never shows note text.
+- A quiet status after the paragraph says "checking…", "nothing found" or, after an error other than a rate limit, "AI didn't answer". "nothing found" fades out 2 seconds after it appears (it disappears at once when the system asks for reduced motion) and shows again while the pointer is over its paragraph. Hovering "nothing found" shows which model sorted the paragraphs and how many were flagged, proposed and kept, or "Answered from memory". It never shows note text.
 - Suggestions about the same thing (one group) collapse to one proposal. Every mention is underlined and opens the same menu. A day or time named twice in one paragraph, in sentences that give the same title, opens the first one's menu. Suggestions said to be the same existing record collapse across paragraphs too.
 
 ### Ending at once
@@ -212,8 +214,8 @@ A note can ask the AI for one value per line, such as the calories of each food 
 | A values request with an unknown preset, a custom one without a prompt, a prompt over 200 characters or a goal over 100, or either on more than one line | 422 | Values pause for 30 seconds |
 | More than 20 candidates, or one without an id, a known kind or a title, or a "record" without a collection | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |
 | Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." | Same as 403 |
-| Over 30 model requests a minute | 429 | Checking pauses for a minute, "checking paused" |
-| The provider fails | 502 with the provider's error | Checking pauses for 30 seconds, "checking paused" |
+| Over 30 model requests a minute | 429 | Checking pauses for a minute and shows nothing, then goes on |
+| The provider fails, or any other error | 502 with the provider's error | Checking pauses for 30 seconds. "AI didn't answer · Settings" shows after the paragraph, with the error on hover. Settings opens Settings › Models and tools |
 
 ## Open questions and verification
 

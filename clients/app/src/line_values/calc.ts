@@ -469,6 +469,17 @@ export function calculate(text: string, opts: CalcOptions): Calculation | null {
     return sum?.value.shown ? { value: { ...sum.value, shown: false }, ghost: false } : null;
   }
   if (!expr || expr.includes("=") || expr.length > 200 || JOINED.test(expr)) return null;
+  const found = evaluate(expr, ghost, opts, locale);
+  if (found || !ghost) return found;
+  // Asked for with "=", the sum after a label: "Total: 4 + 6 =", "Total 4 + 6 =".
+  const labelled = expr.match(LABELLED);
+  return labelled ? evaluate(labelled[1], ghost, opts, locale) : null;
+}
+
+// Words, then a colon or not, before a line's first number or amount.
+const LABELLED = /^\p{L}[\p{L}' ]*?:?\s+([\d$€£¥(.].*)$/u;
+
+function evaluate(expr: string, ghost: boolean, opts: CalcOptions, locale: NumberLocale): Calculation | null {
   const phrases = datePhrases(expr, opts.today, opts.order ?? null);
   if (phrases.length) {
     const value = dateMath(expr, opts);

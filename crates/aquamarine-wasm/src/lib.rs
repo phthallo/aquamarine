@@ -38,6 +38,9 @@ fn to_json(p: &DatePhrase, units: &Utf16Offsets) -> Value {
     if let Some(end) = p.end {
         out["end"] = json!(clock(end));
     }
+    if p.weekday_differs {
+        out["weekday_differs"] = json!(true);
+    }
     out
 }
 
