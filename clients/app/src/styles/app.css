@@ -3001,8 +3001,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .page:has(> .focus.run) { height: 100%; }
 .focus.run { max-height: none; }
 [data-tile="medium"] .settings .row, [data-tile="compact"] .settings .row { flex-wrap: wrap; row-gap: 6px; }
-/* A checkbox stays on its label's line, however long the hint. */
-:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"]) { flex-wrap: nowrap; }
+/* A checkbox or switch stays on its label's line, however long the hint. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
 [data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
