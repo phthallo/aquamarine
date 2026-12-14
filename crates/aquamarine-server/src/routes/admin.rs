@@ -251,4 +251,49 @@ mod tests {
         let out = suppress(&json!({ "web": 1 }));
         assert_eq!(out, json!({ "web": null }));
     }
+
+    /// The tables a source file's SQL names after FROM, JOIN, INTO or UPDATE,
+    /// up to its tests.
+    fn tables(source: &str) -> std::collections::BTreeSet<&str> {
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+        ["FROM ", "JOIN ", "INTO ", "UPDATE "]
+            .iter()
+            .flat_map(|keyword| {
+                code.match_indices(keyword)
+                    .map(|(at, k)| &code[at + k.len()..])
+            })
+            .filter_map(|rest| {
+                rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .next()
+            })
+            // Keywords, as in `DO UPDATE SET`, are upper case; tables are not.
+            .filter(|name| !name.is_empty() && !name.chars().any(|c| c.is_ascii_uppercase()))
+            .collect()
+    }
+
+    // The stats page and the nightly job behind it read counts from these
+    // tables only, never notes, tags, tasks, captures or extension records.
+    #[test]
+    fn the_stats_read_no_content_tables() {
+        let allowed = [
+            "accounts",
+            "activity_days",
+            "crash_reports",
+            "extension_installs",
+            "instance_daily_stats",
+            "users",
+        ];
+        for (file, source) in [
+            ("routes/admin.rs", include_str!("admin.rs")),
+            ("instance_stats.rs", include_str!("../instance_stats.rs")),
+        ] {
+            let read = tables(source);
+            assert!(
+                read.contains("instance_daily_stats") || read.contains("crash_reports"),
+                "{file}: no SQL found"
+            );
+            let other: Vec<_> = read.iter().filter(|t| !allowed.contains(t)).collect();
+            assert!(other.is_empty(), "{file} reads {other:?}");
+        }
+    }
 }
