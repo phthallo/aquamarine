@@ -54,12 +54,17 @@ describe("a lazy file missing after a deploy", () => {
     expect(reloadApp).toHaveBeenCalledTimes(2);
   });
 
-  it("asks instead of reloading when the tab is offline", async () => {
-    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  it("says the tab is offline instead of reloading, and reloads for a missing file once back online", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await page();
     reject(new TypeError(MISSING));
     expect(reloadApp).not.toHaveBeenCalled();
-    expect(shown()).toBe("Aquamarine was updated. Reload to get the latest version.Reload");
+    expect(shown()).toBe("You're offline. Reload when you're back online.Reload");
+    expect(document.querySelector("#note button.primary")?.textContent).toBe("Reload");
+
+    online.mockReturnValue(true);
+    reject(new TypeError(MISSING));
+    expect(reloadApp).toHaveBeenCalledOnce();
     vi.restoreAllMocks();
   });
 });
