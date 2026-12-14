@@ -116,11 +116,12 @@ describe("calendar screen", () => {
 });
 
 describe("tasks on the calendar", () => {
-  it("ticks a planned task done from its block, and keeps the time of a short block on its title line", async () => {
+  it("ticks a planned task done from its block and a due task from the all-day row, and keeps the time of a short block on its title line", async () => {
     const server = fakeServer({
       tasks: [
         { id: "t1", title: "Call mum", status: "planned", scheduled_at: at(3, 9), duration_minutes: 60, tags: [] },
-        { id: "t2", title: "Water plants", status: "planned", scheduled_at: at(3, 14), duration_minutes: 15, tags: [] }
+        { id: "t2", title: "Water plants", status: "planned", scheduled_at: at(3, 14), duration_minutes: 15, tags: [] },
+        { id: "t3", title: "Pay rent", status: "inbox", due_on: "2026-11-04", tags: [] }
       ]
     });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -143,6 +144,11 @@ describe("tasks on the calendar", () => {
     expect(nav.task).not.toHaveBeenCalled();
     block("t1").querySelector<HTMLButtonElement>("button.open")!.click();
     expect(nav.task).toHaveBeenCalledWith("t1");
+
+    // A task due that day with no time has the same tick in the all-day row.
+    screen.el.querySelector<HTMLButtonElement>(".allday .block.task [aria-label='Mark ‘Pay rent’ done']")!.click();
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t3").status).toBe("done"));
+    expect(nav.task).toHaveBeenCalledTimes(1);
   });
 });
 
