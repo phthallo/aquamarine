@@ -520,11 +520,12 @@ impl SearchFilter {
             || self.archived
     }
 
+    /// Events and extension records are never archived either.
     fn wants(&self, family: &str, tagged: bool, has_status: bool) -> bool {
         self.kind.as_deref().is_none_or(|k| k == family)
             && (tagged || self.tag.is_none())
             && (has_status || self.done.is_none())
-            && !(self.archived && family == "tasks")
+            && !(self.archived && ["tasks", "events", "records"].contains(&family))
     }
 
     /// The archive state the families with one must be in.
@@ -537,14 +538,14 @@ impl SearchFilter {
     }
 
     /// The SQL the filters add for a table, `taggable` naming its records in
-    /// `taggings`. The tag, when there is one, is bound as `$4`.
+    /// `taggings`. The tag, when there is one, is bound as `$5`.
     fn clauses(&self, table: &str, taggable: &str) -> String {
         let mut sql = String::new();
         if let Some((_, negated)) = &self.tag {
             sql.push_str(&format!(
                 " AND {}EXISTS (SELECT 1 FROM taggings tg JOIN tags t ON t.id = tg.tag_id \
                  WHERE tg.taggable_type = '{taggable}' AND tg.taggable_id = {table}.id \
-                 AND t.account_id = $1 AND lower(t.name) = lower($4))",
+                 AND t.account_id = $1 AND lower(t.name) = lower($5))",
                 if *negated { "NOT " } else { "" }
             ));
         }
@@ -562,10 +563,154 @@ impl SearchFilter {
     }
 }
 
-/// `GET /search?q=`: pages, tasks, projects and routines matching the
-/// text and the filters, each section empty for a family the token cannot
-/// read. Blank text finds everything the filters allow; blank text and no
-/// filter finds nothing.
+/// How well `column` matches, as SQL: 0 when it is the query (`$4`), 1 when
+/// it starts with it, 2 when it holds it (`$2`, the ILIKE pattern), and 3
+/// otherwise, where only the body matched. Results go best match first,
+/// newest first within each.
+pub(crate) fn title_rank(column: &str) -> String {
+    format!(
+        "CASE WHEN lower({column}) = lower($4) THEN 0 \
+         WHEN starts_with(lower({column}), lower($4)) THEN 1 \
+         WHEN {column} ILIKE $2 THEN 2 ELSE 3 END"
+    )
+}
+
+/// The same order as `title_rank` for a title read in Rust.
+fn rank_of(title: &str, query: &str) -> u8 {
+    let (title, query) = (title.to_lowercase(), query.to_lowercase());
+    if title == query {
+        0
+    } else if title.starts_with(&query) {
+        1
+    } else if title.contains(&query) {
+        2
+    } else {
+        3
+    }
+}
+
+/// Events whose title or location holds `query`, best title match first,
+/// then latest start first. `clauses` narrows them further and must not bind
+/// past `$4`. A sealed event's title and location are not readable here, so
+/// the device searches those.
+pub(crate) async fn matching_events(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    query: &str,
+    clauses: &str,
+    limit: i64,
+) -> Result<Vec<Value>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {} FROM calendar_events WHERE account_id = $1 \
+         AND (ciphertext IS NULL OR ciphertext = '') \
+         AND (title ILIKE $2 OR location ILIKE $2){clauses} \
+         ORDER BY {}, starts_at DESC LIMIT $3",
+        records::EVENT_COLUMNS,
+        title_rank("title")
+    ))
+    .bind(ws.account_id)
+    .bind(format!("%{}%", like_escape(query)))
+    .bind(limit)
+    .bind(query)
+    .fetch_all(&mut *conn)
+    .await?;
+    let events = rows
+        .into_iter()
+        .map(Event::from)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(records::events(conn, ws.zone, &events).await?)
+}
+
+/// How many of a collection's newest records a search reads, since their
+/// data is decrypted here to find the title.
+const RECORDS_SCANNED: i64 = 500;
+
+/// Extension records whose title field, as the manifest's `references`
+/// names it, holds `query`, best match first, then newest first. Only the
+/// enabled extensions the token may read are searched, and not their end-to-
+/// end encrypted collections, which the device searches. Each result carries
+/// the title and not the record's data. `may_read` says whether the caller
+/// may read an extension's records.
+pub(crate) async fn matching_records(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    at_rest: &crate::at_rest::Key,
+    preferences: &Value,
+    query: &str,
+    days: Option<u32>,
+    may_read: impl Fn(&str) -> bool,
+) -> Result<Vec<Value>, ApiError> {
+    let mut found: Vec<(u8, Value)> = Vec::new();
+    for install in super::extensions::all(conn, ws.account_id).await? {
+        if install.core()
+            || !super::extensions::enabled_for(preferences, &install.extension_id)
+            || !may_read(&install.extension_id)
+        {
+            continue;
+        }
+        let mut seen = Vec::new();
+        let references = install
+            .declaration
+            .get("references")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for reference in &references {
+            let (Some(collection), Some(field)) = (
+                reference.get("collection").and_then(Value::as_str),
+                reference.get("title").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            // Only a collection that can be mentioned (`@`, `%`) has records
+            // that stand on their own; the others hang off one of those.
+            if reference.get("prefix").is_none()
+                || seen.contains(&collection)
+                || !install.collection(collection)
+                || install.encrypted(collection)
+            {
+                continue;
+            }
+            seen.push(collection);
+            let records = super::extension_records::Records {
+                account_id: ws.account_id,
+                zone: ws.zone,
+                install: install.clone(),
+                collection: collection.to_string(),
+                keys: None,
+                at_rest: at_rest.clone(),
+            };
+            let view = reference.get("view").and_then(Value::as_str);
+            for (record, title) in super::extension_records::titled(
+                conn,
+                &records,
+                field,
+                query,
+                days,
+                RECORDS_SCANNED,
+            )
+            .await?
+            {
+                let mut json = record;
+                json["title"] = json!(title);
+                json["view"] = json!(view);
+                found.push((rank_of(&title, query), json));
+            }
+        }
+    }
+    // Stable: each collection's records are newest first already.
+    found.sort_by_key(|(rank, _)| *rank);
+    Ok(found
+        .into_iter()
+        .take(SEARCH_LIMIT as usize)
+        .map(|(_, json)| json)
+        .collect())
+}
+
+/// `GET /search?q=`: pages, tasks, projects, routines, events and extension
+/// records matching the text and the filters, each section empty for a
+/// family the token cannot read. Blank text finds everything the filters
+/// allow; blank text and no filter finds nothing.
 async fn search(
     ctx: Ctx<SearchesController>,
     State(state): State<AppState>,
@@ -577,6 +722,7 @@ async fn search(
     if params::blank(query) && !filter.any() {
         return Ok(Json(json!({
             "query": query, "pages": [], "tasks": [], "projects": [], "routines": [],
+            "events": [], "records": [],
         })));
     }
     let ws = Ws::of(&ctx);
@@ -587,15 +733,17 @@ async fn search(
     if can_read(&ctx, Some("notes")) && filter.wants("pages", true, false) {
         let sql = format!(
             "SELECT {} FROM pages WHERE account_id = $1 AND {} AND kind = 'page' \
-             AND (title ILIKE $2 OR body ILIKE $2){} ORDER BY updated_at DESC LIMIT $3",
+             AND (title ILIKE $2 OR body ILIKE $2){} ORDER BY {}, updated_at DESC LIMIT $3",
             records::PAGE_COLUMNS,
             filter.archive_clause(),
-            filter.clauses("pages", "Page")
+            filter.clauses("pages", "Page"),
+            title_rank("title")
         );
         let mut select = sqlx::query(&sql)
             .bind(ws.account_id)
             .bind(&pattern)
-            .bind(SEARCH_LIMIT);
+            .bind(SEARCH_LIMIT)
+            .bind(query);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
@@ -613,16 +761,19 @@ async fn search(
     }
     let mut found_tasks = Vec::new();
     if can_read(&ctx, Some("tasks")) && filter.wants("tasks", true, true) {
+        // Open tasks before done ones that match as well.
         let sql = format!(
             "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2){} \
-             ORDER BY status ASC, updated_at DESC LIMIT $3",
+             ORDER BY {}, status = 'done', updated_at DESC LIMIT $3",
             tasks::COLUMNS,
-            filter.clauses("tasks", "Task")
+            filter.clauses("tasks", "Task"),
+            title_rank("title")
         );
         let mut select = sqlx::query(&sql)
             .bind(ws.account_id)
             .bind(&pattern)
-            .bind(SEARCH_LIMIT);
+            .bind(SEARCH_LIMIT)
+            .bind(query);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
@@ -673,12 +824,35 @@ async fn search(
         .await?;
         found_routines = records::routines(&mut conn, ws.zone, &rows).await?;
     }
+    let mut found_events = Vec::new();
+    if can_read(&ctx, Some("calendar")) && filter.wants("events", false, false) {
+        let clauses = filter.clauses("calendar_events", "CalendarEvent");
+        found_events = matching_events(&mut conn, &ws, query, &clauses, SEARCH_LIMIT).await?;
+    }
+    let mut found_records = Vec::new();
+    if !params::blank(query) && filter.wants("records", false, false) {
+        let may_read = |id: &str| {
+            super::extension_records::require_extension_data_scope(&ctx, id, true).is_ok()
+        };
+        found_records = matching_records(
+            &mut conn,
+            &ws,
+            &state.at_rest,
+            &ctx.account.preferences,
+            query,
+            filter.days,
+            may_read,
+        )
+        .await?;
+    }
     Ok(Json(json!({
         "query": query,
         "pages": pages,
         "tasks": found_tasks,
         "projects": found_projects,
         "routines": found_routines,
+        "events": found_events,
+        "records": found_records,
     })))
 }
 

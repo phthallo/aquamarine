@@ -93,7 +93,7 @@ describe("task editor", () => {
     const pages = () => first.store.pages.size;
     const before = pages();
     type(q(first.dialog, "#task-title"), "Read the lease");
-    button(first.dialog, "Linked note").click();
+    button(first.dialog, "Links").click();
     button(first.dialog, "New").click();
     button(first.dialog, "Close").click();
     await discard();
@@ -104,7 +104,7 @@ describe("task editor", () => {
     await wait(0);
     const dialog = document.querySelector<HTMLElement>(".task-editor")!;
     type(q(dialog, "#task-title"), "Read the lease");
-    button(dialog, "Linked note").click();
+    button(dialog, "Links").click();
     button(dialog, "New").click();
     submit(dialog);
     expect(await closed).toBe(true);
@@ -140,10 +140,35 @@ describe("task editor", () => {
     expect(names()).toEqual(["Wool socks", "Charger"]);
     expect([...store.tasks.values()].some((t) => t.title === "Charger")).toBe(false);
 
+    // The box before the title marks it done, saving the edit first.
     type(q(dialog, "#task-notes"), "Light and warm");
-    submit(dialog);
+    button(dialog, "Done").click();
     await wait(10);
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
+    expect(store.tasks.get("t1")?.status).toBe("done");
+  });
+
+  it.each(["on Saturday", "sat", "next week", "tmrw"])("renaming an existing task with a date in the title keeps its due date and offers the new one: %s", async (words) => {
+    const tasks = [{ id: "t1", title: "Book the venue", status: "inbox", position: 1, tags: [], due_on: "2026-11-06" }];
+    const { server, dialog, closed } = await open({ id: "t1" }, { tasks });
+    const typed = `Book the venue ${words}`;
+    type(q(dialog, "#task-title"), typed);
+    await wait(350);
+    expect(q(dialog, "#task-date").value).toBe("2026-11-06");
+    const offer = q<HTMLElement>(dialog, ".te-read .offer");
+    expect(offer.textContent).toContain("was Fri 6 Nov");
+    expect(q(dialog, ".save-as").textContent).toBe("");
+
+    // Use sets it, and its × puts the old date back.
+    button(offer, "Use").click();
+    expect(q(dialog, "#task-date").value).not.toBe("2026-11-06");
+    expect(q(dialog, ".save-as").textContent).toBe("Saved as “Book the venue”");
+    q<HTMLButtonElement>(dialog, ".te-read .chip:not(.offer) button").click();
+    expect(q(dialog, "#task-date").value).toBe("2026-11-06");
+
+    submit(dialog);
+    expect(await closed).toBe(true);
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ title: typed });
   });
 
   it("closes without asking after only subtask changes, which saved as they were made", async () => {
@@ -337,6 +362,7 @@ describe("task editor", () => {
     type(q(dialog, "#task-title"), "Pack");
 
     button(dialog, "Links").click();
+    q(dialog, "#task-record_refs").focus();
     type(q(dialog, "#task-record_refs"), "Soc");
     await vi.waitFor(() => expect(dialog.querySelector("#task-record_refs-list")).not.toBeNull());
     escape();

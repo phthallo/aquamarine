@@ -9,6 +9,7 @@ import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { discardDraft, taskEditor } from "./task_editor";
 import { TaskChanges } from "./ai_inline";
+import { noteOpened } from "../recent";
 
 // A task the server refused to make: why, with Try again and Discard. Its
 // clicks stay off the row, which opens the task. Not a live region: the
@@ -81,6 +82,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
 }
 
 export function taskSheet(store: Store, id: string) {
+  noteOpened(store, "task", id);
   return taskEditor(store, { id });
 }
 

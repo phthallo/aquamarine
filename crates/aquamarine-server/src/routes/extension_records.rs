@@ -478,6 +478,43 @@ pub(crate) async fn search(
     Ok(found)
 }
 
+/// Search's matches in a collection the server can read: the records whose
+/// `field` is text holding `query`, ignoring case, newest first, each with
+/// its title. Reads at most the `scanned` newest records, changed within
+/// `days` when given. Sealed records are skipped.
+pub(crate) async fn titled(
+    conn: &mut PgConnection,
+    records: &Records,
+    field: &str,
+    query: &str,
+    days: Option<u32>,
+    scanned: i64,
+) -> Result<Vec<(Value, String)>, ApiError> {
+    let needle = query.to_lowercase();
+    let changed = days.map_or(String::new(), |days| {
+        format!(" AND updated_at >= (now() AT TIME ZONE 'UTC') - interval '{days} days'")
+    });
+    let rows = records
+        .scoped(&format!(
+            "SELECT {COLUMNS} {SCOPE} AND (ciphertext IS NULL OR ciphertext = ''){changed} \
+             ORDER BY updated_at DESC, id DESC LIMIT {scanned}"
+        ))
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut found = Vec::new();
+    for row in &rows {
+        let record = Record::from_row(row)?;
+        let payload = record.payload(records)?;
+        let Some(title) = payload.get(field).and_then(Value::as_str) else {
+            continue;
+        };
+        if title.to_lowercase().contains(&needle) {
+            found.push((record.base_json(records.zone), title.to_string()));
+        }
+    }
+    Ok(found)
+}
+
 /// `GET .../records/:collection`: `stamps` lists every encrypted record's
 /// id and updated_at, `ids` reads only those records, and otherwise the
 /// newest first, narrowed by `query` and `filter`.
