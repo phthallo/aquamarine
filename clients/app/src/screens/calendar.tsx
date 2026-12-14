@@ -629,7 +629,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title + feedTitle(event)} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} title={event.title + feedTitle(event)} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
                     <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
                   </button>
                 )}</For>

@@ -34,6 +34,7 @@ import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
 import { tagRoute } from "./tag";
 import { TagMenu } from "./tag_menu";
+import { RecordMenu, menuAt, menuTarget, type MenuAt } from "./record_menu";
 import { taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -389,11 +390,24 @@ export function Shell(props: { store: Store }) {
   function tagContextMenu(e: MouseEvent) {
     const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tag], [data-tag-menu]");
     const name = chip?.dataset.tag || chip?.dataset.tagMenu;
-    if (!name) return;
+    // A calendar block carries its tag too; it gets the record menu, which links to the colour.
+    if (!name || chip!.dataset.ref) return;
     e.preventDefault();
     e.stopPropagation();
     // A modal dialog blocks pointer events and focus outside itself, so the menu has to open inside it.
     setTagMenu({ name, x: e.clientX, y: e.clientY, within: chip!.closest("[role=dialog]") });
+  }
+
+  // Runs after every row's own menu, which marks the event handled.
+  const [recordMenu, setRecordMenu] = createSignal<MenuAt | null>(null);
+  function recordContextMenu(e: MouseEvent) {
+    if (e.defaultPrevented || !(e.target instanceof Element)) return;
+    const selection = document.getSelection();
+    if (selection && !selection.isCollapsed && selection.containsNode(e.target, true)) return;
+    const target = menuTarget(e.target);
+    if (!target) return;
+    e.preventDefault();
+    setRecordMenu(menuAt(e, target));
   }
 
   const pressStart = (e: MouseEvent) => opener.mousedown(e);
@@ -430,6 +444,7 @@ export function Shell(props: { store: Store }) {
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
   document.addEventListener("contextmenu", tagContextMenu, true);
+  window.addEventListener("contextmenu", recordContextMenu);
   if (!location.hash) history.replaceState(null, "", hashUrl(routeFromHash()));
   navigate();
 
@@ -450,6 +465,7 @@ export function Shell(props: { store: Store }) {
     document.removeEventListener("keydown", keydown);
     document.removeEventListener("click", tagClick, true);
     document.removeEventListener("contextmenu", tagContextMenu, true);
+    window.removeEventListener("contextmenu", recordContextMenu);
     lastRoute = location.hash;
     history.replaceState(null, "", location.pathname);
   });
@@ -825,6 +841,9 @@ export function Shell(props: { store: Store }) {
       </Show>
       <Show when={tagMenu()} keyed>{(m) => (
         <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); openTag(m.name); }} />
+      )}</Show>
+      <Show when={recordMenu()} keyed>{(m) => (
+        <RecordMenu store={s} nav={nav} at={m} onClose={() => setRecordMenu(null)} onTag={(name) => setTagMenu({ name, x: m.x, y: m.y, within: m.within })} />
       )}</Show>
     </div>
   );
