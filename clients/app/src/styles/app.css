@@ -2885,6 +2885,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-ref.unavailable { background: none; color: var(--ink-3); font-style: italic; }
 .ext-mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ext-mention-list .ext-link-kind { margin-left: 6px; color: var(--ink-3); font-size: var(--text-xs); }
+.ext-mention-list li > [data-action] { margin-left: 12px; }
 .ext-tabs { display: flex; gap: 2px; margin: 4px 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .ext-tabs > button { flex: none; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-base); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-tabs > button:hover { color: var(--ink); } }

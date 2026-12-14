@@ -526,6 +526,12 @@ fills the list in, so the extension needs no scope and never sees what
 links the record. `empty` is the text shown when nothing does. To get the notes
 into your own code, use `notes.mentioning(recordId)` with `read:notes`.
 
+`noteAction: { action, label }` adds a button labelled `label` to each
+note's row. Clicking it sends `action` with `value` set to JSON of that
+note's `title` and `date` (`YYYY-MM-DD`: the note's `date` property, or else
+the day it was last edited). People uses it for "Log as hangout". Only the
+note the person clicks reaches the extension.
+
 ## Keyboard shortcuts
 
 Any button with `data-key` is clicked when the person presses that key

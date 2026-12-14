@@ -2452,6 +2452,25 @@ describe("extension tabs", () => {
     expect([orphan.textContent, orphan.classList.contains("unavailable")]).toEqual(["Unavailable", true]);
   });
 
+  it("logs a hangout from a note that mentions the person, filled in from the note's title and date", async () => {
+    const { host, server, store } = await community("people");
+    const ada = (await host.viewAction("people", "people", "save", { full_name: "Ada" }, "new")).path;
+    store.pages.set("n1", { id: "n1", title: "Coffee with Ada", body: `Coffee with [@Ada](aquamarine:people/${ada})`, tags: [], links: [], date: "2026-12-10" });
+    const notes = document.createElement("div");
+    notes.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("people", "people", `${ada}/notes`)), store), store, "people");
+    const row = [...notes.querySelectorAll(".ext-mention-list li")].find((li) => li.querySelector(".ext-note")?.textContent === "Coffee with Ada")!;
+    const button = row.querySelector<HTMLElement>("[data-action]")!;
+    expect(button.textContent).toBe("Log as hangout");
+
+    const { path } = await host.viewAction("people", "people", button.dataset.action!, { value: button.dataset.value }, `${ada}/notes`);
+    expect(path).toBe(`${ada}/timeline`);
+    const form = submitted(await host.renderView("people", "people", path), "log");
+    expect(form).toMatchObject({ kind: "met", date: "2026-12-10", summary: "Coffee with Ada" });
+    await host.viewAction("people", "people", "log", form, path);
+    expect(server.state.records.find((r: any) => r.collection === "interactions")!.data).toMatchObject({ person_ids: [ada], kind: "met", date: "2026-12-10", summary: "Coffee with Ada" });
+    expect(submitted(await host.renderView("people", "people", path), "log").summary).toBe("");
+  });
+
   it("offers projects and routines in the record picker, names them and opens their screens", async () => {
     const { store, server } = await running("");
     server.state.projects.push(
