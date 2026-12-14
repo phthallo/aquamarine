@@ -292,7 +292,9 @@ function useEvents(store: Store, range: () => [string, string]) {
       // Events stay as last fetched; the status bar reports the sync error.
     }
   }
-  createEffect(on([() => range().join(), syncedAt], load));
+  // A memo, as `on` reruns whenever an accessor's sources change, and range() reads the store.
+  const span = createMemo(() => range().join());
+  createEffect(on([span, syncedAt], load));
   onCleanup(() => { generation++; });
   return { events, loaded, reload: load };
 }
