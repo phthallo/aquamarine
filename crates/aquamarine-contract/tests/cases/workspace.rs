@@ -24,6 +24,7 @@ pub const CASES: &[Case] = &[
         "workspace/onboarding-finish-writes-member-answers",
         onboarding_member_finish,
     ),
+    case("workspace/onboarding-model-routes", onboarding_model_routes),
     case("workspace/today-show", today_show),
     case("workspace/search-show", search_show),
     case("workspace/report-show", report_show),
@@ -611,6 +612,106 @@ fn onboarding_member_finish(env: &Env) -> Outcome {
         return Err(format!("skipping made {made:?}"));
     }
     Ok(())
+}
+
+/// The questions step's model routes need "Use AI" and the app's own
+/// session; the model's facts and tasks are checked, and what fails is
+/// dropped. A model that fails answers 502 naming it.
+fn onboarding_model_routes(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = env.workspace()?;
+    let asked = json!({ "question": "working_on", "answers": { "working_on": "Thesis, due May" } });
+    let drafting =
+        json!({ "answers": { "working_on": "Thesis, due May" }, "projects": ["Thesis"] });
+    ws.post("/onboarding/follow_up", asked.clone())?
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
+    ws.post("/onboarding/draft_tasks", drafting.clone())?
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
+    let token = ws.scoped(&["read:workspace", "write:settings"])?;
+    env.call(
+        "POST",
+        "/onboarding/follow_up",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&asked),
+    )?
+    .refused(403, "this token cannot use onboarding/follow_up")?;
+    ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+        .ok()?;
+
+    let call = |arguments: serde_json::Value| -> &'static str {
+        let answer = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls",
+            "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_1", "type": "function", "function": {
+                    "name": "answer", "arguments": arguments.to_string() } }] } }] });
+        Box::leak(answer.to_string().into_boxed_str())
+    };
+    let blank = json!({ "text": "", "kind": "note", "name": "", "ends": "", "label": "",
+        "days": [], "start": "", "end": "", "role": "" });
+    let with = |fields: serde_json::Value| {
+        let mut fact = blank.clone();
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            fact[key] = value.clone();
+        }
+        fact
+    };
+    let answers: Vec<&'static str> = vec![
+        call(json!({ "follow_up": "Which month is it due?", "facts": [
+            with(json!({ "text": "Thesis due May 2027", "kind": "project", "name": "Thesis", "ends": "2027-05" })),
+            with(json!({ "text": "Gym", "kind": "weekly", "label": "Gym" })),
+            with(json!({ "text": "Writes in the mornings" })),
+        ] })),
+        call(json!({ "tasks": [
+            { "title": "Outline chapter 1", "minutes": 50, "project": "Thesis" },
+            { "title": "Plan", "minutes": 0, "project": "" },
+            { "title": "Call Sam", "minutes": 15, "project": "Garden" },
+        ] })),
+        "{}",
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::ai::listen_in_turn(
+        3946,
+        requests,
+        stop.clone(),
+        Box::leak(answers.into_boxed_slice()),
+    )?;
+    let result = (|| {
+        ws.post("/onboarding/follow_up", asked.clone())?.refused(
+            422,
+            "Add an AI provider in Settings > Models and tools first.",
+        )?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3946/v1", "model": "llama3" }),
+        )?;
+        let followed = ws.post("/onboarding/follow_up", asked.clone())?;
+        followed.status(200)?;
+        followed.same(
+            "",
+            json!({ "follow_up": "Which month is it due?", "facts": [
+                { "question": "working_on", "text": "Thesis due May 2027", "kind": "project",
+                  "value": { "name": "Thesis", "ends": "2027-05" } },
+                { "question": "working_on", "text": "Writes in the mornings", "kind": "note" },
+            ] }),
+        )?;
+        ws.post("/onboarding/draft_tasks", drafting.clone())?.same(
+            "",
+            json!({ "tasks": [
+                { "title": "Outline chapter 1", "minutes": 50, "project": "Thesis" },
+                { "title": "Call Sam", "minutes": 15, "project": null },
+            ] }),
+        )?;
+        ws.post("/onboarding/follow_up", asked)?.refused(
+            502,
+            "llama3 failed. Local sent an answer that could not be read.",
+        )
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 fn today_show(env: &Env) -> Outcome {
