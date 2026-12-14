@@ -2445,6 +2445,18 @@ describe("extension tabs", () => {
     expect([listed.querySelectorAll("header .actions").length, listed.querySelectorAll(".ext-empty").length]).toEqual([1, 0]);
   });
 
+  it("keeps an extension's place among the tabs when an update starts it again", async () => {
+    const { host } = await community("people");
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.enable("recipes");
+    await settle();
+    const tabs = () => host.views().map((v) => v.extensionId);
+    expect(tabs()).toEqual(["people", "recipes"]);
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await settle();
+    expect(tabs()).toEqual(["people", "recipes"]);
+  });
+
   it("links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", async () => {
     const { host, server, store } = await community("people");
     await host.install((await host.index()).find((e) => e.id === "recipes")!);
