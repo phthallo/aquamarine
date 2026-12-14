@@ -3092,6 +3092,9 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
 .personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--text-sm); }
+/* New page is the index's one accent action, so the side column's links stay quiet. */
+.personal-side .ext-link:not(.danger) { color: var(--ink); }
+.personal-side .ext-link:focus-visible { text-decoration: underline; }
 @container ext-view (width < 900px) {
   .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .personal-para { -webkit-line-clamp: 1; }
