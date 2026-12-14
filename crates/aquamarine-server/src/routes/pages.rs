@@ -911,17 +911,29 @@ async fn refresh_links(
             .map(|title| title.to_lowercase())
             .collect()
     };
+    // A name ending ".canvas" goes only to a canvas; any other name goes to
+    // a note before a canvas of the same name, as Obsidian resolves it.
+    let wants_canvas: Vec<bool> = titles
+        .iter()
+        .map(|title| canvas::link_name(title).len() < title.len())
+        .collect();
+    let titles: Vec<String> = titles
+        .iter()
+        .map(|title| canvas::link_name(title).to_string())
+        .collect();
     let mut targets: Vec<Uuid> = Vec::new();
     if !titles.is_empty() {
         let found: Vec<Option<Uuid>> = sqlx::query_scalar(&format!(
-            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
-             AND {} ORDER BY {}, id LIMIT 1) \
-             FROM unnest($2::text[]) WITH ORDINALITY t(title, n) ORDER BY n",
+            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+             AND (CASE WHEN t.canvas THEN kind = 'canvas' ELSE kind IN ('page', 'canvas') END) \
+             AND {} ORDER BY {}, kind <> 'page', id LIMIT 1) \
+             FROM unnest($2::text[], $3::bool[]) WITH ORDINALITY t(title, canvas, n) ORDER BY n",
             link_match("t.title"),
             link_rank("t.title"),
         ))
         .bind(account)
         .bind(&titles)
+        .bind(&wants_canvas)
         .fetch_all(&mut *conn)
         .await?;
         for target in found.into_iter().flatten() {
