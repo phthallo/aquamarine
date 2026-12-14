@@ -95,7 +95,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 | Escape | Closes the open field, menu or dialog with nothing changed. | Ends the drag with nothing moved; discards a dirty field. |
 | Click outside | A pending single click still opens when its window ends. A field that commits on leaving commits. | A drag cannot meet a click. A dirty field commits. |
 | Navigate away | A pending single click opens its target before the new navigation runs. | A dirty field in the old screen commits when it loses focus. |
-| Switch workspace | Nothing to keep. | The screen is rebuilt for the new workspace; a dirty field is lost. Writes still queued are lost too ([records and sync](records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | Nothing to keep. A status note still shown goes, with its button. | The screen is rebuilt for the new workspace; a dirty field is lost. Writes still queued are lost too ([records and sync](records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to keep. | A drag ends. Fields lose their text unless the feature saves on hide (the page editor does). |
 | Server unreachable | No effect on input. | No effect on input: writes are saved locally and queued. |
 | Signed out | The app returns to the sign-in screen. | The action ends; its text is lost. |
