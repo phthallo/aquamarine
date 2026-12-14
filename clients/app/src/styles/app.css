@@ -1403,7 +1403,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* Page editor and viewer */
 /* Column with min-height so the status footer sits at the pane bottom on short pages. */
 .doc { max-width: 720px; margin: 0 auto; padding: 48px 48px 0; display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
-.doc .doc-status { position: sticky; bottom: 0; margin-top: auto; display: flex; justify-content: flex-end; gap: 12px; padding: 8px 0 10px; margin-bottom: 0; font-size: var(--text-xs); color: var(--ink-3); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
+.doc .doc-status { position: sticky; bottom: 0; margin-top: auto; display: flex; justify-content: flex-end; gap: 12px; padding: 8px 0 10px; margin-bottom: 0; font-size: var(--text-xs); color: var(--ink-3); background: var(--pane-bg, var(--bg)); }
 .doc > :nth-last-child(2) { margin-bottom: 48px; }
 .doc .title-input { display: block; font-size: var(--text-display); font-weight: 700; line-height: 1.2; border: 0; background: none; width: 100%; min-height: 0; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; box-shadow: none; resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .doc .title-input::placeholder { color: var(--ink-3); }
@@ -2779,7 +2779,7 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 
 #note button { margin-left: 12px; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
-.verified { display: inline-flex; vertical-align: -2px; color: var(--accent-text); }
+.verified { display: inline-flex; vertical-align: -2px; color: var(--ink-3); }
 .update-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-sm); }
 .update-changes .chip { margin-right: 6px; }
 .scope-choice { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 12px; }
