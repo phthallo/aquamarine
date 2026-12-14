@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-Under the heading, the line "Workflow runs are listed under each workflow, in Workflows." links to the Workflows subpage of "Models and tools"; workflow runs are not in this list. The subpage loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. If the list cannot load, the group shows the error with a retry.
+Under the heading, the line "Workflow runs are listed under each workflow, in Workflows." links to the "Workflows" tab; workflow runs are not in this list. The subpage loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. If the list cannot load, the group shows the error with a retry.
 
 ### Ending at once
 

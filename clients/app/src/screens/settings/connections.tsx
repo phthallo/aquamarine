@@ -148,7 +148,7 @@ export function Connections(props: { store: Store }) {
       </>
     )}</SettingsList>
     <Show when={missing().length}>
-      <p class="muted" title="Set the provider credentials on the server">Not set up on this server: {missing().join(", ")}</p>
+      <p class="hint" title="Set the provider credentials on the server">Not set up on this server: {missing().join(", ")}</p>
     </Show>
     <Show when={offered()?.some((p) => p.connection)}>
       <PrefRow store={props.store} name="sync_interval_minutes" label="Sync every" />

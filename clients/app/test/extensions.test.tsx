@@ -2322,7 +2322,7 @@ describe("extension tabs", () => {
       expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"], false]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
-    expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);
+    expect(opened).toEqual([`settings/workflows?workflow=${workflow.id}`]);
     Object.assign(workflow, { waiting: 0 });
 
     // With Use AI off nothing runs, so the line says so before Update now can fail.
@@ -2712,6 +2712,18 @@ describe("extension tabs", () => {
     const edit = submitted(await host.renderView("people", "people", `${ada}/edit`), "save");
     await act("save", { ...edit, close_kind: "", close_since: "", close_summary: "" }, `${ada}/edit`);
     expect(adaData().close).toBeUndefined();
+  });
+
+  it("names a person saved with only spaces for a name in the list and on their page", async () => {
+    const { host, server } = await community("people");
+    const id = (await host.viewAction("people", "people", "save", { full_name: "Ada" }, "new")).path;
+    server.state.records.find((r: any) => r.id === id)!.data.name = "   ";
+    const list = document.createElement("div");
+    list.innerHTML = sanitizeView(await host.renderView("people", "people", ""));
+    expect(list.querySelector(`[data-go="${id}"] strong`)!.textContent).toBe("No name");
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeView(await host.renderView("people", "people", id));
+    expect(page.querySelector(".ext-profile h1")!.textContent).toBe("No name");
   });
 
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {

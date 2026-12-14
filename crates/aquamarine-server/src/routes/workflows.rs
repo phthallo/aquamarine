@@ -105,7 +105,7 @@ const MAX_WORKFLOWS: i64 = 20;
 /// Consecutive failed runs after which a workflow is paused.
 const MAX_FAILURES: i32 = 3;
 /// The body of the notification that a failure paused a workflow.
-const RESUME_HINT: &str = "Resume it from its menu in Settings > Models and tools.";
+const RESUME_HINT: &str = "Resume it from its menu in Settings > Workflows.";
 /// Change starts start their workflow at most this often, so a burst of
 /// changes becomes one run.
 const MIN_GAP: TimeDelta = TimeDelta::minutes(5);

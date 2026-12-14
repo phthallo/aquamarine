@@ -42,9 +42,6 @@ import { Progress } from "~/ui/progress";
 
 import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type SettingsTab } from "./settings_tabs";
 
-// Only the desktop app has a workspace folder.
-const tabLabel = (tab: SettingsTab) => (tab === "Members and folder" && !inTauri() ? "Members" : tab);
-
 // Panels too long or busy for one page open from a row on their tab, as a
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
 const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
@@ -52,11 +49,12 @@ const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
 export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string }[]>> = {
   Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
   "Models and tools": [
-    { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" }, { id: "workflows", label: "Workflows" },
+    { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" },
     { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
   ],
+  Integrations: [{ id: "webhooks", label: "Webhooks" }],
   "Sign-in and devices": [{ id: "mcp-clients", label: "MCP clients" }],
-  About: [{ id: "webhooks", label: "Webhooks" }, { id: "diagnostics", label: "Diagnostics" }]
+  About: [{ id: "diagnostics", label: "Diagnostics" }]
 };
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
@@ -334,7 +332,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
             <For each={group.tabs}>{(name) => (
               <li>
                 <a class="settings-list-row" href={`#/settings/${settingsTabSlug(name)}`} ref={(el) => rows.set(name, el)} onClick={(e) => props.pick(e, name)}>
-                  <span class="label">{tabLabel(name)}</span>
+                  <span class="label">{name}</span>
                   <ChevronRight size={18} aria-hidden="true" />
                 </a>
               </li>
@@ -423,9 +421,9 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
       <header ref={head} classList={{ "settings-section-head": listed() && open() }}>
         <Show when={listed() && open()} fallback={<h1>Settings</h1>}>
           <a class="settings-back" href={sub() ? `#/settings/${settingsTabSlug(tab())}` : "#/settings"} ref={backRef} onClick={back}>
-            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tabLabel(tab()) : "Settings"}
+            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tab() : "Settings"}
           </a>
-          <h1>{subLabel() ?? tabLabel(tab())}</h1>
+          <h1>{subLabel() ?? tab()}</h1>
         </Show>
       </header>
       <Show when={listed()} fallback={
@@ -442,7 +440,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                       // At narrow widths the tabs scroll sideways; keep the chosen one in view.
                       if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
                     })}
-                  >{tabLabel(name)}</button>
+                  >{name}</button>
                 )}</For>
               </div>
             )}</For>
@@ -450,9 +448,9 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
           <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}
             ref={(el) => el.addEventListener("keydown", panelKey)}>
             <h2 class="settings-title">
-              <Show when={subLabel()} fallback={tabLabel(tab())}>{(label) => (
+              <Show when={subLabel()} fallback={tab()}>{(label) => (
                 <>
-                  <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tabLabel(tab())}</button>
+                  <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tab()}</button>
                   <ChevronRight size={18} aria-hidden="true" class="settings-crumb-sep" />
                   <span>{label()}</span>
                 </>
@@ -474,7 +472,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
 }
 
 // A subpage's own content; the tab's content shows while none is open.
-function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
+function SubpageBody(props: { store: Store }) {
   return (
     <div class="settings-subpage">
       <Switch>
@@ -486,8 +484,8 @@ function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
             <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
           </div>
         </Match>
-        <Match when={sub() === "models" || sub() === "workflows" || sub() === "web-search" || sub() === "mcp-servers"}>
-          <ModelsPanel store={props.store} part={sub() as ModelsPart} workflow={props.workflow} />
+        <Match when={sub() === "models" || sub() === "web-search" || sub() === "mcp-servers"}>
+          <ModelsPanel store={props.store} part={sub() as ModelsPart} />
         </Match>
         <Match when={sub() === "search-answers"}><SearchAnswers store={props.store} /></Match>
         <Match when={sub() === "webhooks"}><ManagersOnly store={props.store}><Webhooks store={props.store} /></ManagersOnly></Match>
@@ -501,13 +499,13 @@ function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
 
 function SectionPanel(props: { store: Store; extension?: string | undefined; workflow?: string | undefined }) {
   return (
-    <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} />}>
-      <SubpageBody store={props.store} workflow={props.workflow} />
+    <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} workflow={props.workflow} />}>
+      <SubpageBody store={props.store} />
     </Show>
   );
 }
 
-function SectionBody(props: { store: Store; extension?: string | undefined }) {
+function SectionBody(props: { store: Store; extension?: string | undefined; workflow?: string | undefined }) {
   const store = useStore(props.store);
   const touchPhone = useMedia(TOUCH_PHONE);
   return (
@@ -533,8 +531,9 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
         <AiSettingsPanel store={props.store} />
       </Match>
       <Match when={tab() === "Models and tools"}><SubpageLinks /></Match>
+      <Match when={tab() === "Workflows"}><ModelsPanel store={props.store} part="workflows" workflow={props.workflow} /></Match>
       <Match when={tab() === "History"}><AiHistory store={props.store} /></Match>
-      <Match when={tab() === "Members and folder"}><Workspace store={props.store} /></Match>
+      <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
         <div class="group">
@@ -543,6 +542,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
             <CalendarFeeds store={props.store} />
           </ManagersOnly>
         </div>
+        <SubpageLinks />
       </Match>
       <Match when={tab() === "Extensions"}>
         <Extensions store={props.store} focus={props.extension} />
@@ -578,16 +578,16 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
 // `settings/<tab>` opens on that tab, named as settingsTabSlug names it, and
 // `settings/<tab>/<subpage id>` on one of its subpages.
 // `settings/extensions/<extension id>` also scrolls to that extension.
-// `settings/models-and-tools?workflow=<id>` opens that workflow's runs.
+// `settings/workflows?workflow=<id>` opens that workflow's runs.
 export function settingsScreen(store: Store, initial?: string): Screen {
   const [path, query] = (initial || "").split("?");
   const [name, rest] = path.split("/");
   const slug = name?.toLowerCase();
   const match = slug && SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug);
-  const workflow = (match === "Models and tools" && new URLSearchParams(query).get("workflow")) || undefined;
+  const workflow = (match === "Workflows" && new URLSearchParams(query).get("workflow")) || undefined;
   if (match) {
     setTab(match);
-    const page = workflow ? "workflows" : rest?.toLowerCase();
+    const page = rest?.toLowerCase();
     if (SUBPAGES[match]?.some((s) => s.id === page)) setSub(page!);
   }
   const focus = match === "Extensions" && rest ? decodeURIComponent(rest) : undefined;

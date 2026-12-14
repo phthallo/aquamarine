@@ -9,9 +9,9 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 | Heading | Tabs | Owning documents |
 |---|---|---|
 | "You" | "General", "Appearance", "Workday" | This document; the theme editor on "Appearance" is in [theme](theme.md) |
-| "AI" | "Behaviour", "Models and tools", "History" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [AI history](../ai/ai-history.md); the Search answers page is in [search answers](search-answers.md) |
-| "Workspace" | "Members and folder" ("Members" on the web, which has no workspace folder), "Tags", "Integrations", "Extensions", "Data" | [members](members.md), [tags](tags.md), [connections](connections.md), [manage extensions](../extensions/manage-extensions.md), [workspaces](../start/workspaces.md) |
-| "Account" | "Sign-in and devices", "Encryption", "About" | [passkeys and devices](passkeys-and-devices.md), [webhooks](webhooks.md), [sign out](../start/sign-out.md); "About" is described below |
+| "AI" | "Behaviour", "Models and tools", "Workflows", "History" | [AI bar](../ai/ai-bar.md), [models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [workflows](../workflows.md), [AI history](../ai/ai-history.md); the Search answers page is in [search answers](search-answers.md) |
+| "Workspace" | "Workspace", "Tags", "Integrations", "Extensions", "Data" | [members](members.md), [tags](tags.md), [connections](connections.md), [webhooks](webhooks.md), [manage extensions](../extensions/manage-extensions.md), [workspaces](../start/workspaces.md) |
+| "Account" | "Sign-in and devices", "Encryption", "About" | [passkeys and devices](passkeys-and-devices.md), [sign out](../start/sign-out.md); "About" is described below |
 
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
@@ -54,11 +54,12 @@ Some tabs show rows that each open a subpage, a page of its own inside the Setti
 | Tab | Subpage (route id) |
 |---|---|
 | "Appearance" | "Colours and shape" (`colours`), "Saved themes" (`saved-themes`), "Custom CSS" (`custom-css`) |
-| "Models and tools" | "Models" (`models`), "Decision model" (`decision-model`), "Workflows" (`workflows`), "Web search" (`web-search`), "MCP servers" (`mcp-servers`), "Search answers" (`search-answers`) |
+| "Models and tools" | "Models" (`models`), "Decision model" (`decision-model`), "Web search" (`web-search`), "MCP servers" (`mcp-servers`), "Search answers" (`search-answers`) |
+| "Integrations" | "Webhooks" (`webhooks`), below the integrations and calendar feeds |
 | "Sign-in and devices" | "MCP clients" (`mcp-clients`) |
-| "About" | "Webhooks" (`webhooks`), "Diagnostics" (`diagnostics`), under the heading "Developer" |
+| "About" | "Diagnostics" (`diagnostics`), under the heading "Developer" |
 
-The route `settings/<tab>/<subpage id>`, for example `settings/about/webhooks`, opens the subpage directly. An id that is not one of the tab's subpages opens the tab. `settings/models-and-tools?workflow=<id>` opens the "Workflows" subpage with that workflow's runs open.
+The route `settings/<tab>/<subpage id>`, for example `settings/integrations/webhooks`, opens the subpage directly. An id that is not one of the tab's subpages opens the tab. `settings/workflows?workflow=<id>` opens the "Workflows" tab with that workflow's runs open.
 
 In the wide layout, opening a subpage replaces the panel's title with a breadcrumb, "<tab> > <subpage>", and moves focus to the tab's name in it. Pressing the tab's name in the breadcrumb goes back to the tab, as does picking any tab in the list. Going back puts focus on the row that opened the subpage. Escape also goes back, unless focus is in a text field, a drop-down or an editable area, where Escape keeps its own meaning. On a phone or in a compact tile the header's back link reads the tab's name instead of "Settings" while a subpage is open, and the heading is the subpage's name. The back link then returns to the tab, and from the tab to the list of sections.
 
@@ -106,7 +107,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Formats (workspace): Dates | Drop-down | 4 Nov 2026, Nov 4 2026, 04/11/2026, 11/04/2026, 2026-11-04 | 4 Nov 2026 | How dates are written. The choices are fixed examples, not today's date. |
 | Week starts (workspace) | Segments | Monday, Sunday | Monday | The first day of calendar weeks and of the week report. |
 | Link style (workspace) | Drop-down | Wikilinks [[Note]], Markdown links [text](note.md) | Wikilinks [[Note]] | Hint: "How links to notes are written. Links already in notes stay as they are." How the editor and the AI write new links to notes ([links and backlinks](../notes/links-and-backlinks.md#starting)). Both kinds are read as links either way. |
-| Double-click opens in a new tab | Switch | on or off | on | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
+| Double-click opens in a new tab | Switch | on or off | off | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
 | Double-click speed | Number, "ms" | 150 to 800 | 225 | How long a single click waits for a second one. Shown only while the switch is on. |
 
 The "Time zone" control is a button that opens a list with a search field. The user types part of a city or region name, or an offset such as "sydney", "new york" or "gmt+10", and the list narrows. Up and Down move through the list and Enter picks the highlighted zone. Zones that Chromium lists by an old name (for example Asia/Calcutta) also match their current name ("Kolkata").
@@ -132,15 +133,17 @@ Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
 | Email: Today's summary at the end of the workday | Switch | on or off | off | Each member's own choice. |
-| Email: Weekly report on Sunday | Switch | on or off | on | Each member's own choice. |
+| Email: Weekly report on Sunday | Switch | on or off | off | Each member's own choice. |
 
 The two "Email" rows sit in their own group headed "Email", below the rows above, and are not greyed out for a plain member. The daily summary goes to each member who switched it on, at the first check at or after "End" in the workspace's time zone. The server checks every 15 minutes, so an "End" of 17:30 sends between 17:30 and 17:45. The weekly report goes to each member who switched it on, on Sunday in the 18:00 hour, workspace time. Slack's plan for the next day is posted at the same time as the daily summary, whether or not anyone ticked the box.
 
 **"Integrations" tab.** The row "Sync every" (number, "min", 5 to 120, default 15) sets how long the server waits before polling a connected provider again ([connections](connections.md)). It is a workspace preference.
 
-**"Behaviour" tab.** In order: the AI switch, layout and instructions ([models and servers](../ai/models-and-servers.md)); the group "While writing" (line "Set per device.") with three switch rows, "Underline names and dates", "Check with AI" and "Point out mistakes"; the group "Suggestion kinds" (line "Set per device.") with one row for each of Links, Tasks, Events, Notes and People, each a segmented control of Off, Suggest and Auto, where Auto's tooltip reads "Applies these without asking" ([note suggestions](../ai/note-suggestions.md)); and a group of its own with the row "Tasks from the journal". The past AI conversations are on the "History" tab ([AI history](../ai/ai-history.md)). The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") is not part of "While writing" or "Suggestion kinds". Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
+**"Behaviour" tab.** In order: the AI switch, layout and instructions ([models and servers](../ai/models-and-servers.md)); the group "While writing" (line "Set per device.") with three switch rows, "Underline names and dates", "Check with AI" and "Point out mistakes"; the group "Suggestion kinds" (line "Set per device.") with one row for each of Links, Tasks, Events, Notes, People and Filing journal entries, each a segmented control of Off, Suggest and Auto, where Auto's tooltip reads "Applies these without asking" ([note suggestions](../ai/note-suggestions.md)); and a group of its own with the row "Tasks from the journal". The past AI conversations are on the "History" tab ([AI history](../ai/ai-history.md)). The row "Tasks from the journal" (drop-down: Off, 17:00, 18:00, 19:00, 20:00, 21:00, 22:00; default 18:00; hint "Needs a model. From this time, Capture lists to-dos in the day's journal that aren't tasks yet.") is not part of "While writing" or "Suggestion kinds". It is greyed out, with the tooltip "Turn on Use AI first.", while "Use AI" is off. Capture reads it to list to-dos the day's journal mentions that are not tasks yet ([quick capture](../shell/quick-capture.md)). It is a workspace preference, so a plain member sees it greyed out under "Only the workspace owner and admins can change these."
 
-**"Models and tools" tab.** The tab holds only rows that open subpages: "Models", "Decision model", "Workflows", "Web search", "MCP servers" and "Search answers". Each list is on its own subpage ([models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [workflows](../workflows.md)).
+**"Models and tools" tab.** The tab holds only rows that open subpages: "Models", "Decision model", "Web search", "MCP servers" and "Search answers". Each list is on its own subpage ([models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md)). The "MCP servers" subpage starts with the line "Servers your AI calls. Apps that reach this workspace are under MCP clients.", where "MCP clients" links to that subpage of "Sign-in and devices"; the "MCP clients" subpage links back the same way ("Apps that reach this workspace. The servers your AI calls are under MCP servers.").
+
+**"Workflows" tab.** The workflow list ([workflows](../workflows.md)). The route `settings/workflows?workflow=<id>` opens it with that workflow's runs shown.
 
 **"Models and tools" tab, "Search answers" subpage.** The line "Questions typed on the Search page are answered from your notes by one of your own models." comes first. Then, with "Use AI" off, "Turn on Use AI under Behaviour to get answers."; with "Use AI" on and no models, "Set up a model under Models to get answers."; otherwise the row "Model that answers", a select whose first option is "Same as Models (<chosen model's name>)" (blank value) followed by one option "<name> · <model>" per model. Choosing saves `ask_model`, each member's own preference: the id of one of the member's own models, or blank. An id that is not one of the member's own models is ignored. The server refuses a value that is neither blank nor a UUID with 422 "Ask model is invalid". Every member can change it. Ask works only when "Use AI" is on and the member has a model ([search answers](search-answers.md), [ask](../search/ask.md)).
 
@@ -154,7 +157,7 @@ The two "Email" rows sit in their own group headed "Email", below the rows above
 | Dragging a number spinner | Each step commits as it is made; steps fold into the waiting write. | No effect. |
 | Narrow window | Same screen; the tabs scroll sideways. | No effect. |
 | Web app | Same. | No effect. |
-| Desktop app | Same. The "Members and folder" tab shows the folder row; the other tabs do not differ. | No effect. |
+| Desktop app | Same. The "Workspace" tab shows the folder row; the other tabs do not differ. | No effect. |
 | Encrypted workspace | Same. Preferences are not encrypted. | No effect. |
 | Plain member | The workspace's preferences are greyed out; the member's own work. | No effect. |
 | Owner or admin | Every control works. | No effect. |

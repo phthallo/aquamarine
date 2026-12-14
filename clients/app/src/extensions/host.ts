@@ -1793,7 +1793,7 @@ const HANDLERS: Record<string, Handler> = {
     if (!ext.commandsRunning) throw new Error("workflows.open only works while one of the extension's commands or a view's action runs");
     const found = await extensionWorkflow(this, ext, key);
     if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
-    this.open?.(`settings/models-and-tools?workflow=${found.id}`);
+    this.open?.(`settings/workflows?workflow=${found.id}`);
   },
   // Newest first: an earlier change to a note a later one edited again is
   // refused as edited since until the later one is undone. A change the

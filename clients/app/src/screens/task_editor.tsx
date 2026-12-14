@@ -500,6 +500,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <textarea
                 ref={(el) => { titleInput = el; queueMicrotask(() => grow(el)); }}
                 id="task-title"
+                dir="auto"
                 rows="1"
                 value={title()}
                 onInput={(e) => onTitle(e.currentTarget.value)}
@@ -530,6 +531,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           <Field id="task-notes" label="Notes" class="notes">
             <textarea
               id="task-notes"
+              dir="auto"
               rows="2"
               placeholder="Notes"
               value={notes()}
