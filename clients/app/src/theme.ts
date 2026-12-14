@@ -70,29 +70,38 @@ export const PRESETS: Preset[] = [
   { id: "everforest-light-soft", name: "Everforest Light Soft", family: "Everforest", variant: "Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#374247", "ink-2": "#56636a", accent: "#556200", "accent-ink": "#f3ead3" } },
   { id: "nord", name: "Nord", family: "Nord", variant: "Dark", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#b6bcc7", accent: "#88c0d0", "accent-ink": "#2e3440" } },
   { id: "nord-light", name: "Nord Light", family: "Nord", variant: "Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } },
-  { id: "spotify", name: "Spotify", base: "dark", css: SPOTIFY_CSS, tokens: { bg: "#121212", surface: "#181818", "surface-2": "#282828", line: "#2a2a2a", ink: "#ffffff", "ink-2": "#b3b3b3", accent: "#1db954", "accent-ink": "#000000", radius: "8px" } },
-  { id: "discord", name: "Discord", family: "Discord", variant: "Dark", base: "dark", css: DISCORD_CSS, tokens: { bg: "#313338", surface: "#2b2d31", "surface-2": "#1e1f22", line: "#3f4147", ink: "#f2f3f5", "ink-2": "#b5bac1", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "discord-light", name: "Discord Light", family: "Discord", variant: "Light", base: "light", css: DISCORD_CSS, tokens: { bg: "#ffffff", surface: "#f2f3f5", "surface-2": "#e3e5e8", line: "#e1e2e4", ink: "#060607", "ink-2": "#4e5058", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "slack", name: "Slack", family: "Slack", variant: "Aubergine", base: "light", css: slackCss("#3f0e40"), tokens: { bg: "#ffffff", surface: "#f8f8f8", "surface-2": "#efefef", line: "#dddddd", ink: "#1d1c1d", "ink-2": "#616061", accent: "#007a5a", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "slack-dark", name: "Slack Dark", family: "Slack", variant: "Dark", base: "dark", css: slackCss("#19171d"), tokens: { bg: "#1a1d21", surface: "#222529", "surface-2": "#2c2d30", line: "#35373b", ink: "#d1d2d3", "ink-2": "#ababad", accent: "#1d9bd1", "accent-ink": "#1a1d21", radius: "8px" } },
-  { id: "github", name: "GitHub", family: "GitHub", variant: "Light", base: "light", css: githubCss("#fd8c73", "#0969da"), tokens: { bg: "#ffffff", surface: "#f6f8fa", "surface-2": "#eff2f5", line: "#d1d9e0", ink: "#1f2328", "ink-2": "#59636e", accent: "#1f883d", "accent-ink": "#ffffff", radius: "6px" } },
-  { id: "github-dark", name: "GitHub Dark", family: "GitHub", variant: "Dark", base: "dark", css: githubCss("#f78166", "#4493f8"), tokens: { bg: "#0d1117", surface: "#151b23", "surface-2": "#010409", line: "#3d444d", ink: "#f0f6fc", "ink-2": "#9198a1", accent: "#238636", "accent-ink": "#ffffff", radius: "6px" } },
-  { id: "macos", name: "macOS", family: "macOS", variant: "Light", base: "light", css: MACOS_CSS, tokens: { bg: "#ffffff", surface: "#f5f5f7", "surface-2": "#e8e8ed", line: "#e0e0e5", ink: "#1d1d1f", "ink-2": "#636366", accent: "#0066d6", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "macos-dark", name: "macOS Dark", family: "macOS", variant: "Dark", base: "dark", css: MACOS_CSS, tokens: { bg: "#1e1e1e", surface: "#2a2a2a", "surface-2": "#323232", line: "#3d3d3d", ink: "#f5f5f7", "ink-2": "#a1a1a6", accent: "#0071e3", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "claude", name: "Claude", family: "Claude", variant: "Light", base: "light", css: CLAUDE_CSS, tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#b4573a", "accent-ink": "#ffffff", radius: "8px" } },
-  { id: "claude-dark", name: "Claude Dark", family: "Claude", variant: "Dark", base: "dark", css: CLAUDE_CSS, tokens: { bg: "#262624", surface: "#30302e", "surface-2": "#1f1e1d", line: "#3e3e38", ink: "#faf9f5", "ink-2": "#c2c0b6", accent: "#d97757", "accent-ink": "#1f1e1d", radius: "8px" } },
+  { id: "green-on-black", name: "Green on black", base: "dark", css: SPOTIFY_CSS, tokens: { bg: "#121212", surface: "#181818", "surface-2": "#282828", line: "#2a2a2a", ink: "#ffffff", "ink-2": "#b3b3b3", accent: "#1db954", "accent-ink": "#000000", radius: "8px" } },
+  { id: "indigo", name: "Indigo", family: "Indigo", variant: "Dark", base: "dark", css: DISCORD_CSS, tokens: { bg: "#313338", surface: "#2b2d31", "surface-2": "#1e1f22", line: "#3f4147", ink: "#f2f3f5", "ink-2": "#b5bac1", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "indigo-light", name: "Indigo Light", family: "Indigo", variant: "Light", base: "light", css: DISCORD_CSS, tokens: { bg: "#ffffff", surface: "#f2f3f5", "surface-2": "#e3e5e8", line: "#e1e2e4", ink: "#060607", "ink-2": "#4e5058", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "aubergine", name: "Aubergine", family: "Aubergine", variant: "Light", base: "light", css: slackCss("#3f0e40"), tokens: { bg: "#ffffff", surface: "#f8f8f8", "surface-2": "#efefef", line: "#dddddd", ink: "#1d1c1d", "ink-2": "#616061", accent: "#007a5a", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "aubergine-dark", name: "Aubergine Dark", family: "Aubergine", variant: "Dark", base: "dark", css: slackCss("#19171d"), tokens: { bg: "#1a1d21", surface: "#222529", "surface-2": "#2c2d30", line: "#35373b", ink: "#d1d2d3", "ink-2": "#ababad", accent: "#1d9bd1", "accent-ink": "#1a1d21", radius: "8px" } },
+  { id: "slate", name: "Slate", family: "Slate", variant: "Light", base: "light", css: githubCss("#fd8c73", "#0969da"), tokens: { bg: "#ffffff", surface: "#f6f8fa", "surface-2": "#eff2f5", line: "#d1d9e0", ink: "#1f2328", "ink-2": "#59636e", accent: "#1f883d", "accent-ink": "#ffffff", radius: "6px" } },
+  { id: "slate-dark", name: "Slate Dark", family: "Slate", variant: "Dark", base: "dark", css: githubCss("#f78166", "#4493f8"), tokens: { bg: "#0d1117", surface: "#151b23", "surface-2": "#010409", line: "#3d444d", ink: "#f0f6fc", "ink-2": "#9198a1", accent: "#238636", "accent-ink": "#ffffff", radius: "6px" } },
+  { id: "graphite", name: "Graphite", family: "Graphite", variant: "Light", base: "light", css: MACOS_CSS, tokens: { bg: "#ffffff", surface: "#f5f5f7", "surface-2": "#e8e8ed", line: "#e0e0e5", ink: "#1d1d1f", "ink-2": "#636366", accent: "#0066d6", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "graphite-dark", name: "Graphite Dark", family: "Graphite", variant: "Dark", base: "dark", css: MACOS_CSS, tokens: { bg: "#1e1e1e", surface: "#2a2a2a", "surface-2": "#323232", line: "#3d3d3d", ink: "#f5f5f7", "ink-2": "#a1a1a6", accent: "#0071e3", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "clay", name: "Clay", family: "Clay", variant: "Light", base: "light", css: CLAUDE_CSS, tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#b4573a", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "clay-dark", name: "Clay Dark", family: "Clay", variant: "Dark", base: "dark", css: CLAUDE_CSS, tokens: { bg: "#262624", surface: "#30302e", "surface-2": "#1f1e1d", line: "#3e3e38", ink: "#faf9f5", "ink-2": "#c2c0b6", accent: "#d97757", "accent-ink": "#1f1e1d", radius: "8px" } },
   { id: "tui", name: "TUI", base: "dark", css: TUI_CSS, tokens: { bg: "#0c0c0c", surface: "#161616", "surface-2": "#0c0c0c", line: "#3a3a3a", ink: "#d0d0d0", "ink-2": "#8a8a8a", accent: "#5fd75f", "accent-ink": "#0c0c0c", radius: "0px" } },
   { id: "retro", name: "Retro", base: "light", css: RETRO_CSS, tokens: { bg: "#ffffff", surface: "#d4d0c8", "surface-2": "#c0c0c0", line: "#808080", ink: "#000000", "ink-2": "#404040", accent: "#000080", "accent-ink": "#ffffff", radius: "0px" } }
 ];
 
+// Ids the presets had when they were named after other products, so a
+// stored `theme_style` keeps its look.
+const RENAMED_STYLES: Record<string, string> = {
+  spotify: "green-on-black", discord: "indigo", "discord-light": "indigo-light", slack: "aubergine", "slack-dark": "aubergine-dark",
+  github: "slate", "github-dark": "slate-dark", macos: "graphite", "macos-dark": "graphite-dark", claude: "clay", "claude-dark": "clay-dark"
+};
+const styleId = (style: unknown) => (typeof style === "string" && Object.hasOwn(RENAMED_STYLES, style) ? RENAMED_STYLES[style] : style);
+
 // The CSS of the preset a `theme_style` preference names, if it has any.
 export function presetCss(style: unknown): string {
-  return PRESETS.find((p) => p.id === style)?.css || "";
+  const id = styleId(style);
+  return PRESETS.find((p) => p.id === id)?.css || "";
 }
 
 // A `theme_style` that names a preset with CSS, or "".
 function cleanStyle(style: unknown): string {
-  return presetCss(style) ? String(style) : "";
+  return presetCss(style) ? String(styleId(style)) : "";
 }
 
 const COLOR = /^(#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab|lab|lch|color|color-mix)\([^;{}]*\)|[a-z]+)$/i;

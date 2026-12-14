@@ -131,7 +131,7 @@ export const DISCORD_CSS = `
 .workspace .tabs { background: var(--surface); border-bottom: 0; }
 .tab { border: 0; border-radius: 6px 6px 0 0; }
 .tab[aria-selected="true"] { background: var(--bg); font-weight: 600; }
-.leaf-head { background: var(--surface); border-bottom: 0; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); height: 40px; font-size: 14px; font-weight: 700; color: var(--ink); position: relative; z-index: 1; }
+.leaf-head { background: var(--surface); border-bottom: 0; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); height: 40px; font-size: 14px; font-weight: 700; color: var(--ink); position: relative; z-index: var(--z-raised); }
 .leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
 .doc .toolbar { order: -1; margin: -48px -48px 24px; padding: 0 48px; min-height: 48px; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); }
 .doc .title-input { font-size: 32px; font-weight: 800; letter-spacing: 0; }

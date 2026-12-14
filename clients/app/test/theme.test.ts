@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
-  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, declarations, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
+  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, declarations, exportTheme, importTheme, matchingPreset, presetCss, presetPrefs, snapshot, snapshotPrefs, tokenCss
 } from "../src/theme";
 
 const paper = PRESETS.find((p) => p.id === "paper")!;
@@ -77,8 +77,8 @@ describe("presets and theme files", () => {
   });
 
   it("switches preset CSS with the preset and leaves custom CSS alone", () => {
-    const spotify = PRESETS.find((p) => p.id === "spotify")!;
-    expect(presetPrefs(spotify)).toEqual({ theme: "dark", accent: "orange", theme_tokens: { dark: spotify.tokens }, theme_style: "spotify" });
+    const green = PRESETS.find((p) => p.id === "green-on-black")!;
+    expect(presetPrefs(green)).toEqual({ theme: "dark", accent: "orange", theme_tokens: { dark: green.tokens }, theme_style: "green-on-black" });
     expect(presetPrefs(paper).theme_style).toBe("");
     expect(presetPrefs(paper)).not.toHaveProperty("custom_css");
   });
@@ -111,8 +111,18 @@ describe("presets and theme files", () => {
     expect(fails).toEqual([]);
   });
 
+  it("keeps the look of a theme_style saved under a preset's old product name", () => {
+    const renamed = { spotify: "green-on-black", discord: "indigo", "discord-light": "indigo-light", slack: "aubergine", "slack-dark": "aubergine-dark", github: "slate", "github-dark": "slate-dark", macos: "graphite", "macos-dark": "graphite-dark", claude: "clay", "claude-dark": "clay-dark" };
+    for (const [old, now] of Object.entries(renamed)) {
+      expect(presetCss(now)).not.toBe("");
+      expect(presetCss(old)).toBe(presetCss(now));
+      expect(snapshot({ theme_style: old }).style).toBe(now);
+    }
+    expect(presetCss("toString")).toBe("");
+  });
+
   it("round-trips a theme through its file and rejects other files", () => {
-    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", panels: "rounded", theme_tokens: { light: paper.tokens }, custom_css: ".x { }", theme_style: "slack" };
+    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", panels: "rounded", theme_tokens: { light: paper.tokens }, custom_css: ".x { }", theme_style: "aubergine" };
     const snap = snapshot(prefs);
     const imported = importTheme(exportTheme("Mine", snap));
     expect(imported.name).toBe("Mine");
