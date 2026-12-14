@@ -133,6 +133,33 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  it("says a missed task in the Now row was missed, keeps it above the Earlier line and reschedules it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 19, 21));
+    const { server, screen } = await mount({
+      preferences: { work_start: "09:00", work_end: "17:00" },
+      tasks: [{ id: "t1", title: "Draft the methods section", status: "planned", scheduled_at: new Date(2026, 10, 3, 10).toISOString(), duration_minutes: 60, tags: [] }],
+      events: [{ id: "e1", title: "Lunch", starts_at: new Date(2026, 10, 3, 12, 30).toISOString(), ends_at: new Date(2026, 10, 3, 13, 30).toISOString(), all_day: false, tags: [] }]
+    });
+
+    expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Draft the methods section");
+    for (const sel of [".tl-until", ".tl-now-when"]) expect(screen.el.querySelector(sel)?.textContent).toMatch(/^Missed · was (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
+    expect(screen.el.querySelector(".tl-now")?.getAttribute("aria-label")).toMatch(/^Missed, was (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
+    expect([...screen.el.querySelectorAll(".tl > li")].map((li) => li.classList.contains("now") ? "now" : li.classList.contains("tl-earlier") ? "earlier" : "other").slice(0, 2)).toEqual(["now", "earlier"]);
+
+    button(screen.el, "Reschedule").click();
+    await vi.waitFor(() => expect(document.querySelector(".tl-slot-at input")).not.toBeNull());
+    const input = document.querySelector<HTMLInputElement>(".tl-slot-at input")!;
+    input.value = "20:00";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLFormElement>(".tl-slot-at")!.requestSubmit();
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").scheduled_at).toBe(new Date(2026, 10, 3, 20).toISOString()));
+    // Planned for later, it leaves the Now row.
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.planned")?.textContent).toContain("Draft the methods section"));
+    expect(screen.el.querySelector(".tl-now-title")).toBeNull();
+    screen.dispose!();
+  });
+
   it("lists tasks that fit no free time and puts one on the timeline from its menu", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));

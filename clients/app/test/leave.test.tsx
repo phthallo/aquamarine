@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { Store } from "../src/store";
 import { pageScreen } from "../src/screens/pages";
+import { note } from "../src/notify";
 import type { Nav } from "../src/screens/shell";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -108,6 +109,15 @@ describe("leaving a workspace", () => {
     expect(deleted || /"kind":"task.delete","id":"t1"/.test(kept), "held delete").toBe(true);
     store.stop();
   }, 15000);
+
+  it.each(paths.slice(0, 3))("on %s, takes down a status note from the workspace left", async (_, leave) => {
+    const s = await setup();
+    note("Added to Mon 21 Dec", "", { label: "Show", run: () => {} });
+    expect(document.getElementById("note")!.hidden).toBe(false);
+    await leave(s);
+    expect(document.getElementById("note")!.hidden).toBe(true);
+    s.store.stop();
+  });
 
   it("keeps a note's text whose save was still waiting on the key check when the workspace was left", async () => {
     const { server, storage, store } = await setup();

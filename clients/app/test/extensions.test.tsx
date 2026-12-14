@@ -536,11 +536,14 @@ describe("install, enable, disable, uninstall", () => {
     const { server, store, host } = await workspace();
     const entry = (await host.index()).find((e) => e.id === "people")!;
     await host.install(entry);
+    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: false });
+
     await host.enable("people");
     await store.flush();
     expect(mints(server, "people")).toBe(1);
-
-    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    await b.store.refresh();
+    for (let i = 0; i < 4; i++) await settle();
     expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: true, running: true });
     const note = await vi.waitFor(() => {
       const el = document.getElementById("note")!;
@@ -569,6 +572,21 @@ describe("install, enable, disable, uninstall", () => {
     expect(tools()).not.toEqual([]);
   });
 
+  it("turns on with no note when installed on a device after another device turned it on", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "people")!;
+    await host.install(entry);
+    await host.enable("people");
+    await store.flush();
+    document.getElementById("note")?.remove();
+
+    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: true, running: true });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(b.events).toEqual([]);
+    expect(document.getElementById("note")?.textContent ?? "").not.toContain("turned on from your other devices");
+  });
+
   it.each([
     ["asks for more scopes than were approved", { scopes: [] as string[], source: "official" }],
     ["came from another source", { scopes: ["read:notes"], source: "folder" }]
@@ -585,6 +603,8 @@ describe("install, enable, disable, uninstall", () => {
     const b = await secondDevice(server, async () => {});
     await vi.waitFor(() => expect(b.host.states()).toMatchObject([{ id: "word-count", enabled: true, running: true, official: true }]));
     expect(mints(server, "word-count")).toBe(1);
+    // Not chosen on this device, so it still says it was turned on elsewhere.
+    await vi.waitFor(() => expect(b.events).toEqual([{ id: "word-count", name: "Word count", enabled: true }]));
 
     await b.host.uninstall("word-count");
     for (let i = 0; i < 4; i++) await settle();
