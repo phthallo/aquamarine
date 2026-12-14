@@ -96,7 +96,7 @@ The click after a drag is ignored so the dragged link does not also open.
 
 **History and undo.** None.
 
-**Containers.** The workspace button opens the workspace menu (a sheet in a narrow window), which lists the workspaces and ends with "New workspace…" and "Workspace settings".
+**Containers.** The workspace button opens the workspace menu (a sheet in a narrow window), which lists the workspaces and ends with "New workspace…", "Workspace settings", and for those allowed "Rename workspace…" and "Delete workspace…".
 
 **Archived and locked state.** Archived pages are not in the tree.
 

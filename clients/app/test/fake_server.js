@@ -341,6 +341,13 @@ export function fakeServer(options = {}) {
       me.account.name = me.accounts[0].name = String(body.workspace || "").trim() || `${body.name}'s workspace`;
       return json({ user: { id: "u1", name: body.name }, accounts: me.accounts }, 201);
     }
+    if (path.startsWith("/accounts/") && method === "PATCH") {
+      const account = me.accounts.find((a) => a.id === path.slice("/accounts/".length));
+      if (!account) return json({ error: "not found" }, 404);
+      account.name = String(body.name).trim();
+      if (me.account.id === account.id) me.account.name = account.name;
+      return json({ id: account.id, name: account.name, onboarded: true });
+    }
     if (path === "/accounts") {
       const account = { id: `a${me.accounts.length + 1}`, name: body.name };
       me.accounts.push(account);

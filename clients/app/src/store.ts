@@ -1281,6 +1281,16 @@ export class Store extends EventTarget {
     await this.switchWorkspace(account.id);
   }
 
+  async renameWorkspace(name: string) {
+    const id = this.accountId;
+    if (!id) return;
+    const account = await this.api.renameWorkspace(id, name);
+    const named = <T extends { id: string }>(a: T) => (a.id === id ? { ...a, name: account.name } : a);
+    this.accounts = this.accounts.map(named);
+    if (this.me) this.me = { ...this.me, account: named(this.me.account), accounts: this.me.accounts.map(named) };
+    this.changed();
+  }
+
   // Deletes the current workspace and moves to another, or to the
   // workspace chooser when none is left.
   async deleteWorkspace(confirmTakedown = false) {
