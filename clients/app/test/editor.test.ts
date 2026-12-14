@@ -713,11 +713,13 @@ describe("a link to a note inserted in the rich editor", () => {
       ["| a |\n| --- |\n| X |\n", "Trip plan", undefined, "| a |\n| --- |\n| [[Trip plan]] |\n", "| a |\n| --- |\n| [Trip plan](Projects/Trip%20plan.md) |\n"]
     ];
     const folders = (t: string) => (t === "Trip plan" ? ["Projects"] : []);
+    // An edited table is written back with its columns padded.
+    const unpadded = (s: string) => s.replace(/ {2,}/g, " ").replace(/-{3,}/g, "---");
     for (const [source, title, words, wiki, markdown] of cases) {
       setLinkStyle("wikilink", folders);
-      expect(insert(source, title, words), title).toBe(wiki);
+      expect(unpadded(insert(source, title, words)), title).toBe(wiki);
       setLinkStyle("markdown", folders);
-      expect(insert(source, title, words), title).toBe(markdown);
+      expect(unpadded(insert(source, title, words)), title).toBe(markdown);
     }
   });
 });

@@ -36,7 +36,7 @@ fn push_unique(out: &mut Vec<String>, value: String) {
 /// `[text](<address> "title")`.
 static MARKDOWN_LINK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"\[(?:[^\]\\\n]|\\.)*\]\( *(?:<([^>\n]*)>|((?:[^\s()]|\([^\s()]*\))+)) *(?:"[^"\n]*" *)?\)"#,
+        r#"\[(?:[^\]\\\n]|\\.)*\]\( *(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))(?:[^\s()]|\([^\s()]*\))*)) *(?:"[^"\n]*" *)?\)"#,
     )
     .unwrap()
 });

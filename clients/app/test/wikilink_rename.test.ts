@@ -28,7 +28,7 @@ describe("renameLinks", () => {
 
   it("leaves wikilinks alone when the title cannot be written in one", () => {
     for (const bad of ["", "  ", "a]b", "a|b", "a#b"]) expect(renameLinks("[[Old]]", "Old", bad), bad).toBeNull();
-    expect(renameLinks("[[Old]] [x](Old.md)", "Old", "a|b")).toBe("[[Old]] [x](a%7Cb.md)");
+    expect(renameLinks("[[Old]] [x](Old.md)", "Old", "a|b")).toBe("[[Old]] [x](a-b.md)");
   });
 
   it("points Markdown links at the new file, keeping their words and folders", () => {

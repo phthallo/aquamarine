@@ -139,11 +139,24 @@ function wikilinksOutside(text: string, hidden: Range[]): WikiMatch[] {
 // outside code and comments, frontmatter included. `%%` in frontmatter
 // opens no comment.
 export function noteWikilinks(source: string): WikiMatch[] {
+  return wikilinksOutside(source, hiddenRanges(source));
+}
+
+// Code, comments and the frontmatter's code, where no link is read.
+function hiddenRanges(source: string): Range[] {
   const fmLength = splitFrontmatter(source)[0].length;
   const code = codeRanges(source.slice(fmLength), fmLength);
   const notComment = merge(fmLength ? [...code, [0, fmLength]] : code);
-  const hidden = merge([...code, ...commentsOutside(source, notComment)]);
-  return wikilinksOutside(source, hidden);
+  return merge([...code, ...commentsOutside(source, notComment)]);
+}
+
+// A note's wikilinks and its Markdown links to notes' files, read in one
+// pass over its code and comments.
+export function noteLinks(source: string) {
+  const hidden = hiddenRanges(source);
+  const wikilinks = wikilinksOutside(source, hidden);
+  const markdown = noteLinksOutside(source, merge([...hidden, ...wikilinks.map((l): Range => [l.from, l.to])]));
+  return { wikilinks, markdown };
 }
 
 // A Markdown link (or image, which embeds) whose address names a note's
@@ -163,7 +176,9 @@ export interface NoteLinkMatch {
 // `[label](address "title")` with one level of parentheses in the address,
 // as Obsidian writes "Report%20(2).md". The address and title are capped,
 // as in the Rust reader, so unclosed ones are not read to the end each time.
-const MD_LINK_AT = /(!?)\[((?:[^\]\\\n]|\\.)*)\]\( *(?:<([^>\n]{0,4096})>|((?:[^\s()]|\([^\s()]*\)){1,4096})) *(?:"[^"\n]{0,4096}" *)?\)/y;
+// As in CommonMark, `<address>` holds no `<`, and an address without the
+// angle brackets cannot start with one.
+const MD_LINK_AT = /(!?)\[((?:[^\]\\\n]|\\.)*)\]\( *(?:<([^<>\n]{0,4096})>|(?!<)((?:[^\s()]|\([^\s()]*\)){1,4096})) *(?:"[^"\n]{0,4096}" *)?\)/y;
 
 function noteLinksOutside(text: string, hidden: Range[]): NoteLinkMatch[] {
   const out: NoteLinkMatch[] = [];
@@ -191,17 +206,6 @@ function noteLinksOutside(text: string, hidden: Range[]): NoteLinkMatch[] {
     return m[0].length;
   });
   return out;
-}
-
-// The Markdown links to notes' files of a note, found where noteWikilinks
-// finds wikilinks.
-export function noteMarkdownLinks(source: string): NoteLinkMatch[] {
-  const fmLength = splitFrontmatter(source)[0].length;
-  const code = codeRanges(source.slice(fmLength), fmLength);
-  const notComment = merge(fmLength ? [...code, [0, fmLength]] : code);
-  const hidden = merge([...code, ...commentsOutside(source, notComment)]);
-  const wikis = wikilinksOutside(source, hidden).map((l): Range => [l.from, l.to]);
-  return noteLinksOutside(source, merge([...hidden, ...wikis]));
 }
 
 // Whether a link title names a file other than a note, as `photo.png` does.
@@ -660,7 +664,8 @@ function fieldsOf(props: Record<string, string>) {
 // The names a note links to, by wikilink or by Markdown link to a note's
 // file, in the order written.
 function linkNames(source: string) {
-  const found = [...noteWikilinks(source), ...noteMarkdownLinks(source)].sort((a, b) => a.from - b.from);
+  const { wikilinks, markdown } = noteLinks(source);
+  const found = [...wikilinks, ...markdown].sort((a, b) => a.from - b.from);
   return new Set(found.map((l) => l.title).filter(Boolean));
 }
 

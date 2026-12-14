@@ -195,7 +195,8 @@ fn link_at(text: &str) -> Option<(usize, Range<usize>, String)> {
         i += 1;
     }
     let dest = if b.get(i) == Some(&b'<') {
-        let end = upto(i + 1, b">\n")?;
+        // CommonMark: no `<` inside, so an unclosed `<` ends at the next one.
+        let end = upto(i + 1, b"<>\n")?;
         if b[end] != b'>' {
             return None;
         }

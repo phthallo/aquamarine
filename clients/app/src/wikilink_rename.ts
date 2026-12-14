@@ -1,9 +1,9 @@
-import { noteMarkdownLinks, noteWikilinks, stripEdges } from "./markdown";
+import { noteLinks, stripEdges } from "./markdown";
 import { encodeSegment, fileName } from "./note_links";
 
 // Rewrites links to a note when it is renamed: [[wikilinks]], found as
 // aquamarine-core's markdown::parse does (see noteWikilinks), and Markdown
-// links to the note's file (see noteMarkdownLinks).
+// links to the note's file (see noteLinks).
 
 // Whether `title` can be written inside [[...]]: `]`, `|` and `#` end a
 // wikilink title.
@@ -23,10 +23,11 @@ export function renameLinks(source: string, oldTitle: string, newTitle: string):
   const old = stripEdges(oldTitle).toLowerCase();
   const oldFile = fileName(oldTitle).toLowerCase();
   const edits: { from: number; to: number; text: string }[] = [];
+  const { wikilinks, markdown } = noteLinks(source);
   if (canLink(newTitle)) {
-    for (const l of noteWikilinks(source)) if (l.title.toLowerCase() === old) edits.push({ from: l.titleFrom, to: l.titleTo, text: next });
+    for (const l of wikilinks) if (l.title.toLowerCase() === old) edits.push({ from: l.titleFrom, to: l.titleTo, text: next });
   }
-  for (const l of noteMarkdownLinks(source)) {
+  for (const l of markdown) {
     const name = l.title.toLowerCase();
     if (name === old || name === oldFile) edits.push({ from: l.nameFrom, to: l.nameTo, text: encodeSegment(fileName(next)) });
   }
