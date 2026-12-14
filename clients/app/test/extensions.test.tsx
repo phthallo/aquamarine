@@ -1611,8 +1611,14 @@ describe("extension tabs", () => {
     expect(page).toContain(`data-image="${photo}"`);
     expect(page).toContain(`data-mentions="${id}"`);
 
-    expect((await host.viewAction("recipes", "recipes", "delete", {}, `${id}/delete`)).path).toBe("");
+    // The photo stays while Undo can still bring the recipe back.
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    expect((await host.viewAction("recipes", "recipes", "delete", {}, id)).path).toBe("");
     expect(server.state.records).toEqual([]);
+    expect(server.state.files).not.toEqual([]);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    vi.useRealTimers();
+    await settle();
     expect(server.state.files).toEqual([]);
 
     await host.disable("recipes");
@@ -2064,7 +2070,7 @@ describe("extension tabs", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 20));
     try {
-      await act("remind", { value: "0" }, ada);
+      await act("remind", { value: "birthday" }, ada);
     } finally {
       vi.useRealTimers();
     }
@@ -2139,11 +2145,15 @@ describe("extension tabs", () => {
 
     await act("log", { kind: "trip", date: "2099-02-01", calendar: "1" }, ada);
     server.state.records.find((r: any) => r.data.kind === "trip")!.data.person_ids = [ada, grace];
-    expect(await act("delete", {}, `${ada}/delete`)).toBe("");
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    expect(await act("delete", {}, ada)).toBe("");
     expect(server.state.records.map((r: any) => r.data.name || r.data.kind || r.data.title || r.data.reason)).toEqual(["Grace", "met", "Board game", "Pizza", "Tickets", "Cab", "trip"]);
     const game = server.state.records.find((r: any) => r.data.title === "Board game")!.data;
     expect([game.person_id, game.person_ids]).toEqual([grace, undefined]);
     expect(server.state.events).toEqual([expect.objectContaining({ record_id: grace, starts_at: expect.stringContaining("2099-0") })]);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    vi.useRealTimers();
+    await settle();
     expect(server.state.files).toEqual([]);
     expect(await host.renderView("people", "people", ada)).toContain("This person was deleted");
   });
