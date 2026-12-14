@@ -597,7 +597,7 @@ function confirmOf(el) {
     title,
     body: el.dataset.confirmBody || null,
     label: el.dataset.confirmLabel || null,
-    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger")
+    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger") || "confirmDanger" in el.dataset
   };
 }
 

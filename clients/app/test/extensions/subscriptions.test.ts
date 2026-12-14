@@ -52,6 +52,7 @@ async function subscriptions(preferences: Record<string, unknown> = {}) {
       return id;
     },
     list: () => host.renderView("subscriptions", "subscriptions", ""),
+    view: (path: string) => host.renderView("subscriptions", "subscriptions", path),
     outcome: (name: string, data: Record<string, unknown>, path = "") => host.viewAction("subscriptions", "subscriptions", name, data, path),
     act: async (name: string, data: Record<string, unknown>, path = "") => (await host.viewAction("subscriptions", "subscriptions", name, data, path)).path
   };
@@ -173,6 +174,13 @@ describe("subscriptions extension", () => {
     await s.list();
     expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Spotify?", due_on: "2026-06-12" })]);
     expect(s.data(id).reminder_task_id).not.toBe(first);
+  });
+
+  it("starts the first subscription in the currency of the workspace's time zone, not the device's locale", async () => {
+    const s = await subscriptions({ timezone: "Asia/Tokyo" });
+    const page = document.createElement("div");
+    page.innerHTML = await s.view("new");
+    expect(page.querySelector<HTMLInputElement>("input[name=currency]")!.value).toBe("JPY");
   });
 
   it("adds up active subscriptions a month and a year per currency, leaving out inactive ones, and lists each as a row", async () => {

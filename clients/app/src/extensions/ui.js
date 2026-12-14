@@ -351,7 +351,8 @@ function doing(a, { key = true } = {}) {
   const ways = [a.action, a.go, a.command].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
   if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command or ask`);
   return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-ask", a.ask === true)
-    + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm);
+    + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm)
+    + (a.confirm ? attr("data-confirm-body", a.body) + attr("data-confirm-label", a.label) + attr("data-confirm-danger", a.danger === true) : "");
 }
 
 function buttonClass(a) {
