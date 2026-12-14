@@ -32,6 +32,40 @@ describe("an old address in the shell", () => {
   });
 });
 
+describe("an unknown address in the shell", () => {
+  it("opens Today, with Today's name on the tab and in the address", async () => {
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/lists";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    expect(location.hash).toBe("#/today");
+    expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Today");
+    expect(root.querySelector('.side nav a[aria-current="page"]')?.textContent).toContain("Today");
+    dispose();
+  });
+});
+
+describe("the sidebar in the shell", () => {
+  it("is entered by Tab at its first control, with the width handle last", async () => {
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const stops = [...root.querySelectorAll<HTMLElement>(".side a[href], .side button, .side [tabindex]:not([tabindex='-1'])")];
+    expect(stops[0]!.getAttribute("aria-label")).not.toBe("Resize sidebar");
+    expect(stops.at(-1)!.getAttribute("aria-label")).toBe("Resize sidebar");
+    dispose();
+  });
+});
+
 describe("a tag chip in the shell", () => {
   it("opens the tag's page, but not while the tag's delete is held", async () => {
     const server = fakeServer({ tasks: [{ id: "a", title: "Water the plants", status: "inbox", position: 1, tags: ["home"] }] });

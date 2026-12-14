@@ -26,7 +26,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, CalendarRange, ChartColumn, Ellipsis, Keyboard, LayoutTemplate, Pencil, Trash2 } from "lucide-solid";
+import { Bug, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutTemplate, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -69,6 +69,9 @@ export interface Screen {
   shortcut?: (e: KeyboardEvent) => boolean;
   // The screen's own actions, listed first in the palette.
   commands?: () => Command[];
+  // Puts focus where typing on the screen starts, such as a note's body.
+  // False when the screen has no such place.
+  focus?: () => boolean;
 }
 
 export interface Nav {
@@ -272,6 +275,15 @@ export function Shell(props: { store: Store }) {
   let screen: Screen | null = null;
   let pendingTitle: string | null = null;
   let pendingParent: string | null = null;
+  // A pick in the palette until the next press: the screen it opens takes focus.
+  let fromPalette = false;
+  const pressed = () => { fromPalette = false; };
+  document.addEventListener("pointerdown", pressed, true);
+  document.addEventListener("keydown", pressed, true);
+  onCleanup(() => {
+    document.removeEventListener("pointerdown", pressed, true);
+    document.removeEventListener("keydown", pressed, true);
+  });
 
   const goNow = (path: string) => { location.hash = `#/${path}`; };
   const opener = clickOpener({
@@ -363,12 +375,14 @@ export function Shell(props: { store: Store }) {
     }
     if (next === route() && screen && !force) return;
     const hadFocus = ws.main.contains(document.activeElement);
+    const arriving = fromPalette;
+    fromPalette = false;
     forgetFocus();
     if (!force && screen?.show?.(next)) {
       setRoute(next);
       ws.setRoute(next);
       ws.main.scrollTop = 0;
-      if (hadFocus) focusScreen(ws.main);
+      arrive(hadFocus, arriving);
       return;
     }
     screen?.dispose?.();
@@ -377,7 +391,13 @@ export function Shell(props: { store: Store }) {
     screen = build(next, ws.activeTab);
     ws.main.replaceChildren(screen.el);
     ws.main.scrollTop = 0;
-    if (hadFocus) focusScreen(ws.main);
+    arrive(hadFocus, arriving);
+  }
+  // Opened from the palette, a screen takes focus where typing starts, else
+  // on its heading, as one opened from a control on the old screen does.
+  function arrive(hadFocus: boolean, fromPalette: boolean) {
+    if (fromPalette && screen?.focus?.()) return;
+    if (hadFocus || fromPalette) focusScreen(ws.main);
   }
 
   function keydown(e: KeyboardEvent) {
@@ -662,6 +682,11 @@ export function Shell(props: { store: Store }) {
         nav.page((await s.weeklyPageFor(start)).id);
       }) },
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: desktop("Mod+T"), run: () => ws.openTab(s.pref("start_page") || "today") },
+      { label: "Close tab", kind: "Do", glyph: SquareX, keys: desktop("Mod+W"), run: () => ws.closeActive() },
+      { label: "Reopen closed tab", kind: "Do", glyph: History, keys: desktop("Mod+Shift+T"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) note("No closed tab to reopen"); } },
+      { label: "Split right", kind: "Do", glyph: Columns2, aliases: ["side by side", "new pane"], run: () => void ws.splitRight() },
+      { label: "Undo", kind: "Do", glyph: Undo2, keys: "Mod+Z", run: () => void undoLast() },
+      { label: "Redo", kind: "Do", glyph: Redo2, keys: "Mod+Shift+Z", run: () => void redoLast() },
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
@@ -690,8 +715,6 @@ export function Shell(props: { store: Store }) {
   // The app-wide shortcuts, from the palette's own entries so the two agree.
   const shortcuts = (): { label: string; keys: string; also?: string | undefined }[] => [
     { label: "Search and commands", keys: paletteKeys(), also: s.aiEnabled ? undefined : "Mod+J" },
-    { label: "Undo", keys: "Mod+Z" },
-    { label: "Redo", keys: "Mod+Shift+Z" },
     { label: "Insert link (editor)", keys: "Mod+Shift+K" },
     ...commands().flatMap((c) => (c.keys ? [{ label: c.label, keys: c.keys }] : []))
   ];
@@ -810,7 +833,6 @@ export function Shell(props: { store: Store }) {
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" classList={{ rail: rail() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
-        <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head" classList={{ stacked: !narrow() && !rail() }}>
           <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
             <Logo size={18} />
@@ -861,6 +883,8 @@ export function Shell(props: { store: Store }) {
           </Show>
           <PageTree store={s} nav={nav} active={activePage()} register={(h) => (tree = h)} />
         </div>
+        {/* Last, so it is the sidebar's last Tab stop rather than its first. */}
+        <SidebarResizer width={sidebar.width()} set={sidebar.set} />
       </aside>
       <main class="content">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
@@ -1014,7 +1038,7 @@ export function Shell(props: { store: Store }) {
         </DialogContent>
       </Dialog>
       <Show when={paletteOpen()}>
-        <Palette store={s} nav={nav} commands={commands} onClose={() => setPaletteOpen(false)} />
+        <Palette store={s} nav={nav} commands={commands} onClose={(picked) => { fromPalette = !!picked; setPaletteOpen(false); }} />
       </Show>
       <Show when={tagMenu()} keyed>{(m) => (
         <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); openTag(m.name); }} />
