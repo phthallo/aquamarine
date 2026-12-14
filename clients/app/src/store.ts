@@ -5,7 +5,8 @@ import { fmtTime, isoDate, setDateFormat } from "./format";
 import { fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
 import { addDays, weekTitle } from "./calendar";
-import { dayOf, validTimezone } from "./zone";
+import { dayOf, instant, validTimezone } from "./zone";
+import { focusMinutes } from "./today_timeline";
 import { CORE, forgetKeyAnswers, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
@@ -3702,10 +3703,14 @@ export class Store extends EventTarget {
     const running = this.runningFocus;
     if (running) return running;
     const task = taskId ? this.tasks.get(this.serverId(taskId)) : null;
-    // A task whose calendar block is under way runs to the block's end.
-    const block = task && taskBlock(task);
     const now = Date.now();
-    const left = block && block.start <= now && block.end > now ? Math.ceil((block.end - now) / 60000) : 0;
+    // From any entry point, focus on a task runs to the end of its span in
+    // Today's Now row; outside it, to the end of its calendar block.
+    const day = this.today?.date;
+    const dayEnd = day ? instant(addDays(day, 1), 0, 0, this.pref("timezone") || undefined).getTime() : undefined;
+    const block = task && taskBlock(task);
+    const left = (task && focusMinutes(task, now, dayEnd, Number(this.pref("default_task_minutes")) || 30))
+      || (block && block.start <= now && block.end > now ? Math.ceil((block.end - now) / 60000) : 0);
     const minutes = Math.min(240, Math.max(1, plannedMinutes || left || task?.duration_minutes || this.focusMinutes));
     const session: FocusSession = {
       id: localId(), task_id: task?.id || null, task_title: task?.title || null, task_scheduled_at: task?.scheduled_at || null,

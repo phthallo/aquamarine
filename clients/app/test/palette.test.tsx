@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -127,6 +127,20 @@ describe("command palette", () => {
     await wait(50);
     expect(store.pages.get("p1")!.archived_at).toBeTruthy();
     expect(location.hash).toBe("#/pages");
+  });
+
+  it("starts focus on the task under way until the end time set for it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 23, 54));
+    try {
+      const { server, store } = await boot({ tasks: [{ id: "t1", title: "Late call", status: "planned", scheduled_at: new Date(2026, 10, 3, 23, 30).toISOString(), scheduled_end: new Date(2026, 10, 4, 0, 30).toISOString(), tags: [] }] });
+      await run("start focus session");
+      await vi.waitFor(() => expect(store.runningFocus).not.toBeNull());
+      await store.flush();
+      expect(server.state.focusSessions[0]).toMatchObject({ task_id: "t1", planned_minutes: 36 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

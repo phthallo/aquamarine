@@ -132,7 +132,7 @@ Each answer or button writes the task as described above, through the outbox ([r
 
 **Notifications and webhooks.** A notification link `today` opens this screen ([notifications](../shell/notifications.md)). The daily email's link opens Today.
 
-**Preferences.** "Start page"; "Week starts"; "Default task length" (the length used for a task with none); the "Workday" start, end and days; "Timezone".
+**Preferences.** "Start page"; "Week starts"; "Default task length" (the length used for a task with neither a length nor an end time); the "Workday" start, end and days; "Timezone".
 
 ## Edge cases
 
