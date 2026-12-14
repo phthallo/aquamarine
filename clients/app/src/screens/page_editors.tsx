@@ -363,8 +363,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         { label: "Divider", run: (v: RichView) => insertBlock("divider")(v.state, v.dispatch) },
         { label: "Code block", run: (v: RichView) => insertBlock("code")(v.state, v.dispatch) }
       ] : []),
-      { label: "Callout", run: (v) => runFormat(v, "callout") },
-      { label: "Task list", run: (v) => runFormat(v, "task") },
+      // These formats toggle, so they leave the list where the caret already has them.
+      ...(["callout", "task"] as const).filter((f) => !view || !active(view.state, f)).map((f) => ({ label: f === "callout" ? "Callout" : "Task list", run: (v: RichView) => runFormat(v, f) })),
       ...(props.references ? linkTriggers(props.references) : [])
     ];
     const q = inserting()?.query.trim().toLowerCase() ?? "";
