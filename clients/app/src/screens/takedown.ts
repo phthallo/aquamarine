@@ -1,4 +1,5 @@
 import type { Store } from "~/store";
+import { noteTitle } from "~/format";
 import type { Page } from "~/types";
 import { confirm } from "./confirm";
 
@@ -18,13 +19,13 @@ export function shortList(items: string[], max = 3) {
 // to the options for `store.archivePage`, or null when the user backs out.
 export async function confirmArchive(store: Store, page: Page): Promise<{ confirmTakedown: boolean } | null> {
   if (!page.publication?.live) return { confirmTakedown: false };
-  const linkers = publishedLinkers(store, page).map((p) => `“${p.title}”`);
+  const linkers = publishedLinkers(store, page).map((p) => `“${noteTitle(p)}”`);
   const lines = [
     `${store.publicUrl(page.publication)} stops working.`,
     linkers.length ? `Links to it from ${shortList(linkers)} turn grey.` : "",
     "Restoring it from Archived puts it back online."
   ];
-  const ok = await confirm(`Archive “${page.title || "Untitled"}” and unpublish it?`, {
+  const ok = await confirm(`Archive “${noteTitle(page)}” and unpublish it?`, {
     body: lines.filter(Boolean).join(" "), action: "Archive and unpublish", danger: true
   });
   return ok ? { confirmTakedown: true } : null;

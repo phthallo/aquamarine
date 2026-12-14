@@ -1,6 +1,7 @@
 import { For, Show, children, createMemo, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { noteTitle } from "../format";
 import type { Page } from "../types";
 import { tagChipClass } from "../views/task_views";
 import { Button } from "~/ui/button";
@@ -139,7 +140,7 @@ export function PageLinkField(props: { store: Store; id: string; value: string; 
         <Show when={props.value === NEW_PAGE}>
           <option value={NEW_PAGE} selected>New: {props.newTitle().trim() || "Untitled"}</option>
         </Show>
-        <For each={pages()}>{(p) => <option value={p.id} selected={p.id === props.value}>{p.title || "Untitled"}</option>}</For>
+        <For each={pages()}>{(p) => <option value={p.id} selected={p.id === props.value}>{noteTitle(p)}</option>}</For>
       </select>
       <Show when={props.value} fallback={<Button type="button" size="sm" variant="outline" onClick={() => props.onChange(NEW_PAGE)}>New</Button>}>
         <Show when={props.onOpen}>{(open) => <Button type="button" size="sm" variant="outline" onClick={() => open()(props.value)}>Open</Button>}</Show>

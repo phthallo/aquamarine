@@ -116,7 +116,7 @@ After any of these the user is on the daily note, or on the screen they were on 
 
 **Notifications and webhooks.** Making the note fires `page.created`. Editing it fires `page.updated`.
 
-**Preferences.** The date format preference does not change the title, which is always the ISO date. "Start page" and other preferences do not apply.
+**Preferences.** The date format preference does not change the stored title, which is always the ISO date. Wherever a note's title shows in a row (the page tree, search results, the command palette, backlinks, tabs, link pickers, graph labels, dialogs and undo notes), a title that is an ISO date shows as that date in the chosen date format, as a link to the note does: "21 Nov", "Nov 21", "21/11/2026", "11/21/2026" or "2026-11-21". The year is added to "21 Nov" and "Nov 21" when the date is not in this year. The title field in the editor still shows the ISO date. Link pickers and the palette find the note by either form, and inserted links keep the ISO title. "Start page" and other preferences do not apply.
 
 ## Edge cases
 
@@ -143,6 +143,6 @@ After any of these the user is on the daily note, or on the screen they were on 
 - **Not confirmed.** What the screen shows when the user navigates away before the answer; whether a template note in a section matches; the effect of two "Daily note" templates.
 - The code finds today's note by title anywhere and uses the folder only when making one.
 - **Product call.** Whether the daily note should be a per-user note rather than a shared one.
-- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` case `pages/daily`; `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down" and "files a daily note made on this device under a folder, never a note titled like the folder"; `clients/app/test/extensions.test.tsx` "makes the daily note on this device, since the server cannot find it by its encrypted title". No kept test covers the sidebar button, the palette entry or the Notes screen button, the template being used on the server path, or an archived "Daily notes" folder.
+- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` case `pages/daily`; `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down" and "files a daily note made on this device under a folder, never a note titled like the folder"; `clients/app/test/extensions.test.tsx` "makes the daily note on this device, since the server cannot find it by its encrypted title"; `clients/app/test/format.test.js` "titles a daily note by its date in the … format" (all five date formats); `clients/app/test/note_titles.test.ts` (link picker matches by either form). No kept test covers the sidebar button, the palette entry or the Notes screen button, the template being used on the server path, or an archived "Daily notes" folder.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

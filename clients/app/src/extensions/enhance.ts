@@ -4,6 +4,7 @@
 import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./host";
+import { noteTitle } from "../format";
 import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
 
@@ -59,9 +60,9 @@ export function suggestions(store: Store, kind: string, text: string, exclude: s
   const needle = text.trim().replace(/^#/, "").toLowerCase();
   if (kind === "note") {
     return store.pageList
-      .filter((p) => !needle || (p.title || "").toLowerCase().includes(needle))
+      .filter((p) => !needle || (p.title || "").toLowerCase().includes(needle) || noteTitle(p).toLowerCase().includes(needle))
       .slice(0, SUGGESTIONS)
-      .map((p) => ({ value: p.id, label: p.title || "Untitled" }));
+      .map((p) => ({ value: p.id, label: noteTitle(p) }));
   }
   if (kind === "folder") {
     return [...store.pages.values()]
@@ -147,7 +148,7 @@ export function prepareHtml(html: string, store: Store | null) {
   drawIcons(root);
   root.querySelectorAll<HTMLInputElement>("input[data-picker=note]").forEach((input) => {
     input.removeAttribute("data-label");
-    if (store && PAGE_ID.test(input.value)) input.dataset.label = store.pages.get(input.value)?.title || "Untitled";
+    if (store && PAGE_ID.test(input.value)) input.dataset.label = noteTitle(store.pages.get(input.value));
   });
   // A folder that is gone or archived leaves the box empty.
   root.querySelectorAll<HTMLInputElement>("input[data-picker=folder]").forEach((input) => {

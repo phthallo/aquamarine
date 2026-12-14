@@ -5,6 +5,7 @@
 // "aquamarine/routine-<id>".
 import type { Store } from "./store";
 import type { Page } from "./types";
+import { noteTitle } from "./format";
 import { hostFor, type ReferenceEntry, type ReferenceMatch } from "./extensions/host";
 import { referencesIn } from "./references";
 import { keysFor } from "./collection_keys";
@@ -35,7 +36,7 @@ export interface Backlink { ref: string; label: string; kind: Exclude<CoreKind, 
 export async function coreLabel(store: Store, kind: CoreKind, id: string): Promise<string | null> {
   if (kind === "note") {
     const page = store.pages.get(id);
-    return page && !page.archived_at ? page.title || "Untitled" : null;
+    return page && !page.archived_at ? noteTitle(page) : null;
   }
   if (kind === "task") {
     const task = store.tasks.get(id) ?? await fetched(`task-${id}`, () => store.api.task(id));
@@ -133,7 +134,7 @@ export function coreSuggestions(store: Store, text: string, exclude: string[]) {
 function coreOfKind(store: Store, kind: CoreKind, text: string): { id: string; label: string }[] {
   const needle = text.trim().toLowerCase();
   const hit = (title: string | null | undefined): title is string => !!title && (!needle || title.toLowerCase().includes(needle));
-  if (kind === "note") return store.pageList.filter((p) => (p.kind ?? "page") === "page" && !p.archived_at && hit(p.title)).map((p) => ({ id: p.id, label: p.title! }));
+  if (kind === "note") return store.pageList.filter((p) => (p.kind ?? "page") === "page" && !p.archived_at && (hit(p.title) || hit(noteTitle(p)))).map((p) => ({ id: p.id, label: noteTitle(p) }));
   if (kind === "task") return [...store.tasks.values()].filter((t) => t.status !== "done" && hit(t.title)).map((t) => ({ id: t.id, label: t.title }));
   if (kind === "project") return store.projectList.filter((p) => hit(p.name)).map((p) => ({ id: p.id, label: p.name }));
   if (kind === "routine") return store.routineList.filter((r) => hit(r.name)).map((r) => ({ id: r.id, label: r.name }));
@@ -177,7 +178,7 @@ async function sealedEventsLinking(store: Store, ref: string): Promise<Backlink[
 export async function linkedFrom(store: Store, ref: string, onPart?: (links: Backlink[]) => void): Promise<Backlink[] | null> {
   const host = hostFor(store);
   const parts: Promise<Backlink[]>[] = [
-    notesLinking(store, ref).then((notes) => notes.map((p) => ({ ref: coreRef("note", p.id), label: p.title || "Untitled", kind: "note" as const }))),
+    notesLinking(store, ref).then((notes) => notes.map((p) => ({ ref: coreRef("note", p.id), label: noteTitle(p), kind: "note" as const }))),
     store.api.tasksLinking(ref).then((tasks) => tasks.map((t) => ({ ref: coreRef("task", t.id), label: t.title, kind: "task" as const }))),
     store.api.eventsLinking(ref).then((events) => events.filter((e) => e.title).map((e) => ({ ref: coreRef("event", e.id), label: e.title, kind: "event" as const }))),
     sealedEventsLinking(store, ref),
