@@ -492,6 +492,7 @@ fn recurring(environment: &str) -> Vec<Recurring> {
         ("instance_stats", jobs::INSTANCE_STATS, Every::DayAt(0)),
         ("workflows", jobs::WORKFLOWS_DUE, Every::Minutes(1)),
         ("reminders", jobs::REMINDERS_DUE, Every::Minutes(1)),
+        ("focus_extend", jobs::FOCUS_EXTEND_DUE, Every::Minutes(1)),
     ];
     let count = match environment {
         "production" => all.len(),
