@@ -5,6 +5,7 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { todayScreen } from "../src/screens/today";
 import type { Nav } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
+import { watchFocus } from "../src/focus_return";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!;
@@ -305,6 +306,32 @@ describe("today timeline", () => {
     expect([...card()!.querySelectorAll("span")].map((s) => s.textContent)).toEqual(["Apple pie", "example.com"]);
     screen.dispose!();
     store.stop();
+  });
+
+  it("names the Now row and each Do now, and keeps a keyboard Done's focus on the next task's Done", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+    // The shell watches focus for every screen.
+    const stop = watchFocus();
+    const { server, screen } = await mount({
+      preferences: { work_start: "09:00", work_end: "17:00" },
+      tasks: [
+        { id: "t1", title: "Send invoice", status: "planned", due_on: "2026-11-03", duration_minutes: 30, tags: [] },
+        { id: "t2", title: "Tidy desk", status: "planned", due_on: "2026-11-04", duration_minutes: 15, tags: [] }
+      ]
+    });
+    expect(screen.el.querySelector(".tl-now")!.getAttribute("aria-label")).toBe("Now, until 10:30");
+    expect(button(screen.el, "Do now: Tidy desk")).toBeDefined();
+
+    const done = button(screen.el, "Done");
+    done.focus();
+    // A click with no pointer, as Enter gives.
+    done.click();
+    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done"));
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Tidy desk"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(screen.el, "Done")));
+    stop();
+    screen.dispose!();
   });
 });
 
