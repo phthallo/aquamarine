@@ -865,15 +865,18 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree .star { color: var(--warn); font-size: var(--text-sm); }
 
 
-/* Content pages. The header spans the pane on every screen, so the title and
-   actions stay put when switching screens; --page-max caps only the content. */
+/* Content pages. --page-max caps the header and the content alike, so the
+   header's actions end where the content does; a full-bleed screen (.wide)
+   sets it to none. */
 :root { --reading-max: 712px; }
 .page { --page-max: var(--reading-max); padding: 32px 24px 96px; }
-:where(.page > :not(header)) { max-width: var(--page-max); }
+:where(.page > *) { max-width: var(--page-max); }
 /* An extension view draws its header inside its frame, which gets this
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
-:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(.ext-empty)) { max-width: var(--reading-max); }
+/* An empty state spans the pane, so its header does too. */
+.ext-html:has(> .ext-empty) > header { max-width: none; }
 .ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
