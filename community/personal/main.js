@@ -117,77 +117,91 @@ function readParagraphs(notes) {
 // per-member "About me" goes here for a workspace with more than one member,
 // where the assistant skips the memory note; the SDK tells neither yet.
 function introduction(memory) {
-  if (!memory) return html`<p class="personal-lead"><button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`;
+  if (!memory) return html`<p class="ext-lede"><button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`;
   const read = paragraphOf(memory);
-  const long = read?.long ? html`<p class="personal-hint">The assistant reads the first 2,000 characters.</p>` : null;
-  return html`<button type="button" class="personal-lead personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button>${long}`;
+  const long = read?.long ? html`<p class="muted">The assistant reads the first 2,000 characters.</p>` : null;
+  return html`<p class="ext-lede"><button type="button" class="personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button></p>${long}`;
 }
 
-function row(note, compact) {
-  const title = html`<strong>${note.title || "Untitled"}</strong>`;
-  if (compact) return html`<li><button type="button" class="personal-row" data-note="${note.id}">${title}</button></li>`;
+function row(note) {
   const read = paragraphOf(note);
-  const date = note.updated_at ? ui.date(note.updated_at) : null;
   const para = read?.text ? html`<span class="personal-para">${read.text}</span>` : null;
-  return html`<li><button type="button" class="personal-row" data-note="${note.id}"><span class="personal-row-head">${title}${date}</span>${para}</button></li>`;
+  return html`<li><button type="button" class="personal-row" data-note="${note.id}"><strong>${note.title || "Untitled"}</strong>${para}</button></li>`;
+}
+
+// Whether Update now may start a run. A second run started while one is due,
+// running or has changes waiting would write the same pages again.
+function updatable(status) {
+  return !!status?.enabled && !status.due && status.last_run?.status !== "running" && !status.waiting;
 }
 
 // The "Update Personal pages" workflow's state, from `workflows.status`.
-// `undefined` means the status could not be read, such as offline. Changes
-// its runs proposed that wait for the person add a second text button.
-function statusLine(status) {
+// `undefined` means the status could not be read, such as offline, and the
+// block is left out. Changes its runs proposed that wait for the person add
+// a text button.
+function updateStatus(status) {
   if (status === undefined) return null;
   const count = status?.waiting || 0;
   const waiting = count
     ? html` <button type="button" class="ext-link" data-action="review_changes">${count === 1 ? "1 change waiting" : `${count.toLocaleString()} changes waiting`}</button>`
     : "";
   const button = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
-  const line = (text, action) => html`<p class="personal-hint personal-status">${text}${action}${waiting}</p>`;
-  if (status === null) return line("Keep these pages updated from your notes.", button("turn_on", "Turn on"));
-  if (!status.enabled) return line("Paused.", button("turn_on", "Resume"));
+  const block = (text, action = "") => html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">${text}${action}${waiting}</p></section>`;
+  if (status === null) return block("Keep these pages updated from your notes.", button("turn_on", "Turn on"));
+  if (!status.enabled) return block("Paused.", button("turn_on", "Resume"));
   const last = status.last_run;
-  // A second run started while one is due, running or has changes waiting
-  // would write the same pages again.
-  const update = status.due || last?.status === "running" || count > 0 ? "" : button("update_now", "Update now");
-  if (last?.status === "running") return line("Updating now.", "");
-  if (status.due && status.runs_on === "device") return line("Runs the next time the app is open.", update);
-  if (last?.status === "failed") return line(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`, update);
-  if (last?.status === "cancelled") return line("The last update was stopped.", update);
-  if (last?.status === "done") return line(html`Updated ${ui.date(last.at, { relative: true })}.`, update);
-  return line("Updates once a day.", update);
+  if (last?.status === "running") return block("Updating now.");
+  if (status.due && status.runs_on === "device") return block("Runs the next time the app is open.");
+  if (last?.status === "failed") return block(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`);
+  if (last?.status === "cancelled") return block("The last update was stopped.");
+  if (last?.status === "done") return block(html`Updated ${ui.date(last.at, { relative: true })}.`);
+  return block("Updates once a day.");
 }
 
-function moveLines(old) {
+// The SDK reads only Personal's own records, so People's are reached by
+// opening People.
+function closePeople() {
+  return html`<section class="section personal-people"><h2>People close to you</h2><p>What someone is to you is kept on their page in People. <button type="button" class="ext-link" data-action="close_people">Open People</button></p></section>`;
+}
+
+function moveNotice(old) {
   const pages = old.pages.length + old.briefing.length;
+  if (!pages && !old.relationships.length) return null;
   const failed = unmoved ? ` ${plural(unmoved, "page")} could not be moved last time.` : "";
-  const move = pages ? html`<p class="personal-hint">Move ${plural(pages, "old page")} into notes.${failed} <button type="button" class="ext-link" data-action="move">Move</button></p>` : null;
-  const copy = old.relationships.length ? html`<p class="personal-hint">${plural(old.relationships.length, "old relationship")} to copy into People. <button type="button" class="ext-link" data-go="relationships">Show</button></p>` : null;
-  return html`${move}${copy}`;
+  const move = pages ? html`Move ${plural(pages, "old page")} into notes.${failed} <button type="button" class="ext-link" data-action="move">Move</button>` : "";
+  const copy = old.relationships.length ? html`${pages ? " " : ""}${plural(old.relationships.length, "old relationship")} to copy into People. <button type="button" class="ext-link" data-go="relationships">Show</button>` : "";
+  return html`<p class="ext-notice">${move}${copy}</p>`;
 }
 
-function indexPage(notes, old, size, status) {
-  const compact = size === "compact";
+function indexPage(notes, old, status) {
   const mine = notes.filter(isPage);
   const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
-  const menu = ui.overflowMenu([{ label: "New page", icon: "plus", action: "new_page", key: "n", primary: true, collapse: "never" }]);
   const memory = memoryNote(notes);
-  const lead = !sections.length && !memory
-    ? html`<p class="personal-lead">Notes tagged personal show here by theme, year and project. <button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`
-    : introduction(memory);
-  const groups = sections.map(([label, of]) => html`<section class="section"><h2>${label}</h2><ul class="personal-rows">${of.map((n) => row(n, compact))}</ul></section>`);
-  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>${statusLine(status)}${moveLines(old)}${lead}${groups}` +
-    html`<ul class="personal-rows personal-people"><li><button type="button" class="personal-row" data-action="close_people"><strong>People close to you</strong></button></li></ul>`;
+  const always = (label, action) => ({ label, action, collapse: "always" });
+  const menu = ui.overflowMenu([
+    { label: "New page", icon: "plus", action: "new_page", key: "n", primary: true, collapse: "never" },
+    ...(memory ? [] : [always("Write memory note", "write_memory")]),
+    ...(updatable(status) ? [always("Update now", "update_now")] : []),
+    // workflows.open needs the workflow set up.
+    ...(status ? [always("Daily update settings", "review_changes")] : []),
+    always("Folder for new pages", "folder_settings")
+  ]);
+  const groups = sections.length
+    ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map(row)}</ul></section>`)
+    : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p><button type="button" class="btn" data-action="new_page">New page</button></div>`;
+  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
+    html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople()}${updateStatus(status)}</aside></div>`;
 }
 
 function relationshipsPage(relationships) {
   const rows = relationships.map((r) => {
     const since = r.data.since ? `, since ${r.data.since}` : "";
     const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
-    return html`<li class="personal-copy"><p class="personal-row-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="personal-hint">${r.data.kind}${since}</p>${summary}</li>`;
+    return html`<li class="personal-copy"><p class="personal-copy-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="muted">${r.data.kind}${since}</p>${summary}</li>`;
   });
-  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="personal-hint">Nothing left to copy.</p>`;
+  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="muted">Nothing left to copy.</p>`;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Old relationships</h1></header>` +
-    html`<p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}`;
+    html`<div class="personal-page"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
 }
 
 // Conversion -----------------------------------------------------------------
@@ -269,7 +283,8 @@ aquamarine.views.register({
   id: "personal",
   name: "Personal",
   icon: "book",
-  async render({ path, size }) {
+  wide: true,
+  async render({ path }) {
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
@@ -278,8 +293,8 @@ aquamarine.views.register({
       oldRecords().catch(() => none),
       aquamarine.workflows.status(WORKFLOW).catch(() => undefined)
     ]);
-    await readParagraphs([memoryNote(notes), ...(size === "compact" ? [] : notes.filter(isPage))]);
-    return indexPage(notes, old, size, status);
+    await readParagraphs([memoryNote(notes), ...notes.filter(isPage)]);
+    return indexPage(notes, old, status);
   },
   async action(name, data) {
     if (name === "new_page") {

@@ -67,7 +67,7 @@ export interface Installed {
 
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
-export interface ViewEntry { extensionId: string; id: string; name: string; icon: string }
+export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
 // `saved` is the name written into the note when it must not be the title.
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
@@ -941,7 +941,7 @@ export class ExtensionHost extends EventTarget {
         if (!KIND.test(id)) throw new Error("view id must be lowercase letters, digits and dashes");
         if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
         const icon = VIEW_ICONS.includes(String(d.icon)) ? String(d.icon) : "box";
-        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon });
+        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true });
       } else if (what === "command") {
         const id = str(d.id, "command id");
         if (!KIND.test(id)) throw new Error("command id must be lowercase letters, digits and dashes");

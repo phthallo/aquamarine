@@ -677,7 +677,10 @@ export function runFrame(root, port, keys, own) {
 
   port.onMessage((m) => {
     if (!m || typeof m !== "object") return;
-    if (m.t === "render") render(String(m.html));
+    if (m.t === "render") {
+      root.parentElement?.classList.toggle("ext-wide", m.wide === true);
+      render(String(m.html));
+    }
     else if (m.t === "style") { style(m); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;

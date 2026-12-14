@@ -829,7 +829,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* An extension view draws its header inside its frame, which gets this
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
-:where(.ext-view-body > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+.ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
@@ -2786,22 +2787,33 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 :is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
 
 /* Personal extension */
-.personal-lead { display: block; margin: 0 0 24px; max-width: 65ch; font-size: var(--text-md); line-height: 1.55; color: var(--ink-2); }
-button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { button.personal-lead:hover { color: var(--ink); } }
-.personal-hint { margin: 0 0 12px; font-size: var(--text-sm); color: var(--ink-3); }
-.personal-lead + .personal-hint { margin-top: -16px; margin-bottom: 24px; }
+.personal-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; }
+.personal-main > .ext-lede { margin: 0 0 28px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
+.personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
+.personal-main > .muted { margin: 0 0 28px; font-size: var(--text-sm); }
+.personal-memory { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .personal-rows { list-style: none; margin: 0; padding: 0; }
-.personal-row { display: flex; flex-direction: column; gap: 2px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.personal-rows > li { display: flex; }
+.personal-row { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .personal-row:hover { background: var(--state-hover); } }
-.personal-row-head { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin: 0; }
-.personal-row-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.personal-row-head time { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.personal-row-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-row > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
-.personal-people { margin-top: 24px; }
+.personal-side > .section { margin: 0 0 24px; }
+.personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+@container ext-view (width < 900px) {
+  .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .personal-para { -webkit-line-clamp: 1; }
+  .personal-side > .section:first-child { margin-top: 28px; }
+  .personal-side > .personal-update { margin: 32px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+  .personal-update > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .personal-update p { color: var(--ink-3); }
+}
+/* The view is wide for the index; its other paths keep the reading width. */
+.personal-page { max-width: var(--reading-max); }
 .personal-copy { padding: 8px 0 16px; }
-.personal-copy .personal-hint { margin: 2px 0 6px; }
+.personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
+.personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
 .personal-copy .personal-para { display: block; white-space: pre-wrap; }
 
 /* Pane-sized layout. Every screen sits in a tile (see the toolkit rules

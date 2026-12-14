@@ -129,7 +129,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   createEffect(on(html, (markup) => {
     const h = host();
     if (markup === null || !h) return;
-    ensureFrame(h).post({ t: "render", html: markup });
+    ensureFrame(h).post({ t: "render", html: markup, wide: entry()?.wide === true });
   }));
   onCleanup(() => frame?.destroy());
 
@@ -171,7 +171,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   onCleanup(() => window.removeEventListener("keydown", key));
 
   return (
-    <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
+    <div ref={body} class="ext-view-body" classList={{ "ext-wide": entry()?.wide === true }} aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       <Show when={entry()} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
         <ExtensionProposals store={props.store} extensionId={props.extensionId} />

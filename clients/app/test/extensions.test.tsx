@@ -1536,7 +1536,7 @@ describe("extension tabs", () => {
     const { host, server, store } = await community("recipes");
     expect(server.state.extensions.recipes).toMatchObject({ name: "Recipes", collections: { recipes: { schema: { required: ["name", "steps"] } } } });
     expect(server.state.extensions.recipes.tools.map((t: any) => t.name)).toEqual(["import", "list", "get", "update"]);
-    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat" }]);
+    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false }]);
 
     // Moving "Cream together" above the preheat note goes through the redrawn
     // form; "Beat in" must follow it to its new number for the table to match.
@@ -1611,26 +1611,23 @@ describe("extension tabs", () => {
     }) as typeof server.fetch;
     const render = async (size?: "compact") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "", size)); return el; };
     const texts = (el: Element, selector: string) => [...el.querySelectorAll(selector)].map((n) => n.textContent!.trim());
-    const rows = (el: Element) => [...el.querySelectorAll("section")].map((s) => [s.querySelector("h2")!.textContent, [...s.querySelectorAll("[data-note]")].map((b) => [b.querySelector("strong")!.textContent, b.querySelector(".personal-para")?.textContent ?? null])]);
+    const rows = (el: Element) => [...el.querySelectorAll(".personal-main section")].map((s) => [s.querySelector("h2")!.textContent, [...s.querySelectorAll("[data-note]")].map((b) => [b.querySelector("strong")!.textContent, b.querySelector(".personal-para")?.textContent ?? null])]);
 
     const first = await render();
     expect(first.querySelector(".personal-memory")!.getAttribute("data-note")).toBe(memory);
     expect(first.querySelector(".personal-memory")!.textContent).toBe("I climb with Anna and write code at night.");
     expect(rows(first)).toEqual([
-      ["Themes", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", null]]],
-      ["Years", [["2025", "Stayed."], ["2024", "Moved."]]],
-      ["Projects", [["Aquamarine", "Notes app."]]]
+      ["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", null]]],
+      ["Years 2", [["2025", "Stayed."], ["2024", "Moved."]]],
+      ["Projects 1", [["Aquamarine", "Notes app."]]]
     ]);
-    expect(first.querySelectorAll("section [data-note] time")).toHaveLength(6);
     expect([...first.querySelectorAll(".personal-people [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["close_people"]);
 
     const version = store.extensionRecordsVersion;
     release();
     await vi.waitFor(() => expect(store.extensionRecordsVersion).toBeGreaterThan(version));
-    expect(rows(await render())[0]).toEqual(["Themes", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
-    const compact = await render("compact");
-    expect(compact.querySelectorAll(".personal-para, time")).toHaveLength(0);
-    expect(texts(compact, "section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
+    expect(rows(await render())[0]).toEqual(["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
+    expect(texts(await render("compact"), ".personal-main section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
 
     // People's list filters live inside People, so the row opens its list as it is.
     const opened: string[] = [];
@@ -1687,7 +1684,7 @@ describe("extension tabs", () => {
       return serve(url, init);
     }) as typeof server.fetch;
 
-    expect(texts(await render(), ".personal-hint:not(.personal-status)")).toEqual(["Move 3 old pages into notes. Move", "1 old relationship to copy into People. Show"]);
+    expect(texts(await render(), ".ext-notice")).toEqual(["Move 3 old pages into notes. Move 1 old relationship to copy into People. Show"]);
     await host.viewAction("personal", "personal", "move", {}, "");
     expect(notesTitled("Sleep").map((p: any) => p.body)).toEqual([
       "My own sleep note.",
@@ -1695,7 +1692,7 @@ describe("extension tabs", () => {
     ]);
     expect(notesTitled("memory").map((p: any) => p.body)).toEqual(["I write code.\n\nYou climb.\n"]);
     expect(server.state.records.map((r: any) => r.id)).toEqual([year, anna]);
-    expect(texts(await render(), ".personal-hint:not(.personal-status)")[0]).toBe("Move 1 old page into notes. 1 page could not be moved last time. Move");
+    expect(texts(await render(), ".ext-notice")).toEqual(["Move 1 old page into notes. 1 page could not be moved last time. Move 1 old relationship to copy into People. Show"]);
 
     refuse = false;
     await host.viewAction("personal", "personal", "move", {}, "");
@@ -1704,7 +1701,7 @@ describe("extension tabs", () => {
 
     const copy = await render("relationships");
     expect(copy.querySelector(".ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
-    expect(texts(copy, ".personal-copy .personal-hint")).toEqual(["best friend, since 2019"]);
+    expect(texts(copy, ".personal-copy .muted")).toEqual(["best friend, since 2019"]);
     expect(texts(copy, ".personal-copy .personal-para")).toEqual(["Met at uni.\nStill close."]);
     plainRefused = true;
     await expect(host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships")).rejects.toThrow("Not removed, because it could not be put back: notes are end-to-end encrypted");
@@ -1716,7 +1713,7 @@ describe("extension tabs", () => {
     await host.viewAction("personal", "personal", "undo_remove", {}, "relationships");
     expect(server.state.records.map((r: any) => [r.id, r.data.kind])).toEqual([[anna, "best friend"]]);
     await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
-    expect(texts(await render(), ".personal-hint:not(.personal-status)")).toEqual([]);
+    expect(texts(await render(), ".ext-notice")).toEqual([]);
   });
 
   it("shows how the Update Personal pages workflow stands on the index, and turns it on, resumes it and runs it on this device", async () => {
@@ -1726,30 +1723,31 @@ describe("extension tabs", () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
       const line = el.querySelector(".personal-status");
-      return line ? [line.textContent!.trim(), [...line.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action"))] : null;
+      const menu = [...el.querySelectorAll(".ext-more-items [data-action]")].map((b) => b.getAttribute("data-action"));
+      return line ? [line.textContent!.trim(), [...line.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
     };
     const ensures = () => server.state.requests.filter((r: any) => r.method === "PUT" && r.path === "/workflows/extensions/personal/daily").length;
 
-    expect(await status()).toEqual(["Keep these pages updated from your notes. Turn on", ["turn_on"]]);
+    expect(await status()).toEqual(["Keep these pages updated from your notes. Turn on", ["turn_on"], false]);
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
     expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: true, enabled: true, extension: { id: "personal", key: "daily" } });
-    expect(await status()).toEqual(["Updates once a day. Update now", ["update_now"]]);
+    expect(await status()).toEqual(["Updates once a day.", [], true]);
 
     const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();
-    // No Update now while a run is due or running, so two runs never write the same pages.
-    const states: [Record<string, unknown>, string | RegExp, string[]][] = [
+    // No Update now while a run is due, running or paused, so two runs never write the same pages.
+    const states: [Record<string, unknown>, string | RegExp, string[], boolean][] = [
       // "yesterday" when the test runs in the first five minutes of the day.
-      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\. Update now$/, ["update_now"]],
-      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401. Update now", ["update_now"]],
-      [{ due: true }, "Runs the next time the app is open.", []],
-      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", []],
-      [{ enabled: false }, "Paused. Resume", ["turn_on"]]
+      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\.$/, [], true],
+      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", [], true],
+      [{ due: true }, "Runs the next time the app is open.", [], false],
+      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", [], false],
+      [{ enabled: false }, "Paused. Resume", ["turn_on"], false]
     ];
-    for (const [fields, text, actions] of states) {
+    for (const [fields, text, actions, update] of states) {
       Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
-      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), actions]);
+      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), actions, update]);
     }
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect([ensures(), workflow.enabled]).toEqual([2, true]);
@@ -1759,7 +1757,7 @@ describe("extension tabs", () => {
     host.open = (route) => opened.push(route);
     for (const [waiting, text] of [[1, "1 change waiting"], [1200, "1,200 changes waiting"]] as const) {
       Object.assign(workflow, { waiting });
-      expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"]]);
+      expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"], false]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
     expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);
