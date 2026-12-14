@@ -356,11 +356,14 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
                     <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
-                    <Show when={missed()}>
+                    {/* Missed, "Later today" leads the Reschedule menu so the actions keep one row. */}
+                    <Show when={missed()} fallback={
+                      <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
+                    }>
                       <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} open={moving()} setOpen={setMoving} done="Rescheduled"
+                        first={tooLateForLater(now(), dayEnd()) ? undefined : { label: "Later today", run: () => skip(r().task.id) }}
                         trigger={<PopoverTrigger as={Button} variant="ghost" size="sm">Reschedule</PopoverTrigger>} />
                     </Show>
-                    <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
                   </div>
                 </div></li>
               );
@@ -497,7 +500,7 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
 
 // The free slots `task` fits and an "At" field; choosing one sets its time,
 // with Undo back to the time it had.
-function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { at: number; minutes: number }[]; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element }) {
+function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { at: number; minutes: number }[]; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element; first?: { label: string; run: () => void } | undefined }) {
   const store = useStore(props.store);
   const [time, setTime] = createSignal("");
   const tz = () => store().pref("timezone") || undefined;
@@ -515,6 +518,9 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { a
     <Popover open={props.open} onOpenChange={props.setOpen} placement="bottom-end">
       {props.trigger}
       <PopoverContent class="tl-slots w-60 p-1.5">
+        <Show when={props.first}>{(item) => (
+          <button type="button" class="tl-slot tl-slot-first" onClick={() => { props.setOpen(false); item().run(); }}>{item().label}</button>
+        )}</Show>
         <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
           <button type="button" class="tl-slot" onClick={() => void schedule(new Date(g.at))}>
             <span>{clock(g.at, store().timeFormat, tz())}</span><small>{fmtMinutes(g.minutes)} free</small>

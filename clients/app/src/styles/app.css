@@ -1065,6 +1065,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
 @media (hover: hover) and (pointer: fine) { .tl-slot:hover { background: var(--state-hover); } }
 .tl-slot small { color: var(--ink-3); }
+.tl-slot-first { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
 .tl-slots > .tl-meta { padding: 6px 8px; }
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
