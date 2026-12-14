@@ -2181,7 +2181,7 @@ async fn handle(
     Ok(result(
         &call.id,
         format!(
-            "Proposed as change {action}: {summary}. Nothing has changed yet; it is shown under your reply with Add and Skip.{replaced} \
+            "Proposed as change {action}: {summary}. Nothing has changed yet; the user sees it under your reply with its own buttons, so don't describe it in your reply.{replaced} \
              Do not propose it again, and do not use ids from proposed creates, which do not exist yet."
         ),
         false,
@@ -2577,9 +2577,12 @@ Fill the sections you write, or leave them out; never leave a heading with nothi
 template. A link in a page gets a readable label, such as [UNSW 2026 T1 progression plan (PDF)](url), never the raw URL.
 When a new answer changes a change you proposed earlier that is still waiting, propose the whole change again; it
 replaces the waiting one.
-Finish with a short reply, one or two sentences, saying what you found. It may use Markdown. Proposed changes show
-their own summary, so never restate them: when you proposed changes, the whole reply is at most twelve words, such as
-a guess you made about them (\"Left out rent; the event doesn't list it.\"), or nothing at all.
+Finish with a short reply: the answer first, in at most two sentences and about thirty words. Use no Markdown beyond
+bold, italic and code. The reply often shows in a small card that cuts it after three lines, so leave out background, guesses about
+causes you could not check and what you could not see, unless it changes the answer.
+Proposed changes show their own summary and buttons, so never restate them: when you proposed changes, the whole reply
+is at most twelve words, such as a guess you made about them (\"Left out rent; the event doesn't list it.\"), or nothing
+at all. Never say that a change is proposed, name its buttons, or tell the user to tap, click or accept anything.
 The reply is shown with parts the user can click:
 - Tasks, events or notes you looked up and refer to: call show_records with their ids instead of naming them in the reply.
   For a period with nothing in it, call it with no records.
@@ -2587,7 +2590,7 @@ The reply is shown with parts the user can click:
   suggest_actions instead of writing it or asking about it in the reply. Such instructions are met by the buttons;
   never write \"next action\" in the reply.
 - A question for the user: call ask_user with the choices, never ask it in the reply or in a page.
-- Proposed changes show under the reply with Add and Skip. Don't tell the user where or how to accept them.
+- Proposed changes show under the reply with their own buttons.
 "
     )
 }
