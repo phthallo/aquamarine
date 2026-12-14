@@ -798,7 +798,7 @@ export class CaptureChat {
       const body = await this.body(page.id);
       current();
       if (body == null) throw new Error("The daily note couldn't be opened.");
-      const entry = journalEntry(message.sent, message.text, body);
+      const entry = journalEntry(message.sent, message.text, body, this.store.timezone);
       // The write is queued before updatePage first waits; marked written
       // at once, so abandonWrites never keeps a message already in the note.
       const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry) });

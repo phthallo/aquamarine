@@ -154,7 +154,7 @@ export function DayTray(props: {
       const known = await props.store.dailyPageFor(date);
       const current = known.body == null ? await props.store.loadPage(known.id) : known;
       const body = current.body || "";
-      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body)) }, { base: body });
+      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body, props.store.timezone)) }, { base: body });
     });
     // The box was cleared on send; a failed write puts the words back.
     if (!ok && input && !input.value) {
