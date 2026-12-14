@@ -1,0 +1,442 @@
+//! Pages of kind `canvas`, whose body is a JSON Canvas 1.0 file
+//! (https://jsoncanvas.org/spec/1.0/). The server checks a plain canvas's
+//! body, reads the notes it links and the text it is searched by, and lists
+//! its cards for the AI. A sealed canvas is read only on the devices.
+use std::collections::HashSet;
+
+use serde_json::{Map, Value, json};
+
+use super::text;
+
+pub const KIND: &str = "canvas";
+
+const NODE_TYPES: &[&str] = &["text", "file", "link", "group"];
+const SIDES: &[&str] = &["top", "right", "bottom", "left"];
+const ENDS: &[&str] = &["none", "arrow"];
+const NODE_LIMIT: usize = 5_000;
+const EDGE_LIMIT: usize = 10_000;
+const BODY_LIMIT: usize = 2 * 1024 * 1024;
+/// How much of a text card the AI is given per card.
+const CARD_TEXT_LIMIT: usize = 500;
+
+/// SQL for the text a page is searched by: for a canvas, its text cards,
+/// group labels and edge labels; for any other page, its body. Only a plain
+/// canvas body is JSON; a sealed one is empty.
+pub const SEARCHED_BODY: &str = "(CASE WHEN kind = 'canvas' AND ltrim(body, E' \\t\\r\\n') LIKE '{%' THEN \
+     coalesce((SELECT string_agg(coalesce(n->>'text', n->>'label', ''), E'\\n') \
+               FROM jsonb_array_elements(coalesce(body::jsonb->'nodes', '[]'::jsonb)) n), '') \
+     || E'\\n' || \
+     coalesce((SELECT string_agg(coalesce(e->>'label', ''), E'\\n') \
+               FROM jsonb_array_elements(coalesce(body::jsonb->'edges', '[]'::jsonb)) e), '') \
+     ELSE body END)";
+
+/// The first thing that keeps `body` from being a JSON Canvas this server
+/// stores, or `None`. An empty body is an empty canvas.
+pub fn problem(body: &str) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    if body.len() > BODY_LIMIT {
+        return Some("is too long (maximum is 2 MB)".into());
+    }
+    let Ok(Value::Object(canvas)) = serde_json::from_str::<Value>(body) else {
+        return Some("is not a JSON object".into());
+    };
+    // Postgres reads the body as jsonb for search, which refuses \u0000.
+    if canvas.values().any(holds_nul) {
+        return Some("holds a NUL character".into());
+    }
+    let nodes = match list(&canvas, "nodes") {
+        Ok(nodes) => nodes,
+        Err(problem) => return Some(problem),
+    };
+    let edges = match list(&canvas, "edges") {
+        Ok(edges) => edges,
+        Err(problem) => return Some(problem),
+    };
+    if nodes.len() > NODE_LIMIT {
+        return Some(format!("has more than {NODE_LIMIT} nodes"));
+    }
+    if edges.len() > EDGE_LIMIT {
+        return Some(format!("has more than {EDGE_LIMIT} edges"));
+    }
+    let mut ids = HashSet::new();
+    let mut node_ids = HashSet::new();
+    for (i, node) in nodes.iter().enumerate() {
+        let n = i + 1;
+        let Value::Object(node) = node else {
+            return Some(format!("node {n} is not an object"));
+        };
+        let Some(id) = node
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            return Some(format!("node {n} has no id"));
+        };
+        if !ids.insert(id) {
+            return Some(format!("node {n} repeats the id \"{id}\""));
+        }
+        node_ids.insert(id);
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or_default();
+        if !NODE_TYPES.contains(&kind) {
+            return Some(format!("node {n} has an unknown type \"{kind}\""));
+        }
+        for field in ["x", "y", "width", "height"] {
+            if !node.get(field).is_some_and(integer) {
+                return Some(format!("node {n} has no whole-number {field}"));
+            }
+        }
+        let needs = match kind {
+            "text" => Some("text"),
+            "file" => Some("file"),
+            "link" => Some("url"),
+            _ => None,
+        };
+        if let Some(field) = needs
+            && !node.get(field).is_some_and(Value::is_string)
+        {
+            return Some(format!("node {n} has no {field}"));
+        }
+    }
+    for (i, edge) in edges.iter().enumerate() {
+        let n = i + 1;
+        let Value::Object(edge) = edge else {
+            return Some(format!("edge {n} is not an object"));
+        };
+        let Some(id) = edge
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            return Some(format!("edge {n} has no id"));
+        };
+        if !ids.insert(id) {
+            return Some(format!("edge {n} repeats the id \"{id}\""));
+        }
+        for field in ["fromNode", "toNode"] {
+            let end = edge.get(field).and_then(Value::as_str).unwrap_or_default();
+            if !node_ids.contains(end) {
+                return Some(format!("edge {n} has a {field} that names no node"));
+            }
+        }
+        for (field, allowed) in [
+            ("fromSide", SIDES),
+            ("toSide", SIDES),
+            ("fromEnd", ENDS),
+            ("toEnd", ENDS),
+        ] {
+            if let Some(value) = edge.get(field)
+                && !value.as_str().is_some_and(|v| allowed.contains(&v))
+            {
+                return Some(format!("edge {n} has an unknown {field}"));
+            }
+        }
+    }
+    None
+}
+
+fn list<'a>(canvas: &'a Map<String, Value>, key: &str) -> Result<&'a [Value], String> {
+    match canvas.get(key) {
+        None => Ok(&[]),
+        Some(Value::Array(items)) => Ok(items),
+        Some(_) => Err(format!("has {key} that is not a list")),
+    }
+}
+
+fn holds_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(fields) => fields.iter().any(|(k, v)| k.contains('\0') || holds_nul(v)),
+        _ => false,
+    }
+}
+
+fn integer(value: &Value) -> bool {
+    value.is_i64() || value.is_u64() || value.as_f64().is_some_and(|f| f.fract() == 0.0)
+}
+
+fn nodes(body: &str) -> (Vec<Value>, Vec<Value>) {
+    let Ok(Value::Object(mut canvas)) = serde_json::from_str::<Value>(body) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut take = |key: &str| match canvas.remove(key) {
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
+    };
+    (take("nodes"), take("edges"))
+}
+
+fn field<'a>(item: &'a Value, key: &str) -> &'a str {
+    item.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The Markdown of the text cards, for the links and record references
+/// they hold.
+pub fn markdown(body: &str) -> String {
+    let (nodes, _) = nodes(body);
+    nodes
+        .iter()
+        .filter(|n| field(n, "type") == "text")
+        .map(|n| field(n, "text"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The text a canvas is searched by: its text cards, group labels and edge
+/// labels, one to a line, as [`SEARCHED_BODY`] reads them.
+pub fn search_text(body: &str) -> String {
+    let (nodes, edges) = nodes(body);
+    let mut lines: Vec<&str> = nodes
+        .iter()
+        .map(|n| match field(n, "type") {
+            "text" => field(n, "text"),
+            _ => field(n, "label"),
+        })
+        .collect();
+    lines.extend(edges.iter().map(|e| field(e, "label")));
+    lines.retain(|line| !line.is_empty());
+    lines.join("\n")
+}
+
+/// The titles of the notes a canvas links: each note card's file name, then
+/// the links in its text cards. Edges link nothing.
+pub fn link_titles(body: &str) -> Vec<String> {
+    let (nodes, _) = nodes(body);
+    let mut out: Vec<String> = Vec::new();
+    for node in nodes.iter().filter(|n| field(n, "type") == "file") {
+        if let Some(title) = note_title(field(node, "file"))
+            && !out.contains(&title)
+        {
+            out.push(title);
+        }
+    }
+    for title in text::wikilink_titles(&markdown(body)) {
+        if !out.contains(&title) {
+            out.push(title);
+        }
+    }
+    out
+}
+
+/// "Folder/Note.md" names the note "Note"; a path to any other file names no
+/// note.
+fn note_title(path: &str) -> Option<String> {
+    let name = &path[path.rfind('/').map_or(0, |i| i + 1)..];
+    let stem = name.len().checked_sub(3)?;
+    (stem > 0 && name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".md"))
+        .then(|| crate::params::strip(&name[..stem]).to_string())
+        .filter(|title| !title.is_empty())
+}
+
+/// What the AI reads of a canvas in place of its JSON: each card with its
+/// kind, what it shows and where it is, and the connections between them.
+pub fn cards(body: &str) -> Value {
+    let (nodes, edges) = nodes(body);
+    let cards: Vec<Value> = nodes
+        .iter()
+        .map(|n| {
+            let mut card = Map::new();
+            card.insert("id".into(), json!(field(n, "id")));
+            let kind = field(n, "type");
+            match kind {
+                "file" => {
+                    let path = field(n, "file");
+                    match note_title(path) {
+                        Some(title) => {
+                            card.insert("kind".into(), json!("note"));
+                            card.insert("title".into(), json!(title));
+                        }
+                        None => {
+                            card.insert("kind".into(), json!("file"));
+                            card.insert("file".into(), json!(path));
+                        }
+                    }
+                }
+                "link" => {
+                    card.insert("kind".into(), json!("link"));
+                    card.insert("url".into(), json!(field(n, "url")));
+                }
+                "group" => {
+                    card.insert("kind".into(), json!("group"));
+                    card.insert("label".into(), json!(field(n, "label")));
+                }
+                _ => {
+                    card.insert("kind".into(), json!("text"));
+                    let text: String = field(n, "text").chars().take(CARD_TEXT_LIMIT).collect();
+                    card.insert("text".into(), json!(text));
+                }
+            }
+            for key in ["x", "y", "width", "height"] {
+                card.insert(key.into(), n.get(key).cloned().unwrap_or(Value::Null));
+            }
+            Value::Object(card)
+        })
+        .collect();
+    let connections: Vec<Value> = edges
+        .iter()
+        .map(|e| {
+            let mut out = json!({ "from": field(e, "fromNode"), "to": field(e, "toNode") });
+            if !field(e, "label").is_empty() {
+                out["label"] = json!(field(e, "label"));
+            }
+            out
+        })
+        .collect();
+    json!({ "cards": cards, "connections": connections })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"{"nodes":[
+        {"id":"a","type":"text","text":"Plan [[Trip]] with [Anna](aquamarine:people/p1)","x":0,"y":0,"width":200,"height":100},
+        {"id":"b","type":"file","file":"Work/Budget.md","x":300,"y":0,"width":200,"height":100},
+        {"id":"c","type":"file","file":"photo.png","x":0,"y":300,"width":200,"height":100},
+        {"id":"g","type":"group","label":"Ideas","x":-10,"y":-10,"width":700,"height":500,"color":"4"}
+      ],"edges":[{"id":"e","fromNode":"a","toNode":"b","label":"costs","toEnd":"arrow"}],
+      "x_aquamarine_ink":[]}"#;
+
+    #[test]
+    fn a_json_canvas_with_unknown_fields_is_accepted_and_an_empty_body_is_an_empty_canvas() {
+        assert_eq!(problem(GOOD), None);
+        assert_eq!(problem(""), None);
+        assert_eq!(problem("{}"), None);
+    }
+
+    #[test]
+    fn each_malformed_canvas_names_its_first_problem() {
+        let node = |extra: &str| {
+            format!(
+                r#"{{"nodes":[{{"id":"a","type":"text","text":"","x":0,"y":0,"width":1,"height":1}}{extra}]}}"#
+            )
+        };
+        let cases = [
+            ("not json", "is not a JSON object".to_string()),
+            ("[]", "is not a JSON object".to_string()),
+            (
+                r#"{"x_note":"a\u0000b"}"#,
+                "holds a NUL character".to_string(),
+            ),
+            (
+                r#"{"nodes":{}}"#,
+                "has nodes that is not a list".to_string(),
+            ),
+            (
+                r#"{"edges":"x"}"#,
+                "has edges that is not a list".to_string(),
+            ),
+            (&node(", 3"), "node 2 is not an object".to_string()),
+            (
+                &node(r#",{"type":"text","text":"","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 has no id".to_string(),
+            ),
+            (
+                &node(r#",{"id":"a","type":"text","text":"","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 repeats the id \"a\"".to_string(),
+            ),
+            (
+                &node(r#",{"id":"b","type":"shape","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 has an unknown type \"shape\"".to_string(),
+            ),
+            (
+                &node(r#",{"id":"b","type":"group","x":0.5,"y":0,"width":1,"height":1}"#),
+                "node 2 has no whole-number x".to_string(),
+            ),
+            (
+                &node(r#",{"id":"b","type":"group","x":0,"y":0,"width":1}"#),
+                "node 2 has no whole-number height".to_string(),
+            ),
+            (
+                &node(r#",{"id":"b","type":"file","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 has no file".to_string(),
+            ),
+            (
+                &node(r#",{"id":"b","type":"link","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 has no url".to_string(),
+            ),
+            (
+                &format!(
+                    r#"{}, "edges":[{{"fromNode":"a","toNode":"a"}}]}}"#,
+                    &node("")[..node("").len() - 1]
+                ),
+                "edge 1 has no id".to_string(),
+            ),
+            (
+                &format!(
+                    r#"{}, "edges":[{{"id":"a","fromNode":"a","toNode":"a"}}]}}"#,
+                    &node("")[..node("").len() - 1]
+                ),
+                "edge 1 repeats the id \"a\"".to_string(),
+            ),
+            (
+                &format!(
+                    r#"{}, "edges":[{{"id":"e","fromNode":"a","toNode":"z"}}]}}"#,
+                    &node("")[..node("").len() - 1]
+                ),
+                "edge 1 has a toNode that names no node".to_string(),
+            ),
+            (
+                &format!(
+                    r#"{}, "edges":[{{"id":"e","fromNode":"a","toNode":"a","fromSide":"middle"}}]}}"#,
+                    &node("")[..node("").len() - 1]
+                ),
+                "edge 1 has an unknown fromSide".to_string(),
+            ),
+        ];
+        for (body, expected) in cases {
+            assert_eq!(problem(body), Some(expected), "{body}");
+        }
+    }
+
+    #[test]
+    fn limits_count_nodes_edges_and_bytes() {
+        let nodes: Vec<String> = (0..=NODE_LIMIT)
+            .map(|i| format!(r#"{{"id":"n{i}","type":"group","x":0,"y":0,"width":1,"height":1}}"#))
+            .collect();
+        let body = format!(r#"{{"nodes":[{}]}}"#, nodes.join(","));
+        assert_eq!(problem(&body), Some("has more than 5000 nodes".into()));
+        let edges: Vec<String> = (0..=EDGE_LIMIT)
+            .map(|i| format!(r#"{{"id":"e{i}","fromNode":"a","toNode":"a"}}"#))
+            .collect();
+        let body = format!(
+            r#"{{"nodes":[{{"id":"a","type":"group","x":0,"y":0,"width":1,"height":1}}],"edges":[{}]}}"#,
+            edges.join(",")
+        );
+        assert_eq!(problem(&body), Some("has more than 10000 edges".into()));
+        let long = format!(
+            r#"{{"nodes":[{{"id":"a","type":"text","text":"{}","x":0,"y":0,"width":1,"height":1}}]}}"#,
+            "x".repeat(BODY_LIMIT)
+        );
+        assert_eq!(problem(&long), Some("is too long (maximum is 2 MB)".into()));
+    }
+
+    #[test]
+    fn reads_links_search_text_and_cards_but_not_edges_as_links() {
+        assert_eq!(
+            link_titles(GOOD),
+            vec!["Budget".to_string(), "Trip".to_string()]
+        );
+        assert_eq!(
+            text::record_refs(&markdown(GOOD)),
+            vec!["people/p1".to_string()]
+        );
+        assert_eq!(
+            search_text(GOOD),
+            "Plan [[Trip]] with [Anna](aquamarine:people/p1)\nIdeas\ncosts"
+        );
+        let read = cards(GOOD);
+        assert_eq!(
+            read["cards"][1],
+            json!({ "id": "b", "kind": "note", "title": "Budget", "x": 300, "y": 0, "width": 200, "height": 100 })
+        );
+        assert_eq!(read["cards"][2]["kind"], json!("file"));
+        assert_eq!(read["cards"][3]["label"], json!("Ideas"));
+        assert_eq!(
+            read["connections"],
+            json!([{ "from": "a", "to": "b", "label": "costs" }])
+        );
+    }
+}

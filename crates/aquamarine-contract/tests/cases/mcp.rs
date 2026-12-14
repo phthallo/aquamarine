@@ -19,6 +19,7 @@ pub const CASES: &[Case] = &[
     case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
+    case("mcp/canvas-notes", canvas_notes),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case(
         "mcp/saved-tasks-and-events-name-their-day",
@@ -535,6 +536,56 @@ fn notes_list_query(env: &Env) -> Outcome {
         return Err("a query over 200 characters did not search its first 200".into());
     }
     Ok(())
+}
+
+/// notes_get reads a canvas as its cards and connections, and no note tool
+/// rewrites a canvas's body.
+fn canvas_notes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = json!({
+        "nodes": [
+            { "id": "a", "type": "file", "file": "Budget.md", "x": 0, "y": 0, "width": 240, "height": 160 },
+            { "id": "b", "type": "text", "text": "Ask about the deposit", "x": 300, "y": 0, "width": 240, "height": 120 }
+        ],
+        "edges": [{ "id": "e", "fromNode": "a", "toNode": "b", "label": "then" }]
+    })
+    .to_string();
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": body }),
+    )?;
+    let got = structured(&call_tool(&ws, "notes_get", json!({ "id": id }))?)?;
+    let expected = json!({
+        "cards": [
+            { "id": "a", "kind": "note", "title": "Budget", "x": 0, "y": 0, "width": 240, "height": 160 },
+            { "id": "b", "kind": "text", "text": "Ask about the deposit", "x": 300, "y": 0, "width": 240, "height": 120 }
+        ],
+        "connections": [{ "from": "a", "to": "b", "label": "then" }]
+    });
+    if got["canvas"] != expected || !got["body"].is_null() {
+        return Err(format!("notes_get answered {}", excerpt(&got)));
+    }
+    let message = "this note is a canvas; its cards are changed in the app, not by the AI";
+    tool_error(
+        &call_tool(&ws, "notes_update", json!({ "id": id, "body": "# Plan" }))?,
+        message,
+    )?;
+    tool_error(
+        &call_tool(&ws, "notes_append", json!({ "id": id, "text": "More" }))?,
+        message,
+    )?;
+    let renamed = structured(&call_tool(
+        &ws,
+        "notes_update",
+        json!({ "id": id, "title": "Moving board" }),
+    )?)?;
+    if renamed["title"] != json!("Moving board") {
+        return Err(format!(
+            "a title-only notes_update answered {}",
+            excerpt(&renamed)
+        ));
+    }
+    ws.get(&format!("/pages/{id}"))?.same("/body", json!(body))
 }
 
 fn tool_calls(env: &Env) -> Outcome {

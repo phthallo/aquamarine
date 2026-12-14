@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::pages::like_escape;
+use super::pages::{canvas, like_escape};
 use super::records::{self, Event};
 use super::tasks::{self, Stored, Ws};
 use super::{projects, routines};
@@ -792,11 +792,12 @@ async fn search(
         .await?;
         let on = if tag.is_some() { "$6" } else { "$5" };
         let sql = format!(
-            "SELECT {} FROM pages WHERE account_id = $1 AND {} AND kind = 'page' \
-             AND (title ILIKE $2 OR body ILIKE $2 OR id = ANY({on})){} \
+            "SELECT {} FROM pages WHERE account_id = $1 AND {} AND kind IN ('page', 'canvas') \
+             AND (title ILIKE $2 OR {} ILIKE $2 OR id = ANY({on})){} \
              ORDER BY {}, updated_at DESC LIMIT $3",
             records::PAGE_COLUMNS,
             filter.archive_clause(),
+            canvas::SEARCHED_BODY,
             filter.clauses("pages", "Page"),
             page_rank(on)
         );
@@ -813,7 +814,11 @@ async fn search(
         pages = records::pages(&mut conn, ws.zone, &rows, false).await?;
         // The body stays out of search results; a line of it around the match goes in.
         for (page, row) in pages.iter_mut().zip(&rows) {
-            let body: Option<String> = row.try_get("body")?;
+            let mut body: Option<String> = row.try_get("body")?;
+            let kind: String = row.try_get("kind")?;
+            if kind == canvas::KIND {
+                body = body.map(|b| canvas::search_text(&b));
+            }
             if let Some(line) = body.as_deref().and_then(|b| snippet(b, query))
                 && let Some(page) = page.as_object_mut()
             {

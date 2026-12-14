@@ -13,7 +13,7 @@ use uuid::Uuid;
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
-use super::{COLUMNS, PageRow, Save, locked, refresh_links, text};
+use super::{COLUMNS, PageRow, Save, canvas, locked, refresh_links, text};
 use crate::changes::Changes;
 use crate::params::{blank, strip};
 use crate::{ApiError, tags, time};
@@ -27,7 +27,7 @@ pub async fn export_zip(
 ) -> Result<Vec<u8>, ApiError> {
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS}, created_at FROM pages \
-         WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' ORDER BY id"
+         WHERE account_id = $1 AND archived_at IS NULL AND kind IN ('page', 'canvas') ORDER BY id"
     ))
     .bind(account)
     .fetch_all(&mut *conn)
@@ -64,26 +64,38 @@ pub async fn export_zip(
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (page, created_at) in &notes {
-        let mut path = path_for(page, &tree);
+        let is_canvas = page.kind == canvas::KIND;
+        let extension = if is_canvas { ".canvas" } else { ".md" };
+        let stem = path_for(page, &tree);
+        let mut path = format!("{stem}{extension}");
         let count = used.entry(path.to_lowercase()).or_insert(0);
         *count += 1;
         if *count > 1 {
-            path = format!("{} ({count}).md", &path[..path.len() - 3]);
+            path = format!("{stem} ({count}){extension}");
         }
-        let tags = tag_names.get(&page.id).cloned().unwrap_or_default();
-        let created = time::date_in(*created_at, zone);
-        let updated = time::date_in(page.updated_at, zone);
-        let markdown = markdown_for(page, &tags, created, updated);
+        // A canvas is its JSON Canvas file as it is; an empty one has no nodes.
+        let text = if is_canvas {
+            if page.body.is_empty() {
+                "{}".to_string()
+            } else {
+                page.body.clone()
+            }
+        } else {
+            let tags = tag_names.get(&page.id).cloned().unwrap_or_default();
+            let created = time::date_in(*created_at, zone);
+            let updated = time::date_in(page.updated_at, zone);
+            markdown_for(page, &tags, created, updated)
+        };
         zip.start_file(path, options)
             .map_err(|_| ApiError::internal())?;
-        zip.write_all(markdown.as_bytes())
+        zip.write_all(text.as_bytes())
             .map_err(|_| ApiError::internal())?;
     }
     Ok(zip.finish().map_err(|_| ApiError::internal())?.into_inner())
 }
 
-/// `VaultExport#path_for`: the non-section ancestors, root first, as
-/// folders. `Page#ancestors` stops 50 pages up.
+/// `VaultExport#path_for`, without the extension: the non-section
+/// ancestors, root first, as folders. `Page#ancestors` stops 50 pages up.
 fn path_for(page: &PageRow, tree: &HashMap<Uuid, (Option<Uuid>, String, String)>) -> String {
     let mut chain = Vec::new();
     let mut node = page.parent_id.and_then(|id| tree.get(&id));
@@ -100,7 +112,7 @@ fn path_for(page: &PageRow, tree: &HashMap<Uuid, (Option<Uuid>, String, String)>
         .filter(|(kind, _)| *kind != "section")
         .map(|(_, title)| file_name(display_title(title)))
         .collect();
-    parts.push(format!("{}.md", file_name(page.display_title())));
+    parts.push(file_name(page.display_title()));
     parts.join("/")
 }
 

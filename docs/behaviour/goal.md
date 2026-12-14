@@ -74,7 +74,7 @@ These are settled by the foundations. Downstream documents link to them and must
 
 ### Notes ([rename a page](notes/rename-a-page.md) and the source)
 
-25. Page kinds: note, folder, section. Sections stay at the top level; folders never sit under a note; a page is never its own ancestor. Deleting a folder or section moves what it held up a level.
+25. Page kinds: note, canvas, folder, section. Sections stay at the top level; folders never sit under a note; nothing sits under a canvas; a page is never its own ancestor. Deleting a folder or section moves what it held up a level.
 26. Page title at most 200 characters (server). The client does not limit it.
 27. In an encrypted workspace, a page's title and body are sealed together; a title-only change sends the body too, and fails on a note this device cannot open.
 28. Wikilinks resolve by title or alias. Renaming a note, from the tree or from the editor title, rewrites the links in other notes to the new title; notes that are locked or cannot be loaded, and every note when the new title has `]`, `|` or `#`, are skipped with a status note.

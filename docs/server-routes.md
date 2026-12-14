@@ -340,6 +340,28 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 - [x] POST /api/v1/pages/batch (sealed pages in one transaction; case
   `pages/batch-sealed`)
 
+Canvases (`kind: "canvas"`, cases `pages/canvas-links`,
+`pages/canvas-refused`, `pages/canvas-search-and-export`,
+`mcp/canvas-notes`): the body is a JSON Canvas 1.0 file, and an empty body
+is an empty canvas. A plain body that is not one answers 422 "Body is not a
+JSON Canvas: it ..." with the first problem: not a JSON object, `nodes` or
+`edges` not a list, a node or edge with no id or a repeated id, an unknown
+node type, a missing whole-number `x`, `y`, `width` or `height`, a text,
+file or link node without its `text`, `file` or `url`, an edge end that
+names no node, an unknown side or end, a NUL character (search reads the
+body as `jsonb`, which refuses one), more than 5,000 nodes or 10,000 edges,
+or a body over 2 MB. Unknown fields are kept. A canvas holds no
+pages ("Parent cannot be a canvas") and cannot be published. Its links
+are the notes its file nodes name (`Work/Budget.md` links "Budget") and
+the links and record references in its text nodes; edges link nothing.
+Search (`GET /search`, the AI's `notes_list`) reads its text nodes, group
+labels and edge labels, not the JSON, and the snippet comes from them. The
+workspace folder export writes it as `<path>.canvas` holding the body
+(`{}` when empty). The AI's `notes_get` answers `canvas` (cards with id,
+kind, title or text, position and size, and connections) in place of
+`body`; `notes_update` with a body, `notes_append` and
+`notes_replace_section` refuse a canvas.
+
 ### Unit 8: Publications and publishing domains (API)
 
 Cases: `pages/publication-check`, `pages/publication-publish-show-update`,

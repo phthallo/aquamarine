@@ -22,7 +22,7 @@ use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
-use crate::routes::pages::{archive_page, like_escape, restore_page, save_page};
+use crate::routes::pages::{archive_page, canvas, like_escape, restore_page, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::views::{self, title_rank};
 use crate::routes::{calendar, projects, records, routines, sealed};
@@ -215,7 +215,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_get",
             "read:notes",
-            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level.",
+            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body.",
             json!({ "id": id, "heading": heading }),
             &["id"],
         ),
@@ -238,7 +238,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_update",
             "write:notes",
-            "Change a note's title, body, parent or tags. A new body replaces the whole note.",
+            "Change a note's title, body, parent or tags. A new body replaces the whole note. A canvas's body cannot be changed.",
             {
                 let mut fields = with_id(&page_fields);
                 if let Some(fields) = fields.as_object_mut() {
@@ -1007,6 +1007,18 @@ fn outline(body: &str) -> String {
     out.join("\n")
 }
 
+const CANVAS_BODY: &str = "this note is a canvas; its cards are changed in the app, not by the AI";
+
+async fn is_canvas(conn: &mut PgConnection, page: Uuid) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar::<_, String>("SELECT kind FROM pages WHERE id = $1")
+            .bind(page)
+            .fetch_one(&mut *conn)
+            .await?
+            == canvas::KIND,
+    )
+}
+
 /// What `notes_get` answers for `page`. With `heading`, the section under
 /// it replaces the body, named apart from it so a new body is not taken
 /// for the whole note. A note too long for one read gets `all_headings`,
@@ -1016,6 +1028,12 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
     let Value::Object(mut fields) = page else {
         return Ok(page);
     };
+    if fields.get("kind").and_then(Value::as_str) == Some(canvas::KIND)
+        && let Some(Value::String(body)) = fields.remove("body")
+    {
+        fields.insert("canvas".into(), canvas::cards(&body));
+        return Ok(Value::Object(fields));
+    }
     let body = match fields.get("body") {
         Some(Value::String(body)) => body.clone(),
         _ if !heading.is_empty() && fields.get("ciphertext").is_some() => {
@@ -1193,8 +1211,9 @@ async fn matching(
     .await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-         AND (title ILIKE $2 OR body ILIKE $2 OR id = ANY($5)) \
+         AND (title ILIKE $2 OR {} ILIKE $2 OR id = ANY($5)) \
          ORDER BY {}, updated_at DESC LIMIT $3",
+        canvas::SEARCHED_BODY,
         views::page_rank("$5")
     ))
     .bind(ws.account_id)
@@ -1225,11 +1244,12 @@ async fn result(
                 Value::Array(matching(conn, ws, keys, &text(args, "query"), limit).await?)
             } else {
                 let pattern = present(args, "query").then(|| holding(&text(args, "query")));
-                let ids: Vec<Uuid> = sqlx::query_scalar(
+                let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
                     "SELECT id FROM pages WHERE account_id = $1 AND (archived_at IS NOT NULL) = $3 \
-                     AND ($4::text IS NULL OR title ILIKE $4 OR body ILIKE $4) \
+                     AND ($4::text IS NULL OR title ILIKE $4 OR {} ILIKE $4) \
                      ORDER BY updated_at DESC LIMIT $2",
-                )
+                    canvas::SEARCHED_BODY
+                ))
                 .bind(account)
                 .bind(limit)
                 .bind(archived)
@@ -1261,7 +1281,11 @@ async fn result(
                 attrs.insert("tag_names".into(), tag_names(args));
             }
             let target = if name == "notes_update" {
-                Some(find_id(conn, "pages", account, &id).await?.to_string())
+                let page = find_id(conn, "pages", account, &id).await?;
+                if attrs.contains_key("body") && is_canvas(conn, page).await? {
+                    return Err(refused(CANVAS_BODY));
+                }
+                Some(page.to_string())
             } else {
                 None
             };
@@ -1278,6 +1302,9 @@ async fn result(
         }
         "notes_append" | "notes_replace_section" => {
             let page = find_id(conn, "pages", account, &id).await?;
+            if is_canvas(conn, page).await? {
+                return Err(refused(CANVAS_BODY));
+            }
             let current = opened_page(conn, ws, keys, page).await?;
             let old = match current.get("body") {
                 Some(Value::String(body)) => body.as_str(),

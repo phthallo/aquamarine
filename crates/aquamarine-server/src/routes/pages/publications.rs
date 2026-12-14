@@ -541,7 +541,7 @@ impl Publication {
 
     fn check_publishable(page: &PageRow) -> Result<(), ApiError> {
         let mut errors = Vec::new();
-        if page.container() {
+        if page.kind != "page" {
             errors.push("Only pages can be published.".to_string());
         }
         if page.archived_at.is_some() {
