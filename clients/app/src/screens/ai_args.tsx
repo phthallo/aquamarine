@@ -2,6 +2,7 @@ import { createMemo, For, Show } from "solid-js";
 import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
+import { fmtDay, isoDate, parseTime } from "../format";
 
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_replace_section: "text" };
@@ -31,17 +32,51 @@ function around(text: string, first: boolean, last: boolean): string {
   return [...head, "…", ...tail].join("\n");
 }
 
-// What an action sends when accepted: a note's change as a diff, and its
-// other arguments as name and value.
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+// A date or time as the lists write it: "tomorrow", "tomorrow 09:30".
+function readable(value: string, store: Store | undefined) {
+  const today = store?.today?.date || isoDate(new Date());
+  if (ISO_DAY.test(value)) return fmtDay(value, today);
+  const at = ISO_TIME.test(value) ? parseTime(value) : null;
+  return at ? `${fmtDay(isoDate(at), today)} ${store ? store.clock(value) : value.slice(11, 16)}` : value;
+}
+
+// A task change in one line, as its row in a list would read: day and time,
+// project, tags. Ids and the note it came from are left out.
+function taskLine(action: AiAction, store: Store | undefined) {
+  const a = action.arguments;
+  const text = (key: string) => (typeof a[key] === "string" && a[key] ? (a[key] as string) : null);
+  const at = text("scheduled_at"), due = text("due_on"), project = text("project_id");
+  const parts = [
+    action.tool === "tasks_update" && text("title") ? `“${text("title")}”` : null,
+    at ? readable(at, store) : due ? `due ${readable(due, store)}` : null,
+    project ? store?.projects.get(project)?.name ?? null : null,
+    Array.isArray(a.tags) && a.tags.length ? a.tags.map((t) => `#${String(t)}`).join(" ") : null
+  ].filter((p): p is string => !!p);
+  const line = parts.join(" · ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+// Arguments no one reads: ids and where a change came from.
+const hidden = (key: string) => key === "id" || key.endsWith("_id") || key === "source_anchor";
+
+// What an action sends when accepted: a task as one line, a note's change as
+// a diff, and other arguments as name and value.
 export function ActionArgs(props: { action: AiAction; store?: Store | undefined; class?: string }) {
   const change = () => noteChange(props.action, props.store);
   const parts = createMemo(() => {
     const c = change();
     return c ? diffText(c.before, c.after) : [];
   });
-  const rest = () => Object.entries(props.action.arguments).filter(([k]) => !change() || k !== NOTE_TEXT[props.action.tool]);
+  const task = () => !props.action.remote && (props.action.tool === "tasks_create" || props.action.tool === "tasks_update");
+  const rest = () => props.action.remote
+    ? Object.entries(props.action.arguments)
+    : Object.entries(props.action.arguments).filter(([k]) => !hidden(k) && (!change() || k !== NOTE_TEXT[props.action.tool]));
+  const shown = (value: unknown) => typeof value === "string" ? (props.action.remote ? value : readable(value, props.store)) : JSON.stringify(value, null, 2);
   return (
-    <>
+    <Show when={!task()} fallback={<Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>}>
       <Show when={parts().length}>
         <div class="ai-diff">
           <For each={parts()}>{(p, i) =>
@@ -51,10 +86,10 @@ export function ActionArgs(props: { action: AiAction; store?: Store | undefined;
       <Show when={rest().length}>
         <dl class={props.class}>
           <For each={rest()}>{([key, value]) => (
-            <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
+            <><dt>{key}</dt><dd>{shown(value)}</dd></>
           )}</For>
         </dl>
       </Show>
-    </>
+    </Show>
   );
 }
