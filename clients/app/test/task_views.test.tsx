@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup } from "@solidjs/testing-library";
 import {
-  VIEW_IDS, TaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, dayLabel, type ViewOptions
+  VIEW_IDS, TaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, type ViewOptions
 } from "../src/views/task_views";
 import type { Task } from "../src/types";
 
@@ -61,12 +61,6 @@ describe("buckets", () => {
     expect(endOfWeek("2026-11-03", "sunday")).toBe("2026-11-07");
     expect(endOfWeek("2026-11-08", "monday")).toBe("2026-11-08");
   });
-
-  it("names nearby days", () => {
-    expect(dayLabel("2026-11-04", today)).toBe("Tomorrow");
-    expect(dayLabel("2026-11-20", today)).toBe("20 Nov");
-    expect(dayLabel("2027-01-02", today)).toBe("2 Jan 2027");
-  });
 });
 
 describe("moves", () => {
@@ -95,7 +89,7 @@ describe("moves", () => {
 
   it("shows when a task is planned apart from when it is due", () => {
     const days = (t: Task) => [...renderTaskView("kanban", [t], { today, timezone: "UTC" }).querySelectorAll(".vday")].map((el) => el.textContent);
-    expect(days(task({ due_on: "2026-11-08", scheduled_at: "2026-11-03T18:00:00Z" }))).toEqual(["Today 18:00", "due 8 Nov"]);
+    expect(days(task({ due_on: "2026-11-08", scheduled_at: "2026-11-03T18:00:00Z" }))).toEqual(["Today 18:00", "due Sun 8"]);
     expect(days(task({ due_on: "2026-11-04", scheduled_at: "2026-11-04T09:00:00Z" }))).toEqual(["Tomorrow 09:00"]);
     expect(days(task({ due_on: "2026-11-04" }))).toEqual(["due tomorrow"]);
   });

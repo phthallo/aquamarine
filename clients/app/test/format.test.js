@@ -1,13 +1,20 @@
 import { describe, it, expect } from "vitest";
-import { fmtDay, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, setDateFormat } from "../src/format";
+import { dayLabel, fmtDay, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, setDateFormat } from "../src/format";
 
 describe("format", () => {
-  it("names today, tomorrow and yesterday relative to the workspace date", () => {
-    expect(fmtDay("2026-11-03", "2026-11-03")).toBe("today");
-    expect(fmtDay("2026-11-04", "2026-11-03")).toBe("tomorrow");
-    expect(fmtDay("2026-11-02", "2026-11-03")).toBe("yesterday");
-    expect(fmtDay("2026-11-01", "2026-11-03")).toBe("1 Nov");
-    expect(fmtDay("2027-01-09", "2026-11-03")).toBe("9 Jan");
+  // Today is Tue 3 Nov 2026 on the workspace's clock.
+  it.each([
+    ["2026-11-03", "Today", "today"],
+    ["2026-11-04", "Tomorrow", "tomorrow"],
+    ["2026-11-02", "Yesterday", "yesterday"],
+    ["2026-11-09", "Mon 9", "Mon 9"],
+    ["2026-10-28", "Wed 28", "Wed 28"],
+    ["2026-11-10", "Tue 10 Nov", "Tue 10 Nov"],
+    ["2026-10-27", "Tue 27 Oct", "Tue 27 Oct"],
+    ["2027-01-09", "Sat 9 Jan 2027", "Sat 9 Jan 2027"]
+  ])("labels %s as %s, and as %s inside a phrase", (ymd, label, inPhrase) => {
+    expect(dayLabel(ymd, "2026-11-03")).toBe(label);
+    expect(fmtDay(ymd, "2026-11-03")).toBe(inPhrase);
   });
 
   it.each([
@@ -33,11 +40,11 @@ describe("format", () => {
     expect(fmtFullDate(d, "dmy")).toBe("Wed 04/11/2026");
     expect(fmtRange(week, d, "month_day")).toBe("Nov 2 to Nov 4 2026");
     expect(fmtRange(week, d, "iso")).toBe("2026-11-02 to 2026-11-04");
-    expect(fmtDay("2026-11-01", "2026-11-03", "mdy")).toBe("11/01/2026");
+    expect(fmtDay("2026-11-20", "2026-11-03", "mdy")).toBe("Fri 11/20/2026");
 
     setDateFormat("dmy");
     try {
-      expect(fmtDay("2026-11-01", "2026-11-03")).toBe("01/11/2026");
+      expect(fmtDay("2026-11-20", "2026-11-03")).toBe("Fri 20/11/2026");
     } finally {
       setDateFormat("day_month");
     }

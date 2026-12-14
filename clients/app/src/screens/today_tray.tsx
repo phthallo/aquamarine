@@ -7,7 +7,7 @@ import type { AiBlock, AiRun, Page } from "../types";
 import type { CaptureMessage, FileFound } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
-import { fmtDate, fmtDay, fmtWeekday } from "../format";
+import { fmtDate, fmtDay } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt } from "../notify";
@@ -307,12 +307,6 @@ function Found(props: { store: Store; nav: Pick<Nav, "page"> }) {
   </>);
 }
 
-// A due date in the next week by its weekday, others as fmtDay names them.
-function dueLabel(due: string, today: string | undefined) {
-  const days = today ? Math.round((noon(due).getTime() - noon(today).getTime()) / 86400000) : -1;
-  return days >= 2 && days < 7 ? fmtWeekday(noon(due)) : fmtDay(due, today);
-}
-
 function folderTrail(store: Store, page: Page) {
   const names: string[] = [];
   for (let p = page.parent_id ? store.pages.get(page.parent_id) : undefined; p && names.length < 8; p = p.parent_id ? store.pages.get(p.parent_id) : undefined) names.unshift(p.title || "Untitled");
@@ -331,7 +325,7 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
     if (f.task) {
       const task = (store(), lookup(props.store.tasks, f.task.id));
       const project = task?.project_id ? props.store.projects.get(task.project_id) : undefined;
-      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${dueLabel(task.due_on, store().today?.date)}` : ""}`;
+      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${fmtDay(task.due_on, store().today?.date)}` : ""}`;
     }
     if (f.recipe) return "Filed to Recipes";
     const p = page();

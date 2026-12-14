@@ -4,7 +4,8 @@ import type { Store } from "../store";
 import type { Task } from "../types";
 import { CheckButton } from "~/ui/check-button";
 import { Button } from "~/ui/button";
-import { fmtMinutes, fmtDay, isoDate } from "../format";
+import { isoDate } from "../format";
+import { taskMeta } from "../views/task_meta";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { discardDraft, taskEditor } from "./task_editor";
@@ -35,16 +36,9 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   const overdue = () => !!props.showDue && !done() && !!live().due_on && live().due_on! < todayDate(store());
   const meta = () => {
     const t = live();
-    const out: (string | { tag: string } | { due: string } | { id: string; color?: string | null | undefined; name: string })[] = [];
     const parent = props.showParent && t.parent_id ? store().tasks.get(t.parent_id) : undefined;
-    if (parent) out.push(`in ${parent.title}`);
-    if (props.showDue && t.due_on) out.push({ due: `due ${fmtDay(t.due_on, store().today?.date)}` });
-    if (t.duration_minutes) out.push(fmtMinutes(t.duration_minutes));
-    if (t.subtasks_total) out.push(`${t.subtasks_done ?? 0}/${t.subtasks_total}`);
-    const p = project();
-    if (p) out.push({ id: p.id, color: p.color, name: p.name });
-    for (const tag of t.tags || []) out.push({ tag });
-    return out;
+    const parts = taskMeta(t, { today: todayDate(store()), project: project() ?? undefined, due: props.showDue });
+    return parent ? [`in ${parent.title}`, ...parts] : parts;
   };
   const toggle = (e: MouseEvent) => {
     e.stopPropagation();
@@ -54,7 +48,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   return (
     <div class={done() ? "task done" : overdue() ? "task overdue" : "task"} tabIndex={-1} data-task-id={live().id} onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
       <Show when={props.showTime}><span class="time">{store().clock(live().scheduled_at)}</span></Show>
-      <CheckButton done={done()} onCheck={toggle} />
+      <CheckButton done={done()} label={live().title} onCheck={toggle} />
       <div class="body">
         <button type="button" class="title open-task">{live().title}</button>
         <Show when={meta().length}>
@@ -63,9 +57,10 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
               <>
                 {i() ? " · " : ""}
                 {typeof m === "string" ? m
-                  : "tag" in m ? <span class="tag-link" data-tag={m.tag}>#{m.tag}</span>
-                  : "due" in m ? <span class="due">{m.due}</span>
-                  : <span class="project-link" data-project={m.id}><span class={m.color ? `dot c-${m.color}` : "dot"} /> {m.name}</span>}
+                  : m.kind === "tag" ? <span class="tag-link" data-tag={m.tag}>#{m.tag}</span>
+                  : m.kind === "due" ? <span class="due">{m.text}</span>
+                  : m.kind === "project" ? <span class="project-link" data-project={m.project.id}><span class={m.project.color ? `dot c-${m.project.color}` : "dot"} /> {m.project.name}</span>
+                  : m.kind === "planned" ? null : m.text}
               </>
             )}</For>
           </div>
