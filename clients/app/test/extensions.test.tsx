@@ -1098,7 +1098,7 @@ describe("end-to-end encrypted collections", () => {
     await vi.waitFor(() => expect(closed).toBe(true));
   });
 
-  it("keeps a new note in the editor with the reason when this device has no key for encrypted notes", async () => {
+  it("keeps a new note this device has no key for as waiting for the key, and sends nothing", async () => {
     const { server, store } = await workspace();
     await keysFor(store).ready(true, true);
     server.state.encrypted[CORE] = { pages: 1 };
@@ -1112,19 +1112,8 @@ describe("end-to-end encrypted collections", () => {
     title.value = "Groceries";
     title.dispatchEvent(new InputEvent("input", { bubbles: true }));
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
-    await vi.waitFor(() => expect(screen.el.querySelector(".save-state")?.textContent).toBe("Not saved"));
-
-    // Closing the window asks first, and queues nothing.
-    title.value = "Groceries and milk";
-    title.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    const leaving = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(leaving);
-    expect(leaving.defaultPrevented).toBe(true);
-    window.dispatchEvent(new Event("pagehide"));
-    await vi.waitFor(() => expect(screen.el.querySelector(".save-state")?.textContent).toBe("Not saved"));
-    expect(title.value).toBe("Groceries and milk");
-    expect(store.outbox).toEqual([]);
-    expect([...store.pages.values()].some((p) => p.title === "Groceries")).toBe(false);
+    await vi.waitFor(() => expect(screen.el.querySelector(".draft-notice")?.textContent).toContain("Not saved: waiting for this device's key"));
+    expect([...store.pages.values()].some((p) => p.title === "Groceries")).toBe(true);
     expect(server.state.requests.slice(from).some((r) => r.method === "POST")).toBe(false);
     screen.dispose!();
   });

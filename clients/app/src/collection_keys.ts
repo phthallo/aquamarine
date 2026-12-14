@@ -6,7 +6,7 @@ import { ApiError, Superseded, type Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
 import { deviceKeys, type DeviceKey } from "./device_key";
-import { desktopBackend, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder, type WorkflowKeyRequest } from "./account_keys";
+import { desktopBackend, openHeldOnDesktop, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder, type WorkflowKeyRequest } from "./account_keys";
 import { inTauri } from "./platform";
 import { note } from "./notify";
 
@@ -22,6 +22,9 @@ export interface StoredRecord {
   ciphertext?: string;
   key_version?: number;
 }
+
+// A queued edit sealed to the device key; `device` is that key's public key.
+export interface HeldForm extends cc.HeldSeal { device: string }
 
 interface Install { extension_id: string; encrypted_collections: Record<string, number> }
 interface Held { extension_id: string; collection: string; key_version: number }
@@ -411,6 +414,22 @@ export class CollectionKeys {
   holds(extensionId: string, collection: string, version = this.version(extensionId, collection)) {
     this.current();
     return version != null && this.held.has(this.id(extensionId, collection, version));
+  }
+
+  // Seals a queued edit to this device's own key, for an edit it has no
+  // collection key to seal; see heldAad. Never makes a device key.
+  async sealHeld(account: string, collection: string, id: string, json: string): Promise<HeldForm> {
+    const device = (await this.deviceKeys.keys())[0];
+    if (!device) throw new Error("this device has no key");
+    const held = await cc.sealHeld(json, device.publicKey, cc.heldAad(account, collection, id, device.publicKey));
+    return { ...held, device: device.publicKey };
+  }
+
+  async openHeld(account: string, collection: string, id: string, form: HeldForm): Promise<string> {
+    if (this.desktop) return openHeldOnDesktop(account, collection, id, form);
+    const device = (await this.deviceKeys.keys()).find((k) => k.publicKey === form.device);
+    if (!device?.derive) throw new Error("this device no longer has the key this edit was kept for");
+    return cc.openHeld(device.derive, form.device, form, cc.heldAad(account, collection, id, form.device));
   }
 
   private missing(extensionId: string, collection: string) {

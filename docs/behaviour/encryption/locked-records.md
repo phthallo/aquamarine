@@ -46,7 +46,9 @@ Not applicable.
 
 ### Finishing
 
-Actions that need the text throw "This page is end-to-end encrypted and this device has no key for it." with a locked flag, and show as an error note: publishing, duplicating, today's daily note on a locked note, importing over one. A write refused with a locked 403 from the server (encryption turned on elsewhere) reloads keys and retries once ([records and sync](../foundations/records-and-sync.md)). A rename from the tree or the editor of a locked note is refused for the same reason ([rename a page](../notes/rename-a-page.md)).
+Actions that need the text throw "This page is end-to-end encrypted and this device has no key for it." with a locked flag, and show as an error note: publishing, duplicating, today's daily note on a locked note, importing over one. A write refused with a locked 403 from the server (encryption turned on elsewhere) reloads keys and retries once ([records and sync](../foundations/records-and-sync.md)).
+
+**An edit this device has no key for.** A note edit or new note that this device cannot encrypt because it has no key for the collection's current version (not approved yet, or the key was moved to a new version that was not shared with it) is not undone. It stays queued, and the note shows "Not saved: waiting for this device's key" with Open settings, as does an error note when the write is first refused. Other writes go on; later writes to the same record wait behind it. On the device it is kept encrypted to this device's own key, never as plain text, so it survives a restart. Each sync loads the keys again, and once this device can encrypt the collection (or it is no longer encrypted), the edit is sent, encrypted with the collection key. A device that has no device key yet keeps it only in memory, as before. The event sheet still refuses event text up front; an event write that reaches the queue anyway (the window closing mid-save) is kept the same way. A rename from the tree or the editor of a locked note is refused for the same reason ([rename a page](../notes/rename-a-page.md)).
 
 ## Modifiers
 
@@ -111,6 +113,6 @@ Actions that need the text throw "This page is end-to-end encrypted and this dev
 ## Open questions and verification
 
 - Whether search matches locked notes by an empty title: Not confirmed (`clients/app/src/store.ts`, search over this device).
-- Kept tests (`clients/app/test/extensions.test.tsx`): "cannot read an encrypted collection on a device that holds no key for it", "keeps a body it has no key for locked, and sends no plain text in its place", "shows a reference whose record cannot be read as not available". `clients/app/test/sealing_guards.test.ts`: "refuses new note writes up front in a workspace this device saw encrypted, or never saw at all". No kept test covers the editor's or the event sheet's line.
+- Kept tests (`clients/app/test/extensions.test.tsx`): "cannot read an encrypted collection on a device that holds no key for it", "keeps a body it has no key for locked, and sends no plain text in its place", "shows a reference whose record cannot be read as not available". `clients/app/test/sealing_guards.test.ts`: "refuses new note writes up front in a workspace this device saw encrypted, or never saw at all". `clients/app/test/offline_keys.test.ts`: "keeps an edit this device has no key for sealed to the device key, and sends it once the key arrives". No kept test covers the editor's or the event sheet's line.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -190,6 +190,7 @@ pub fn run() {
             keys::keys_key_token,
             keys::keys_workflow_key,
             keys::keys_workflow_keys,
+            keys::keys_open_held,
             keys::keys_forget,
             session_token::session_token_get,
             session_token::session_token_set,

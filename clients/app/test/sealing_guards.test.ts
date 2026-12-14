@@ -68,9 +68,10 @@ describe("workspace switch and encryption keys", () => {
       .filter((k) => k === "snapshot" || k.startsWith("outbox:"))
       .map((k) => storage.getItem(k));
     expect(JSON.stringify(kept)).not.toContain("Dinner with Bob");
-    // Held in memory until the keys load, not dropped.
+    // Kept sealed to the device key until the keys load, not dropped.
     expect(store.pending).toBe(1);
-    expect(store.withheld).toBe(true);
+    expect(JSON.stringify(kept)).toContain("ephemeral_public_key");
+    expect(store.withheld).toBe(false);
     store.stop();
   });
 
@@ -280,10 +281,10 @@ describe("sealed calendar events", () => {
         const label = `${name}${restart ? ", after a restart" : ""}`;
         expect(JSON.stringify(sent.map((r) => r.body)), label).not.toContain("ada-1");
         // A browser's device key lives only as long as the page here, so after
-        // the restart this device has no key and the edit is refused instead.
+        // the restart this device has no key and the edit waits for one instead.
         if (restart) {
           expect(sent, label).toEqual([]);
-          expect(String(store.error), label).toContain("This device doesn't have the key");
+          expect(store.keyWait(id), label).toBe("waiting for this device's key");
         } else {
           expect(sent[0]?.body.ciphertext, label).toEqual(expect.any(String));
         }
