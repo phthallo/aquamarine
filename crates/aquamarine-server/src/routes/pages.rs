@@ -1004,7 +1004,10 @@ async fn index(
 }
 
 /// The pages keys the request's aqm_ token carries.
-async fn ring<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Option<Keys>, ApiError> {
+pub(crate) async fn ring<C>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+) -> Result<Option<Keys>, ApiError> {
     sealed::keys(conn, KeySource::Token(&ctx.session), ctx.account.id, SEALED).await
 }
 

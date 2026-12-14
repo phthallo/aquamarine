@@ -399,7 +399,7 @@ pub(crate) async fn create_named(
     account_id: Uuid,
     name: &str,
     position: i32,
-) -> Result<(), ApiError> {
+) -> Result<Uuid, ApiError> {
     let project = Stored {
         id: Uuid::new_v4(),
         name: Some(name.into()),
@@ -411,7 +411,7 @@ pub(crate) async fn create_named(
         updated_at: time::now(),
     };
     insert(conn, changes, account_id, &project).await?;
-    Ok(())
+    Ok(project.id)
 }
 
 /// `PATCH` and `PUT /projects/:id`.

@@ -2623,7 +2623,7 @@ pub(super) fn cut_memory(text: &str) -> Option<String> {
 /// Whether `account` has one member. Pages record no author, so a
 /// workspace with more than one has no memory note: any of them could
 /// write it.
-pub(super) async fn alone(conn: &mut PgConnection, account: Uuid) -> Result<bool, sqlx::Error> {
+pub(crate) async fn alone(conn: &mut PgConnection, account: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) = 1 FROM memberships WHERE account_id = $1")
         .bind(account)
         .fetch_one(&mut *conn)
@@ -2644,15 +2644,26 @@ async fn memory(
     if let Some(sent) = sent {
         return Ok(cut_memory(sent));
     }
-    let body: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT body FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+    let note = memory_note(conn, account).await?;
+    Ok(note.and_then(|(_, body)| cut_memory(&body)))
+}
+
+/// The id and body of the active note titled "memory", the newest when
+/// there are several. A sealed note has no readable title, so it is never
+/// found here.
+pub(crate) async fn memory_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    let note: Option<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, body FROM pages WHERE account_id = $1 AND archived_at IS NULL \
          AND lower(btrim(title)) = 'memory' \
          ORDER BY updated_at DESC, id LIMIT 1",
     )
     .bind(account)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(body.flatten().as_deref().and_then(cut_memory))
+    Ok(note.map(|(id, body)| (id, body.unwrap_or_default())))
 }
 
 /// `user_text`: the prompt, the selection and the records in context.

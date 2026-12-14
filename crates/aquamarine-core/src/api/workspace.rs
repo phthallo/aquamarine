@@ -1,4 +1,6 @@
 //! The signed-in workspace: /me and /onboarding.
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -60,6 +62,8 @@ pub struct Onboarding {
     /// Project names.
     pub projects: Vec<String>,
     pub answers: OnboardingAnswers,
+    /// The asking member's own answers to the four questions.
+    pub member: MemberSetup,
 }
 
 /// The first step's answers, which pre-fill the later steps.
@@ -69,4 +73,116 @@ pub struct OnboardingAnswers {
     pub uses: Vec<String>,
     /// "weekdays", "early", "evenings" or "every_day".
     pub hours: Option<String>,
+}
+
+/// One member's answers to the questions step (`memberships.setup`). Once
+/// the member finishes or skips, only `done` is kept.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct MemberSetup {
+    /// The question the member is on, 0 to 3.
+    pub at: u8,
+    pub answers: MemberAnswers,
+    /// Keyed by question: "working_on", "days", "dropping" or "people".
+    pub follow_ups: BTreeMap<String, FollowUp>,
+    pub facts: Vec<Fact>,
+    pub done: bool,
+}
+
+/// The answers as typed, each at most 2,000 characters.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct MemberAnswers {
+    pub working_on: Option<String>,
+    pub days: Option<String>,
+    pub dropping: Option<String>,
+    pub people: Option<String>,
+}
+
+/// The model's follow-up to one answer (at most 200 characters) and the
+/// member's answer to it (at most 2,000), null when skipped.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FollowUp {
+    pub question: String,
+    pub answer: Option<String>,
+}
+
+/// A short line about the member, learned from one question's answers.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Fact {
+    /// The question it came from.
+    pub question: String,
+    /// At most 200 characters.
+    pub text: String,
+    /// "note", "project", "weekly" or "person".
+    pub kind: String,
+    /// None for "note". "project": `name` and `ends` ("YYYY-MM").
+    /// "weekly": `label`, `days` (weekday names), `start` and `end`
+    /// ("HH:MM"). "person": `name` and `role`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<FactValue>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct FactValue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+/// `POST /onboarding/follow_up`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FollowUpRequest {
+    /// The question just answered.
+    pub question: String,
+    pub answers: MemberAnswers,
+    pub follow_ups: BTreeMap<String, FollowUp>,
+    /// Titles of what the member brought in, when they allowed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub titles: Option<Vec<String>>,
+}
+
+/// What `POST /onboarding/follow_up` answers: one follow-up or none, and
+/// the facts for the question asked.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FollowUpAnswer {
+    pub follow_up: Option<String>,
+    pub facts: Vec<Fact>,
+}
+
+/// `POST /onboarding/draft_tasks`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DraftTasksRequest {
+    pub answers: MemberAnswers,
+    pub follow_ups: BTreeMap<String, FollowUp>,
+    pub facts: Vec<Fact>,
+    /// The project names on the "Projects" step.
+    pub projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub titles: Option<Vec<String>>,
+}
+
+/// What `POST /onboarding/draft_tasks` answers: at most 5 tasks.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DraftTasks {
+    pub tasks: Vec<DraftTask>,
+}
+
+/// A first task: also what `PATCH /onboarding` takes in `tasks` when
+/// finishing. `project` names one of the projects sent, or is null.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DraftTask {
+    pub title: String,
+    pub minutes: u16,
+    pub project: Option<String>,
 }
