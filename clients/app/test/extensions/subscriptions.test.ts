@@ -70,7 +70,8 @@ describe("subscriptions extension", () => {
     const s = await subscriptions();
     const id = await s.act("save", { sub_name: "Netflix", amount: "15.99", currency: "usd", cycle: "quarterly", next_renewal: "2026-03-20", remind_days: "3", active: "1" }, "new");
 
-    expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" });
+    // The renewals follow the save, while the record's page is already open.
+    await vi.waitFor(() => expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" }));
     expect(s.events()).toEqual([expect.objectContaining({ record_id: id, extension_id: "subscriptions", all_day: true, recurrence: "FREQ=MONTHLY;INTERVAL=3", title: expect.stringMatching(/^Netflix renews · .*15\.99/) })]);
     expect(s.openTasks()).toEqual([expect.objectContaining({ id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
 

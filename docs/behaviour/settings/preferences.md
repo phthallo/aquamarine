@@ -45,6 +45,8 @@ The user opens Settings. It opens on the tab named in the route (`settings/workd
 
 The tab list is a vertical set of tabs under the four headings above. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around from the last tab to the first and back. In a narrow window the tabs scroll sideways and the chosen one is kept in view.
 
+In the main view the address follows the tab and subpage shown, as `#/settings/<tab>` or `#/settings/<tab>/<subpage>`, so a section can be linked to and comes back on reload, and Back returns to the one before. A Settings pane keeps its own address. Each tab or subpage opens scrolled to its top.
+
 ### Subpages
 
 Some tabs show rows that each open a subpage, a page of its own inside the Settings panel, for a panel that is too long or busy to sit on the tab. A row reads the subpage's name and ends in a right-pointing chevron.
