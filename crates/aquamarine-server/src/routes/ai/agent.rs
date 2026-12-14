@@ -2761,7 +2761,8 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
 - A task for a named day (\"tomorrow\", \"on Friday\"): set due_on to that date, worked out from the current time.
 - Most messages need no reply: end without text, since the saved changes show themselves. Reply in one short sentence
   only when the user asked you something or a change needs explaining. Never list what you saved.
-  A time in your reply that is not today names its day too: \"tomorrow at 9:30\", never \"at 9:30\".
+  A time in your reply that is not today names its day too: \"tomorrow at 9:30\", never \"at 9:30\". A saved task or
+  event comes back with `when`: name its day and time in those words.
 - Ask at most one gentle question, with ask_user, and only when a missing detail (who, when, where, how it went) would
   make the log better. Never put a question in your reply. Most messages need no question.
 ";

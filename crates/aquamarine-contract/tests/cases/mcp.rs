@@ -20,6 +20,10 @@ pub const CASES: &[Case] = &[
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/writes-are-recorded", writes_are_recorded),
+    case(
+        "mcp/saved-tasks-and-events-name-their-day",
+        saved_name_their_day,
+    ),
     case("mcp/resources", resources),
     case("mcp/publication-tools", publication_tools),
     case("mcp/extension-tools", extension_tools),
@@ -653,6 +657,34 @@ fn writes_are_recorded(env: &Env) -> Outcome {
         json!({ "id": Uuid::new_v4().to_string(), "title": "x" }),
     )?;
     resp.same("/result/isError", json!(true))
+}
+
+/// A saved task or event answers with `when`, its day in the words a capture
+/// reply uses, so the reply doesn't drop "tomorrow". The workspace is in UTC.
+fn saved_name_their_day(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let tomorrow = chrono::Utc::now().date_naive() + chrono::Days::new(1);
+    let task = structured(&call_tool(
+        &ws,
+        "tasks_create",
+        json!({ "title": "Check prod deploy", "scheduled_at": format!("{tomorrow}T09:30:00Z") }),
+    )?)?;
+    if task["when"] != json!("tomorrow at 09:30") {
+        return Err(format!("tasks_create answered {}", excerpt(&task)));
+    }
+    let event = structured(&call_tool(
+        &ws,
+        "events_create",
+        json!({
+            "title": "1:1 with Sam",
+            "starts_at": format!("{tomorrow}T14:00:00Z"),
+            "ends_at": format!("{tomorrow}T14:30:00Z"),
+        }),
+    )?)?;
+    if event["when"] != json!("tomorrow at 14:00") {
+        return Err(format!("events_create answered {}", excerpt(&event)));
+    }
+    Ok(())
 }
 
 fn resources(env: &Env) -> Outcome {
