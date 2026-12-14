@@ -4,18 +4,18 @@ import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
 
 // The text a note tool writes, under the argument that holds it.
-const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_replace_section: "content" };
+const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_replace_section: "text" };
 
 // The note as it would read after the change, next to how it reads now.
-// The current text is known only for a note this device has; a section
-// replacement shows just its new text.
+// Only a waiting change is compared with the note: once applied, the note
+// already holds it. A change sent to another server shows its arguments.
 function noteChange(action: AiAction, store: Store | undefined): { before: string; after: string } | null {
   const key = NOTE_TEXT[action.tool];
   const args = action.arguments;
   const text = key ? args[key] : undefined;
-  if (typeof text !== "string") return null;
+  if (action.remote || typeof text !== "string") return null;
   const id = typeof args.id === "string" ? args.id : null;
-  const page = store && (id ? store.pages.get(id) : typeof args.date === "string" ? store.pageByTitle(args.date) : null);
+  const page = action.status === "proposed" && id ? store?.pages.get(id) : undefined;
   const now = page?.body ?? "";
   if (action.tool === "notes_update") return { before: now, after: text };
   if (action.tool === "notes_append") return { before: now, after: now ? `${now.replace(/\n*$/, "")}\n${text}` : text };
