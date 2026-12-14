@@ -2,7 +2,7 @@
 // sandboxed frame whose forms and buttons come back as the view's actions.
 // As with widgets, nothing that loads a remote resource survives the
 // cleaning.
-import { createEffect, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import DOMPurify from "dompurify";
 import { ChefHat, Users, BookOpen, Heart, Star, Box, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
@@ -100,7 +100,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   }
   // Renders when the extension starts, when its records change and when its
   // pane changes size class, not on every sync.
-  createEffect(on([() => !!entry(), () => store().extensionRecordsVersion, size, () => props.path], load));
+  // Memos, as `on` reruns whenever an accessor's sources change, and these read store().
+  const started = createMemo(() => !!entry());
+  const recordsVersion = createMemo(() => store().extensionRecordsVersion);
+  createEffect(on([started, recordsVersion, size, () => props.path], load));
 
   let frame: Frame | null = null;
   let link: ReturnType<typeof connectFrame> | null = null;
