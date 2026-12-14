@@ -2,7 +2,7 @@ import { createSignal, createEffect, on, onCleanup, For, Show, type Component } 
 import { Dynamic } from "solid-js/web";
 import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes, type LucideProps } from "lucide-solid";
 import type { Store } from "../store";
-import { noteTitle } from "../format";
+import { noteTitle, titleDay } from "../format";
 import type { Nav } from "./shell";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { openEvent, openFoundRecord } from "./open_reference";
@@ -76,6 +76,17 @@ export function score(query: string, item: Command): number | null {
   return best > 0 ? best : null;
 }
 
+// A day written out, "14 December", so a month's name finds a daily note or
+// a task due that day whatever the date format shows.
+export function dayWords(ymd: string | null | undefined): string[] {
+  const day = ymd ? titleDay(ymd) : null;
+  return day ? [`${day.getDate()} ${day.toLocaleString("en", { month: "long" })} ${day.getFullYear()}`] : [];
+}
+
+// Letters in order is the loosest match, a score of 2 or less: such
+// matches go after the server's results.
+const LOOSE = 2;
+
 // Below this many local matches the palette also asks the server.
 const LOCAL_ENOUGH = 4;
 const DEBOUNCE = 250;
@@ -101,14 +112,15 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
   const s = props.store;
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
-  const local = () => {
+  const ranked = () => {
     const q = query();
     return props.commands()
       .map((item, i) => ({ item, i, rank: score(q, item) }))
       .filter((m) => m.rank != null)
-      .sort((a, b) => b.rank! - a.rank! || a.i - b.i)
-      .map((m) => m.item);
+      .sort((a, b) => b.rank! - a.rank! || a.i - b.i);
   };
+  const local = () => ranked().filter((m) => !query().trim() || m.rank! > LOOSE).map((m) => m.item);
+  const loose = () => ranked().filter((m) => m.rank! <= LOOSE).map((m) => m.item);
   // The store only holds synced, open records; when few of them match, the
   // server's search fills the rest of the list (done tasks, page bodies).
   const [remote, setRemote] = createSignal<PaletteItem[]>([]);
@@ -150,7 +162,9 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
     const q = query().trim();
     const mine = q ? local() : [...recent(), ...local()];
     const seen = new Set(mine.map((i) => `${i.kind}:${i.label}`));
-    const shown = [...mine, ...remote().filter((i) => !seen.has(`${i.kind}:${i.label}`))].slice(0, SHOWN);
+    const found = remote().filter((i) => !seen.has(`${i.kind}:${i.label}`));
+    for (const i of found) seen.add(`${i.kind}:${i.label}`);
+    const shown = [...mine, ...found, ...(q ? loose().filter((i) => !seen.has(`${i.kind}:${i.label}`)) : [])].slice(0, SHOWN);
     if (!q) return shown;
     return [...shown, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }];
   };

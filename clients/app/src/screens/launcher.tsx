@@ -8,7 +8,7 @@ import { useStore } from "../solid";
 import { attempt } from "../notify";
 import { isoDate, noteTitle } from "../format";
 import { Button } from "../ui/button";
-import { PaletteSearch, type Icon, type PaletteItem } from "./palette";
+import { PaletteSearch, dayWords, type Icon, type PaletteItem } from "./palette";
 import { DayTray } from "./today_tray";
 import { NAV } from "./shell";
 import { confirm } from "./confirm";
@@ -92,10 +92,10 @@ export function launcherCommands(store: Store, nav: LauncherNav): PaletteItem[] 
     go("Settings", Settings, "settings"),
     go("Search", Search, "search"),
     { label: "Daily note", kind: "Go", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
-    ...(store.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
+    ...(store.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
     ...(store.projectList as Project[]).map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
     ...(store.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
-    ...(store.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: Circle, run: () => nav.task(t.id) }))
+    ...(store.openTasks as Task[]).map((t) => ({ label: t.title, aliases: dayWords(t.due_on), kind: "Task", glyph: Circle, run: () => nav.task(t.id) }))
   ];
 }
 

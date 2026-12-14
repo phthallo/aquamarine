@@ -593,7 +593,9 @@ export function fakeServer(options = {}) {
         pages: state.pages.filter((p) => hit(p.title) || hit(p.body)).map(({ body: _b, ...p }) => p),
         tasks: state.tasks.filter((t) => hit(t.title)),
         projects: state.projects.filter((p) => hit(p.name)),
-        routines: state.routines.filter((r) => hit(r.name))
+        routines: state.routines.filter((r) => hit(r.name)),
+        events: [],
+        records: []
       });
     }
     if (path === "/pages/daily") {
