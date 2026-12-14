@@ -4,7 +4,8 @@ import type {
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
 import type { AdminStats, CrashGroup } from "./types";
-import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
+import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
+import type { GithubWebStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
@@ -263,11 +264,17 @@ export class Api {
   }
 
   // Onboarding
-  onboarding() { return this.get<Onboarding>("/onboarding"); }
+  onboarding() { return this.get<SetupState>("/onboarding"); }
   // `step` saves that step's answers; `at` records the step now shown. A
   // call with only `at` saves nothing else.
-  updateOnboarding(step: OnboardingStep | null, body: OnboardingUpdate) {
-    return this.patch<Onboarding>("/onboarding", { ...(step ? { step } : {}), ...body });
+  updateOnboarding(step: SetupStep | null, body: SetupUpdate) {
+    return this.patch<SetupState>("/onboarding", { ...(step ? { step } : {}), ...body });
+  }
+  onboardingFollowUp(body: { question: Question; answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>> }) {
+    return this.post<{ follow_up: string | null; facts: Fact[] }>("/onboarding/follow_up", body);
+  }
+  onboardingDraftTasks(body: { answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>>; facts: Fact[]; projects: string[] }) {
+    return this.post<{ tasks: DraftTask[] }>("/onboarding/draft_tasks", body);
   }
 
   // Workspace

@@ -1,0 +1,91 @@
+/* The picture of the person beside the first-run steps (ui/person_picture.tsx).
+   It sits in the dusk band like the app preview did, and under the step on
+   narrow windows. The rest of the frame is the `.gate:has(> .gate-band)`
+   layout in app.css. */
+.gate.with-picture > .gate-band { order: -1; justify-items: center; padding: 40px 56px; overflow-y: auto; }
+@media (max-width: 767.98px) {
+  .gate.with-picture { display: block; overflow-y: auto; }
+  .gate.with-picture .gate-main { display: block; overflow: visible; }
+  .gate.with-picture .card { width: 100%; }
+  .gate.with-picture > .gate-band { height: auto; padding: 0 16px 8px; overflow: visible; }
+  .gate.with-picture > .gate-foot { padding: 8px 28px calc(24px + env(safe-area-inset-bottom)); }
+  .gate.with-picture > .gate-band > .gate-art { display: none; }
+  .gate.with-picture .gate-actions { bottom: 0; }
+}
+
+/* "Connect your model": two choices as cards. */
+.onb-card { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.onb-card.on { border-color: var(--ink-2); }
+.onb-card:has(> .onb-card-pick) { display: flex; flex-direction: column; gap: 0; cursor: default; }
+.onb-card-pick { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; cursor: pointer; }
+.onb-card input[type="radio"] { margin: 3px 0 0; accent-color: var(--ink); }
+.onb-card-title { font-size: var(--text-md); font-weight: 600; }
+.onb-card-text { grid-column: 2; color: var(--ink-2); font-size: var(--text-sm); }
+.onb-card-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; margin: 12px 0 0 30px; }
+.onb-card-fields > .muted { grid-column: 1 / -1; font-size: var(--text-xs); }
+@media (max-width: 520px) { .onb-card-fields { grid-template-columns: minmax(0, 1fr); margin-left: 0; } }
+
+/* The four questions, one per screen, and the drafted first tasks. */
+.onb-dots { display: flex; gap: 6px; list-style: none; margin: 0 0 20px; padding: 0; }
+.onb-dots li { width: 22px; height: 4px; border-radius: var(--radius-sm); background: var(--line); }
+.onb-dots li.on { background: var(--ink-2); }
+.onb-dots li[aria-current="step"] { background: var(--accent); }
+.onb-said { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); overflow-wrap: anywhere; }
+.onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
+.onb-answer:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+.onb-draft.added { border-style: solid; }
+.onb-draft span { min-width: 0; overflow-wrap: anywhere; }
+.onb-draft small { display: block; color: var(--ink-3); font-size: var(--text-xs); }
+
+.person-picture { position: relative; width: min(100%, 420px); display: flex; flex-direction: column; gap: 22px; padding: 24px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow); color: var(--ink); }
+.pp-me { display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: 34px; }
+.pp-me b { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-size: var(--text-md); }
+.pp-me.ghost b { background: transparent; border: 1.5px dashed var(--line-strong); }
+.pp-me span { min-width: 0; overflow-wrap: anywhere; }
+.pp-me small { display: block; color: var(--ink-3); font-weight: 400; font-size: var(--text-xs); line-height: 1.2; }
+.pp-ruler { display: grid; gap: 5px 0; font-size: var(--text-xs); color: var(--ink-3); }
+.pp-month { border-left: 1px solid var(--line); padding-left: 4px; overflow: hidden; white-space: nowrap; }
+.pp-chips { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+.pp-ruler + .pp-chips { margin-top: 5px; }
+.pp-bar { max-width: 100%; height: 22px; border-radius: var(--radius-sm); background: var(--ink-2); color: var(--bg); font-size: var(--text-sm); line-height: 22px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; transform-origin: left center; }
+.pp-ruler .pp-bar { grid-row: auto; }
+.pp-bar.alt { background: var(--ink-3); }
+.pp-bar.pp-end::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+.pp-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.pp-day { font-size: var(--text-xs); color: var(--ink-3); text-align: center; }
+.pp-col { position: relative; height: 118px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.pp-col > i { position: absolute; left: 2px; right: 2px; border-radius: 2px; transform-origin: top center; }
+.pp-band { background: var(--surface-2); }
+.pp-block { background: var(--ink-2); }
+.pp-block.alt { background: var(--accent); }
+.pp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: var(--text-xs); color: var(--ink-3); }
+.pp-legend:empty { display: none; }
+.pp-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--ink-2); }
+.pp-legend span.alt::before { background: var(--accent); }
+.pp-people { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.pp-people:empty { display: none; }
+.pp-who { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--ink-2); border-radius: var(--radius); min-width: 0; }
+.pp-who b { width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink); display: grid; place-items: center; font-size: var(--text-sm); font-weight: 600; }
+.pp-who span { min-width: 0; overflow-wrap: anywhere; }
+.pp-who small { display: block; color: var(--ink-3); font-size: var(--text-xs); line-height: 1.2; }
+.pp-memory { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 3px; font-size: var(--text-sm); }
+.pp-memory > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 28px; border-radius: var(--radius-sm); }
+.pp-memory span { min-width: 0; overflow-wrap: anywhere; }
+
+/* What an answer added lands a moment after the step opens, then its
+   outline fades. Only the picture moves. */
+.pp-fresh { animation: pp-land 0.7s var(--ease-out) 0.45s both, pp-mark 2.4s ease 0.65s both; }
+.pp-bar.pp-fresh { animation: pp-grow 0.7s var(--ease-out) 0.45s both, pp-mark 2.4s ease 0.65s both; }
+.pp-col > i.pp-fresh { animation: pp-drop 0.5s var(--ease-out) 0.45s both; }
+.pp-col:nth-child(9) > i.pp-fresh { animation-delay: 0.52s; }
+.pp-col:nth-child(10) > i.pp-fresh { animation-delay: 0.59s; }
+.pp-col:nth-child(11) > i.pp-fresh { animation-delay: 0.66s; }
+.pp-col:nth-child(12) > i.pp-fresh { animation-delay: 0.73s; }
+@keyframes pp-land { from { opacity: 0; transform: translateY(8px); } }
+@keyframes pp-grow { from { opacity: 0; transform: scaleX(0.05); } }
+@keyframes pp-drop { from { opacity: 0; transform: scaleY(0.2); } }
+@keyframes pp-mark { 0%, 70% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .pp-fresh, .pp-bar.pp-fresh, .pp-col > i.pp-fresh { animation: none; }
+}

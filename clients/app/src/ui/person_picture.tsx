@@ -1,0 +1,173 @@
+import { For, Show, createMemo, onMount } from "solid-js";
+import { X } from "lucide-solid";
+import { IconButton } from "./icon-button";
+import "../styles/onboarding.css";
+
+// The person as setup knows them so far, beside the setup steps: their name
+// and workspace, projects (on a month ruler when an end month is known), a
+// week with their usual hours and weekly things, the people they deal with,
+// and the last lines of their memory note. It draws only what it is given.
+// An item that arrives after the picture is drawn lands with an outline that
+// fades; an item already in `seen` never does again, so going back to a step
+// or reopening setup does not replay it.
+
+export interface PictureProject { name: string; ends?: string | null }
+export interface PictureWeekly { label: string; days: string[]; start?: string | undefined; end?: string | undefined }
+export interface PicturePerson { name: string; role?: string | undefined }
+export interface PictureLine { text: string; remove?: () => void }
+
+export interface PersonPictureProps {
+  name: string;
+  workspace: string;
+  hours?: { start: string; end: string; days: string[] } | null;
+  projects?: PictureProject[];
+  weekly?: PictureWeekly[];
+  people?: PicturePerson[];
+  lines?: PictureLine[];
+  seen?: Set<string>;
+  // While true, new items are drawn without the landing outline.
+  quiet?: () => boolean;
+}
+
+const WEEK = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const SHOWN_LINES = 3;
+const MAX_MONTHS = 12;
+
+const minutes = (hm: string | undefined) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hm || "");
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+const monthIndex = (ym: string) => {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym);
+  return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null;
+};
+
+const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? "";
+
+export function PersonPicture(props: PersonPictureProps) {
+  const seen = props.seen ?? new Set<string>();
+  let drawn = false;
+  onMount(() => { drawn = true; });
+  // Called once as each item's element is made.
+  const landed = (key: string) => {
+    const fresh = drawn && !props.quiet?.() && !seen.has(key);
+    seen.add(key);
+    return fresh;
+  };
+
+  const now = new Date();
+  const thisMonth = now.getFullYear() * 12 + now.getMonth();
+  const monthName = new Intl.DateTimeFormat(undefined, { month: "short" });
+  const dayName = new Intl.DateTimeFormat(undefined, { weekday: "narrow" });
+  // 2026-12-14 was a Monday.
+  const dayLabels = WEEK.map((_, i) => dayName.format(new Date(2026, 11, 14 + i)));
+
+  const projects = () => props.projects ?? [];
+  // The month each project ends in, counted from this month; none when
+  // unknown or past.
+  const span = (p: PictureProject) => {
+    const end = p.ends ? monthIndex(p.ends) : null;
+    return end != null && end >= thisMonth ? end - thisMonth : null;
+  };
+  const dated = () => projects().filter((p) => span(p) != null);
+  const undated = () => projects().filter((p) => span(p) == null);
+  const months = () => Math.min(MAX_MONTHS, Math.max(3, ...dated().map((p) => span(p)! + 1)));
+  const byName = createMemo(() => new Map(projects().map((p) => [p.name, p])));
+
+  // The day from 06:00 to 20:00, stretched to fit the hours and weekly things.
+  const range = createMemo(() => {
+    const times = [props.hours?.start, props.hours?.end, ...(props.weekly ?? []).flatMap((w) => [w.start, w.end])].map(minutes).filter((m): m is number => m != null);
+    return { from: Math.min(360, ...times), to: Math.max(1200, ...times) };
+  });
+  const place = (start: string | undefined, end: string | undefined) => {
+    const { from, to } = range();
+    const a = minutes(start), b = minutes(end);
+    const top = a ?? minutes(props.hours?.start) ?? from;
+    const bottom = b != null && b > top ? b : top + 45;
+    return { top: `${((top - from) / (to - from)) * 100}%`, height: `${(Math.min(bottom, to) - top) / (to - from) * 100}%` };
+  };
+  const weekly = () => props.weekly ?? [];
+  const lines = () => (props.lines ?? []).slice(-SHOWN_LINES);
+
+  return (
+    <div class="person-picture">
+      <div class="pp-me" classList={{ ghost: !props.name.trim() }}>
+        <Show when={!!props.name.trim()} fallback={<b aria-hidden="true" />}>
+          <b aria-hidden="true" classList={{ "pp-fresh": landed("me") }}>{initial(props.name)}</b>
+        </Show>
+        <span>{props.name.trim()}<small>{props.workspace}</small></span>
+      </div>
+
+      <Show when={projects().length}>
+        <Show when={dated().length}>
+          <div class="pp-ruler" style={{ "grid-template-columns": `repeat(${months()}, minmax(0, 1fr))` }}>
+            <For each={Array.from({ length: months() }, (_, i) => i)}>{(i) => (
+              <span class="pp-month" aria-hidden="true">{monthName.format(new Date(now.getFullYear(), now.getMonth() + i, 1))}</span>
+            )}</For>
+            <For each={dated().map((p) => p.name)}>{(name, i) => (
+              <div class="pp-bar pp-end" classList={{ "pp-fresh": landed(`project:${name}`), alt: i() % 2 === 1 }}
+                style={{ "grid-column": `1 / ${Math.min(span(byName().get(name)!) ?? 0, months() - 1) + 2}` }}>{name}</div>
+            )}</For>
+          </div>
+        </Show>
+        <Show when={undated().length}>
+          <div class="pp-chips">
+            <For each={undated().map((p) => p.name)}>{(name, i) => (
+              <div class="pp-bar" classList={{ "pp-fresh": landed(`project:${name}`), alt: i() % 2 === 1 }}>{name}</div>
+            )}</For>
+          </div>
+        </Show>
+      </Show>
+
+      <div>
+        <div class="pp-week" aria-hidden="true">
+          <For each={dayLabels}>{(d) => <span class="pp-day">{d}</span>}</For>
+          <For each={WEEK}>{(day) => (
+            <div class="pp-col">
+              <Show when={props.hours && props.hours.days.includes(day) ? `${props.hours.start}-${props.hours.end}` : null} keyed>{(key) => (
+                <i class="pp-band" classList={{ "pp-fresh": landed(`band:${day}:${key}`) }} style={place(props.hours!.start, props.hours!.end)} />
+              )}</Show>
+              <For each={weekly().filter((w) => w.days.includes(day)).map((w) => `${w.label}|${w.start ?? ""}|${w.end ?? ""}`)}>{(key) => {
+                const [, start, end] = key.split("|");
+                const index = () => weekly().findIndex((w) => `${w.label}|${w.start ?? ""}|${w.end ?? ""}` === key);
+                return <i class="pp-block" classList={{ "pp-fresh": landed(`weekly:${day}:${key}`), alt: index() % 2 === 1 }} style={place(start || undefined, end || undefined)} />;
+              }}</For>
+            </div>
+          )}</For>
+        </div>
+        <div class="pp-legend">
+          <For each={weekly().map((w) => w.label)}>{(label, i) => <span classList={{ alt: i() % 2 === 1 }}>{label}</span>}</For>
+        </div>
+      </div>
+
+      <div class="pp-people">
+        <For each={(props.people ?? []).map((p) => p.name)}>{(name) => {
+          const role = () => props.people?.find((p) => p.name === name)?.role;
+          return (
+            <div class="pp-who" classList={{ "pp-fresh": landed(`person:${name}`) }}>
+              <b aria-hidden="true">{initial(name)}</b>
+              <span>{name}<Show when={role()}><small>{role()}</small></Show></span>
+            </div>
+          );
+        }}</For>
+      </div>
+
+      <Show when={lines().length}>
+        <div class="pp-memory">
+          <For each={lines().map((l) => l.text)}>{(text) => {
+            const line = () => lines().find((l) => l.text === text);
+            return (
+              <div classList={{ "pp-fresh": landed(`line:${text}`) }}>
+                <span>{text}</span>
+                <Show when={line()?.remove}>
+                  <IconButton size="sm" label={`Remove ${text}`} onClick={() => line()?.remove?.()}><X size={14} aria-hidden="true" /></IconButton>
+                </Show>
+              </div>
+            );
+          }}</For>
+        </div>
+      </Show>
+    </div>
+  );
+}

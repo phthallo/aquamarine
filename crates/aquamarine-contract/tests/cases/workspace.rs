@@ -20,6 +20,11 @@ pub const CASES: &[Case] = &[
         onboarding_starter,
     ),
     case("workspace/onboarding-validates", onboarding_invalid),
+    case(
+        "workspace/onboarding-finish-writes-member-answers",
+        onboarding_member_finish,
+    ),
+    case("workspace/onboarding-model-routes", onboarding_model_routes),
     case("workspace/today-show", today_show),
     case("workspace/search-show", search_show),
     case("workspace/report-show", report_show),
@@ -225,21 +230,38 @@ fn onboarding_show(env: &Env) -> Outcome {
 }
 
 /// Answers save alongside any step; a key left out keeps its saved value.
+/// The member's own answers do too, and a question left out keeps its
+/// answer.
 fn onboarding_update(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let resp = ws.patch(
-        "/onboarding",
-        json!({ "step": "workday", "preferences": { "work_start": "08:00" }, "at": "look",
-                "answers": { "uses": ["study"], "hours": "evenings" } }),
-    )?;
+    let request = env.fixture("onboarding_update")?["request"].clone();
+    let resp = ws.patch("/onboarding", request.clone())?;
     env.expect(&resp, "onboarding_update")?;
     resp.same("/preferences/work_start", json!("08:00"))?;
     resp.same(
         "/answers",
         json!({ "uses": ["study"], "hours": "evenings" }),
     )?;
+    resp.same("/member/facts", request["member"]["facts"].clone())?;
     ws.patch("/onboarding", json!({ "answers": { "hours": null } }))?
-        .same("/answers", json!({ "uses": ["study"], "hours": null }))
+        .same("/answers", json!({ "uses": ["study"], "hours": null }))?;
+    let member = ws
+        .patch(
+            "/onboarding",
+            json!({ "member": { "at": 2, "answers": { "days": "Lectures until 3" },
+                "follow_ups": { "working_on": null } } }),
+        )?
+        .at("/member")
+        .clone();
+    if member["at"] != json!(2)
+        || member["answers"]["working_on"] != json!("Thesis on tide models, due May")
+        || member["answers"]["days"] != json!("Lectures until 3")
+        || member["follow_ups"] != json!({})
+        || member["facts"].as_array().map(Vec::len) != Some(2)
+    {
+        return Err(format!("member after a second save: {member}"));
+    }
+    Ok(())
 }
 
 /// The last step makes up to five projects, the starter content, and
@@ -387,6 +409,27 @@ fn onboarding_invalid(env: &Env) -> Outcome {
     )?;
     ws.get("/onboarding")?
         .same("/answers", json!({ "uses": [], "hours": null }))?;
+    let weekly = |days: serde_json::Value| {
+        json!({ "question": "days", "text": "Gym", "kind": "weekly",
+            "value": { "label": "Gym", "days": days, "start": "16:00" } })
+    };
+    ws.patch(
+        "/onboarding",
+        json!({ "member": { "at": 4, "answers": { "days": "x".repeat(2_001) },
+            "follow_ups": { "days": { "question": "q".repeat(201), "answer": null } },
+            "facts": [weekly(json!(["thursday"])), weekly(json!(["funday"]))] } }),
+    )?
+    .refused(
+        422,
+        "Member at must be from 0 to 3, Member answer is too long (maximum is 2000 characters), \
+         Member follow-up question is too long (maximum is 200 characters), and Member fact is invalid",
+    )?;
+    ws.patch(
+        "/onboarding",
+        json!({ "member": { "facts": vec![weekly(json!(["thursday"])); 41] } }),
+    )?
+    .refused(422, "Member facts are too many (maximum is 40)")?;
+    ws.get("/onboarding")?.same("/member/facts", json!([]))?;
     ws.patch(
         "/onboarding",
         json!({ "step": "workday", "preferences": { "work_start": "9am", "timezone": "Mars/Olympus" } }),
@@ -400,6 +443,299 @@ fn onboarding_invalid(env: &Env) -> Outcome {
     // `accent` is not a look step preference.
     ws.get("/me")?
         .same("/account/preferences/accent", json!("orange"))
+}
+
+fn not_onboarded(ws: &Workspace) -> Outcome {
+    ws.env
+        .exec(
+            sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1")
+                .bind(ws.account_id),
+        )
+        .map(|_| ())
+}
+
+fn setup_column(ws: &Workspace, user: uuid::Uuid) -> Result<serde_json::Value, String> {
+    ws.env.scalar(
+        sqlx::query_scalar("SELECT setup FROM memberships WHERE account_id = $1 AND user_id = $2")
+            .bind(ws.account_id)
+            .bind(user),
+    )
+}
+
+/// Finishing writes the member's answers once, whatever `starter` is: to
+/// the "memory" note when they are alone, to their "About me" when the
+/// workspace is shared, and nowhere when they skip. Each member sees only
+/// their own answers, which are removed once they finish.
+fn onboarding_member_finish(env: &Env) -> Outcome {
+    let cleared = json!({
+        "at": 0,
+        "answers": { "working_on": null, "days": null, "dropping": null, "people": null },
+        "follow_ups": {}, "facts": [], "done": true,
+    });
+    let answers = json!({ "member": {
+        "answers": { "working_on": "Thesis, due May", "people": "Sam" },
+        "follow_ups": { "people": { "question": "Who is Sam?", "answer": "My supervisor" } },
+        "facts": [{ "question": "working_on", "text": "Thesis on tide models, due May 2027",
+            "kind": "project", "value": { "name": "Thesis", "ends": "2027-05" } }],
+    } });
+
+    // Alone: appended to the memory note, with the first tasks.
+    let ws = env.workspace()?;
+    not_onboarded(&ws)?;
+    let memory = ws.create("/pages", json!({ "title": "memory", "body": "Likes tea" }))?;
+    ws.patch("/onboarding", answers.clone())?.ok()?;
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "first", "projects": ["Thesis"],
+            "tasks": [{ "title": "Read", "minutes": 0, "project": "Garden" }] }),
+    )?
+    .refused(422, "Task minutes must be from 1 to 480")?;
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "first", "projects": ["Thesis"],
+            "tasks": [{ "title": "Read", "minutes": 30, "project": "Garden" }] }),
+    )?
+    .refused(422, "Task project is not one of the projects")?;
+    let finish = json!({ "step": "first", "starter": false, "projects": ["Thesis", "Garden"],
+        "tasks": [{ "title": "Outline chapter 1", "minutes": 50, "project": "Thesis" },
+                  { "title": "Buy seeds", "minutes": 20, "project": null }] });
+    let done = ws.patch("/onboarding", finish.clone())?;
+    done.same("/done", json!(true))?;
+    done.same("/member", cleared.clone())?;
+    if setup_column(&ws, ws.user_id)? != json!({ "done": true }) {
+        return Err("the member's answers were kept after finishing".into());
+    }
+    let body = "Likes tea\n\n## Working on\n\nThesis on tide models, due May 2027\n\n\
+                ## People\n\nSam\nMy supervisor\n";
+    ws.get(&format!("/pages/{memory}"))?
+        .same("/body", json!(body))?;
+    if ws.get("/pages")?.pluck("", "title") != vec![json!("memory")] {
+        return Err("finishing made a note besides memory".into());
+    }
+    let thesis = ws
+        .get("/projects")?
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|p| p["name"] == json!("Thesis")))
+        .map(|p| p["id"].clone())
+        .ok_or("no Thesis project")?;
+    let mut tasks: Vec<(serde_json::Value, serde_json::Value, serde_json::Value)> = ws
+        .get("/tasks")?
+        .body
+        .as_array()
+        .ok_or("tasks is not a list")?
+        .iter()
+        .map(|t| {
+            (
+                t["title"].clone(),
+                t["duration_minutes"].clone(),
+                t["project_id"].clone(),
+            )
+        })
+        .collect();
+    tasks.sort_by_key(|t| t.0.to_string());
+    let want = vec![
+        (json!("Buy seeds"), json!(20), serde_json::Value::Null),
+        (json!("Outline chapter 1"), json!(50), thesis),
+    ];
+    if tasks != want {
+        return Err(format!("first tasks: {tasks:?}"));
+    }
+    // Finishing again, even with answers sent, writes nothing more.
+    ws.patch("/onboarding", answers.clone())?
+        .same("/member", cleared.clone())?;
+    ws.patch("/onboarding", finish)?.ok()?;
+    ws.get(&format!("/pages/{memory}"))?
+        .same("/body", json!(body))?;
+
+    // Shared: appended to the finishing member's About me, cut to 2,000
+    // characters; the owner's answers are untouched.
+    let ws = env.workspace()?;
+    not_onboarded(&ws)?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    let ana = ana.ok_or("no user")?;
+    env.member(ws.account_id, ana, 0)?;
+    env.exec(
+        sqlx::query("UPDATE users SET ai_about_me = $2 WHERE id = $1")
+            .bind(ana)
+            .bind("x".repeat(1_990)),
+    )?;
+    ws.patch("/onboarding", answers.clone())?.ok()?;
+    let as_ana = |method: &str, body: Option<serde_json::Value>| {
+        let body = body.unwrap_or_default();
+        let body = if body.is_null() {
+            Body::None
+        } else {
+            Body::Json(&body)
+        };
+        env.call(
+            method,
+            "/onboarding",
+            Some(&ana_token),
+            Some(&ws.account()),
+            body,
+        )
+    };
+    as_ana("GET", None)?.same("/member/answers/working_on", json!(null))?;
+    as_ana(
+        "PATCH",
+        Some(json!({ "member": { "answers": { "people": "Sam, my manager" } } })),
+    )?
+    .ok()?;
+    as_ana("PATCH", Some(json!({ "step": "first" })))?.same("/member", cleared.clone())?;
+    let about_me: Option<String> =
+        env.scalar(sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1").bind(ana))?;
+    if about_me != Some(format!("{}\n\n## Peopl", "x".repeat(1_990))) {
+        return Err(format!(
+            "Ana's About me ends {:?}",
+            about_me.map(|a| a.chars().rev().take(20).collect::<String>())
+        ));
+    }
+    if !ws.get("/pages")?.pluck("", "title").is_empty() {
+        return Err("a shared workspace got a memory note".into());
+    }
+    ws.get("/onboarding")?
+        .same("/member/answers/people", json!("Sam"))?;
+
+    // Alone with encrypted notes: the server cannot write the note, so the
+    // answers go to About me.
+    let ws = env.workspace()?;
+    not_onboarded(&ws)?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    ws.patch("/onboarding", answers.clone())?.ok()?;
+    ws.patch("/onboarding", json!({ "step": "first" }))?
+        .same("/member", cleared.clone())?;
+    let about_me: Option<String> = env.scalar(
+        sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1").bind(ws.user_id),
+    )?;
+    if about_me.as_deref() != Some(&body["Likes tea\n\n".len()..body.len() - 1]) {
+        return Err(format!("encrypted sole member's About me: {about_me:?}"));
+    }
+    if !ws.get("/pages")?.pluck("", "title").is_empty() {
+        return Err("an encrypted workspace got a memory note".into());
+    }
+
+    // Skipping makes nothing and clears the answers.
+    let ws = env.workspace()?;
+    not_onboarded(&ws)?;
+    ws.patch("/onboarding", answers)?.ok()?;
+    let skipped = ws.patch(
+        "/onboarding",
+        json!({ "step": "first", "skip": true, "starter": true, "projects": ["Thesis"],
+            "tasks": [{ "title": "Outline", "minutes": 50, "project": "Thesis" }] }),
+    )?;
+    skipped.same("/done", json!(true))?;
+    skipped.same("/projects", json!([]))?;
+    skipped.same("/member", cleared)?;
+    let made = (
+        ws.get("/pages")?.pluck("", "title"),
+        ws.get("/tasks")?.pluck("", "title"),
+        ws.get("/routines")?.pluck("", "name"),
+    );
+    if made != (vec![], vec![], vec![]) {
+        return Err(format!("skipping made {made:?}"));
+    }
+    Ok(())
+}
+
+/// The questions step's model routes need "Use AI" and the app's own
+/// session; the model's facts and tasks are checked, and what fails is
+/// dropped. A model that fails answers 502 naming it.
+fn onboarding_model_routes(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = env.workspace()?;
+    let asked = json!({ "question": "working_on", "answers": { "working_on": "Thesis, due May" } });
+    let drafting =
+        json!({ "answers": { "working_on": "Thesis, due May" }, "projects": ["Thesis"] });
+    ws.post("/onboarding/follow_up", asked.clone())?
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
+    ws.post("/onboarding/draft_tasks", drafting.clone())?
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
+    let token = ws.scoped(&["read:workspace", "write:settings"])?;
+    env.call(
+        "POST",
+        "/onboarding/follow_up",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&asked),
+    )?
+    .refused(403, "this token cannot use onboarding/follow_up")?;
+    ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+        .ok()?;
+
+    let call = |arguments: serde_json::Value| -> &'static str {
+        let answer = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls",
+            "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_1", "type": "function", "function": {
+                    "name": "answer", "arguments": arguments.to_string() } }] } }] });
+        Box::leak(answer.to_string().into_boxed_str())
+    };
+    let blank = json!({ "text": "", "kind": "note", "name": "", "ends": "", "label": "",
+        "days": [], "start": "", "end": "", "role": "" });
+    let with = |fields: serde_json::Value| {
+        let mut fact = blank.clone();
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            fact[key] = value.clone();
+        }
+        fact
+    };
+    let answers: Vec<&'static str> = vec![
+        call(json!({ "follow_up": "Which month is it due?", "facts": [
+            with(json!({ "text": "Thesis due May 2027", "kind": "project", "name": "Thesis", "ends": "2027-05" })),
+            with(json!({ "text": "Gym", "kind": "weekly", "label": "Gym" })),
+            with(json!({ "text": "Writes in the mornings" })),
+        ] })),
+        call(json!({ "tasks": [
+            { "title": "Outline chapter 1", "minutes": 50, "project": "Thesis" },
+            { "title": "Plan", "minutes": 0, "project": "" },
+            { "title": "Call Sam", "minutes": 15, "project": "Garden" },
+        ] })),
+        "{}",
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::ai::listen_in_turn(
+        3946,
+        requests,
+        stop.clone(),
+        Box::leak(answers.into_boxed_slice()),
+    )?;
+    let result = (|| {
+        ws.post("/onboarding/follow_up", asked.clone())?.refused(
+            422,
+            "Add an AI provider in Settings > Models and tools first.",
+        )?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3946/v1", "model": "llama3" }),
+        )?;
+        let followed = ws.post("/onboarding/follow_up", asked.clone())?;
+        followed.status(200)?;
+        followed.same(
+            "",
+            json!({ "follow_up": "Which month is it due?", "facts": [
+                { "question": "working_on", "text": "Thesis due May 2027", "kind": "project",
+                  "value": { "name": "Thesis", "ends": "2027-05" } },
+                { "question": "working_on", "text": "Writes in the mornings", "kind": "note" },
+            ] }),
+        )?;
+        ws.post("/onboarding/draft_tasks", drafting.clone())?.same(
+            "",
+            json!({ "tasks": [
+                { "title": "Outline chapter 1", "minutes": 50, "project": "Thesis" },
+                { "title": "Call Sam", "minutes": 15, "project": null },
+            ] }),
+        )?;
+        ws.post("/onboarding/follow_up", asked)?.refused(
+            502,
+            "llama3 failed. Local sent an answer that could not be read.",
+        )
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 fn today_show(env: &Env) -> Outcome {

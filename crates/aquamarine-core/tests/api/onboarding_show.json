@@ -33,6 +33,18 @@
         "writing"
       ],
       "hours": "weekdays"
+    },
+    "member": {
+      "at": 0,
+      "answers": {
+        "working_on": null,
+        "days": null,
+        "dropping": null,
+        "people": null
+      },
+      "follow_ups": {},
+      "facts": [],
+      "done": false
     }
   }
 }
