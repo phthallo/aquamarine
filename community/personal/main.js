@@ -161,7 +161,9 @@ function updateStatus(status) {
     : "";
   const button = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
   const block = (text, action = "") => html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">${text}${action}${waiting}</p></section>`;
-  if (status === null) return block("Keep these pages updated from your notes.", button("turn_on", "Turn on"));
+  if (status === null) {
+    return html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">Keep these pages updated from your notes.${button("turn_on", "Turn on")}</p><p class="muted">Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update.</p></section>`;
+  }
   if (!status.enabled) return block("Paused.", button("turn_on", "Resume"));
   const last = status.last_run;
   if (last?.status === "running") return block("Updating now.");
@@ -190,7 +192,7 @@ function undoToast(undone, failed) {
 // The SDK reads only Personal's own records, so People's are reached by
 // opening People.
 function closePeople() {
-  return html`<section class="section personal-people"><h2>People close to you</h2><p>What someone is to you is kept on their page in People. <button type="button" class="ext-link" data-action="close_people">Open People</button></p></section>`;
+  return html`<section class="section personal-people"><h2>People close to you</h2><p>Set what someone is to you, such as sister, on their page in People. <button type="button" class="ext-link" data-action="close_people">Open People</button></p></section>`;
 }
 
 function moveNotice(old) {
