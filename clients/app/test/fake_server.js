@@ -506,7 +506,7 @@ export function fakeServer(options = {}) {
           const at = new Date(time.length > 10 ? time : `${time}T00:00:00`);
           return at.getFullYear() === d.getFullYear() && at.getMonth() === d.getMonth() && at.getDate() === d.getDate();
         };
-        days.push({ date, events: state.events.filter((e) => onDay(e.starts_at)), scheduled: state.tasks.filter((t) => onDay(t.scheduled_at)), due: [] });
+        days.push({ date, events: state.events.filter((e) => onDay(e.starts_at)), scheduled: state.tasks.filter((t) => onDay(t.scheduled_at)), due: state.tasks.filter((t) => t.due_on === date && !t.scheduled_at) });
       }
       return json({ from, to, today, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
