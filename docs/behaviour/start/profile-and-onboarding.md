@@ -54,6 +54,8 @@ stateDiagram-v2
 
 Every step has "Sign out", or "Back to <workspace>" after a switch from another workspace. Every step but "Projects" also has "Skip setup and go to Today". Every step after the first has "Back".
 
+Focus starts on each step's heading, the first step's too, so a screen reader reads it; the same happens on each question and follow-up. "Change days, time zone or week start" and "Bring a calendar, Todoist or notes" go away when pressed, and focus moves to the first field they opened. On "Connect your model" each card's radio button is named by its title and described by the line under it. The crash-report switch is described by its hint.
+
 ### Ending at once
 
 On profile a blank name (only spaces) shows "Enter your name." and sends nothing. On onboarding, "Skip setup and go to Today" finishes at once with no projects and no starter content.

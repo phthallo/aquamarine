@@ -3236,6 +3236,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .onb-project .field { flex: 1; min-width: 0; }
 .onb-starter { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
 .onb-starter label { font-size: var(--text-base); cursor: pointer; }
+.onb-starter:has(> .onb-hint) { flex-wrap: wrap; row-gap: 4px; }
+.onb-starter > .onb-hint { flex-basis: 100%; margin: 0; }
 .gate-actions .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; margin: 0; animation: spin 0.8s linear infinite; }
 
 /* Today's tray docked under the current page by Ctrl+N or the bottom bar's capture button. */

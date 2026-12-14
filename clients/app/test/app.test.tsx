@@ -38,6 +38,8 @@ function button(root: HTMLElement, text: string) {
 
 // The step's own heading; the app preview beside it has headings of its own.
 const heading = (root: HTMLElement) => root.querySelector(".gate-main h1")?.textContent;
+// The step heading that has focus, which a screen reader reads on each move.
+const focusedHeading = () => (document.activeElement?.tagName === "H1" ? document.activeElement.textContent : null);
 
 function type(root: HTMLElement, label: string, value: string) {
   const input = [...root.querySelectorAll("label")].find((l) => l.textContent === label)?.control as HTMLInputElement;
@@ -206,8 +208,11 @@ describe("app", () => {
     expect(container.querySelector(".app-loading")).not.toBeNull();
     await store.refresh();
     await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Welcome, Ada"));
     expect(container.querySelector("input[type=time]")).toBeNull();
     fireEvent.click(button(container, "Change days, time zone or week start"));
+    // The button goes; focus moves to the first field it opened.
+    await vi.waitFor(() => expect(container.querySelector(".onb-workday")!.contains(document.activeElement)).toBe(true));
     fireEvent.click(button(container, "12-hour"));
     expect(button(container, "12-hour").getAttribute("aria-pressed")).toBe("true");
     // The hour choices switch to the new clock.
@@ -221,10 +226,16 @@ describe("app", () => {
     // Left alone, the time zone is this device's.
     expect(workday.preferences.timezone).toBe("Australia/Sydney");
     expect(heading(container)).toBe("Connect your model");
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Connect your model"));
     fireEvent.click(button(container, "Next"));
     expect(heading(container)).toBe("What are you working on right now?");
-    for (let i = 0; i < 4; i++) fireEvent.click(button(container, "Skip"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("What are you working on right now?"));
+    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
+    fireEvent.click(button(container, "Bring a calendar, Todoist or notes"));
+    await vi.waitFor(() => expect(container.querySelector(".onb-bring")!.contains(document.activeElement)).toBe(true));
+    fireEvent.click(button(container, "Skip"));
     expect(heading(container)).toBe("Appearance");
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Appearance"));
 
     expect(container.querySelector(".swatch")).toBeNull();
     fireEvent.click(button(container, "Dark"));
@@ -263,6 +274,7 @@ describe("app", () => {
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Connect your model"));
     expect(container.querySelector(".app")).toBeNull();
     expect(() => button(container, "Back")).toThrow();
     fireEvent.click(button(container, "Next"));
