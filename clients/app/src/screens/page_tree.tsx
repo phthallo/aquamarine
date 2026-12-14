@@ -12,7 +12,7 @@ import { editedAt, fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
-import { confirmArchive } from "./takedown";
+import { archivePage, duplicatePage } from "./page_actions";
 import { renameNote, skippedLinksNote } from "../note_rename";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
@@ -154,23 +154,6 @@ export function PageTree(props: TreeProps) {
     if (icon != null && icon !== (p.icon || "")) attempt(() => props.store.updatePage(p.id, { icon: icon || null }));
   }
 
-  async function remove(p: Page) {
-    const options = await confirmArchive(props.store, p);
-    if (!options) return;
-    // Archiving a folder or section moves its children up a level; undo moves back the ones still there.
-    const children = isNote(p) ? [] : [...props.store.pages.values()].filter((c) => c.parent_id === p.id && !c.archived_at).map((c) => c.id);
-    const up = p.parent_id ?? null;
-    const restore = async () => {
-      await props.store.restorePage(p.id);
-      for (const id of children) if ((props.store.pages.get(id)?.parent_id ?? null) === up) props.store.movePage(id, p.id);
-    };
-    attempt(async () => {
-      await props.store.archivePage(p.id, options);
-      const text = isNote(p) ? `Archived ${p.title || "Untitled"}` : `Deleted ${p.title || "Untitled"}. Its contents moved up a level.`;
-      undoNote(text, restore, () => props.store.archivePage(p.id, options));
-    });
-  }
-
   // Folders and sections `p` can move into: not where it is now, and for a
   // folder, never itself or anything inside it.
   function destinations(p: Page) {
@@ -205,15 +188,6 @@ export function PageTree(props: TreeProps) {
     );
   }
 
-  // The server makes the copy at the top level; it goes beside the original.
-  function duplicate(p: Page) {
-    attempt(async () => {
-      const copy = await props.store.duplicatePage(p.id);
-      if (p.parent_id) props.store.movePage(copy.id, p.parent_id);
-      props.nav.page(copy.id);
-    });
-  }
-
   function Menu(p: { page: Page }) {
     const noteRow = () => isNote(p.page);
     return (
@@ -243,7 +217,7 @@ export function PageTree(props: TreeProps) {
           <ContextMenuItem onSelect={() => attempt(() => props.store.favoritePage(p.page.id))}>
             <Star size={14} />{p.page.favorite ? "Remove from favorites" : "Add to favorites"}
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => duplicate(p.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => duplicatePage(props.store, p.page, props.nav.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
           <ContextMenuItem onSelect={() => setTemplate(props.store, p.page.id, !p.page.template)}>
             <LayoutTemplate size={14} />{p.page.template ? "Stop using as template" : "Use as template"}
           </ContextMenuItem>
@@ -259,7 +233,7 @@ export function PageTree(props: TreeProps) {
           </ContextMenuSub>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem danger onSelect={() => remove(p.page)}><Trash2 size={14} />{isNote(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
+        <ContextMenuItem danger onSelect={() => archivePage(props.store, p.page)}><Trash2 size={14} />{isNote(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
       </ContextMenuContent>
     );
   }

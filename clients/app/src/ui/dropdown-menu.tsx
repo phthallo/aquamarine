@@ -20,16 +20,18 @@ const DropdownMenu: Component<DropdownMenuPrimitive.DropdownMenuRootProps> = (pr
 type DropdownMenuContentProps<T extends ValidComponent = "div"> =
   DropdownMenuPrimitive.DropdownMenuContentProps<T> & {
     class?: string | undefined
+    // A modal dialog blocks presses outside itself, so a menu opened in one mounts there.
+    mount?: Node | undefined
   }
 
 const DropdownMenuContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DropdownMenuContentProps<T>>
 ) => {
-  const [local, rest] = splitProps(props as DropdownMenuContentProps, ["class", "onCloseAutoFocus"])
+  const [local, rest] = splitProps(props as DropdownMenuContentProps, ["class", "onCloseAutoFocus", "mount"])
   const menu = createMenuDefer()
   return (
     <MenuDeferProvider value={menu}>
-      <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.Portal {...(local.mount && { mount: local.mount })}>
         <DropdownMenuPrimitive.Content
           class={cn(menuSurface, local.class)}
           onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
