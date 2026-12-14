@@ -124,10 +124,23 @@ function introduction(memory) {
   return html`<p class="ext-lede"><button type="button" class="personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button></p>${long}`;
 }
 
-function row(note) {
+// A page the last update changed has a dot until it is opened from here,
+// so its row opens it through an action that records the open.
+function row(note, unread) {
   const read = paragraphOf(note);
   const para = read?.text ? html`<span class="personal-para">${read.text}</span>` : null;
-  return html`<li><button type="button" class="personal-row" data-note="${note.id}"><strong>${note.title || "Untitled"}</strong>${para}</button></li>`;
+  const title = html`<strong>${note.title || "Untitled"}</strong>`;
+  if (!unread.has(note.id)) return html`<li><button type="button" class="personal-row" data-note="${note.id}">${title}${para}</button></li>`;
+  const dot = html`<span class="personal-dot" title="Changed by the daily update"><span class="sr-only">changed by the daily update</span></span>`;
+  return html`<li><button type="button" class="personal-row" data-action="open_page" data-value="${note.id}"><span class="personal-row-head">${title}${dot}</span>${para}</button></li>`;
+}
+
+// The pages the last run changed that have not been opened from here since.
+function unreadPages(status, saved) {
+  const run = status?.last_run;
+  if (!run?.changed?.length) return new Set();
+  const opened = saved.opened?.run === run.id ? saved.opened.ids : [];
+  return new Set(run.changed.map((c) => c.note_id).filter((id) => !opened.includes(id)));
 }
 
 // Whether Update now may start a run. A second run started while one is due,
@@ -155,8 +168,23 @@ function updateStatus(status) {
   if (status.due && status.runs_on === "device") return block("Runs the next time the app is open.");
   if (last?.status === "failed") return block(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`);
   if (last?.status === "cancelled") return block("The last update was stopped.");
+  if (last?.status === "done" && last.changed?.length) {
+    // The waiting link already opens the run's changes.
+    const links = [last.undoable && button("undo_run", "Undo"), !count && button("review_changes", "Show changes")].filter(Boolean);
+    return block(html`Changed ${plural(last.changed.length, "page")} ${ui.date(last.at, { relative: true })}.`, links.length === 2 ? html`${links[0]} ·${links[1]}` : links[0] || "");
+  }
   if (last?.status === "done") return block(html`Updated ${ui.date(last.at, { relative: true })}.`);
   return block("Updates once a day.");
+}
+
+// "Undid 3 changes", or "Undid 2 of 3. Health was edited since."
+function undoToast(undone, failed) {
+  if (!failed.length) return undone ? `Undid ${plural(undone, "change")}` : "Nothing left to undo";
+  const titles = [...new Set(failed.map((f) => f.title || "A page"))].join(", ");
+  const why = failed.every((f) => /edited/i.test(f.reason))
+    ? `${titles} ${failed.length === 1 ? "was" : "were"} edited since.`
+    : `Not undone: ${titles}. ${failed[0].reason}`;
+  return `Undid ${undone.toLocaleString()} of ${(undone + failed.length).toLocaleString()}. ${why}`;
 }
 
 // The SDK reads only Personal's own records, so People's are reached by
@@ -174,7 +202,7 @@ function moveNotice(old) {
   return html`<p class="ext-notice">${move}${copy}</p>`;
 }
 
-function indexPage(notes, old, status) {
+function indexPage(notes, old, status, unread) {
   const mine = notes.filter(isPage);
   const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
   const memory = memoryNote(notes);
@@ -188,7 +216,7 @@ function indexPage(notes, old, status) {
     always("Folder for new pages", "folder_settings")
   ]);
   const groups = sections.length
-    ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map(row)}</ul></section>`)
+    ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
     : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p><button type="button" class="btn" data-action="new_page">New page</button></div>`;
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
     html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople()}${updateStatus(status)}</aside></div>`;
@@ -238,36 +266,29 @@ function settingsPage(folder, state) {
     html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
 }
 
-function topLevelPages(notes) {
-  return notes.filter((n) => tagged(n) && !n.parent_id).map((n) => n.id);
-}
-
-// The pages the last run made: every top-level note tagged personal that was
-// not there before it. The workflow status does not name a run's notes yet.
-function madeByRun(notes, seen) {
-  const before = new Set(seen);
-  return topLevelPages(notes).filter((id) => !before.has(id));
+function createdBy(run) {
+  return (run?.changed || []).filter((c) => c.created).map((c) => c.note_id);
 }
 
 let filing = null;
 
-// Moves the pages a finished run made into the folder for new pages, once a
-// run. It runs on this device, so it moves end-to-end encrypted notes too.
-// `seen` holds the top-level pages from before the run, kept current while
-// no run is under way.
+// Moves the top-level pages tagged personal that the last run made into the
+// folder for new pages. It runs on this device, so it moves end-to-end
+// encrypted notes too. `filed` remembers what was moved for the run, so a
+// page moved back out stays out, and a change the device saves after the run
+// ended is still filed.
 function fileNewPages(notes, status) {
-  if (filing || status === undefined) return filing;
+  const run = status?.last_run;
+  if (filing || !run || run.status === "running") return filing;
   filing = (async () => {
     const saved = await aquamarine.settings.get();
-    const run = status?.last_run;
-    if (!saved.folder || status?.due || run?.status === "running" || status?.waiting > 0) return;
-    const top = topLevelPages(notes);
-    if (run && saved.filed !== run.at && Array.isArray(saved.seen)) {
-      for (const id of madeByRun(notes, saved.seen)) await aquamarine.notes.update(id, { parent_id: saved.folder });
-      await saveSettings({ filed: run.at, seen: topLevelPages(await aquamarine.notes.list()) });
-    } else if (!Array.isArray(saved.seen) || top.length !== saved.seen.length || top.some((id) => !saved.seen.includes(id))) {
-      await saveSettings({ filed: run?.at ?? null, seen: top });
-    }
+    if (!saved.folder) return;
+    const filed = saved.filed?.run === run.id ? saved.filed.ids : [];
+    const made = new Set(createdBy(run).filter((id) => !filed.includes(id)));
+    const moving = notes.filter((n) => made.has(n.id) && tagged(n) && !n.parent_id).map((n) => n.id);
+    if (!moving.length) return;
+    for (const id of moving) await aquamarine.notes.update(id, { parent_id: saved.folder });
+    await saveSettings({ filed: { run: run.id, ids: [...filed, ...moving] } });
   })().catch(() => {}).finally(() => { filing = null; });
   return filing;
 }
@@ -360,14 +381,15 @@ aquamarine.views.register({
     }
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
-    const [notes, old, status] = await Promise.all([
+    const [notes, old, status, saved] = await Promise.all([
       aquamarine.notes.list(),
       oldRecords().catch(() => none),
-      aquamarine.workflows.status(WORKFLOW).catch(() => undefined)
+      aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
+      aquamarine.settings.get()
     ]);
     fileNewPages(notes, status);
     await readParagraphs([memoryNote(notes), ...notes.filter(isPage)]);
-    return indexPage(notes, old, status);
+    return indexPage(notes, old, status, unreadPages(status, saved));
   },
   async action(name, data) {
     // A removed folder means no folder: the page goes at the top level.
@@ -385,9 +407,25 @@ aquamarine.views.register({
     if (name === "save_settings") {
       const folder = typeof data.folder === "string" && data.folder ? data.folder : null;
       if (folder && (await folderState(folder)) !== "ok") throw new Error(NOT_A_FOLDER);
-      // Pages already at the top level stay there.
-      await saveSettings({ folder, seen: topLevelPages(await aquamarine.notes.list()) });
+      // Pages already made, the last run's too, stay where they are.
+      const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
+      await saveSettings({ folder, ...(run && { filed: { run: run.id, ids: createdBy(run) } }) });
       return { go: "", toast: "Saved" };
+    }
+    if (name === "open_page" && data.value) {
+      const id = String(data.value);
+      const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
+      if (run) {
+        const saved = await aquamarine.settings.get();
+        const opened = saved.opened?.run === run.id ? saved.opened.ids : [];
+        if (!opened.includes(id)) await saveSettings({ opened: { run: run.id, ids: [...opened, id] } });
+      }
+      aquamarine.workspace.open(`page/${id}`);
+      return;
+    }
+    if (name === "undo_run") {
+      const { undone, failed } = await aquamarine.workflows.undoLast(WORKFLOW);
+      return { go: "", toast: undoToast(undone, failed) };
     }
     if (name === "write_memory") {
       const note = await aquamarine.notes.create({ title: MEMORY, body: "" });

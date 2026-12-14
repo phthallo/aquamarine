@@ -167,7 +167,8 @@ const NOTES_MARK: &str = "\n\n<device_notes>";
 /// wait for the member: one the app applies without asking is not counted.
 /// `waiting` counts those of every run. `waiting_for_device` counts the
 /// others, of every run: deleting the workflow deletes them before a device
-/// saves them.
+/// saves them. `run_applied` holds the latest run's applied changes as
+/// [`run_changes`] reads them: ids and kinds only, never their text.
 fn select() -> String {
     let auto_apply = agent::auto_apply_sql();
     format!(
@@ -175,6 +176,12 @@ fn select() -> String {
          r.status AS run_status, r.created_at AS run_started_at, r.error AS run_error, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed' \
          AND NOT {auto_apply}) AS run_waiting, \
+         (SELECT COALESCE(jsonb_agg(jsonb_build_object('tool', a.tool, \
+           'kind', a.undo ->> 'kind', \
+           'note', COALESCE(a.undo ->> 'id', a.result ->> 'id', a.arguments ->> 'id'), \
+           'undo', a.undo IS NOT NULL AND a.undo <> 'null'::jsonb, \
+           'at', a.applied_at) ORDER BY a.created_at, a.id), '[]'::jsonb) \
+          FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'applied') AS run_applied, \
          (SELECT COUNT(*) FROM ai_actions a JOIN ai_runs wr ON wr.id = a.ai_run_id \
           WHERE wr.workflow_id = w.id AND a.status = 'proposed' AND NOT {auto_apply}) \
          AS waiting, \
@@ -374,6 +381,49 @@ fn warning(held: &[&Start], unreadable: bool) -> Value {
     })
 }
 
+/// The tools whose applied change makes or edits the note it names.
+const NOTE_WRITES: &[&str] = &[
+    "notes_create",
+    "notes_update",
+    "notes_append",
+    "notes_replace_section",
+    "notes_move",
+    "notes_restore",
+];
+
+/// `changed` and `undoable` of a run's JSON, from its applied changes as
+/// `run_applied` lists them: each note they made or edited once, with
+/// `created` when one of them made it, and whether any change is still in
+/// the time the app offers its Undo.
+fn run_changes(applied: Option<&Value>, now: NaiveDateTime) -> (Vec<Value>, bool) {
+    let applied = applied
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut notes: Vec<(&str, bool)> = Vec::new();
+    let mut undoable = false;
+    for change in applied {
+        let text = |key: &str| change.get(key).and_then(Value::as_str);
+        let at = text("at")
+            .and_then(|at| NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").ok());
+        undoable |= change.get("undo") == Some(&Value::Bool(true))
+            && at.is_some_and(|at| at > now - actions::UNDO_KEPT);
+        let tool = text("tool").unwrap_or_default();
+        let Some(note) = text("note").filter(|_| NOTE_WRITES.contains(&tool)) else {
+            continue;
+        };
+        let created = text("kind") == Some("archive_page") && tool != "notes_restore";
+        match notes.iter_mut().find(|(id, _)| *id == note) {
+            Some((_, made)) => *made |= created,
+            None => notes.push((note, created)),
+        }
+    }
+    let changed = notes
+        .into_iter()
+        .map(|(id, created)| json!({ "note_id": id, "created": created }))
+        .collect();
+    (changed, undoable)
+}
+
 /// A workflow as the API answers it, with its `starts`.
 fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error> {
     let workflow = Workflow {
@@ -381,13 +431,19 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         ..Workflow::from(row)?
     };
     let last_run = match row.try_get::<Option<Uuid>, _>("run_id")? {
-        Some(id) => json!({
-            "id": id.to_string(),
-            "status": row.try_get::<String, _>("run_status")?,
-            "at": time::json(row.try_get::<NaiveDateTime, _>("run_started_at")?, zone),
-            "error": row.try_get::<Option<String>, _>("run_error")?,
-            "waiting": row.try_get::<i64, _>("run_waiting")?,
-        }),
+        Some(id) => {
+            let applied: Option<Value> = row.try_get("run_applied")?;
+            let (changed, undoable) = run_changes(applied.as_ref(), time::now());
+            json!({
+                "id": id.to_string(),
+                "status": row.try_get::<String, _>("run_status")?,
+                "at": time::json(row.try_get::<NaiveDateTime, _>("run_started_at")?, zone),
+                "error": row.try_get::<Option<String>, _>("run_error")?,
+                "waiting": row.try_get::<i64, _>("run_waiting")?,
+                "changed": changed,
+                "undoable": undoable,
+            })
+        }
         None => Value::Null,
     };
     let servers: Vec<String> = workflow
@@ -6052,5 +6108,86 @@ mod tests {
             ),
             ("interval", Some(6), None)
         );
+    }
+
+    #[test]
+    fn a_runs_changed_notes_are_listed_once_with_created_from_any_of_their_changes() {
+        let now = utc("2026-12-14 08:00");
+        // As `run_applied` lists them: tool, undo kind, note, undo kept, applied at.
+        type Applied<'a> = (&'a str, Option<&'a str>, &'a str, bool, &'a str);
+        let list = |changes: &[Applied]| {
+            Value::Array(
+                changes
+                    .iter()
+                    .map(|(tool, kind, note, undo, at)| {
+                        json!({ "tool": tool, "kind": kind, "note": note, "undo": undo, "at": at })
+                    })
+                    .collect(),
+            )
+        };
+        let made = Some("archive_page");
+        let applied = list(&[
+            (
+                "notes_create",
+                made,
+                "a",
+                true,
+                "2026-12-14T07:02:00.123456",
+            ),
+            (
+                "notes_append",
+                Some("page"),
+                "a",
+                true,
+                "2026-12-14T07:02:01",
+            ),
+            // A kept ciphertext that a later save deleted still names its note.
+            ("notes_append", None, "b", false, "2026-12-14T07:02:02"),
+            // Appending to a day's note that did not exist made it.
+            ("notes_append", made, "c", true, "2026-12-14T07:02:03"),
+            ("notes_restore", made, "d", true, "2026-12-14T07:02:04"),
+            (
+                "notes_archive",
+                Some("unarchive"),
+                "e",
+                true,
+                "2026-12-14T07:02:05",
+            ),
+            (
+                "tasks_create",
+                Some("destroy_task"),
+                "f",
+                true,
+                "2026-12-14T07:02:06",
+            ),
+        ]);
+        let (changed, undoable) = run_changes(Some(&applied), now);
+        let listed: Vec<(&str, bool)> = changed
+            .iter()
+            .map(|c| {
+                (
+                    c["note_id"].as_str().unwrap(),
+                    c["created"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [("a", true), ("b", false), ("c", true), ("d", false)]
+        );
+        assert!(undoable);
+
+        // Undo is offered for a day after a change was saved.
+        let old = list(&[(
+            "notes_update",
+            Some("page"),
+            "a",
+            true,
+            "2026-12-13T07:59:00",
+        )]);
+        assert!(!run_changes(Some(&old), now).1);
+        let kept_nothing = list(&[("notes_update", None, "a", false, "2026-12-14T07:59:00")]);
+        assert!(!run_changes(Some(&kept_nothing), now).1);
+        assert_eq!(run_changes(None, now), (Vec::new(), false));
     }
 }

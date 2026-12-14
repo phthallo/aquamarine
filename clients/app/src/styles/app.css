@@ -2796,7 +2796,9 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .personal-rows > li { display: flex; }
 .personal-row { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .personal-row:hover { background: var(--state-hover); } }
-.personal-row > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.personal-row > strong, .personal-row-head > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.personal-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.personal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }

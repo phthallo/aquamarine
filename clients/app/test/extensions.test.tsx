@@ -1695,20 +1695,25 @@ describe("extension tabs", () => {
     await host.viewAction("personal", "personal", "new_page", {}, "");
     expect(writes().slice(from).map((r: any) => [r.body.parent_id, typeof r.body.ciphertext, r.body.title])).toEqual([[life, "string", undefined]]);
 
-    // A note made while the run is under way moves once it is done; one from before stays.
-    Object.assign(workflow, { last_run: { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 } });
-    await render();
+    // A page the run made moves once the run is done, and once only; a page it edited stays.
     const made = await create("Sleep");
+    const applied = (id: string, tool: string, noteId: string) => ({ id, tool, status: "applied", undoable: true, summary: tool, arguments: { id: noteId }, result: null });
+    const run = { id: "r1", status: "running", actions: [applied("a1", "notes_create", made), applied("a2", "notes_append", old)] };
+    server.state.workflowRuns[workflow.id] = [run];
+    Object.assign(workflow, { last_run: { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 } });
     from = writes().length;
     await render();
     await settle();
     expect(writes().slice(from)).toEqual([]);
-    Object.assign(workflow, { last_run: { ...workflow.last_run, status: "done" } });
+    run.status = workflow.last_run.status = "done";
     await render();
     await vi.waitFor(() => expect(writes().slice(from).map((r: any) => [r.path, r.body])).toEqual([[`/pages/${made}`, { parent_id: life }]]));
+    // Moved back out by hand, it stays out.
+    await host.call("personal", "notes.update", [made, { parent_id: null }]);
+    from = writes().length;
     await render();
     await settle();
-    expect(writes().slice(from)).toHaveLength(1);
+    expect(writes().slice(from)).toEqual([]);
     expect(server.state.pages.find((p: any) => p.id === old).parent_id).toBeNull();
 
     // An archived folder means no folder.
@@ -1845,6 +1850,50 @@ describe("extension tabs", () => {
     // Offline, the index leaves the line out rather than failing.
     server.state.down = true;
     expect(await status()).toBeNull();
+  });
+
+  it("marks the pages the last daily update changed until each is opened, and undoes the run, naming a page edited since", async () => {
+    const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
+    const [health, sleep, work] = [uuid(51), uuid(52), uuid(53)];
+    const note = (id: string, title: string) => ({ id, title, body: "Text.", category: "theme", tags: ["personal"], links: [], kind: "page", updated_at: "2026-11-04T10:00:00Z" });
+    const { host, server } = await community("personal", undefined, { ai: { providers: [anthropic] }, pages: [note(health, "Health"), note(sleep, "Sleep"), note(work, "Work")] });
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+    const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "")); return el; };
+    const dotted = (el: Element) => [...el.querySelectorAll(".personal-row:has(.personal-dot) strong")].map((s) => s.textContent);
+    const line = (el: Element) => el.querySelector(".personal-status")!.textContent!.trim();
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    const workflow = server.state.workflows[0];
+    const applied = (id: string, tool: string, noteId: string, undo_refused?: string) => ({ id, tool, status: "applied", undoable: true, summary: tool, arguments: { id: noteId }, result: null, undo_refused });
+    server.state.workflowRuns[workflow.id] = [{ id: "r1", status: "done", actions: [
+      applied("a1", "notes_create", health),
+      applied("a2", "notes_append", sleep),
+      applied("a3", "notes_append", work, "This was edited after the change, so undo would lose that edit.")
+    ] }];
+    Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: new Date(Date.now() - 5 * 60_000).toISOString(), error: null, waiting: 0 } });
+
+    let view = await render();
+    // "yesterday" when the test runs in the first five minutes of the day.
+    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(dotted(view)).toEqual(["Health", "Sleep", "Work"]);
+    expect(view.querySelector(".personal-dot")!.getAttribute("title")).toBe("Changed by the daily update");
+
+    await host.viewAction("personal", "personal", "open_page", { value: health }, "");
+    expect(opened).toEqual([`page/${health}`]);
+    expect(dotted(await render())).toEqual(["Sleep", "Work"]);
+
+    const undone = await host.viewAction("personal", "personal", "undo_run", {}, "");
+    expect(undone.toast?.text).toBe("Undid 2 of 3. Work was edited since.");
+    expect(server.state.workflowRuns[workflow.id][0].actions.map((a: any) => a.status)).toEqual(["undone", "undone", "applied"]);
+    view = await render();
+    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(dotted(view)).toEqual(["Work"]);
+
+    delete server.state.workflowRuns[workflow.id][0].actions[2].undo_refused;
+    expect((await host.viewAction("personal", "personal", "undo_run", {}, "")).toast?.text).toBe("Undid 1 change");
+    view = await render();
+    expect(line(view)).toMatch(/^Updated (5 minutes ago|yesterday)\.$/);
+    expect(dotted(view)).toEqual([]);
   });
 
   it("groups a recipe's ingredients by category and filters and sorts the recipe list", async () => {

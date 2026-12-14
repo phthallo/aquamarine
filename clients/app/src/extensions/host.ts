@@ -25,7 +25,7 @@ import { Api, ApiError, Superseded, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
 import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
 import type { LocalFs } from "../platform";
-import type { CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, Workflow } from "../types";
+import type { AiRun, CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, UndoLastResult, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
@@ -1474,6 +1474,34 @@ const HANDLERS: Record<string, Handler> = {
     if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
     this.open?.(`settings/models-and-tools?workflow=${found.id}`);
   },
+  // Newest first: an earlier change to a note a later one edited again is
+  // refused as edited since until the later one is undone. A change the
+  // server refuses, such as one whose note was edited since, is reported,
+  // not thrown.
+  async "workflows.undoLast"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.undoLast only works while one of the extension's commands or a view's action runs");
+    const found = await extensionWorkflow(this, ext, key);
+    if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
+    const result: UndoLastResult = { undone: 0, failed: [] };
+    const last = found.last_run;
+    if (!last) return result;
+    const runs: AiRun[] = await this.store.api.workflowRuns(found.id);
+    const run = runs.find((r) => r.id === last.id);
+    const actions = (run?.actions ?? []).filter((a) => a.status === "applied" && a.undoable).reverse();
+    for (const action of actions) {
+      try {
+        await this.store.api.undoAiAction(action.id);
+        result.undone++;
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        const noteId = typeof action.arguments?.id === "string" ? action.arguments.id : action.result?.id ?? null;
+        const title = (noteId && this.store.pages.get(noteId)?.title) || action.summary;
+        result.failed.push({ note_id: noteId, title, reason: e.message });
+      }
+    }
+    if (result.undone) void this.store.sync();
+    return result;
+  },
   "settings.get"(ext) {
     try { return JSON.parse(this.store.read(`ext_settings:${this.store.accountId}:${ext.manifest.id}`) || "{}"); } catch { return {}; }
   },
@@ -1572,7 +1600,10 @@ function workflowStatus(w: Workflow): ExtensionWorkflowStatus {
     enabled: w.enabled,
     runs_on: onDevice(w) ? "device" : "server",
     due: !!w.due,
-    last_run: w.last_run ? { at: w.last_run.at, status: w.last_run.status, error: w.last_run.error } : null,
+    last_run: w.last_run ? {
+      id: w.last_run.id, at: w.last_run.at, status: w.last_run.status, error: w.last_run.error,
+      changed: (w.last_run.changed ?? []).map((c) => ({ note_id: c.note_id, created: c.created })), undoable: !!w.last_run.undoable
+    } : null,
     waiting: w.waiting ?? 0
   };
 }
