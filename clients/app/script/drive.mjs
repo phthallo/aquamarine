@@ -2,6 +2,7 @@
 // agent can check a change by using it and keep a screenshot as proof.
 //
 //   node script/drive.mjs seed [--ai] [--long]
+//   node script/drive.mjs perf    timings for docs/performance-history.md
 //   node script/drive.mjs [--size 1280x800] [--video <dir>] <step>...
 //
 // seed makes a user with a workspace in aquamarine_drive and keeps its
@@ -174,6 +175,8 @@ async function drive(args) {
       .or(page.getByRole("menuitem", { name, exact: true }))
       .or(page.getByRole("checkbox", { name, exact: true }))
       .or(page.getByRole("switch", { name, exact: true }))
+      .or(page.getByRole("treeitem", { name, exact: true }))
+      .or(page.getByRole("option", { name, exact: true }))
       .first();
 
   const steps = {
@@ -251,7 +254,85 @@ async function drive(args) {
   process.exit(code);
 }
 
+// Times the production build on the `seed --long` workspace, best of RUNS
+// fresh browser profiles, and prints one row for docs/performance-history.md.
+async function perf() {
+  const RUNS = 3;
+  if (!existsSync(sessionFile)) fail("no session: run `node script/drive.mjs seed --long` with script/drive-server running");
+  const session = JSON.parse(readFileSync(sessionFile, "utf8"));
+  const pages = await api(session, "GET", "/pages");
+  const note = pages.find((p) => p.title === "Long note");
+  if (!note) fail("no Long note: run `node script/drive.mjs seed --long`");
+
+  const vite = await import("vite");
+  const outDir = join(state, "perf-dist");
+  await vite.build({ root: app, logLevel: "error", build: { outDir, emptyOutDir: true } });
+  const preview = await vite.preview({ root: app, logLevel: "error", build: { outDir }, preview: { port: 0, host: "127.0.0.1" } });
+  const url = preview.resolvedUrls.local[0];
+
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ headless: true });
+  const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+  const results = { load: [], heap: [], open: [], key50: [], key95: [], lists: [] };
+  for (let run = 0; run < RUNS; run++) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript((s) => {
+      localStorage.setItem("server", s.server);
+      localStorage.setItem("token", s.token);
+      localStorage.setItem("account", s.account);
+    }, session);
+    const page = await context.newPage();
+    const timed = async (work) => { const start = Date.now(); await work(); return Date.now() - start; };
+
+    results.load.push(await timed(async () => {
+      await page.goto(`${url}#/today`);
+      await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
+      await page.getByText("Task 3 with a title of typical length").first().waitFor();
+    }));
+    await page.waitForTimeout(5000);
+    results.heap.push(await page.evaluate(() => performance.memory.usedJSHeapSize / 1048576));
+
+    results.open.push(await timed(async () => {
+      await page.goto(`${url}#/page/${note.id}`);
+      await page.waitForFunction(() => document.querySelector("main [contenteditable=true]")?.textContent?.includes("Section 150"));
+    }));
+    const editor = page.locator("main [contenteditable=true]").first();
+    await editor.click({ position: { x: 40, y: 10 } });
+    await page.evaluate(() => {
+      const w = /** @type {any} */ (window);
+      w.__keys = [];
+      document.addEventListener("keydown", () => {
+        const start = performance.now();
+        requestAnimationFrame(() => setTimeout(() => w.__keys.push(performance.now() - start)));
+      }, true);
+    });
+    await page.keyboard.type("the quick brown fox jumps over", { delay: 60 });
+    await page.waitForTimeout(300);
+    const keys = await page.evaluate(() => /** @type {any} */ (window).__keys);
+    const sorted = [...keys].sort((a, b) => a - b);
+    results.key50.push(sorted[Math.floor(sorted.length / 2)]);
+    results.key95.push(sorted[Math.floor(sorted.length * 0.95)]);
+    // Leaves the note as it was, for the next run.
+    for (let i = 0; i < "the quick brown fox jumps over".length; i++) await page.keyboard.press("Backspace");
+
+    results.lists.push(await timed(async () => {
+      await page.goto(`${url}#/tasks`);
+      await page.getByText("Task 1 with a title of typical length", { exact: true }).first().waitFor();
+    }));
+    await context.close();
+  }
+  await browser.close();
+  await preview.close();
+
+  const head = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: app, encoding: "utf8" }).trim();
+  const m = (key, digits = 0) => median(results[key]).toFixed(digits);
+  console.log("| Date | Commit | Load Today (ms) | JS heap (MiB) | Open long note (ms) | Key to frame p50 / p95 (ms) | Open Lists (ms) |");
+  console.log(`| ${new Date().toISOString().slice(0, 10)} | ${head} | ${m("load")} | ${m("heap", 1)} | ${m("open")} | ${m("key50", 1)} / ${m("key95", 1)} | ${m("lists")} |`);
+  process.exit(0);
+}
+
 const args = process.argv.slice(2);
 if (args[0] === "seed") await seed(args.slice(1));
+else if (args[0] === "perf") await perf();
 else if (args.length) await drive(args);
 else fail("usage: node script/drive.mjs seed [--ai] [--long] | node script/drive.mjs [--size WxH] [--video <dir>] <step>...");

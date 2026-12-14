@@ -45,4 +45,11 @@ Read every screenshot you take before calling the change done. Name the route
 and the steps you ran in the reply. When a new screen or settings tab is added,
 add it to `docs/feature-map.md`. `test/feature_map.test.ts` fails until you do.
 
+## Performance
+
+After a change that could slow loading, opening notes, typing or lists, run
+`node script/drive.mjs perf` on a `seed --long` workspace, then add the row
+it prints to `docs/performance-history.md`. Compare against the last row:
+a number worse by more than about 20% is a regression to find before merging.
+
 Stop the server you started when you're done.
