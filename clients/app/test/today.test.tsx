@@ -188,17 +188,25 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
-  it("shows a task due tomorrow on tomorrow, not today", async () => {
+  it("offers tasks due in the next 3 days in today's free time, soonest first, and lists them on their own day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
     const { screen } = await mount({
-      preferences: { timezone: "UTC" },
+      preferences: { timezone: "UTC", work_start: "09:00", work_end: "17:00" },
       tasks: [
+        { id: "b", title: "Water plants", status: "inbox", tags: [] },
         { id: "a", title: "Pots and pans", status: "inbox", due_on: "2026-11-04", tags: [] },
-        { id: "b", title: "Water plants", status: "inbox", tags: [] }
-      ]
+        { id: "c", title: "Book the venue", status: "inbox", due_on: "2026-11-06", tags: [] },
+        { id: "d", title: "Renew passport", status: "inbox", due_on: "2026-11-07", tags: [] }
+      ],
+      events: [{ id: "e1", title: "Standup", starts_at: "2026-11-03T13:00:00Z", ends_at: "2026-11-03T14:00:00Z", all_day: false, tags: [] }]
     });
     const timeline = () => screen.el.querySelector(".tl-main")!.textContent;
-    expect(timeline()).toContain("Water plants");
-    expect(timeline()).not.toContain("Pots and pans");
+    const suggested = [screen.el.querySelector(".tl-now-title")?.textContent, ...[...screen.el.querySelectorAll(".tl-pick span")].map((s) => s.textContent)];
+    expect(suggested.slice(0, 3)).toEqual(["Pots and pans", "Book the venue", "Water plants"]);
+    expect(timeline()).not.toContain("Renew passport");
+    // An event row ends in its length, as a task row does.
+    expect(screen.el.querySelector(".tl-event small")?.textContent).toBe("1 h");
 
     button(screen.el, "Next day").click();
     await vi.waitFor(() => expect(timeline()).toContain("Pots and pans"));

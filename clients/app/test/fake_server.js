@@ -492,7 +492,7 @@ export function fakeServer(options = {}) {
     }
     if (path === "/settings/passkeys") return json(state.passkeys);
     if (path === "/report" && options.report) return json(options.report);
-    if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
+    if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => (e.starts_at || "").startsWith(today)), routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {
       const from = u.searchParams.get("from");
       const to = u.searchParams.get("to");

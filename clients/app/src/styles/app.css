@@ -1113,7 +1113,18 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .empty-state-text > p:not(.empty-state-title) { margin-top: 2px; color: var(--ink-2); font-size: var(--text-base); }
 .empty-state-text > :last-child:not(p) { margin-top: 10px; }
 .zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: var(--text-base); color: var(--ink-2); }
-.zone-notice > span:first-child { flex: 1; min-width: 0; }
+.zone-notice > .zn-long { flex: 1; min-width: 0; }
+.zone-notice .zn-short, .zone-notice .zn-x { display: none; }
+@container (width < 560px) {
+  .zone-notice { flex-wrap: nowrap; gap: 4px; padding: 0; border: 0; font-size: var(--text-sm); color: var(--ink-3); }
+  .zone-notice > .zn-long, .zone-notice .zn-keep-text { display: none; }
+  .zone-notice > .zn-short { display: inline; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .zone-notice > .tl-actions { flex: none; gap: 0; }
+  .zone-notice .zn-use { border: 0; background: none; padding-inline: 6px; color: var(--accent-text); font-size: var(--text-sm); }
+  .zone-notice .zn-keep { padding-inline: 6px; }
+  .zone-notice .zn-x { display: block; width: 14px; height: 14px; }
+}
+@media (pointer: coarse) { @container (width < 560px) { .zone-notice :is(.zn-use, .zn-keep) { min-height: 44px; } .zone-notice .zn-keep { min-width: 44px; } } }
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
 .tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
 /* Only the Now card uses the accent on Today. */
