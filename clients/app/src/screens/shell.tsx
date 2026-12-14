@@ -873,7 +873,7 @@ export function Shell(props: { store: Store }) {
           <Show when={syncReason()}><span class="reason">· {syncReason()}</span></Show>
         </button>
         <Show when={updateAvailable()}>
-          <a href="#/settings/about" class="update" title={versionsTitle()}><span class="dot" aria-hidden="true" />Update available</a>
+          <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>
         </Show>
         <span class="spacer" />
         <Show when={store().aiEnabled && aiLayout() === "inplace"}>
@@ -936,7 +936,7 @@ export function Shell(props: { store: Store }) {
               <Settings size={18} aria-hidden="true" /><span class="label">Settings</span>
             </a>
             <Show when={updateAvailable()}>
-              <a class="more-row" href="#/settings/about"><span class="update-dot" aria-hidden="true" /><span class="label">Update available</span></a>
+              <button type="button" class="more-row" onClick={reloadApp}><span class="update-dot" aria-hidden="true" /><span class="label">Reload to update</span></button>
             </Show>
           </nav>
           <section class="more-tabs" aria-labelledby="more-tabs-head">
