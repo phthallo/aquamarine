@@ -5,7 +5,7 @@ import { fmtTime, isoDate, setDateFormat } from "./format";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
 import { addDays, weekTitle } from "./calendar";
 import { dayOf, validTimezone } from "./zone";
-import { CORE, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
+import { CORE, forgetKeyAnswers, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
 import { occurrencesIn, writtenEvent } from "./recurrence";
@@ -709,6 +709,10 @@ export class Store extends EventTarget {
     return text ? copyKind(text) : null;
   }
 
+  // See KeyOwner.personId and KeyOwner.online.
+  personId() { return this.me?.user?.id ?? null; }
+  online() { return this.syncedAt != null && !this.offline; }
+
   get server() { return this.read("server"); }
   get lastServer() { return this.read("last_server"); }
   get token() { return this._keychainToken !== undefined ? this._keychainToken : this._token; }
@@ -946,6 +950,10 @@ export class Store extends EventTarget {
     // The open workspace's own are left to leaveIfGone, which also stops
     // the writes still in memory.
     if (this.accountId) mine.add(this.accountId);
+    forgetKeyAnswers(this, (slot) => {
+      const [s, account, person] = slot.split("|");
+      return s === server && person === user && !mine.has(account);
+    });
     // In the outbox chain, so two answers close together, or a leave that
     // already dropped them, do not drop and report the same writes twice.
     this._outboxWrites = this._outboxWrites.then(async () => {
@@ -1419,6 +1427,7 @@ export class Store extends EventTarget {
     if (this.sessionCurrent) {
       for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
       for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
+      forgetKeyAnswers(this);
       if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
       else this.write("token", null);
     }
@@ -1481,6 +1490,7 @@ export class Store extends EventTarget {
     const prefix = `${this.server}|${id}|`;
     this._forgotten.add(prefix);
     if (this.server) this.write(lastPerson(this.server, id), null);
+    forgetKeyAnswers(this, (slot) => slot.startsWith(prefix));
     this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
       console.warn("Unsent changes for a removed workspace could not be cleared", e);
     });
@@ -2811,10 +2821,15 @@ export class Store extends EventTarget {
       this.changed();
       return page;
     } catch (e) {
-      if (e instanceof ApiError && e.unreachable && known?.body != null) {
+      if (!(e instanceof ApiError) || !e.unreachable) throw e;
+      // A sealed copy from before the start opens once the keys load,
+      // from the cached key answers when the server cannot give them.
+      if (known && this._unopened.has(known)) await this.openSaved();
+      const saved = this.pages.get(id);
+      if (saved?.body != null) {
         this.fail(e);
         this.changed();
-        return known;
+        return saved;
       }
       throw e;
     }

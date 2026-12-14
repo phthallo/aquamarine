@@ -2,7 +2,7 @@
 // the person's account key (or, from before account keys, to a device);
 // the account key and the keys it opens stay with the backend in
 // account_keys.ts: in Rust on the desktop, in WebCrypto in a browser.
-import { Superseded, type Api } from "./api";
+import { ApiError, Superseded, type Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
 import { deviceKeys, type DeviceKey } from "./device_key";
@@ -41,7 +41,12 @@ interface ToRekey { extension_id: string; collection: string; reason?: string }
 // about its encryption, for a workspace with no `encrypted_collections`
 // entry yet: "sealed" when it holds sealed text, "plain" when it was
 // synced and holds none, null when there is no copy.
-export interface KeyOwner { api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void; deviceCopy?(): "sealed" | "plain" | null }
+// `personId`: the signed-in person, whose cached key answers are used.
+// `online`: the server answered the last sync.
+export interface KeyOwner {
+  api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void;
+  deviceCopy?(): "sealed" | "plain" | null; personId?(): string | null; online?(): boolean;
+}
 
 // Where versions before the keychain kept the private key, as PKCS8.
 const LEGACY_DEVICE_KEY = "collection_device_key";
@@ -56,7 +61,48 @@ export type WorkflowKeyAsk = Omit<WorkflowKeyRequest, "server" | "account_id" | 
 export const LOST_DEVICE_KEY = "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here.";
 const NO_WORKSPACE = "No workspace is open. Open one, then try again.";
 
-interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean; toRekey: ToRekey[] }
+interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean; toRekey: ToRekey[]; cached: boolean }
+
+// The server's answers a key load needs: wrapped keys, grants and public
+// keys only. Nothing here opens without this device's key.
+interface KeyAnswers { extensions: Install[]; collection_keys: KeyIndex; identity_key: IdentityIndex }
+const KEY_ANSWERS = "key_answers";
+
+function allAnswers(owner: Pick<KeyOwner, "read">): Record<string, KeyAnswers> {
+  try {
+    const all = JSON.parse(owner.read(KEY_ANSWERS) || "{}");
+    return all && typeof all === "object" ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+function readAnswers(owner: KeyOwner, slot: string): KeyAnswers | null {
+  const found = allAnswers(owner)[slot];
+  return found && Array.isArray(found.extensions) && found.collection_keys && found.identity_key ? found : null;
+}
+
+function writeAnswers(owner: KeyOwner, slot: string, answers: KeyAnswers | null) {
+  const all = allAnswers(owner);
+  if (answers) all[slot] = answers;
+  else if (slot in all) delete all[slot];
+  else return;
+  try {
+    owner.write(KEY_ANSWERS, Object.keys(all).length ? JSON.stringify(all) : null);
+  } catch (e) {
+    // A full storage: the next start with no network cannot open the keys.
+    console.warn("The keys could not be kept for offline use", e);
+  }
+}
+
+// Deletes the cached key answers whose `server|workspace|person` `drop`
+// picks, or all of them with none.
+export function forgetKeyAnswers(owner: Pick<KeyOwner, "read" | "write">, drop?: (slot: string) => boolean) {
+  if (drop == null) return owner.write(KEY_ANSWERS, null);
+  const all = allAnswers(owner);
+  const left = Object.fromEntries(Object.entries(all).filter(([slot]) => !drop(slot)));
+  if (Object.keys(left).length !== Object.keys(all).length) owner.write(KEY_ANSWERS, Object.keys(left).length ? JSON.stringify(left) : null);
+}
 
 export class CollectionKeys {
   private owner: KeyOwner;
@@ -79,6 +125,9 @@ export class CollectionKeys {
   // Set when the server has another public key for this session than the
   // one stored here, so what is wrapped to it cannot be opened.
   lostDeviceKey = false;
+  // The keys were opened from the server's last answers, cached on this
+  // device, because the server could not be reached.
+  fromCache = false;
 
   constructor(owner: KeyOwner) {
     this.owner = owner;
@@ -102,7 +151,11 @@ export class CollectionKeys {
   ready(reload = false, needDevice = false) {
     this.current();
     const account = this.owner.accountId;
-    if (reload || needDevice || !this.loading || this.loadedFor !== account) {
+    // Keys opened from the cached answers are loaded again from the server
+    // once it answers, so a revoked grant closes them.
+    const recheck = this.fromCache && this.owner.online?.() === true;
+    if (reload || needDevice || recheck || !this.loading || this.loadedFor !== account) {
+      if (recheck) this.fromCache = false;
       this.loadedFor = account;
       const loading: Promise<void> = this.load(needDevice, account).then((state) => {
         // A later call started another load; its result wins.
@@ -113,6 +166,7 @@ export class CollectionKeys {
           return;
         }
         this.stateFor = account;
+        this.fromCache = state.cached;
         this.installs = state.installs;
         this.pins = this.pin(account, state.installs);
         this.status = state.status;
@@ -168,11 +222,28 @@ export class CollectionKeys {
     // This tab opened `account` while the last workspace's Api is still in
     // use: what it answers must not be recorded as `account`'s.
     if (api.account !== account) throw new Superseded();
-    const list = await api.get<Install[]>("/extensions");
+    const slot = this.answersSlot(account);
+    let list: Install[];
+    try {
+      list = await api.get<Install[]>("/extensions");
+    } catch (e) {
+      // Only with no answer at all: a refusal or an error, like any other
+      // answer, is the server's word and is not replaced by an older one.
+      const cached = e instanceof ApiError && e.status === 0 && slot ? readAnswers(this.owner, slot) : null;
+      if (!cached) throw e;
+      const loaded = await this.loadCached(account!, cached);
+      // Wrapped to a device key this device no longer holds: the load waits
+      // for the server, as with nothing kept.
+      if (!loaded) throw e;
+      return loaded;
+    }
     const installs = new Map(list.map((i) => [i.extension_id, i]));
-    const none = { installs, status: null, identity: null, lostDeviceKey: false, toRekey: [] };
+    const none = { installs, status: null, identity: null, lostDeviceKey: false, toRekey: [], cached: false };
     const encrypts = list.some((i) => Object.keys(i.encrypted_collections || {}).length) || Object.keys(this.pin(account, installs)).length > 0;
-    if (!needDevice && !encrypts && !(await this.hasDeviceKey())) return none;
+    if (!needDevice && !encrypts && !(await this.hasDeviceKey())) {
+      if (slot) writeAnswers(this.owner, slot, null);
+      return none;
+    }
     if (!account) throw new Error(NO_WORKSPACE);
     let index = await api.get<KeyIndex>("/collection_keys");
     const device = await this.deviceKey(index.public_key);
@@ -187,13 +258,34 @@ export class CollectionKeys {
     if (index.public_key !== device.publicKey) {
       // Keys opened before stay closed too.
       await this.backend.forget();
+      if (slot) writeAnswers(this.owner, slot, null);
       return { ...none, lostDeviceKey: true };
     }
     const identity = await api.get<IdentityIndex>("/identity_key");
     const status = await this.backend.load(account, identity, index);
+    if (slot) writeAnswers(this.owner, slot, { extensions: list, collection_keys: index, identity_key: identity });
     // Best effort: the next load tries again.
     if (status.countersign.length) await api.post("/collection_keys/countersign", { signatures: status.countersign }).catch(() => {});
-    return { installs, status, identity, lostDeviceKey: false, toRekey: index.collections_to_rekey ?? [] };
+    return { installs, status, identity, lostDeviceKey: false, toRekey: index.collections_to_rekey ?? [], cached: false };
+  }
+
+  // The last answers the server gave, opened as a live answer is: the same
+  // device key check, trust chain and pins. Nothing is written back to the
+  // server and no re-key starts from them.
+  private async loadCached(account: string, cached: KeyAnswers): Promise<Loaded | null> {
+    const index = cached.collection_keys;
+    const device = index.public_key ? await this.deviceKey(index.public_key) : null;
+    if (!device || index.public_key !== device.publicKey) return null;
+    const status = await this.backend.load(account, cached.identity_key, index);
+    const installs = new Map(cached.extensions.map((i) => [i.extension_id, i]));
+    return { installs, status, identity: cached.identity_key, lostDeviceKey: false, toRekey: [], cached: true };
+  }
+
+  // Where this server, workspace and person's answers are cached, or null
+  // when the person is not known yet.
+  private answersSlot(account: string | null) {
+    const person = this.owner.personId?.();
+    return account && person ? `${this.api.server}|${account}|${person}` : null;
   }
 
   // After a member leaves, or once a collection seals more fields, the first
@@ -579,6 +671,7 @@ export class CollectionKeys {
     this.status = null;
     this.identity = null;
     this.lostDeviceKey = false;
+    this.fromCache = false;
     await this.backend.forget();
   }
 }

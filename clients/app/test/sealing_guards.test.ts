@@ -59,6 +59,8 @@ describe("workspace switch and encryption keys", () => {
     await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
     await keysFor(store).ready();
     sealed.state.down = plain.state.down = true;
+    // No key answers kept, so the keys cannot load offline.
+    storage.removeItem("key_answers");
     await store.switchWorkspace("a1");
     store.createPage("Plans", "Dinner with Bob on Friday");
     await store.saveNow();
