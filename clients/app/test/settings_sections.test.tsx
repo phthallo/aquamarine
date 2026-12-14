@@ -1694,10 +1694,16 @@ describe("settings sections", () => {
     button(el, "Add webhook").click();
     const form = el.querySelector<HTMLFormElement>("form:has(#webhook-url)")!;
     type(form.querySelector("#webhook-url")!, "https://hooks.example.com/a");
+    // Every event starts ticked; untick notes being deleted.
+    const notes = form.querySelector<HTMLElement>("[role=group][aria-label=Notes]")!;
+    [...notes.querySelectorAll("label")].find((l) => l.textContent === "Deleted")!.querySelector("input")!.click();
     submit(form);
     await tick();
     expect(el.querySelector(".token")!.textContent).toBe("secret-w1");
-    expect(server.state.requests.find((r) => r.path === "/settings/webhooks" && r.method === "POST")!.body.events).toHaveLength(6);
+    expect(server.state.requests.find((r) => r.path === "/settings/webhooks" && r.method === "POST")!.body.events).toEqual([
+      "task.created", "task.updated", "task.completed", "task.deleted", "page.created", "page.updated",
+      "calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "routine_run.finished", "focus_session.finished"
+    ]);
   });
 
   it("shows what an import will do and sends nothing until it is confirmed", async () => {

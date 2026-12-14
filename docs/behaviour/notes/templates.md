@@ -117,7 +117,7 @@ After any of these the user is on the same screen as before, with either no copy
 
 **AI and MCP.** The page record the API returns carries the `template` field. Whether AI and MCP clients can read or set it is not confirmed.
 
-**Notifications and webhooks.** Duplicating creates a page; no webhook fires for a creation. Changing the template mark fires `page.updated`.
+**Notifications and webhooks.** Duplicating creates a page and fires `page.created`. Changing the template mark fires `page.updated`.
 
 **Preferences.** The date format preference does not apply to `{{date}}`.
 

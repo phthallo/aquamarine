@@ -831,6 +831,26 @@ fn events(rows: &[PgRow]) -> Result<Vec<Event>, sqlx::Error> {
     rows.iter().map(Event::from_row).collect()
 }
 
+/// The event as a webhook sends it, in UTC; `None` once it is gone.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let Some(row) = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let event = serialize(conn, &Event::from_row(&row)?, Tz::UTC).await?;
+    Ok(Some(event.to_string()))
+}
+
 /// The extension an extension's own token makes and changes events as.
 fn token_extension(ctx: &EventCtx) -> Option<String> {
     ctx.session.token_extension_id().map(str::to_string)
