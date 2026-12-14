@@ -5,6 +5,9 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { runFrame } from "../src/extensions/frame.js";
+// Loaded with the file, while the window exists: the Focus route imports it
+// lazily, and a load that finished after teardown would throw.
+import "../src/screens/focus";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rightClick = (el: Element) => {
