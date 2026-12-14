@@ -80,4 +80,7 @@ const SwitchLabel = <T extends ValidComponent = "label">(
   )
 }
 
-export { Switch, SwitchControl, SwitchThumb, SwitchLabel }
+// A hint under the switch, read as the switch's description.
+const SwitchDescription = SwitchPrimitive.Description
+
+export { Switch, SwitchControl, SwitchThumb, SwitchLabel, SwitchDescription }
