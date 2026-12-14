@@ -38,6 +38,8 @@ function button(root: HTMLElement, text: string) {
 
 // The step's own heading; the app preview beside it has headings of its own.
 const heading = (root: HTMLElement) => root.querySelector(".gate-main h1")?.textContent;
+// The step heading that has focus, which a screen reader reads on each move.
+const focusedHeading = () => (document.activeElement?.tagName === "H1" ? document.activeElement.textContent : null);
 
 function type(root: HTMLElement, label: string, value: string) {
   const input = [...root.querySelectorAll("label")].find((l) => l.textContent === label)?.control as HTMLInputElement;
@@ -206,8 +208,11 @@ describe("app", () => {
     expect(container.querySelector(".app-loading")).not.toBeNull();
     await store.refresh();
     await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Welcome, Ada"));
     expect(container.querySelector("input[type=time]")).toBeNull();
     fireEvent.click(button(container, "Change days, time zone or week start"));
+    // The button goes; focus moves to the first field it opened.
+    await vi.waitFor(() => expect(container.querySelector(".onb-workday")!.contains(document.activeElement)).toBe(true));
     fireEvent.click(button(container, "12-hour"));
     expect(button(container, "12-hour").getAttribute("aria-pressed")).toBe("true");
     // The hour choices switch to the new clock.
@@ -221,10 +226,16 @@ describe("app", () => {
     // Left alone, the time zone is this device's.
     expect(workday.preferences.timezone).toBe("Australia/Sydney");
     expect(heading(container)).toBe("Connect your model");
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Connect your model"));
     fireEvent.click(button(container, "Next"));
     expect(heading(container)).toBe("What are you working on right now?");
-    for (let i = 0; i < 4; i++) fireEvent.click(button(container, "Skip"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("What are you working on right now?"));
+    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
+    fireEvent.click(button(container, "Bring a calendar, Todoist or notes"));
+    await vi.waitFor(() => expect(container.querySelector(".onb-bring")!.contains(document.activeElement)).toBe(true));
+    fireEvent.click(button(container, "Skip"));
     expect(heading(container)).toBe("Appearance");
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Appearance"));
 
     expect(container.querySelector(".swatch")).toBeNull();
     fireEvent.click(button(container, "Dark"));
@@ -263,6 +274,7 @@ describe("app", () => {
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Connect your model"));
     expect(container.querySelector(".app")).toBeNull();
     expect(() => button(container, "Back")).toThrow();
     fireEvent.click(button(container, "Next"));
@@ -592,6 +604,45 @@ describe("app", () => {
     expect(finish.tasks).toEqual([{ title: "Book a van", minutes: 20, project: null }]);
     expect(finish.member.follow_ups).toEqual({ working_on: { question: "Which parts of chapter 4 are still unwritten?", answer: "methods and figures" }, days: null, dropping: null, people: null });
     expect(finish.member.facts).toEqual([thesis]);
+    store.stop();
+  });
+
+  it("offers a joining member with a model their drafted first tasks after the last question, without projects", async () => {
+    const server = fakeServer({ setupPending: true, role: "member" });
+    const ai = withAi(server, {
+      followUp: () => ({ follow_up: null, facts: [] }),
+      draft: () => ({ tasks: [{ title: "Read the grant call", minutes: 30, project: "Grant" }, { title: "Ask Sam for last year's report", minutes: 15, project: null }] })
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
+    type(container, "Model", "claude-sonnet-5-5");
+    type(container, "API key", "sk-test");
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: "Grant report" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    for (let i = 0; i < 2; i++) fireEvent.click(button(container, "Skip"));
+    expect(container.textContent).toContain("Next sends your answers to api.anthropic.com to draft first tasks.");
+    fireEvent.click(button(container, "Skip"));
+    await wait();
+    expect(heading(container)).toBe("First tasks");
+    expect(ai.calls.find((c) => c.path === "/onboarding/draft_tasks")?.body.projects).toEqual([]);
+    // Only the drafts: no projects to make and no sample content in a workspace someone else set up.
+    expect(container.querySelector("input[aria-label^='Project']")).toBeNull();
+    expect(container.textContent).not.toContain("Add sample tasks and notes");
+    expect([...container.querySelectorAll(".onb-draft > span")].map((s) => s.firstChild?.textContent)).toEqual(["Read the grant call", "Ask Sam for last year's report"]);
+    fireEvent.click(container.querySelectorAll<HTMLButtonElement>(".onb-draft button")[0]);
+    fireEvent.click(button(container, "Open Today"));
+    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
+    const patches = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body);
+    expect(patches.filter((b) => "at" in b || "answers" in b)).toEqual([]);
+    const finish = patches.at(-1)!;
+    expect(Object.keys(finish).sort()).toEqual(["member", "step", "tasks"]);
+    expect(finish.tasks).toEqual([{ title: "Read the grant call", minutes: 30, project: null }]);
     store.stop();
   });
 

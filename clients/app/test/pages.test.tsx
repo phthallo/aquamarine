@@ -737,24 +737,32 @@ describe("page", () => {
     localStorage.clear();
   });
 
-  it("says on the card's date which weekday was written when it is not the date's", async () => {
+  // December 2026: Wed 16, Thu 17, Fri 18, Sat 19, Sun 20.
+  it.each([
+    ["Call Sam about the lease on Friday 19 Dec.", "on Friday 19 Dec", "Sat 19", "Friday", "Fri 18"],
+    ["Ship the beta wed 17 dec then rest", "wed 17 dec", "Thu 17", "wed", "Wed 16"],
+    ["Book the hall thurs 19 dec", "thurs 19 dec", "Sat 19", "thurs", "Thu 17"],
+    ["Pick up the cake sun, dec 19", "sun, dec 19", "Sat 19", "sun", "Sun 20"]
+  ])("keeps a written weekday that is not the date's as a second reading on the card: %s", async (line, words, read, wrote, other) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 14, 10, 0));
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    const { id } = await encryptPages(server, store, "Call Sam about the lease on Friday 19 Dec.\n");
+    const { id } = await encryptPages(server, store, `${line}\n`);
     await store.loadPage(id);
     const screen = pageScreen(store, nav, id);
     document.body.append(screen.el);
     await showMode(screen, "Edit");
     saveSuggestions(store, true);
-    // 19 Dec 2026 is a Saturday: the date is kept and the card says so.
-    const underline = await vi.waitFor(() => [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].find((s) => s.textContent === "on Friday 19 Dec") ?? Promise.reject(new Error("no underline")));
+    const underline = await vi.waitFor(() => [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].find((s) => s.textContent === words) ?? Promise.reject(new Error("no underline")));
     underline.click();
     if (!panel().querySelector("[aria-label='New task']")) choose("Create task…");
-    const chip = q<HTMLButtonElement>(q<HTMLElement>(panel(), "[aria-label='New task']"), "button.sg-chip");
-    expect(chip.textContent).toMatch(/^Sat 19\b.*· you wrote Friday$/);
+    const chips = () => [...q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")].slice(0, 2).map((b) => b.textContent!.replace(/\s*·\s*/g, " · ").trim());
+    // The date is kept as read, and the card says which weekday was written.
+    expect(chips()).toEqual([`${read} · you wrote ${wrote}`, `or ${other} Dec`]);
+    q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")[1]!.click();
+    await vi.waitFor(() => expect(chips()).toEqual([other, `or ${read} Dec`]));
     screen.dispose!();
     localStorage.clear();
     vi.useRealTimers();
@@ -908,6 +916,53 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
+  // Typed one line at a time, each left before the next is written. The
+  // model answers only the lines without typos; the device reads the rest.
+  it.each([
+    ["two items", ["- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks · Undo"]],
+    ["four items", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "- [ ] ask Sam to try sign in", "- [ ] write release notes"], ["Added 4 tasks · Undo"]],
+    ["a ticked item among them", ["- [x] book the room", "- [ ] merge the lazy chunk", "- [ ] ask Sam to try sign in"], ["Added 2 tasks · Undo"]],
+    ["a paragraph between two checklists", ["- [ ] merge the lazy chunk", "- [ ] check the bundle", "That's the release.", "- [ ] water the fig", "- [ ] call mum"], ["Added 2 tasks · Undo", "Added 2 tasks · Undo"]],
+    ["typos in the items", ["- [ ] mrege teh lazy chnuk", "- [ ] aks Sma to try sigin", "- [ ] chekc the bundel"], ["Added 3 tasks · Undo"]]
+  ])("on Auto makes a task of every open box of a checklist typed item by item, under one Undo line per checklist: %s", async (_name, lines, said) => {
+    const typo = (text: string) => /mrege|aks|chekc/.test(text);
+    const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("- [ ] ") && !typo(p.text)).map((p) => ({ paragraph_id: p.id, span: [6, p.text.length], kind: "task", fields: { title: p.text.slice(6) }, blanks: ["due_on"], confidence: 0.8, label: "Task" }));
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "auto");
+    const screen = pageScreen(store, nav, "p1");
+    onTestFinished(() => { screen.dispose!(); localStorage.clear(); });
+    document.body.append(screen.el);
+    await wait(20);
+    await showMode(screen, "Source");
+    const view = source(screen.el);
+    typeSource(screen.el, "Written before today.\n");
+    const open = lines.filter((l) => l.startsWith("- [ ] "));
+    let made = 0;
+    for (const line of lines) {
+      view.dispatch({ changes: { from: view.state.doc.length, insert: `${line}\n` }, selection: { anchor: view.state.doc.length + line.length + 1 } });
+      if (line.startsWith("- [ ] ")) made++;
+      await vi.waitFor(() => expect(server.state.tasks).toHaveLength(made), { timeout: 6000 });
+    }
+    expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(open.map((l) => l.slice(6)).sort());
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].map((x) => x.textContent).filter((t) => t?.startsWith("Added"))).toEqual(said));
+    // The words stay as typed, each now a link to its task.
+    const body = view.state.doc.toString();
+    for (const line of open) expect(body).toContain(`- [ ] [${line.slice(6)}](aquamarine:aquamarine/task-`);
+    expect(body).toContain(lines.find((l) => l.startsWith("- [x]")) ?? "Written before today.");
+
+    q<HTMLButtonElement>(screen.el, ".source-host .suggest-line .suggest-line-action").click();
+    const first = said.length > 1 ? 2 : open.length;
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(open.length - first));
+  }, 60000);
+
   it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
     const { server, screen } = await writeLeadInList("suggest");
 
@@ -1004,7 +1059,7 @@ describe("page", () => {
     localStorage.clear();
   });
 
-  async function writeTodo(tasks?: Autonomy) {
+  async function writeTodo(tasks?: Autonomy, line = "call the landlord on friday") {
     const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -1013,9 +1068,30 @@ describe("page", () => {
     document.body.append(screen.el);
     await wait(20);
     await showMode(screen, "Source");
-    write(screen.el, "call the landlord on friday\n");
+    write(screen.el, `${line}\n`);
     return { server, screen };
   }
+
+  // 17 Dec 2026 is a Thursday.
+  it.each([
+    ["call the landlord on thu 17 dec", 1],
+    ["call the landlord on wed 17 dec", 0],
+    ["call the landlord on Wednesday 17 December", 0]
+  ])("adds a task on Auto only when the weekday written is the date's: %s", async (line, added) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 10, 0));
+    try {
+      const { server, screen } = await writeTodo(undefined, line);
+      await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-line, .source-host .suggest")).not.toBeNull());
+      await wait(100);
+      expect(server.state.tasks).toHaveLength(added);
+      if (!added) expect(screen.el.querySelector(".source-host .suggest")).not.toBeNull();
+      screen.dispose!();
+    } finally {
+      localStorage.clear();
+      vi.useRealTimers();
+    }
+  });
 
   it("adds a task for an instruction with a day without AI, and Undo removes it and puts the words back", async () => {
     const { server, screen } = await writeTodo();

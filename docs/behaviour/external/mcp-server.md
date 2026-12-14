@@ -55,6 +55,7 @@ Not applicable: no state is held between requests. A client that wants a step-by
 - Tasks: `tasks_list`, `tasks_get` (`read:tasks`); `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` (`write:tasks`). The create and update tools take `source_anchor`, the time stamp of the journal entry in `page_id` that the task came from.
 - Routines: `routines_list`, `routines_get` (`read:routines`); `routines_start` (`write:routines`).
 - Calendar: `events_list` (`read:calendar`); `events_create`, `events_update`, `events_delete` (`write:calendar`).
+- A saved task or event (`tasks_create`, `tasks_update`, `events_create`, `events_update`) answers with `when`, its day and time in words relative to today in the workspace's time zone: "tomorrow at 09:30", "Friday at 14:00", "Thu 24 Dec at 09:30", "due tomorrow".
 - Search: `search`, which needs any read scope and returns only the families the token can read.
 - Extension tools: each installed extension can declare tools; they appear behind `read:extensions` or `write:extensions`.
 
@@ -138,7 +139,7 @@ There is no tool to delete or move a note, restore an archived one, or work with
 ## Open questions and verification
 
 - **Not confirmed:** whether undo of a client change that was since edited in the app overwrites the newer edit.
-- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/mcp.rs`: "mcp/refusals", "mcp/initialize", "mcp/json-rpc-errors", "mcp/scopes", "mcp/tool-calls", "mcp/tasks-list-limit", "mcp/writes-are-recorded", "mcp/resources", "mcp/publication-tools", "mcp/extension-tools", "mcp/oauth-sign-in". The served tool list matches the docs reference in `the_docs_reference_matches_the_served_tools` (`crates/aquamarine-server/src/routes/ai/endpoint.rs`).
+- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/mcp.rs`: "mcp/refusals", "mcp/initialize", "mcp/json-rpc-errors", "mcp/scopes", "mcp/tool-calls", "mcp/tasks-list-limit", "mcp/writes-are-recorded", "mcp/saved-tasks-and-events-name-their-day", "mcp/resources", "mcp/publication-tools", "mcp/extension-tools", "mcp/oauth-sign-in". The served tool list matches the docs reference in `the_docs_reference_matches_the_served_tools` (`crates/aquamarine-server/src/routes/ai/endpoint.rs`).
 - No kept test covers a lost answer on a write, or the 200-note limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -28,6 +28,23 @@ afterEach(() => {
 });
 
 describe("today timeline", () => {
+  it("says an event made while the server is down is not saved yet until it is sent", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10));
+    const { server, store, screen } = await mount({ preferences: { work_start: "09:00", work_end: "17:00" } });
+    server.state.down = true;
+    store.createEvent({ title: "Physio", starts_at: new Date(2026, 10, 3, 15).toISOString(), ends_at: new Date(2026, 10, 3, 16).toISOString(), all_day: false });
+    await store.flush();
+    const row = () => [...screen.el.querySelectorAll(".tl-event")].find((r) => r.textContent?.includes("Physio"));
+    await vi.waitFor(() => expect(row()?.querySelector("small")?.textContent).toBe("Not saved yet"));
+    expect(row()?.querySelector("small")?.getAttribute("title")).toBe("Not saved yet: waiting for the connection");
+
+    server.state.down = false;
+    await store.flush();
+    await vi.waitFor(() => expect(row()?.querySelector("small")?.textContent).toBe("1 h"));
+    screen.dispose!();
+  });
+
   it("leads with one task, suggests others for the free time and asks about a forgotten one", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));

@@ -250,7 +250,7 @@ function moveNotice(old) {
   return html`<p class="ext-notice">${move}${copy}</p>`;
 }
 
-function indexPage(notes, old, status, unread) {
+function indexPage(notes, old, status, unread, left) {
   const mine = notes.filter(isPage);
   const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
   const memory = memoryNote(notes);
@@ -267,7 +267,7 @@ function indexPage(notes, old, status, unread) {
     ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
     : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p></div>`;
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
-    html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople()}${updateStatus(status)}</aside></div>`;
+    html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople()}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
 }
 
 function relationshipsPage(relationships) {
@@ -337,12 +337,36 @@ function questionFor(asked, today) {
   return due ? next : null;
 }
 
+// Where `state` exists the questions asked and answered follow the person
+// to each of their devices; an older app keeps them on this device.
+function askedStore() {
+  return aquamarine.state || aquamarine.settings;
+}
+
+async function loadAsked() {
+  return (await askedStore().get()).questions || {};
+}
+
+async function saveAsked(asked) {
+  const store = askedStore();
+  return store.set({ ...(await store.get()), questions: asked });
+}
+
+function unanswered(asked) {
+  return QUESTIONS.filter((q) => !(asked.answered || []).includes(q.id));
+}
+
+// An app from before workspace.solo has no such method, and shows no questions.
+function solo() {
+  return Promise.resolve().then(() => aquamarine.workspace.solo()).catch(() => false);
+}
+
 async function offerQuestion() {
-  const asked = (await aquamarine.settings.get()).questions || {};
+  const asked = await loadAsked();
   const today = localDate();
   const question = questionFor(asked, today);
   if (!question) return;
-  if (asked.shown !== today) await saveSettings({ questions: { ...asked, first: asked.first || today, shown: today } });
+  if (asked.shown !== today) await saveAsked({ ...asked, first: asked.first || today, shown: today });
   aquamarine.tray.offer({
     id: question.id, text: question.text, placeholder: question.placeholder, solo: true,
     answer: (text) => answerQuestion(question, text)
@@ -352,6 +376,11 @@ async function offerQuestion() {
 async function answerQuestion(question, text) {
   const answer = String(text || "").trim();
   if (!answer) throw new Error("Write an answer first");
+  // Another device may have answered it since this one offered it.
+  if (!unanswered(await loadAsked()).includes(question)) {
+    aquamarine.tray?.withdraw();
+    throw new Error("That question was already answered");
+  }
   const section = `## ${question.heading}\n\n${answer}\n`;
   const memory = memoryNote(await aquamarine.notes.list());
   if (!memory) await aquamarine.notes.create({ title: MEMORY, body: section });
@@ -360,9 +389,35 @@ async function answerQuestion(question, text) {
     if (current.body == null) throw new Error("The memory note is locked on this device. Unlock it and try again.");
     await aquamarine.notes.update(memory.id, { body: `${current.body.trimEnd()}\n\n${section}` });
   }
-  const asked = (await aquamarine.settings.get()).questions || {};
-  await saveSettings({ questions: { ...asked, answered: [...(asked.answered || []), question.id], answeredOn: localDate() } });
-  aquamarine.tray.withdraw();
+  const asked = await loadAsked();
+  await saveAsked({ ...asked, answered: [...(asked.answered || []), question.id], answeredOn: localDate() });
+  aquamarine.tray?.withdraw();
+}
+
+function questionsBlock(left) {
+  if (!left) return null;
+  return html`<section class="section personal-questions"><h2>Questions</h2><p>${plural(left, "question")} left for your memory note. <button type="button" class="ext-link" data-go="questions">Answer</button></p></section>`;
+}
+
+// Questions answered since the page was opened stay in their place, so the
+// Save under the pointer stays the same row's. They go once Personal shows
+// another page.
+let savedHere = new Set();
+
+// A saved row keeps the height of an open one: the box and the button stay,
+// hidden, under the note.
+function questionRow(q) {
+  if (savedHere.has(q.id)) {
+    return html`<div class="ext-form personal-question saved"><div class="ext-field"><span>${q.text}</span><div class="personal-answer"><textarea class="personal-ghost" rows="2" tabindex="-1" aria-hidden="true" disabled></textarea><p class="personal-saved">Saved to your memory note</p></div></div><div class="form-actions"><button type="button" class="btn personal-ghost" tabindex="-1" aria-hidden="true" disabled>Save</button></div></div>`;
+  }
+  return html`<form class="ext-form personal-question" data-action="answer_question"><input type="hidden" name="question" value="${q.id}"><label class="ext-field"><span>${q.text}</span><textarea name="answer" rows="2" maxlength="4000" placeholder="e.g. ${q.placeholder}"></textarea></label><div class="form-actions"><button type="submit" class="btn">Save</button></div></form>`;
+}
+
+function questionsPage(left) {
+  const forms = left.map(questionRow);
+  const body = forms.length ? forms : html`<p class="muted">You've answered every question.</p>`;
+  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1></header>` +
+    html`<div class="personal-page"><p class="muted">Each answer goes into your memory note, under its own heading.</p>${body}</div>`;
 }
 
 // "ok", "removed" when it was deleted or archived, or "unknown" offline.
@@ -492,6 +547,12 @@ aquamarine.views.register({
   icon: "book",
   wide: true,
   async render({ path }) {
+    if (path === "questions") {
+      if (!(await solo())) return questionsPage([]);
+      const answered = (await loadAsked()).answered || [];
+      return questionsPage(QUESTIONS.filter((q) => !answered.includes(q.id) || savedHere.has(q.id)));
+    }
+    savedHere = new Set();
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
     if (path === "settings") {
       const { folder } = await aquamarine.settings.get();
@@ -499,18 +560,20 @@ aquamarine.views.register({
     }
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
-    const [notes, old, status, saved, dates] = await Promise.all([
+    const [notes, old, status, saved, dates, left] = await Promise.all([
       aquamarine.notes.list(),
       oldRecords().catch(() => none),
       aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
       aquamarine.settings.get(),
       // An app from before workspace.dateFormat has no such method.
-      Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month")
+      Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month"),
+      // Unsynced, such as offline, the block is left out.
+      solo().then((alone) => (alone ? loadAsked().then((asked) => unanswered(asked).length) : 0)).catch(() => 0)
     ]);
     dateFormat = dates;
     fileNewPages(notes, status);
     await readParagraphs([memoryNote(notes), ...notes.filter(isPage)]);
-    return indexPage(notes, old, status, unreadPages(status, saved));
+    return indexPage(notes, old, status, unreadPages(status, saved), left);
   },
   async action(name, data) {
     // A removed folder means no folder: the page goes at the top level.
@@ -525,6 +588,13 @@ aquamarine.views.register({
       return;
     }
     if (name === "folder_settings") return { go: "settings" };
+    if (name === "answer_question") {
+      const question = QUESTIONS.find((q) => q.id === data.question);
+      if (!question) throw new Error("That question was removed");
+      await answerQuestion(question, data.answer);
+      savedHere.add(question.id);
+      return { go: "questions" };
+    }
     if (name === "save_settings") {
       const folder = typeof data.folder === "string" && data.folder ? data.folder : null;
       if (folder && (await folderState(folder)) !== "ok") throw new Error(NOT_A_FOLDER);

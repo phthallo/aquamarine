@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
+import { eventEditor } from "../src/screens/calendar";
 import { CORE, keysFor } from "../src/collection_keys";
 import * as cc from "../src/collection_crypto";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -201,12 +203,12 @@ describe("encryption keys after a restart with no network", () => {
     }
   });
 
-  it("keeps a new event this device has no key for, through a restart, and sends it once the key arrives", async () => {
+  // A new event made after another device moved the calendar to a key
+  // (version 2) it has not shared with this one, then the app restarted.
+  async function heldEvent() {
     const { storage, server, me, key } = await synced();
     server.state.grants.push(await grant("a1", CORE, "calendar_events", cc.randomBytes(32), key, me, key.id));
-    // Another device moved the calendar to a key it has not shared with this one.
     server.state.encrypted[CORE] = { pages: 1, calendar_events: 2 };
-    const newKey = cc.randomBytes(32);
     const session = memoryStorage();
     const day = "2026-11-10";
     const titles = async (s: Store) => (await s.calendar(day, day, "UTC")).days.flatMap((d) => d.events.map((e) => e.title));
@@ -220,6 +222,34 @@ describe("encryption keys after a restart with no network", () => {
     } finally {
       store.stop();
     }
+    return { storage, server, me, key, session, local, titles };
+  }
+
+  it("offers Discard edit in the sheet of a held new event whose device key is gone, and drops it", async () => {
+    const { storage, server, session, local, titles } = await heldEvent();
+    const other = (await cc.generateKeyPair()).publicKey;
+    for (const k of outboxText(storage)) storage.setItem(k, storage.getItem(k)!.replace(/"device":"[^"]+"/, `"device":"${other}"`));
+    const again = Store.load(storage, { fetch: server.fetch, session });
+    try {
+      await again.refresh();
+      await again.flush();
+      const event = (await again.calendar("2026-11-10", "2026-11-10", "UTC")).days.flatMap((d) => d.events).find((e) => e.id === local)!;
+      const closed = eventEditor(again, { event });
+      await vi.waitFor(() => expect(document.querySelector(".event-editor .draft-notice")?.textContent).toContain("Not saved yet: this device no longer has the key this edit was kept for"));
+      [...document.querySelectorAll<HTMLButtonElement>(".event-editor .draft-notice button")].find((b) => b.textContent === "Discard edit")!.click();
+      await closed;
+      await vi.waitFor(() => expect(again.pending).toBe(0));
+      expect(again.eventNotSent(local)).toBeNull();
+      expect(await titles(again)).toEqual([]);
+      expect(server.state.events).toEqual([]);
+    } finally {
+      again.stop();
+    }
+  });
+
+  it("keeps a new event this device has no key for, through a restart, and sends it once the key arrives", async () => {
+    const { storage, server, me, key, session, local, titles } = await heldEvent();
+    const newKey = cc.randomBytes(32);
     expect(server.state.events).toEqual([]);
     expect(deviceText(storage)).not.toContain("Therapy");
 

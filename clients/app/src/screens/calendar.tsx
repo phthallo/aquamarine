@@ -424,8 +424,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // occurrence or every one moves; without its text (a locked event) a
   // single occurrence cannot be made, so every one moves.
   const retime = (event: CalendarEvent | undefined, id: string, times: Partial<CalendarEvent>, refused: string) => attempt(async () => {
+    // A missing key doesn't stop a move: an event's times are not sealed.
     const problem = await props.store.writeBlocked("calendar_events");
-    if (problem) throw new Error(`${refused}. ${problem}`);
+    if (problem === SWITCHED) throw new Error(`${refused}. ${problem}`);
     if (event && parseRule(event.recurrence)) {
       const scope = event.locked ? "all" : await choose("Change repeating event", [["one", "This event"], ["all", "All events"]] as const, { action: "Change" });
       if (!scope) return;
@@ -541,7 +542,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 <DropdownMenuSeparator />
                 <Show when={fittingModes().length > 1}>
                   <DropdownMenuRadioGroup value={mode()} onChange={(m: string) => switchMode(m as Mode)}>
-                    <For each={fittingModes()}>{(m) => <DropdownMenuRadioItem value={m}>{MODE_LABEL[m]}</DropdownMenuRadioItem>}</For>
+                    <For each={fittingModes()}>{(m) => <DropdownMenuRadioItem value={m} closeOnSelect>{MODE_LABEL[m]}</DropdownMenuRadioItem>}</For>
                   </DropdownMenuRadioGroup>
                   <DropdownMenuSeparator />
                 </Show>
@@ -996,9 +997,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // Text of events from connected calendars is never sealed.
     const problem = external ? null : await props.store.writeBlocked("calendar_events");
     showBlocked(problem);
-    // A new event is queued instead: kept sealed to this device's key and
+    // Otherwise the write is queued: kept sealed to this device's key and
     // sent once it can be encrypted.
-    if (problem && (existing || problem === SWITCHED)) { setStatus(""); return false; }
+    if (problem === SWITCHED) { setStatus(""); return false; }
     await parseNow();
     if (moved()) { setStatus(""); return false; }
     const a = attrs();
@@ -1168,6 +1169,16 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           {blocked()}
           <Show when={!waitingForKeys()}>{" "}<a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a></Show>
         </p>
+      </Show>
+      <Show when={existing && props.store.eventNotSent(existing.id)}>
+        {(why) => (
+          <div class="draft-notice" role="status">
+            <span>Not saved yet: {why()}</span>
+            <Show when={props.store.keyLost(existing!.id)}>
+              <Button size="sm" variant="outline" onClick={() => { props.store.discardKeyLost(existing!.id); props.onClose(true); }}>Discard edit</Button>
+            </Show>
+          </div>
+        )}
       </Show>
       <div class="form-actions">
         <Show when={existing && !external}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>

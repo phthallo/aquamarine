@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type 
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDay, isoDate, noteTitle } from "../format";
+import { fmtDay, fmtDayMonth, fmtWeekday, isoDate, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -16,7 +16,7 @@ import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type Decid
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { note as notify } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
-import { todoLines } from "../todo_lines";
+import { checklistOf, todoLines } from "../todo_lines";
 import { derivedFields, properties } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
@@ -480,11 +480,11 @@ type Placed =
 // person did it. `kind` is counted as kept or undone; null when the person
 // did it and it was counted then. `linked` is the record a link went to and
 // the entries it then linked, which undo takes back. Records Auto made share
-// one line: those under one lead-in or heading (`lead`), else those made in
-// one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; pass?: number }
+// one line: those under one lead-in or heading (`lead`), else those from one
+// checklist (`list`, its first line), else those made in one frame (`pass`).
+interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; list?: number; pass?: number }
 type Undoable = Pick<Auto, "link" | "linked">;
-const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.pass != null ? `pass|${a.pass}` : null);
+const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
 const MADE_PLACE: Record<Made["type"], string> = { task: "Lists", event: "Calendar", note: "Notes", person: "People" };
 
 // "Added 3 tasks", "Added 2 tasks and 1 event".
@@ -595,7 +595,7 @@ function localKind(s: Shown, block: Block | undefined, blocks: Block[], places: 
 
 // A task Auto makes from a day the device found, the words its link
 // replaces, the people it is with and the lead-in it sits under.
-interface LocalAuto { id: string; v: Shown; block: Block; title: string; fields: Fields; words: { from: number; to: number; text: string }; who: string[]; lead: number | null }
+interface LocalAuto { id: string; v: Shown; block: Block; title: string; fields: Fields; words: { from: number; to: number; text: string }; who: string[]; lead: number | null; list: number | null }
 
 // What the server's label calls a blank field ("due ___"), as the device's
 // plan says it.
@@ -624,13 +624,21 @@ function complete(s: AiSuggestion, src: SuggestSource) {
   return !!f.title;
 }
 
-// The weekday as written in `text` when it is not the weekday of `day`, the
-// date the phrase was read as ("Friday" in "on Friday 19 Dec", a Saturday).
-// Null once the card's date is changed away from that day.
-export function writtenWeekday(text: string, day: string, order: DateOrder) {
-  if (!day) return null;
-  const p = datePhrases(text, isoDate(new Date()), order).find((p) => p.weekday_differs && p.date === day);
-  return p ? text.slice(p.from, p.to).match(/[A-Za-z]+/g)?.find((w) => !/^(?:on|next|nxt|this|by|due|before|b4|until|till)$/i.test(w)) ?? null : null;
+// Two letters tell the weekdays apart, typos included ("Satruday", "Thurs").
+const WEEKDAY_STARTS = ["su", "mo", "tu", "we", "th", "fr", "sa"];
+
+// A weekday and a date in `text` that disagree ("Friday" in "on Friday 19
+// Dec", a Saturday): the word as written, the date, and the day with that
+// weekday nearest the date (Friday 18 Dec), the two readings a card offers.
+export function weekdayReadings(text: string, order: DateOrder) {
+  const p = datePhrases(text, isoDate(new Date()), order).find((p) => p.weekday_differs && p.date);
+  const word = p && text.slice(p.from, p.to).match(/[A-Za-z]+/g)?.find((w) => !/^(?:on|next|nxt|this|by|due|before|b4|until|till)$/i.test(w));
+  const want = word ? WEEKDAY_STARTS.indexOf(word.slice(0, 2).toLowerCase()) : -1;
+  if (!p?.date || !word || want < 0) return null;
+  const at = new Date(`${p.date}T00:00:00Z`);
+  const ahead = (want - at.getUTCDay() + 7) % 7;
+  at.setUTCDate(at.getUTCDate() + (ahead > 3 ? ahead - 7 : ahead));
+  return { word, date: p.date, weekdayDate: at.toISOString().slice(0, 10) };
 }
 
 const fieldName = (f: string) => f.replace("_at", "").replace("_on", "").replace("_", " ");
@@ -1029,7 +1037,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // they are now.
       // A device to-do leaves lines from when the note opened alone, as a day does.
       const kept = item.key.startsWith("todo|") && opened!.has(item.block.text);
-      if (d === "auto" && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      // As with a day the app read itself, two readings wait for the person.
+      const twoReadings = (sug.kind === "task" || sug.kind === "event") && !!weekdayReadings(item.text, s.dateOrder());
+      if (d === "auto" && !twoReadings && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
         const plan = autoPlan(item);
@@ -1357,7 +1367,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // in; an earlier Auto in that frame may change the note before it runs.
   function autoPlan(item: AiShown) {
     const record = item.suggestion.kind === "task" || item.suggestion.kind === "event";
-    return { fields: taskFields(item), who: record ? whoNear(item.from).map((w) => w.ref) : [], lead: record ? leadOf(blocks.indexOf(item.block)) : null };
+    const i = blocks.indexOf(item.block);
+    return { fields: taskFields(item), who: record ? whoNear(item.from).map((w) => w.ref) : [], lead: record ? leadOf(i) : null, list: record ? checklistOf(blocks, i) : null };
   }
 
   async function applyAuto(item: AiShown, block: number, same: SameTarget | null, plan: ReturnType<typeof autoPlan>, pass: number) {
@@ -1388,8 +1399,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (made.type === "note") link = linkOver(item, linkFor({ kind: "note", id: made.id, title: sug.fields.title }, item.text));
     }
     const lead = same ? null : plan.lead;
+    const list = same ? null : plan.list;
     const record = made?.type === "task" || made?.type === "event";
-    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : record ? { pass } : {}) };
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
     autos.push(entry);
     edit.refresh();
     if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
@@ -1400,7 +1412,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // more likely what the words mean.
   function localAuto(s: SuggestSource, v: Shown, block: Block, p: number): LocalAuto | null {
     const when = v.refs[0] as DateRef;
-    if (!when.date) return null;
+    // A weekday that is not the date's leaves two readings for the person
+    // to pick between on the card.
+    if (!when.date || when.weekdayDiffers) return null;
     const title = sentenceTitle(block.text, v.from - block.from, v.to - block.from);
     const id = `local|${title.toLowerCase()}|${when.date}`;
     if (!title || applied.has(id)) return null;
@@ -1408,7 +1422,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (same && linkWins("task", p, same.p)) return null;
     const [start, end] = titleBounds(block.text, v.from - block.from, v.to - block.from);
     const fields: Fields = { title, due_on: when.date, ...(when.time ? { scheduled_at: `${when.date}T${when.time}` } : {}) };
-    return { id, v, block, title, fields, words: { from: block.from + start, to: block.from + end, text: block.text.slice(start, end) }, who: whoNear(v.from).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)) };
+    return { id, v, block, title, fields, words: { from: block.from + start, to: block.from + end, text: block.text.slice(start, end) }, who: whoNear(v.from).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)), list: checklistOf(blocks, blocks.indexOf(block)) };
   }
 
   async function applyLocal(a: LocalAuto, block: number, pass: number) {
@@ -1416,7 +1430,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!s) return;
     const made = await s.make("task", a.fields, a.who).catch(() => null);
     if (!made) return;
-    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : { pass }) };
+    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
     autos.push(entry);
     edit.refresh();
     await linkMade(s, made, a.title, a.words, entry);
@@ -1986,7 +2000,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const cardView = (c: Accessor<Card>) => {
     const fmt = () => source()?.timeFormat() ?? "24h";
     const noteTitle = () => source()?.self()[0] ?? null;
-    const wrote = () => writtenWeekday(c().text, c().when.slice(0, 10), source()?.dateOrder() ?? null);
+    const readings = createMemo(() => weekdayReadings(c().text, source()?.dateOrder() ?? null));
+    const day = () => c().when.slice(0, 10);
+    // Named only while the card is on the date as read.
+    const wrote = () => (readings()?.date === day() ? readings()!.word : null);
+    // The reading the card is not on, while it is on one of the two.
+    const otherReading = () => {
+      const r = readings();
+      return !r ? null : day() === r.date ? r.weekdayDate : day() === r.weekdayDate ? r.date : null;
+    };
     const focus = (el: HTMLElement) => queueMicrotask(() => el.focus());
     const add = (): CardAction => ({ label: c().kind === "event" ? "Add event" : "Add task", run: () => addCard(c()), disabled: !canAdd(c()) });
     const link = (): CardAction | null => {
@@ -2017,6 +2039,17 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
           }>
             <input class="sg-chip-input" type={c().kind === "event" || c().when.includes("T") ? "datetime-local" : "date"} aria-label={c().kind === "event" ? "When" : "Due"} value={c().kind === "event" && c().when && !c().when.includes("T") ? `${c().when}T09:00` : c().when} onChange={(e) => patchCard({ when: e.currentTarget.value })} ref={focus} />
           </Show>
+          <Show when={!c().editing && otherReading()}>{(d) => {
+            const when = () => d() + c().when.slice(10);
+            // Always the weekday, which is what tells the two readings apart.
+            const text = () => {
+              const [y, m, day] = d().split("-").map(Number);
+              const date = new Date(y, m - 1, day);
+              const time = c().when.slice(11);
+              return `${fmtWeekday(date)} ${fmtDayMonth(date)}${time ? ` ${timeLabel(time, fmt())}` : ""}`;
+            };
+            return <SuggestChip label={`Use ${text()} instead`} onClick={() => patchCard({ when: when() })}>or {text()}</SuggestChip>;
+          }}</Show>
           <For each={c().who}>{(w) => <SuggestChip icon={UserRound}>{w.name}</SuggestChip>}</For>
           <Show when={noteTitle()}>{(t) => <SuggestChip icon={FileText}>{t()}</SuggestChip>}</Show>
         </div>

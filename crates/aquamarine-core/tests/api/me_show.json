@@ -60,6 +60,7 @@
         "extensions": {},
         "journal_sweep": "18:00",
         "journal_swept_on": "",
+        "extension_state": {},
         "workflow_fallback": {},
         "ask_model": ""
       }

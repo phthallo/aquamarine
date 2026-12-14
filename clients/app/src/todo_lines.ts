@@ -43,6 +43,16 @@ export function todoLines(blocks: Block[]): Map<number, number> {
   return out;
 }
 
+const BOX = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s/;
+
+// The first line of the checklist that line `i` is a box of, so tasks Auto
+// makes from one checklist share one Undo line, even when its items are
+// typed one at a time. Null for a line that isn't a box in a list.
+export function checklistOf(blocks: Block[], i: number): number | null {
+  if (!BOX.test(blocks[i]?.text ?? "")) return null;
+  return lists(blocks).find((run) => run.includes(i))?.[0] ?? null;
+}
+
 // Runs of list items at one level, broken by any other line.
 function lists(blocks: Block[]): number[][] {
   const out: number[][] = [];

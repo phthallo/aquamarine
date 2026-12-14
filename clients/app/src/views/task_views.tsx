@@ -201,7 +201,7 @@ function list(tasks: Task[], ctx: Ctx) {
     if (hit.length) sections.push(group(name, hit, ctx, add, true, name === "Today" ? { groupDay: ctx.today } : undefined));
   }
   // With nothing open there is still one place to add a task.
-  if (!sections.length && !ctx.filtered) sections.push(group("No date", [], ctx, groups[4][2]));
+  if (!sections.length && !ctx.filtered) sections.push(group("No date", [], ctx, groups[4][2], false, undefined, "Nothing open"));
   const done = recentlyDone(tasks, Infinity);
   if (done.length) sections.push(group("Done", done.slice(0, ctx.doneShown), ctx, null));
   if (done.length > ctx.doneShown) {
@@ -406,12 +406,12 @@ function MoreRows(props: { count: number; onMore: () => void }) {
 }
 
 // An `ordered` group takes drops of its own cards, to reorder them.
-function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, ordered = false, cardOptions?: CardOptions) {
+function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, ordered = false, cardOptions?: CardOptions, empty = "") {
   const addable = Boolean(ctx.onAdd && add);
   return (
     <section class={addable ? "vgroup addable" : "vgroup"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined} {...(ordered ? dropZone(ctx, null, cards) : {})}>
       <h2>{name}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
-      <For each={cards.slice(0, ctx.rowsShown(name))} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+      <For each={cards.slice(0, ctx.rowsShown(name))} fallback={<div class="vnone">{empty || undefined}</div>}>{(t) => card(t, ctx, cardOptions)}</For>
       <Show when={cards.length > ctx.rowsShown(name)}>
         <MoreRows count={Math.min(ROW_PAGE, cards.length - ctx.rowsShown(name))} onMore={() => ctx.showMoreRows(name)} />
       </Show>
