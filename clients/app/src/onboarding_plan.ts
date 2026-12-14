@@ -2,6 +2,82 @@
 // the workday with, the first projects and the sample content the preview
 // shows. The server keeps the answers and makes the sample content.
 
+import type { Onboarding, OnboardingAnswers } from "./types";
+
+// The steps the server records as reached (`STEPS` in
+// crates/aquamarine-server/src/routes/onboarding.rs).
+export type SetupStep = "workday" | "model" | "about" | "look" | "first";
+
+export interface SetupState extends Omit<Onboarding, "step"> {
+  step: SetupStep;
+  member: MemberSetup;
+}
+
+// `step` saves that step's answers; `at` records the step now shown.
+export interface SetupUpdate {
+  preferences?: Record<string, unknown>;
+  projects?: string[];
+  starter?: boolean;
+  skip?: boolean;
+  tasks?: DraftTask[];
+  at?: SetupStep;
+  answers?: OnboardingAnswers;
+  // A key left out keeps the saved value; `facts` replaces the whole list.
+  member?: Partial<Omit<MemberSetup, "answers" | "follow_ups" | "done">> & {
+    answers?: Partial<MemberAnswers>;
+    follow_ups?: Partial<Record<Question, FollowUp | null>>;
+  };
+}
+
+export const QUESTIONS = [
+  { id: "working_on", text: "What are you working on right now?" },
+  { id: "days", text: "What does a usual day hold?" },
+  { id: "dropping", text: "What do you keep losing track of?" },
+  { id: "people", text: "Who do you deal with most?" }
+] as const;
+
+export type Question = (typeof QUESTIONS)[number]["id"];
+export type MemberAnswers = Record<Question, string | null>;
+
+export interface FollowUp {
+  question: string;
+  answer: string | null;
+}
+
+export interface Fact {
+  question: Question;
+  text: string;
+  kind: "note" | "project" | "weekly" | "person";
+  value?: { name?: string; ends?: string; label?: string; days?: string[]; start?: string; end?: string; role?: string };
+}
+
+export interface MemberSetup {
+  at: number;
+  answers: MemberAnswers;
+  follow_ups: Partial<Record<Question, FollowUp>>;
+  facts: Fact[];
+  done: boolean;
+}
+
+export interface DraftTask {
+  title: string;
+  minutes: number;
+  project: string | null;
+}
+
+export const ANSWER_MAX = 2000;
+export const FACTS_MAX = 40;
+
+// Without a model: each line of the first answer is a project.
+export function answerLines(text: string | null): string[] {
+  return [...new Set((text || "").split("\n").map((l) => l.trim()).filter(Boolean))];
+}
+
+// Without a model: the comma-separated names in the last answer are people.
+export function answerNames(text: string | null): string[] {
+  return [...new Set((text || "").split(",").map((n) => n.trim()).filter(Boolean))];
+}
+
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday"];
 const EVERY_DAY = [...WEEKDAYS, "saturday", "sunday"];
 

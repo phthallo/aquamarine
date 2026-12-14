@@ -30,6 +30,45 @@ function type(root: HTMLElement, label: string, value: string) {
   return input;
 }
 
+// The member's AI routes onboarding uses, in front of a fake server:
+// settings, models and their test, and the two onboarding model routes.
+function withAi(server: ReturnType<typeof fakeServer>, routes: { followUp?: (body: any) => Response | object; draft?: (body: any) => object } = {}) {
+  const calls: { method: string; path: string; body: any }[] = [];
+  const settings = { ai_enabled: false, providers: [] as any[] };
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    const path = new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
+    const method = init.method || "GET";
+    if (!/^\/(ai\/|onboarding\/)/.test(path)) return server.fetch(String(url), init);
+    const body = init.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ method, path, body });
+    if (path === "/ai/settings" && method === "GET") return json({ ...settings, servers: [], ai_instructions: "" });
+    if (path === "/ai/settings") {
+      settings.ai_enabled = body.ai_enabled;
+      return json({ ...settings, servers: [], ai_instructions: "" });
+    }
+    if (path === "/ai/providers") {
+      const { api_key: _key, ...attrs } = body;
+      const provider = { id: `ap${settings.providers.length + 1}`, endpoint: "https://api.anthropic.com", key_set: true, key_hint: null, base_url: null, ...attrs };
+      settings.providers.push(provider);
+      return json(provider, 201);
+    }
+    const id = path.match(/^\/ai\/providers\/([^/]+)/)?.[1];
+    if (id && path.endsWith("/test")) return json({ ok: true, reply: "OK" });
+    if (id && method === "DELETE") {
+      settings.providers = settings.providers.filter((p) => p.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/onboarding/follow_up" && routes.followUp) {
+      const answer = routes.followUp(body);
+      return answer instanceof Response ? answer : json(answer);
+    }
+    if (path === "/onboarding/draft_tasks" && routes.draft) return json(routes.draft(body));
+    return json({ error: "Not found" }, 404);
+  };
+  return { fetch, calls, settings };
+}
+
 afterEach(() => {
   cleanup();
   document.getElementById("note")?.remove();
@@ -133,6 +172,7 @@ describe("app", () => {
     expect(store.needsOnboarding).toBe(true);
     fireEvent.click(button(container, "Back"));
     fireEvent.click(button(container, "Back"));
+    fireEvent.click(button(container, "Back"));
     const checked = (text: string) => [...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!.checked;
     expect(checked("Study")).toBe(true);
     expect(checked("Evenings")).toBe(true);
@@ -158,6 +198,8 @@ describe("app", () => {
     const workday = server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body;
     expect(workday.step).toBe("workday");
     expect(workday.preferences.time_format).toBe("12h");
+    expect(heading(container)).toBe("Connect your model");
+    fireEvent.click(button(container, "Next"));
     expect(heading(container)).toBe("Appearance");
 
     expect(container.querySelector(".swatch")).toBeNull();
@@ -211,6 +253,7 @@ describe("app", () => {
     expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences)
       .toMatchObject({ work_start: "18:00", work_end: "22:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] });
     fireEvent.click(button(container, "Next"));
+    fireEvent.click(button(container, "Next"));
     expect(projectNames()).toEqual(["Study", "Home", "Health", "Writing"]);
     expect(container.querySelector<HTMLInputElement>(".onb-starter input")!.checked).toBe(true);
 
@@ -240,7 +283,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Skip setup and go to Today"));
     await wait(50);
     expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body))
-      .toEqual([{ step: "first", projects: [], starter: false, answers: { uses: ["work"], hours: null } }]);
+      .toEqual([{ step: "first", skip: true, answers: { uses: ["work"], hours: null } }]);
     expect(server.state.requests.some((r) => r.path === "/me" && r.method === "PATCH")).toBe(false);
     expect(store.needsOnboarding).toBe(false);
     expect(container.querySelector(".side nav a[aria-current=page]")?.textContent).toContain("Today");
@@ -258,10 +301,39 @@ describe("app", () => {
     await store.refresh();
     await wait();
     fireEvent.click(button(container, "Next"));
-    expect(heading(container)).toBe("Appearance");
+    expect(heading(container)).toBe("Connect your model");
     await wait();
     expect(heading(container)).toBe("Welcome, Ada");
     expect(container.querySelector(".onboarding [role=alert]")?.textContent).toBe("Work end must be after work start");
+    store.stop();
+  });
+
+  it("removes the model it connected and turns AI off again when the person picks Skip for now", async () => {
+    const server = fakeServer({ onboarded: false });
+    server.state.onboardingStep = "model";
+    const ai = withAi(server);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    expect(heading(container)).toBe("Connect your model");
+    expect(container.querySelector<HTMLInputElement>("input[name=onb-model]")!.checked).toBe(true);
+
+    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
+    type(container, "Model", "claude-sonnet-5-5");
+    type(container, "API key", "sk-test");
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(ai.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual(["PATCH /ai/settings", "POST /ai/providers", "POST /ai/providers/ap1/test"]);
+    expect(store.aiEnabled).toBe(true);
+    expect(heading(container)).not.toBe("Connect your model");
+
+    fireEvent.click(button(container, "Back"));
+    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Skip for now"))!.querySelector("input")!);
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(ai.settings).toEqual({ ai_enabled: false, providers: [] });
+    expect(store.aiEnabled).toBe(false);
     store.stop();
   });
 

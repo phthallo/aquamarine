@@ -118,6 +118,9 @@ export const CODE_REFUSALS = {
   many: "Too many codes were sent to this address in the last hour. Use the last one sent, or try again later."
 };
 
+// `member` of GET /onboarding before the member answered anything.
+const EMPTY_MEMBER = { at: 0, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
+
 // A fetch stand-in that answers the API routes the store uses, with
 // records kept in memory.
 export function fakeServer(options = {}) {
@@ -201,6 +204,7 @@ export function fakeServer(options = {}) {
     unopenedKeys: options.unopenedKeys || 0,
     onboardingStep: /** @type {string | null} */ (null),
     onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
+    member: /** @type {any} */ (EMPTY_MEMBER),
     comments: /** @type {any[]} */ ([])
   };
   const me = {
@@ -306,13 +310,26 @@ export function fakeServer(options = {}) {
       if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
       return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
     }
-    const onboarding = () => ({ done: me.account.onboarded !== false, step: state.onboardingStep || "workday", preferences: me.account.preferences, projects: state.projects.map((p) => p.name), answers: state.onboardingAnswers });
+    const onboarding = () => ({ done: me.account.onboarded !== false, step: state.onboardingStep || "workday", preferences: me.account.preferences, projects: state.projects.map((p) => p.name), answers: state.onboardingAnswers, member: state.member });
     if (path === "/onboarding" && method === "GET") return json(onboarding());
     if (path === "/onboarding" && method === "PATCH") {
       Object.assign(me.account.preferences, body.preferences || {});
       if (body.at) state.onboardingStep = body.at;
       if (body.answers) state.onboardingAnswers = { ...state.onboardingAnswers, ...body.answers };
+      // Like the server: a question left out keeps its value, `facts` replaces the list.
+      if (body.member) {
+        const m = body.member;
+        state.member = {
+          ...state.member,
+          ...(m.at != null ? { at: m.at } : {}),
+          answers: { ...state.member.answers, ...m.answers },
+          follow_ups: Object.fromEntries(Object.entries({ ...state.member.follow_ups, ...m.follow_ups }).filter(([, f]) => f)),
+          ...(m.facts ? { facts: m.facts } : {})
+        };
+      }
       if (body.step === "first") {
+        state.member = { ...EMPTY_MEMBER, done: true };
+        if (body.skip) { me.account.onboarded = true; return json(onboarding()); }
         for (const name of body.projects || []) state.projects.push({ id: `pr${state.projects.length + 1}`, name, color: "gray", keyword: null, archived_at: null, position: state.projects.length });
         if (body.starter) state.pages.push({ id: "seed", title: "Start here", icon: null, updated_at: "2026-11-01T10:00:00Z" });
         me.account.onboarded = true;
