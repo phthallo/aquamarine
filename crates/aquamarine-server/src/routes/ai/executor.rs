@@ -623,6 +623,22 @@ async fn run_workspace(
         Err(error) => return Err(error),
     };
     let started = time::now();
+    // The note words a new task is made from; the task has no such field.
+    let source = (name == "tasks_create")
+        .then(|| args.get("source_text").and_then(Value::as_str))
+        .flatten()
+        .map(str::to_string);
+    let without_source;
+    let args = if source.is_some() {
+        without_source = {
+            let mut rest = args.clone();
+            rest.remove("source_text");
+            rest
+        };
+        &without_source
+    } else {
+        args
+    };
     let reply = match (sealed, &tool.extension) {
         (Some(sealed), Some(declared)) if declared.updates() => {
             extension_tools::update_sealed(
@@ -672,6 +688,24 @@ async fn run_workspace(
     if let Some(Value::Object(fields)) = undo.as_mut() {
         let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
         fields.insert("stamp".into(), json!(digest));
+    }
+    if let (Some(words), Some(Value::Object(fields))) = (source.as_deref(), undo.as_mut()) {
+        let page_id = args.get("page_id").map(params::to_s).unwrap_or_default();
+        let title = args.get("title").map(params::to_s).unwrap_or_default();
+        let task_id = field(&Value::Object(fields.clone()), "id");
+        if let Some(line) = link_line(
+            conn,
+            ws.account_id,
+            &mut writes.changes,
+            &page_id,
+            words,
+            &task_id,
+            &title,
+        )
+        .await?
+        {
+            fields.insert("line".into(), line);
+        }
     }
     Ok(Some((reply, undo)))
 }
@@ -1000,6 +1034,149 @@ fn created(name: &str, result: Option<&Value>) -> Option<Value> {
     Some(json!({ "kind": kind, "id": id }))
 }
 
+/// The Markdown of a link to a task, as the app writes it for a task
+/// suggestion (`referenceMarkdown` in the client).
+fn task_link(title: &str, task_id: &str) -> String {
+    let label = title
+        .split(['\n', '\r'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut escaped = String::with_capacity(label.len());
+    for c in label.trim().chars() {
+        if matches!(c, '[' | ']' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    format!("[{escaped}](aquamarine:aquamarine/task-{task_id})")
+}
+
+/// Where `words` start in `body`, when they occur exactly once.
+fn once(body: &str, words: &str) -> Option<usize> {
+    if words.trim().is_empty() {
+        return None;
+    }
+    let mut found = body.match_indices(words).map(|(at, _)| at);
+    let at = found.next()?;
+    found.next().is_none().then_some(at)
+}
+
+/// The body of a plaintext note; `None` for a sealed, archived or missing one.
+async fn plain_body(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page_id: &str,
+) -> Result<Option<String>, ApiError> {
+    let Ok(id) = Uuid::parse_str(page_id) else {
+        return Ok(None);
+    };
+    let body: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT body FROM pages WHERE account_id = $1 AND id = $2 AND ciphertext IS NULL AND archived_at IS NULL",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(body.flatten())
+}
+
+/// What is wrong with a proposed task's `source_text`, checked when the
+/// model proposes it so that it can quote the note again. An encrypted note
+/// can't be read here, so its words are only checked when the task is made.
+pub(super) async fn source_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    args: &Map<String, Value>,
+) -> Result<Option<&'static str>, ApiError> {
+    let Some(words) = args.get("source_text").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let Some(page_id) = args
+        .get("page_id")
+        .map(params::to_s)
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(Some(
+            "source_text needs page_id, the note the words are in.",
+        ));
+    };
+    let Some(body) = plain_body(conn, account, &page_id).await? else {
+        return Ok(None);
+    };
+    Ok(match body.matches(words).count() {
+        _ if words.trim().is_empty() => {
+            Some("source_text is empty. Copy the note's words, or leave source_text out.")
+        }
+        0 => Some(
+            "source_text isn't in the note word for word. Copy it exactly from the note, or leave it out.",
+        ),
+        1 => None,
+        _ => Some(
+            "source_text occurs more than once in the note. Quote more of the line so it occurs once, or leave it out.",
+        ),
+    })
+}
+
+/// Puts a link to the new task in place of `words` in the note `page_id`, as
+/// an accepted task suggestion does, and returns what its undo needs. Only a
+/// plaintext note holding the words once, not already as a link's label,
+/// changes; the task is made either way.
+async fn link_line(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    page_id: &str,
+    words: &str,
+    task_id: &str,
+    title: &str,
+) -> Result<Option<Value>, ApiError> {
+    let Some(body) = plain_body(conn, account, page_id).await? else {
+        return Ok(None);
+    };
+    let Some(at) = once(&body, words) else {
+        return Ok(None);
+    };
+    let end = at + words.len();
+    if body[..at].ends_with('[') && body[end..].starts_with("](") {
+        return Ok(None);
+    }
+    let link = task_link(title, task_id);
+    let next = format!("{}{link}{}", &body[..at], &body[end..]);
+    let mut attrs = Map::new();
+    attrs.insert("body".into(), json!(next));
+    save_page(conn, account, changes, None, Some(page_id), &Params(attrs)).await?;
+    Ok(Some(
+        json!({ "page_id": page_id, "words": words, "link": link }),
+    ))
+}
+
+/// Puts the words back where `link_line` linked them, if the link is still
+/// there once; an edited note keeps the link.
+async fn unlink_line(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    line: &Value,
+) -> Result<(), ApiError> {
+    let (page_id, words, link) = (
+        field(line, "page_id"),
+        field(line, "words"),
+        field(line, "link"),
+    );
+    let Some(body) = plain_body(conn, account, &page_id).await? else {
+        return Ok(());
+    };
+    let Some(at) = once(&body, &link) else {
+        return Ok(());
+    };
+    let next = format!("{}{words}{}", &body[..at], &body[at + link.len()..]);
+    let mut attrs = Map::new();
+    attrs.insert("body".into(), json!(next));
+    save_page(conn, account, changes, None, Some(&page_id), &Params(attrs)).await?;
+    Ok(())
+}
+
 fn texts(ids: &[Uuid]) -> Vec<String> {
     ids.iter().map(Uuid::to_string).collect()
 }
@@ -1289,6 +1466,9 @@ async fn revert(
         Some("destroy_task") => {
             let task = tasks::find(conn, ws, &id).await?;
             tasks::destroy_task(conn, changes, task.id).await?;
+            if let Some(line) = undo.get("line") {
+                unlink_line(conn, account, changes, line).await?;
+            }
         }
         Some("project") => {
             let before = projects::find(conn, account, &id).await?;

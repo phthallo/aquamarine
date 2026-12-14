@@ -31,6 +31,7 @@ pub const CASES: &[Case] = &[
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
     case("ai/project-undo", project_undo),
+    case("ai/task-from-a-note-line", task_from_note_line),
     case("ai/orphan-action-refused", orphan_action_refused),
     case("ai/ask-refusals", ask_refusals),
     case("ai/proposed-actions-listed", proposed_listed),
@@ -2117,6 +2118,66 @@ fn project_undo(env: &Env) -> Outcome {
         .same("/status", json!("undone"))?;
     ws.get(&format!("/projects/{id}"))?
         .same("/name", json!("Shed"))
+}
+
+/// A task made from a note's words puts a link to it in place of the words,
+/// as an accepted task suggestion does, and undo puts the words back. Words
+/// the note holds twice, or no longer holds, stay as they are.
+fn task_from_note_line(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, run) = conversation(&ws)?;
+    let body = |page: &str| -> Result<Value, String> {
+        Ok(ws.get(&format!("/pages/{page}"))?.at("/body").clone())
+    };
+
+    let plan = ws.create(
+        "/pages",
+        json!({ "title": "Party", "body": "- book the venue\n- call the caterer" }),
+    )?;
+    let venue = proposed(
+        &ws,
+        run,
+        "tasks_create",
+        json!({ "title": "Book the [main] venue", "page_id": plan, "source_text": "book the venue" }),
+    )?;
+    let made = ws.post(&format!("/ai/actions/{venue}/apply"), json!({}))?;
+    made.same("/status", json!("applied"))?;
+    let task = made.at("/result/id");
+    let task = task
+        .as_str()
+        .ok_or("applying tasks_create returned no task id")?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/title", json!("Book the [main] venue"))?;
+    let linked = format!(
+        "- [Book the \\[main\\] venue](aquamarine:aquamarine/task-{task})\n- call the caterer"
+    );
+    if body(&plan)? != json!(linked) {
+        return Err(format!("the line was not linked: {}", body(&plan)?));
+    }
+    ws.post(&format!("/ai/actions/{venue}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    if body(&plan)? != json!("- book the venue\n- call the caterer") {
+        return Err(format!("undo left the link: {}", body(&plan)?));
+    }
+
+    for (note, words) in [
+        ("call mum\ncall mum", "call mum"),
+        ("phone mum", "call mum"),
+    ] {
+        let page = ws.create("/pages", json!({ "title": "Calls", "body": note }))?;
+        let call = proposed(
+            &ws,
+            run,
+            "tasks_create",
+            json!({ "title": "Call mum", "page_id": page, "source_text": words }),
+        )?;
+        ws.post(&format!("/ai/actions/{call}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        if body(&page)? != json!(note) {
+            return Err(format!("{note:?} changed to {}", body(&page)?));
+        }
+    }
+    Ok(())
 }
 
 /// `status=proposed` lists this workspace's waiting proposals, newest first,
