@@ -18,16 +18,22 @@ function when(store: Store, v: PageVersion) {
   return `${day[0].toUpperCase()}${day.slice(1)} ${fmtTime(v.saved_at, store.timeFormat, tz)}`;
 }
 
-// Earlier versions of a note, newest first, each shown against the note as
-// it is now. Restoring saves the version as the note's text, with Undo.
+// A link to a record reads as its label; the stored text keeps the link.
+const readable = (markdown: string) => markdown.replace(/\[((?:\\.|[^\]\\])*)\]\(aquamarine:[^)\s]+\)/g, "$1");
+
+const CURRENT = "current";
+
+// Earlier versions of a note, newest first under the current text, each
+// shown against the note as it is now. Restoring saves the version as the
+// note's text, with Undo.
 export function openNoteHistory(store: Store, pageId: string) {
   return openDialog<void>((close) => {
     const [versions] = createResource(() => store.pageVersions(pageId));
     const [picked, setPicked] = createSignal<string | null>(null);
     const chosen = () => picked() ?? versions()?.[0]?.id ?? null;
-    const [text] = createResource(chosen, (id) => store.pageVersion(pageId, id));
+    const [text] = createResource(() => (chosen() === CURRENT ? null : chosen()), (id) => store.pageVersion(pageId, id));
     const current = () => store.pages.get(pageId);
-    const parts = () => diffText(current()?.body ?? "", text()?.body ?? "");
+    const parts = () => diffText(readable(current()?.body ?? ""), readable(text()?.body ?? ""));
     const problem = (e: unknown) => (e instanceof ApiError ? e.message : "Couldn't load this note's history. Check your connection and try again.");
     const restore = async () => {
       const page = current();
@@ -48,6 +54,9 @@ export function openNoteHistory(store: Store, pageId: string) {
             }>
               <div class="note-history-panes">
                 <ul class="note-history-list" aria-label="Versions">
+                  <li>
+                    <button type="button" aria-current={chosen() === CURRENT ? "true" : undefined} onClick={() => setPicked(CURRENT)}>Current</button>
+                  </li>
                   <For each={list()}>{(v) => (
                     <li>
                       <button type="button" aria-current={chosen() === v.id ? "true" : undefined} onClick={() => setPicked(v.id)}>{when(store, v)}</button>
@@ -55,7 +64,10 @@ export function openNoteHistory(store: Store, pageId: string) {
                   )}</For>
                 </ul>
                 <div class="note-history-preview">
-                  <Show when={!text.error} fallback={<p class="error">{problem(text.error)}</p>}>
+                  <Show when={chosen() === CURRENT}>
+                    <div class="note-history-diff">{readable(current()?.body ?? "")}</div>
+                  </Show>
+                  <Show when={chosen() !== CURRENT && !text.error} fallback={<Show when={text.error}><p class="error">{problem(text.error)}</p></Show>}>
                     <Show when={text()}>{(v) => (
                       <>
                         <Show when={v().title !== current()?.title}>
@@ -70,7 +82,7 @@ export function openNoteHistory(store: Store, pageId: string) {
                 </div>
               </div>
               <div class="form-actions">
-                <Button disabled={!text() || current()?.body == null} onClick={restore}>Restore this version</Button>
+                <Button disabled={chosen() === CURRENT || !text() || current()?.body == null} onClick={restore}>Restore this version</Button>
                 <Button variant="outline" onClick={() => close()}>Close</Button>
               </div>
             </Show>}</Show>
