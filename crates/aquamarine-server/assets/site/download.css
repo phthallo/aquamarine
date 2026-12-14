@@ -2,12 +2,12 @@
 
 .dl { padding-top: 56px; }
 .dl-top { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px; align-items: start; }
-.dl h1 { margin: 0 0 8px; font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -0.03em; text-wrap: balance; }
+.dl h1 { margin: 0 0 8px; text-wrap: balance; }
 .dl-meta { margin: 0; color: var(--ink-2); }
 .dl-meta a { white-space: nowrap; }
 .dl-btns { display: flex; flex-wrap: wrap; gap: 10px; margin: 24px 0 12px; }
 .dl-note { margin: 0; font-size: 14px; color: var(--ink-3); }
-.dl-note a, .dl-meta a { color: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
+.dl-note a, .dl-meta a { text-decoration: underline; }
 
 .dl-also { display: grid; gap: 12px; padding: 16px 18px; font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .dl-also h2 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -35,7 +35,6 @@
 @media (max-width: 800px) {
   .dl { padding-top: 32px; }
   .dl-top { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .dl h1 { font-size: 30px; }
   .dl-h { margin-top: 40px; }
 }
 @media (max-width: 560px) {

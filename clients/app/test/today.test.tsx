@@ -99,6 +99,22 @@ describe("today timeline", () => {
     store.stop();
   });
 
+  it("at 23:54, ends a Do now block at midnight, drops Later today and focuses for the minutes left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 23, 54));
+    const { server, screen, nav } = await mount({ tasks: [{ id: "t1", title: "Merge the widgets branch", status: "planned", tags: [] }] });
+
+    button(screen.el, "Do now").click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Merge the widgets branch"));
+    expect(screen.el.querySelector(".tl-until")?.textContent).toMatch(/^Until (00:00|12:00\s?AM)$/i);
+    expect(button(screen.el, "Later today")).toBeUndefined();
+
+    button(screen.el, "Start focus").click();
+    await vi.waitFor(() => expect(nav.go).toHaveBeenCalledWith("focus"));
+    await vi.waitFor(() => expect(server.state.focusSessions[0]?.planned_minutes).toBe(6));
+    screen.dispose!();
+  });
+
   it("lists tasks that fit no free time and puts one on the timeline from its menu", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));

@@ -13,7 +13,7 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use super::home::{SitePage, WEB_LABEL, nonce, site_response};
+use super::home::{Section, SitePage, WEB_LABEL, nonce, site_response};
 use crate::AppState;
 use crate::browser::{Browser, esc};
 use crate::embed::embedded_str;
@@ -81,7 +81,7 @@ async fn show(mut b: Browser) -> Response {
                 "Download the Aquamarine desktop app for Linux, the browser extension and the server.",
             ),
             head: &head,
-            docs: false,
+            section: Section::Download,
             body: &body,
         },
     )
