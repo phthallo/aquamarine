@@ -342,12 +342,15 @@ export function confirmButton({ label, action, value, message, body, confirm, da
 
 const SIZES = ["compact", "medium"];
 
-// What a button does: run a view action, open a view path, or run a command
-// (the one a widget can use). `key` makes it a keyboard shortcut.
+// What a button does: run a view action, open a view path, run a command
+// (the one a widget can use), or with `ask: true` ask the app's AI about the
+// record marked by the closest `data-record` around the button. `key` makes
+// it a keyboard shortcut.
 function doing(a, { key = true } = {}) {
   if (!a || typeof a.label !== "string" || !a.label) throw new Error("a button needs a label");
-  if ([a.action, a.go, a.command].filter((v) => typeof v === "string").length !== 1) throw new Error(`"${a.label}" needs exactly one of action, go or command`);
-  return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command)
+  const ways = [a.action, a.go, a.command].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
+  if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command or ask`);
+  return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-ask", a.ask === true)
     + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm);
 }
 
@@ -655,7 +658,7 @@ export function createUi({ call, collections = {}, registerView }) {
       }
       const body = Array.isArray(def.columns)
         ? table(items, { id, columns: def.columns, row: (r) => r.id })
-        : html`<ul class="ext-rows">${items.map((r) => html`<li><button type="button" data-go="${r.id}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`)}</ul>`;
+        : html`<ul class="ext-rows">${items.map((r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${r.id}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`)}</ul>`;
       return html`${head}${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body}${more}`;
     }
 
@@ -674,7 +677,7 @@ export function createUi({ call, collections = {}, registerView }) {
       if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${one}`, recordId);
       const body = typeof def.detail === "function" ? await def.detail(record) : facts(record);
       const remove = confirmButton({ label: "Delete", action: own("delete"), value: recordId, message: `Delete this ${one}?`, danger: true });
-      return html`<button type="button" class="ext-back" data-go="" data-key="Escape">${def.name}</button><header><h1>${title(record)}</h1><div class="actions"><button type="button" class="btn" data-go="${recordId}/edit" data-key="e">Edit</button>${remove}</div></header>${body}`;
+      return html`<button type="button" class="ext-back" data-go="" data-key="Escape">${def.name}</button><header data-record="${collection}/${recordId}"><h1>${title(record)}</h1><div class="actions"><button type="button" class="btn" data-go="${recordId}/edit" data-key="e">Edit</button>${remove}</div></header>${body}`;
     }
 
     async function save(data, path) {

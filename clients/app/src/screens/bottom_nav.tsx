@@ -1,5 +1,6 @@
 import { createSignal, For, onCleanup, Show, type Accessor } from "solid-js";
-import { CalendarDays, Ellipsis, FileText, ListChecks, Sun } from "lucide-solid";
+import { CalendarDays, Ellipsis, FileText, ListChecks, Plus, Sun } from "lucide-solid";
+import { IconButton } from "../ui/icon-button";
 import type { Icon } from "./palette";
 
 // Fixed, whatever order the sidebar is in. The last item lists the routes
@@ -43,26 +44,36 @@ function keyboardUp(): Accessor<boolean> {
 }
 
 // The phone's main navigation along the bottom edge: links like the
-// sidebar's, and More, which opens the sheet with the rest.
+// sidebar's, with the capture button in the middle.
 export function BottomNav(props: {
   route: string;
   trayOpen: boolean;
-  moreOpen: boolean;
-  // What the AI is doing, shown on More: short text and its spoken form.
-  badge?: { text: string; label: string } | undefined;
-  onMore(): void;
+  onCapture(): void;
 }) {
   const keyboard = keyboardUp();
   const head = () => props.route.split("/")[0];
+  const link = ([route, label, Glyph, current]: (typeof LINKS)[number]) => (
+    <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined}><Glyph size={20} aria-hidden="true" /><span>{label}</span></a>
+  );
   return (
     <nav class="bottom-nav" aria-label="Main" hidden={props.trayOpen || keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
-      <For each={LINKS}>{([route, label, Glyph, current]) => (
-        <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined}><Glyph size={20} aria-hidden="true" /><span>{label}</span></a>
-      )}</For>
-      <button type="button" class="more" aria-haspopup="dialog" aria-expanded={props.moreOpen ? "true" : "false"} aria-label={props.badge ? `More, ${props.badge.label}` : "More"} onClick={() => props.onMore()}>
-        <Ellipsis size={20} aria-hidden="true" /><span>More</span>
-        <Show when={props.badge}>{(b) => <span class="badge" aria-hidden="true">{b().text}</span>}</Show>
-      </button>
+      <For each={LINKS.slice(0, 2)}>{link}</For>
+      <button type="button" class="capture" aria-label="Capture" onClick={() => props.onCapture()}><span><Plus size={24} aria-hidden="true" /></span></button>
+      <For each={LINKS.slice(2)}>{link}</For>
     </nav>
+  );
+}
+
+// More's button for the phone's top bar, with what the AI is doing as a badge.
+export function MoreButton(props: {
+  open: boolean;
+  badge?: { text: string; label: string } | undefined;
+  onOpen(): void;
+}) {
+  return (
+    <IconButton size="touch" class="more" label={props.badge ? `More, ${props.badge.label}` : "More"} title="More" aria-haspopup="dialog" aria-expanded={props.open ? "true" : "false"} onClick={() => props.onOpen()}>
+      <Ellipsis size={18} aria-hidden="true" />
+      <Show when={props.badge}>{(b) => <span class="badge" aria-hidden="true">{b().text}</span>}</Show>
+    </IconButton>
   );
 }

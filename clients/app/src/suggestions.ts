@@ -274,7 +274,20 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
 // Every day or time phrase read in `blocks`, suggested or not, in editor
 // positions. Spell checkers flag some of them ("december", "tmrw", "fridy").
 export function dateSpans(blocks: Block[]): { from: number; to: number }[] {
-  return blocks.flatMap((b) => datePhrases(maskText(b.text)).map((p) => ({ from: b.from + p.from, to: b.from + p.to })));
+  return blocks.flatMap((b) => spansIn(b.text).map((p) => ({ from: b.from + p.from, to: b.from + p.to })));
+}
+
+// Read again for every line of the note on each key, of which only the
+// line being typed in has changed.
+const spanCache = new Map<string, { from: number; to: number }[]>();
+function spansIn(text: string) {
+  let spans = spanCache.get(text);
+  if (!spans) {
+    if (spanCache.size >= 5000) spanCache.clear();
+    spans = datePhrases(maskText(text)).map((p) => ({ from: p.from, to: p.to }));
+    spanCache.set(text, spans);
+  }
+  return spans;
 }
 
 // A line or text block of the note: `from` is where its text starts in the
@@ -357,10 +370,22 @@ export interface ContextDay { date: string; week: boolean; text: string }
 
 export function contextDay(blocks: Block[], place: Place, anchor: string): ContextDay | null {
   for (const j of [...place.chain].reverse()) {
-    const phrase = datePhrases(maskText(blocks[j].text), anchor).find((p) => p.date);
-    if (phrase) return { date: phrase.date!, week: phrase.day === "week", text: blocks[j].text.slice(phrase.from, phrase.to) };
+    const day = dayIn(blocks[j].text, anchor);
+    if (day) return day;
   }
   return null;
+}
+
+// Asked for the same headings by every line under them, on each key.
+const dayCache = new Map<string, ContextDay | null>();
+function dayIn(text: string, anchor: string) {
+  const key = `${anchor}\n${text}`;
+  if (dayCache.has(key)) return dayCache.get(key)!;
+  if (dayCache.size >= 5000) dayCache.clear();
+  const phrase = datePhrases(maskText(text), anchor).find((p) => p.date);
+  const day = phrase ? { date: phrase.date!, week: phrase.day === "week", text: text.slice(phrase.from, phrase.to) } : null;
+  dayCache.set(key, day);
+  return day;
 }
 
 // The day a note is about: its title when that is a date, as a daily

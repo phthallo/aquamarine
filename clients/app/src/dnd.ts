@@ -63,7 +63,8 @@ const foreign = (e: Event) => drag?.pointer !== undefined && (e as PointerEvent)
 // The record an element stands for, as the AI bar reads it from a selection.
 function refOf(p: Payload) {
   if (p.type === "task" && p.task_id) return `task:${p.task_id}`;
-  if (p.type === "page") return `page:${p.page_id}`;
+  if (p.type === "page" || p.type === "folder") return `page:${p.page_id}`;
+  if (p.type === "project") return `project:${p.project_id}`;
   if (p.type === "event") return `event:${p.event_id}`;
   return undefined;
 }

@@ -1,11 +1,15 @@
 import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
-import { Check, Plus, X } from "lucide-solid";
+import { Camera, Check, ImagePlus, Paperclip, Plus, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiBlock, AiRun } from "../types";
-import type { CaptureMessage } from "../capture";
-import { fmtDate } from "../format";
+import type { AiBlock, AiRun, Page } from "../types";
+import type { CaptureMessage, FileFound } from "../capture";
+import type { Filed } from "../filing";
+import { embedMarkdown } from "../attachments";
+import { fmtDate, fmtDay, fmtWeekday } from "../format";
+import { movePage, moveDestinations } from "./page_tree";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt } from "../notify";
 import { Answer } from "./ai_bar";
 import { CaptureConsent } from "./capture_consent";
@@ -13,14 +17,24 @@ import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
-import { BodyClass } from "../ui/body-class";
-import { COMPACT_SCREEN_WIDTH, NARROW, useBox } from "../ui/responsive";
+import { NARROW } from "../ui/responsive";
 import { journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
 import { clock } from "../onboarding_plan";
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
+
+// The server's stand-in reply when the model said nothing. A capture run
+// that changed something or returned blocks has said all it needs to.
+// Superseded once the server stops sending it for capture runs.
+const EMPTY_ANSWER = "The model sent an empty answer. Try again.";
+function withoutEmptyAnswer(run: AiRun): AiRun {
+  if (run.status !== "done" || run.reply?.trim() !== EMPTY_ANSWER) return run;
+  const blocks = (run.blocks ?? []).filter((b) => !(b.type === "text" && b.text.trim() === EMPTY_ANSWER));
+  if (!run.actions.length && !blocks.length) return run;
+  return { ...run, reply: "", blocks };
+}
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // The day's note: its journal entries, newest at the bottom, and the write
@@ -69,9 +83,10 @@ export function DayTray(props: {
   const last = () => live()[live().length - 1];
   // The newest run answers its own message; one with nothing to show takes no room.
   const reply = () => {
-    const run = last()?.run;
-    if (!run) return null;
-    const visible = (b: AiBlock) => b.type !== "not_journal" && !(b.type === "text" && !b.text.trim());
+    const raw = last()?.run;
+    if (!raw) return null;
+    const run = withoutEmptyAnswer(raw);
+    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && !(b.type === "text" && !b.text.trim());
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };
@@ -94,15 +109,6 @@ export function DayTray(props: {
   // The newest entry is at the bottom.
   createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
   let tray!: HTMLElement;
-  // Today in a pane this narrow hides the tray (app.css), so the capture
-  // button is the way to add. The tray is laid out in a detached page
-  // first, so the pane is looked up again whenever the timeline resizes.
-  const around = useBox(() => (props.docked ? undefined : tray?.parentElement ?? undefined));
-  const hidden = createMemo(() => {
-    if (!around().width) return false;
-    const pane = Math.floor(tray.closest(".leaf-body")?.getBoundingClientRect().width ?? 0);
-    return pane > 0 && pane <= COMPACT_SCREEN_WIDTH;
-  });
   // Docked, the tray hands focus back to what had it before it opened.
   let before: Element | null = null;
   onMount(() => {
@@ -122,14 +128,16 @@ export function DayTray(props: {
         const right = innerWidth - (window.matchMedia?.(NARROW).matches ? 84 : 16);
         const bottom = innerHeight - 36;
         under = r.right > right - 36 && r.left < right && r.bottom > bottom - 36 && r.top < bottom;
+        if (under) document.body.style.setProperty("--ai-pill-bottom", `${Math.round(innerHeight - r.top + 8)}px`);
       }
       document.body.classList.toggle("tray-under-ai", under);
+      if (!under) document.body.style.removeProperty("--ai-pill-bottom");
     };
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     watch?.observe(tray);
     addEventListener("resize", place);
     place();
-    onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); });
+    onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); document.body.style.removeProperty("--ai-pill-bottom"); });
   });
   // Messages a reload left unwritten; read once the workspace's person is known.
   const known = createMemo(() => !!store().me && isToday());
@@ -158,13 +166,17 @@ export function DayTray(props: {
     const settled = isToday() ? props.store.captureChat.send(text) : writeTo(text);
     props.onSent?.(settled);
   }
+  function sendFiles(files: File[], text: string) {
+    const settled = props.store.captureChat.sendFiles(files, text);
+    props.onSent?.(settled);
+  }
+  // The box's own way to send files with what is typed in it.
+  let attach: ((files: File[]) => void) | undefined;
   const openNote = () => attempt(async () => props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id));
 
   return (
     <aside class="today-tray" ref={tray} classList={{ docked: props.docked }} aria-label={heading()} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined} data-clock={store().timeFormat}
       onKeyDown={(e) => { if (props.docked && e.key === "Escape" && !e.defaultPrevented) props.onClose?.(); }}>
-      {/* The tray has its own write box, so the capture button goes. */}
-      <Show when={!hidden()}><BodyClass name="capture-hidden" /></Show>
       <h2 class="tray-head">
         {heading()}
         <span class="tray-head-actions">
@@ -172,7 +184,7 @@ export function DayTray(props: {
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
-      <Show when={isToday()}><Found store={props.store} /></Show>
+      <Show when={isToday()}><Found store={props.store} nav={props.nav} /></Show>
       <div class="tray-log" ref={log} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
@@ -189,11 +201,30 @@ export function DayTray(props: {
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
-        <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change} />
+        <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change}
+          onFiles={isToday() ? sendFiles : undefined} attach={(send) => (attach = send)}
+          tools={<Show when={isToday()}><FileTools attach={(files) => attach?.(files)} /></Show>} />
       </Show>
       <p class="tray-preview" aria-live="polite" hidden={!preview.parts()}>{preview.parts()?.join(" · ")}</p>
     </aside>
   );
+}
+
+// Take photo, Choose photo and Add file under the box.
+function FileTools(props: { attach: (files: File[]) => void }) {
+  const tool = (label: string, icon: JSX.Element, input: { accept?: string; capture?: "environment" }) => {
+    let picker!: HTMLInputElement;
+    return (<>
+      <IconButton label={label} onClick={() => picker.click()}>{icon}</IconButton>
+      <input ref={picker} type="file" hidden accept={input.accept} capture={input.capture} multiple={!input.capture} aria-label={label}
+        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; props.attach(files); }} />
+    </>);
+  };
+  return (<>
+    {tool("Take photo", <Camera size={20} />, { accept: "image/*", capture: "environment" })}
+    {tool("Choose photo", <ImagePlus size={20} />, { accept: "image/*" })}
+    {tool("Add file", <Paperclip size={20} />, {})}
+  </>);
 }
 
 const PREVIEW_DELAY = 150;
@@ -225,12 +256,38 @@ function taskPreview(store: Store, enabled: () => boolean) {
   return { parts, change };
 }
 
-// Tasks the end-of-day sweep found in the journal, each added or dismissed.
-function Found(props: { store: Store }) {
+// Where an entry held unfiled would go.
+function filingPlace(store: Store, item: FileFound) {
+  const { kind, destination_id: id } = item.block;
+  if (kind === "recipe") return "Recipes";
+  if (kind === "project") return (id && store.projects.get(id)?.name) || "a project";
+  const page = id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined;
+  return page ? page.title || "Untitled" : "the top level";
+}
+
+// Tasks the end-of-day sweep found in the journal, each added or dismissed,
+// and entries held unfiled while filing is set to Suggest.
+function Found(props: { store: Store; nav: Pick<Nav, "page"> }) {
   const store = useStore(props.store);
   const chat = () => (store(), props.store.captureChat);
   const when = () => (chat().foundDay === store().today?.date ? "today's" : "yesterday's");
-  return (
+  return (<>
+    <Show when={chat().toFile.length}>
+      <section class="tray-found" aria-label="Entries to file">
+        <p>Not filed yet, from today's journal</p>
+        <For each={chat().toFile}>{(item) => (
+          <div class="tray-found-item">
+            <Show when={item.filed} fallback={<>
+              <Chip size="md" title={item.entry.text} onClick={() => attempt(() => props.store.captureChat.addFiling(item.key))}><Plus size={12} />{item.block.title} in {filingPlace(props.store, item)}</Chip>
+              <IconButton label={`Dismiss ${item.block.title}`} size="sm" onClick={() => attempt(() => props.store.captureChat.dismissFiling(item.key))}><X size={14} /></IconButton>
+            </>}>
+              <span>Filed “{item.block.title}” in {filingPlace(props.store, item)}</span>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.captureChat.dismissFiling(item.key, (id) => props.nav.page(id)))}>Undo</Button>
+            </Show>
+          </div>
+        )}</For>
+      </section>
+    </Show>
     <Show when={chat().found.length}>
       <section class="tray-found" aria-label="Tasks from the journal">
         <p>Not tasks yet, from {when()} journal</p>
@@ -247,6 +304,60 @@ function Found(props: { store: Store }) {
         )}</For>
       </section>
     </Show>
+  </>);
+}
+
+// A due date in the next week by its weekday, others as fmtDay names them.
+function dueLabel(due: string, today: string | undefined) {
+  const days = today ? Math.round((noon(due).getTime() - noon(today).getTime()) / 86400000) : -1;
+  return days >= 2 && days < 7 ? fmtWeekday(noon(due)) : fmtDay(due, today);
+}
+
+function folderTrail(store: Store, page: Page) {
+  const names: string[] = [];
+  for (let p = page.parent_id ? store.pages.get(page.parent_id) : undefined; p && names.length < 8; p = p.parent_id ? store.pages.get(p.parent_id) : undefined) names.unshift(p.title || "Untitled");
+  return names;
+}
+
+// Where the AI filed an entry, with Undo, and for a guess, Move to another
+// folder.
+function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; filed: Filed }) {
+  const store = useStore(props.store);
+  const chat = () => props.store.captureChat;
+  const lookup = <T,>(map: Map<string, T>, id: string) => map.get(props.store.serverId(id)) ?? map.get(id);
+  const page = () => (store(), props.filed.pageId ? lookup(props.store.pages, props.filed.pageId) : undefined);
+  const where = () => {
+    const f = props.filed;
+    if (f.task) {
+      const task = (store(), lookup(props.store.tasks, f.task.id));
+      const project = task?.project_id ? props.store.projects.get(task.project_id) : undefined;
+      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${dueLabel(task.due_on, store().today?.date)}` : ""}`;
+    }
+    if (f.recipe) return "Filed to Recipes";
+    const p = page();
+    if (!p) return "Filed";
+    const trail = folderTrail(props.store, p);
+    // A new note is named by its folder, a note added to by its own title.
+    return `Filed to ${(f.appended != null || !trail.length ? [...trail, p.title || "Untitled"] : trail).join(" / ")}`;
+  };
+  const open = (id: string) => props.nav.page(id);
+  const movable = () => props.filed.guess && !props.filed.task && !props.filed.recipe;
+  const places = () => { const p = page(); return moveDestinations(props.store, p && props.filed.appended == null ? p : null); };
+  return (
+    <span class="tray-filed">
+      <span class="tray-filed-where">{where()}{props.filed.guess ? ", a guess" : ""}</span>
+      <Show when={movable()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger as={Button} variant="link" size="sm" class="h-auto p-0">Move</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <For each={places()}>{(d) => (
+              <DropdownMenuItem onSelect={() => attempt(() => chat().moveFiled(props.id, d.id, (id, parent) => movePage(props.store, id, parent), open))}>{d.label}</DropdownMenuItem>
+            )}</For>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </Show>
+      <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => chat().unfileMessage(props.id, open))}>Undo</Button>
+    </span>
   );
 }
 
@@ -259,6 +370,11 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   const m = () => props.message;
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
+  // Files sent with this message that the server didn't take.
+  const failedUploads = () => {
+    const text = m()?.text;
+    return text ? (store(), props.store.attachments.uploads.filter((u) => u.error && text.includes(embedMarkdown(u.name)))) : [];
+  };
   return (
     <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed, earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
@@ -275,11 +391,16 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
         </>}</Show>
         <Show when={m()?.error}>{(error) => <span class="error">{error()}</span>}</Show>
+        <For each={failedUploads()}>{(u) => <>
+          <span class="error">{u.name} not uploaded: {u.error}</span>
+          <Show when={!u.refused}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.attachments.retry(u.id)}>Try again</Button></Show>
+        </>}</For>
         <Show when={m()?.leftOut}>
           <span>Not in today's note</span>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
-        <Show when={m()?.written}>
+        <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>
+        <Show when={m()?.written && !m()?.filed}>
           {/* The tip shows on hover, focus and click; iOS doesn't focus a tapped button. */}
           <span class="tray-saved" classList={{ open: tip() }}>
             <button type="button" class="tray-check" aria-label="In today's note" aria-expanded={tip()} onClick={() => setTip(!tip())}>

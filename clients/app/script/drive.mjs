@@ -1,11 +1,15 @@
 // Drives the web app in headless Chromium against script/drive-server, so an
 // agent can check a change by using it and keep a screenshot as proof.
 //
-//   node script/drive.mjs seed
-//   node script/drive.mjs [--size 1280x800] <step>...
+//   node script/drive.mjs seed [--ai] [--long]
+//   node script/drive.mjs perf    timings for docs/performance-history.md
+//   node script/drive.mjs [--size 1280x800] [--video <dir>] <step>...
 //
 // seed makes a user with a workspace in aquamarine_drive and keeps its
-// session. Steps run in order in one browser:
+// session. --ai turns AI on and adds a provider that answers from a stand-in
+// model this script serves on 127.0.0.1:3972 while it drives. --long adds a
+// long note and 300 tasks. --video records the run as a WebM in <dir>.
+// Steps run in order in one browser:
 //
 //   go <route>              open #/<route>, e.g. go today, go settings/account
 //   click <name>            click the button, link, tab, menu item or checkbox with this accessible name
@@ -14,6 +18,9 @@
 //   wait <ms>
 //   snapshot                print the accessibility tree of the page
 //   screenshot <path>       save a PNG
+//   explore <steps> <seed>  click random controls, sometimes typing or pressing
+//                           Escape; stops on a page error or a 5xx answer. The
+//                           same seed replays the same run on a fresh `seed`.
 //
 // Page errors and failed API calls are printed as they happen, and a step
 // that fails exits 1 after saving a screenshot next to the state folder.
@@ -38,7 +45,21 @@ function psql(sql) {
   return execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", "aquamarine_drive", "-v", "ON_ERROR_STOP=1", "-tA"], { input: sql, encoding: "utf8" }).trim();
 }
 
-function seed() {
+const AI_PORT = 3972;
+// Controls explore never clicks: they end the session or lose the seeded data.
+const AVOID = "sign out|log out|delete|remove|leave|revoke|disconnect|reset|erase|forget|empty trash|download|export|install|update now|restart";
+
+async function api(session, method, path, body) {
+  const res = await fetch(`${session.server}/api/v1${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${session.token}`, "X-Aquamarine-Account": session.account, "Content-Type": "application/json", Accept: "application/json" },
+    body: body && JSON.stringify(body)
+  }).catch((e) => fail(`${session.server} is not reachable (${e.cause?.code ?? e.message}): start script/drive-server`));
+  if (!res.ok) fail(`${method} ${path}: ${res.status} ${await res.text()}`);
+  return res.status === 204 ? null : res.json();
+}
+
+async function seed(options) {
   const token = randomBytes(18).toString("hex");
   const digest = createHash("sha256").update(token).digest("hex");
   const email = `drive-${randomBytes(6).toString("hex")}@drive.test`;
@@ -55,21 +76,64 @@ function seed() {
       INSERT INTO sessions (identity_id, token, kind, name, interactive, created_at, updated_at) SELECT id, '${digest}', 'device', 'Drive', true, now(), now() FROM identity
     )
     SELECT id FROM workspace;`).split("\n").pop();
+  const session = { server, token, account, email, ai: options.includes("--ai") };
+  if (session.ai) {
+    psql(`UPDATE users SET ai_enabled = true WHERE identity_id = (SELECT id FROM identities WHERE email_address = '${email}');`);
+    await api(session, "POST", "/ai/providers", { name: "Drive stand-in", kind: "openai", base_url: `http://127.0.0.1:${AI_PORT}/v1`, model: "drive", api_key: "sk-drive", selected: true });
+  }
+  if (options.includes("--long")) {
+    const sections = Array.from({ length: 150 }, (_, i) => `## Section ${i + 1}\n\nA paragraph long enough to wrap across several lines in the editor, with **bold**, *italic*, \`code\` and a [link](https://example.com/${i}).\n\n- An item\n  - A nested item\n- [ ] An open checkbox\n\n> A quote that runs on long enough to wrap.\n`);
+    await api(session, "POST", "/pages", { title: "Long note", body: sections.join("\n") });
+    const project = await api(session, "POST", "/projects", { name: "Long list", color: "blue" });
+    for (let i = 1; i <= 300; i++) await api(session, "POST", "/tasks", { title: `Task ${i} with a title of typical length`, project_id: project.id, priority: i % 4 });
+  }
   mkdirSync(state, { recursive: true });
-  writeFileSync(sessionFile, JSON.stringify({ server, token, account, email }, null, 2), { mode: 0o600 });
-  console.log(`seeded ${email}, workspace ${account}`);
+  writeFileSync(sessionFile, JSON.stringify(session, null, 2), { mode: 0o600 });
+  console.log(`seeded ${email}, workspace ${account}${session.ai ? ", AI on" : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}`);
+}
+
+// An OpenAI-style chat completions endpoint that gives one fixed answer,
+// streamed when the request asks for it.
+async function standInModel() {
+  const { createServer } = await import("node:http");
+  const answer = "This is the stand-in model from script/drive.mjs.";
+  const model = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      const stream = (() => { try { return JSON.parse(body).stream === true; } catch { return false; } })();
+      if (!stream) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: answer }, finish_reason: "stop" }] }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: answer } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise((resolve, reject) => model.once("error", reject).listen(AI_PORT, "127.0.0.1", resolve));
+  return model;
 }
 
 async function drive(args) {
   let size = { width: 1280, height: 800 };
-  if (args[0] === "--size") {
-    const [width, height] = args[1].split("x").map(Number);
-    size = { width, height };
+  let video = null;
+  for (;;) {
+    if (args[0] === "--size") {
+      const [width, height] = args[1].split("x").map(Number);
+      size = { width, height };
+    } else if (args[0] === "--video") {
+      video = args[1];
+      if (!video) fail("--video needs a folder");
+    } else break;
     args = args.slice(2);
   }
   if (!existsSync(sessionFile)) fail("no session: run `node script/drive.mjs seed` with script/drive-server running");
   if (!existsSync(join(app, "src/wasm/aquamarine_wasm.js"))) fail("src/wasm is missing: run `pnpm build:wasm`");
   const session = JSON.parse(readFileSync(sessionFile, "utf8"));
+  const model = session.ai ? await standInModel().catch((e) => fail(`the stand-in model could not listen on ${AI_PORT}: ${e.message}`)) : null;
 
   const { createServer } = await import("vite");
   const vite = await createServer({ root: app, logLevel: "error", server: { port: 0, host: "127.0.0.1" } });
@@ -78,9 +142,22 @@ async function drive(args) {
 
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: size });
-  page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
-  page.on("response", (r) => { if (r.url().startsWith(server) && r.status() >= 400) console.log(`${r.status()} ${r.request().method()} ${r.url().slice(server.length)}`); });
+  const context = await browser.newContext({ viewport: size, ...(video && { recordVideo: { dir: video, size } }) });
+  const page = await context.newPage();
+  // What explore stops on: a page error or a server error.
+  const faults = [];
+  page.on("pageerror", (e) => { console.log(`page error: ${e.message}`); faults.push(`page error: ${e.message}`); });
+  page.on("console", (m) => { if (m.type() === "error") console.log(`console error: ${m.text()}`); });
+  page.on("response", (r) => {
+    if (!r.url().startsWith(server) || r.status() < 400) return;
+    const line = `${r.status()} ${r.request().method()} ${r.url().slice(server.length)}`;
+    console.log(line);
+    // 502 is the server saying the AI provider failed, which the stand-in
+    // model does for any request that wants structured output.
+    if (r.status() >= 500 && r.status() !== 502) faults.push(line);
+  });
+  // Links that open a new window are closed at once.
+  context.on("page", (p) => { if (p !== page) void p.close(); });
   await page.addInitScript((s) => {
     if (localStorage.getItem("token") !== s.token) {
       localStorage.clear();
@@ -98,6 +175,8 @@ async function drive(args) {
       .or(page.getByRole("menuitem", { name, exact: true }))
       .or(page.getByRole("checkbox", { name, exact: true }))
       .or(page.getByRole("switch", { name, exact: true }))
+      .or(page.getByRole("treeitem", { name, exact: true }))
+      .or(page.getByRole("option", { name, exact: true }))
       .first();
 
   const steps = {
@@ -107,7 +186,47 @@ async function drive(args) {
     press: async (key) => page.keyboard.press(key),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
     snapshot: async () => console.log(await page.locator("body").ariaSnapshot()),
-    screenshot: async (path) => { await page.screenshot({ path }); console.log(`saved ${path}`); }
+    screenshot: async (path) => { await page.screenshot({ path }); console.log(`saved ${path}`); },
+    explore: async (count, seed) => {
+      let s = Number(seed) || 1;
+      const random = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const trail = [];
+      for (let i = 0; i < Number(count); i++) {
+        const controls = await page.locator("button, a[href], [role=tab], [role=menuitem], [role=checkbox], [role=switch], input[type=checkbox]").evaluateAll((all, avoid) => {
+          const re = new RegExp(avoid, "i");
+          // With a modal open, only its own controls can be reached.
+          const modals = [...document.querySelectorAll("dialog[open], [role=dialog][aria-modal=true], [role=alertdialog]")];
+          const modal = modals.at(-1);
+          return all.flatMap((el, index) => {
+            if (modal && !modal.contains(el)) return [];
+            const box = el.getBoundingClientRect();
+            const name = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 60);
+            const visible = box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden" && !el.closest("[inert]");
+            return visible && !el.disabled && name && !re.test(name) ? [{ index, name }] : [];
+          });
+        }, AVOID);
+        const roll = random();
+        let action;
+        if (!controls.length || roll < 0.08) {
+          action = "press Escape";
+          await page.keyboard.press("Escape");
+        } else {
+          const pick = controls[Math.floor(random() * controls.length)];
+          action = `click "${pick.name}"`;
+          const clicked = await page.locator("button, a[href], [role=tab], [role=menuitem], [role=checkbox], [role=switch], input[type=checkbox]").nth(pick.index).click({ timeout: 2000 }).then(() => true, () => false);
+          if (!clicked) action += " (not clickable)";
+          const typing = clicked && await page.evaluate(() => document.activeElement?.matches("input:not([type=checkbox]), textarea, [contenteditable=true]") ?? false);
+          if (typing && random() < 0.5) {
+            await page.keyboard.type(`explore ${i}`);
+            action += `, type "explore ${i}"`;
+          }
+        }
+        await page.waitForTimeout(150);
+        trail.push(action);
+        console.log(`  ${i + 1}. ${action}  (${new URL(page.url()).hash || "#/"})`);
+        if (faults.length) throw new Error(`explore ${count} ${seed} stopped after step ${i + 1}: ${faults.join("; ")}\n${trail.map((t, n) => `  ${n + 1}. ${t}`).join("\n")}`);
+      }
+    }
   };
 
   let code = 0;
@@ -127,12 +246,93 @@ async function drive(args) {
     console.error(`drive: ${e.message.split("\n")[0]} (screenshot: ${path})`);
     code = 1;
   }
+  await context.close();
+  if (video) console.log(`video: ${await page.video().path()}`);
   await browser.close();
   await vite.close();
+  model?.close();
   process.exit(code);
 }
 
+// Times the production build on the `seed --long` workspace, best of RUNS
+// fresh browser profiles, and prints one row for docs/performance-history.md.
+async function perf() {
+  const RUNS = 3;
+  if (!existsSync(sessionFile)) fail("no session: run `node script/drive.mjs seed --long` with script/drive-server running");
+  const session = JSON.parse(readFileSync(sessionFile, "utf8"));
+  const pages = await api(session, "GET", "/pages");
+  const note = pages.find((p) => p.title === "Long note");
+  if (!note) fail("no Long note: run `node script/drive.mjs seed --long`");
+
+  const vite = await import("vite");
+  const outDir = join(state, "perf-dist");
+  await vite.build({ root: app, logLevel: "error", build: { outDir, emptyOutDir: true } });
+  const preview = await vite.preview({ root: app, logLevel: "error", build: { outDir }, preview: { port: 0, host: "127.0.0.1" } });
+  const url = preview.resolvedUrls.local[0];
+
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ headless: true });
+  const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+  const results = { load: [], heap: [], open: [], key50: [], key95: [], lists: [] };
+  for (let run = 0; run < RUNS; run++) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript((s) => {
+      localStorage.setItem("server", s.server);
+      localStorage.setItem("token", s.token);
+      localStorage.setItem("account", s.account);
+    }, session);
+    const page = await context.newPage();
+    const timed = async (work) => { const start = Date.now(); await work(); return Date.now() - start; };
+
+    results.load.push(await timed(async () => {
+      await page.goto(`${url}#/today`);
+      await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
+      await page.getByText("Task 3 with a title of typical length").first().waitFor();
+    }));
+    await page.waitForTimeout(5000);
+    results.heap.push(await page.evaluate(() => performance.memory.usedJSHeapSize / 1048576));
+
+    results.open.push(await timed(async () => {
+      await page.goto(`${url}#/page/${note.id}`);
+      await page.waitForFunction(() => document.querySelector("main [contenteditable=true]")?.textContent?.includes("Section 150"));
+    }));
+    const editor = page.locator("main [contenteditable=true]").first();
+    await editor.click({ position: { x: 40, y: 10 } });
+    await page.evaluate(() => {
+      const w = /** @type {any} */ (window);
+      w.__keys = [];
+      document.addEventListener("keydown", () => {
+        const start = performance.now();
+        requestAnimationFrame(() => setTimeout(() => w.__keys.push(performance.now() - start)));
+      }, true);
+    });
+    await page.keyboard.type("the quick brown fox jumps over", { delay: 60 });
+    await page.waitForTimeout(300);
+    const keys = await page.evaluate(() => /** @type {any} */ (window).__keys);
+    const sorted = [...keys].sort((a, b) => a - b);
+    results.key50.push(sorted[Math.floor(sorted.length / 2)]);
+    results.key95.push(sorted[Math.floor(sorted.length * 0.95)]);
+    // Leaves the note as it was, for the next run.
+    for (let i = 0; i < "the quick brown fox jumps over".length; i++) await page.keyboard.press("Backspace");
+
+    results.lists.push(await timed(async () => {
+      await page.goto(`${url}#/tasks`);
+      await page.getByText("Task 1 with a title of typical length", { exact: true }).first().waitFor();
+    }));
+    await context.close();
+  }
+  await browser.close();
+  await preview.close();
+
+  const head = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: app, encoding: "utf8" }).trim();
+  const m = (key, digits = 0) => median(results[key]).toFixed(digits);
+  console.log("| Date | Commit | Load Today (ms) | JS heap (MiB) | Open long note (ms) | Key to frame p50 / p95 (ms) | Open Lists (ms) |");
+  console.log(`| ${new Date().toISOString().slice(0, 10)} | ${head} | ${m("load")} | ${m("heap", 1)} | ${m("open")} | ${m("key50", 1)} / ${m("key95", 1)} | ${m("lists")} |`);
+  process.exit(0);
+}
+
 const args = process.argv.slice(2);
-if (args[0] === "seed") seed();
+if (args[0] === "seed") await seed(args.slice(1));
+else if (args[0] === "perf") await perf();
 else if (args.length) await drive(args);
-else fail("usage: node script/drive.mjs seed | node script/drive.mjs [--size WxH] <step>...");
+else fail("usage: node script/drive.mjs seed [--ai] [--long] | node script/drive.mjs [--size WxH] [--video <dir>] <step>...");

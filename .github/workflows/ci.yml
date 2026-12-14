@@ -276,6 +276,11 @@ jobs:
         working-directory: clients/app
         run: pnpm test
 
+      - name: Startup bundle size
+        if: ${{ !cancelled() }}
+        working-directory: clients/app
+        run: pnpm exec vite build && node script/bundle-size.mjs
+
   mutants:
     name: cargo mutants
     if: github.event_name == 'pull_request'

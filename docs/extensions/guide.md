@@ -212,6 +212,8 @@ How the HTML talks back to the extension:
 | `data-command="<id>"` | Runs one of the extension's commands. |
 | `data-note="<page id>"` | Opens that page of the workspace. |
 | `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` works too. |
+| `data-record="<collection>/<record id>"` | Marks the element as one of your records. With the pointer over it or focus in it, Ctrl+J asks the app's AI about that record. Only the record's id is sent. |
+| `data-ask` | On a button inside a `data-record` element: asks the app's AI about that record. The app removes the button while the AI is off. |
 
 `action` may return `{ go: path }` to move to another path, and `toast`
 for a line in the status bar: `{ toast: "Saved" }`, or

@@ -540,8 +540,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 @media (hover: hover) and (pointer: fine) { .bottom-nav > :is(a, button):hover { color: var(--ink); } }
 .bottom-nav > [aria-current="page"] { color: var(--accent-text); }
 .bottom-nav > :is(a, button):focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; border-radius: var(--radius); }
-.bottom-nav .badge { position: absolute; top: 6px; left: calc(50% + 6px); }
-.bottom-nav .badge:empty { min-width: 8px; width: 8px; height: 8px; padding: 0; }
+.bottom-nav > .capture > span { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.bottom-nav > .capture:active > span { transform: scale(0.96); }
+.bottom-nav > .capture:focus-visible { outline: none; }
+.bottom-nav > .capture:focus-visible > span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mobile-bar .more { position: relative; }
+.mobile-bar .more .badge { position: absolute; top: 6px; right: 4px; }
+.mobile-bar .more .badge:empty { min-width: 8px; width: 8px; height: 8px; padding: 0; }
 
 /* The More sheet: what the desktop status bar holds, along the bottom edge.
    :root outranks the kit's utilities, which load after this sheet. */
@@ -977,10 +982,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the count done, the Now task
    with its main action (with none, the first task that fits a gap, with Do
-   now), and the next two rows on one line each. The tray goes, and with it
-   its hold on the capture button (today_tray.tsx). Scoped to .tl-main: the
-   Routine widget reuses .tl rows. `< 341px` matches the code's whole-pixel
-   check for a fractional width such as 340.4px. */
+   now), and the next two rows on one line each. The tray goes. Scoped to
+   .tl-main: the Routine widget reuses .tl rows. `< 341px` matches the
+   code's whole-pixel checks for a fractional width such as 340.4px. */
 @container pane (width < 341px) {
   .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
   .tl-main > .tl-progress { display: flex; white-space: nowrap; }
@@ -1112,6 +1116,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tray-tip::after { content: none; }
 }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
+.tray-filed { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tray-filed-where { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The AI's answer sits under the entry it answers, indented past the time
    and marked with a rule, so it reads apart from the user's own words. */
 .tray-entry > .tray-reply { grid-column: 2 / -1; margin: 4px 0 6px; padding: 2px 0 2px 12px; border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink-2); cursor: auto; }
@@ -1119,12 +1125,16 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-preview { margin: -4px 0 0; padding: 0 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview[hidden] { display: none; }
 /* ui/composer.tsx */
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
-.composer:focus-within { border-color: var(--accent); }
-.composer textarea { flex: 1; min-height: 32px; max-height: 40vh; resize: none; border: 0; background: none; font: inherit; color: var(--ink); padding: 6px 0; field-sizing: content; }
+.composer { display: flex; flex-direction: column; gap: 4px; }
+.composer-box { display: flex; align-items: flex-end; gap: 8px; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: calc(var(--radius-lg) + 4px); background: var(--surface); }
+.composer-box:focus-within { border-color: var(--accent); }
+.composer textarea { flex: 1; min-height: 44px; max-height: 40vh; resize: none; border: 0; background: none; font: inherit; color: var(--ink); padding: 11px 0; field-sizing: content; }
 .composer textarea:focus { outline: none; }
+.composer-action { flex: none; height: 44px; padding: 0 16px 0 14px; border-radius: 999px; }
 /* An empty box's Send is not a second filled button beside the page's primary one. */
-.composer button[type="submit"]:disabled { background: none; color: var(--ink-3); opacity: 1; }
+.composer button.composer-action[type="submit"]:disabled { background: none; color: var(--ink-3); opacity: 1; }
+.composer-tools { display: flex; align-items: center; gap: 4px; }
+.composer-tools > * { min-width: 44px; min-height: 44px; color: var(--ink-3); }
 
 /* The sign-in and onboarding card. */
 .card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); padding: 12px 16px 14px; min-width: 0; position: relative; }
@@ -1682,7 +1692,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 :root[data-writing] .leaf:has(.writing-exit) { position: fixed; inset: 0; z-index: calc(var(--z-fixed) + 5); }
 :root[data-writing] .leaf:has(.writing-exit) > .leaf-head,
 :root[data-writing] .doc:has(.writing-exit) :is(.toolbar, .props-editor, .doc-status, .linked-records),
-:root[data-writing] :is(.ai-pill-ask, .capture-fab, .ai-wires) { display: none; }
+:root[data-writing] :is(.ai-pill-ask, .ai-wires) { display: none; }
 :root[data-writing] .doc:has(.writing-exit) { padding-top: 12vh; }
 .doc .writing-exit { position: fixed; top: 12px; right: 12px; z-index: calc(var(--z-fixed) + 6); display: inline-flex; align-items: center; padding: 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; opacity: 0.4; transition: opacity 150ms var(--ease-out); }
 .doc .writing-exit:focus-visible { opacity: 1; background: var(--state-hover); color: var(--ink); }
@@ -2008,8 +2018,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
 /* Today's write box is under the pill at this width (set by the tray): the
-   pill goes above its send button. */
-body.tray-under-ai .ai-pill-ask { bottom: 104px; }
+   pill goes above the box's top edge. */
+body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); } }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
@@ -2029,6 +2039,15 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 @keyframes ai-card-in { from { opacity: 0; } }
 .ai-card-head { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
 .ai-card-head .ctx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-2); }
+.ai-card-head .ctx:has(+ .ai-others) { flex: 0 1 auto; }
+.ai-others { position: relative; flex: none; margin-right: auto; border-radius: var(--radius-sm); color: var(--ink-3); white-space: nowrap; cursor: default; }
+.ai-others:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-others::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-raised); display: none; width: max-content; max-width: 240px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); color: var(--ink-2); font-weight: 400; white-space: pre-line; pointer-events: none; }
+.ai-others:is(:hover, :focus-visible)::after { display: block; }
+.ai-sealed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 0; padding: 4px 10px; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-sealed .ai-link { padding: 0; font-size: inherit; }
+.ai-consent { padding: 4px 8px 0; font-size: var(--text-xs); }
+.ai-picked { outline: 2px solid var(--accent) !important; outline-offset: 1px; }
 .ai-card-head .away { display: none; padding: 0; text-decoration: none; color: var(--accent-text); }
 .ai-card[data-away] .ai-card-head .away { display: inline; }
 .ai-card-head .x { width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font-size: var(--text-lg); line-height: 1; cursor: pointer; }
@@ -2151,6 +2170,15 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .run-row[open] > .ai-run { padding: 0 0 12px 16px; }
 .run-older { margin-top: 8px; font-size: var(--text-sm); }
 .history-search { margin: 4px 0 8px; }
+.tag-search { margin: 4px 0 8px; }
+.tag-row { border-bottom: 1px solid var(--line); }
+.tag-open { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tag-open:hover .tag-name { text-decoration: underline; }
+.tag-open .tag-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tag-open .hint { font-size: var(--text-sm); color: var(--ink-3); }
+.tag-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.tag-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 12px 20px; }
+.tag-edit input[type="text"] { width: auto; flex: 1 1 160px; }
 .token-group { margin-top: 8px; }
 .token-group > summary { padding: 6px 0; cursor: pointer; font-size: var(--text-sm); color: var(--ink-3); }
 .history-day { margin: 14px 0 2px; font-size: var(--text-xs); font-weight: 500; color: var(--ink-3); }
@@ -2483,9 +2511,9 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 #note.error { background: var(--danger); color: var(--danger-ink); }
 #note.warning { background: var(--warn-bg); color: var(--warn); border: 1px solid currentColor; }
 #note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
-/* Above the bottom bar, the docked tray, the keyboard and the capture button. */
+/* Above the bottom bar, the docked tray and the keyboard. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  #note { bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + var(--tray-h, 0px) + var(--kb-inset, 0px) + 72px); max-width: calc(100vw - 32px); }
+  #note { bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + var(--tray-h, 0px) + var(--kb-inset, 0px) + 16px); max-width: calc(100vw - 32px); }
 }
 
 .form-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
@@ -2989,30 +3017,17 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 .onb-starter label { font-size: var(--text-base); cursor: pointer; }
 .gate-actions .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; margin: 0; animation: spin 0.8s linear infinite; }
 
-/* Today's tray docked under the current page by Ctrl+N or the capture button. */
+/* Today's tray docked under the current page by Ctrl+N or the bottom bar's capture button. */
 .app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + max(var(--kb-inset), env(safe-area-inset-bottom))); background: var(--bg); }
-.today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
 .tray-head-actions { display: flex; align-items: center; gap: 8px; }
 .tray-found { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .tray-found > p { margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
 .tray-found-item { display: flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-sm); color: var(--ink-2); }
 .tray-found-item .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-journal { margin: 0; font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.capture-fab { display: none; }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  /* --bnav-h is the bottom bar's height with its safe-area padding, 0 while it is hidden. */
-  :root { --above-bnav: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
-  .capture-fab { display: inline-flex; align-items: center; justify-content: center; position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: var(--above-bnav); z-index: var(--z-fixed); width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); cursor: pointer; }
-  .capture-fab:active { transform: scale(0.96); }
-  /* Held from JS (ui/body-class.ts) by Today's tray, which has its own write
-     box, by an AI panel or card, by Settings and by dialogs, where the
-     button would cover a reply box or a form's last field. While typing,
-     the keyboard toolbar is there instead. */
-  body:is(.capture-hidden, .typing) .capture-fab { display: none; }
-  /* The command box's result line, beside the capture button. */
-  .ai-receipt { bottom: var(--above-bnav); max-width: calc(100vw - 104px); }
-  /* Room to scroll the last row above the capture button. */
-  :is(.widget-body.screen, .main) > .page:not(:has(.today-tray)) { padding-bottom: 88px; }
-  /* Clear of the capture button, which sits over the right of the last rows. */
-  .upload-summary, .doc .doc-status { padding-inline-end: 72px; scroll-margin-bottom: 88px; }
+  /* The command box's result line. --bnav-h is the bottom bar's height with
+     its safe-area padding, 0 while it is hidden. */
+  .ai-receipt { bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
 }

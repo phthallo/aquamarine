@@ -1,6 +1,7 @@
 //! The tools installed extensions declare (`McpWorkspace.extension_tools`
 //! and `run_extension`), their summary line (`Ai::Summary.extension`), and
 //! what `Ai::Executor` keeps to undo them.
+use axum::http::StatusCode;
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -220,6 +221,25 @@ async fn records_of(
         declared.collection(),
     )
     .await
+}
+
+/// The record `id` of `install`'s `collection` as a `get` tool answers it,
+/// or none when the collection holds no such record. Never opens a sealed
+/// record: this read carries no keys.
+pub(super) async fn context_record(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    install: Install,
+    collection: String,
+    id: &str,
+) -> Result<Option<Value>, ApiError> {
+    let records = records(conn, account, zone, None, install, collection).await?;
+    match extension_records::find(conn, &records, Some(id)).await {
+        Ok(record) => Ok(Some(workspace::without_ciphertext(&record.json(&records)?))),
+        Err(error) if error.status() == StatusCode::NOT_FOUND => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// `McpWorkspace#run_extension`, answered as `run` answers it.

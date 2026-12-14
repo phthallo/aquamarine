@@ -108,6 +108,8 @@ struct Entry {
     /// An extension record's extension and collection, when the row is
     /// gone by the time the changes are saved. A live one is read then.
     collection: Option<(String, String)>,
+    /// The names of the fields the record's updates changed.
+    fields: Vec<&'static str>,
 }
 
 impl Changes {
@@ -226,7 +228,24 @@ impl Changes {
                 finished,
                 status_changed: false,
                 collection: None,
+                fields: Vec::new(),
             }),
+        }
+    }
+
+    /// The fields the record's last update, already noted, changed, by
+    /// name only.
+    pub fn changed_fields(&mut self, record_type: &'static str, id: Uuid, names: &[&'static str]) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.record_type == record_type && e.id == id)
+        {
+            for name in names {
+                if !entry.fields.contains(name) {
+                    entry.fields.push(name);
+                }
+            }
         }
     }
 
@@ -253,9 +272,9 @@ impl Changes {
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
                  origin, client, finished, extension_id, collection, writer_id, \
-                 writer_identity_id, writer_scopes) \
+                 writer_identity_id, writer_scopes, fields) \
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
-                 COALESCE($10, r.collection), $12, $13, $14 FROM (SELECT 1) one \
+                 COALESCE($10, r.collection), $12, $13, $14, $15 FROM (SELECT 1) one \
                  LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
             .bind(self.account_id)
@@ -272,6 +291,7 @@ impl Changes {
             .bind(writer.as_ref().map(|w| w.id))
             .bind(writer.as_ref().map(|w| w.identity))
             .bind(writer.as_ref().and_then(|w| w.scopes.as_ref()))
+            .bind((entry.action == "updated" && !entry.fields.is_empty()).then_some(&entry.fields))
             .execute(&mut *conn)
             .await?;
             events.push_changed(entry.record_type, entry.action, entry.id);
