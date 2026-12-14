@@ -63,6 +63,29 @@ describe("settings", () => {
     expect(missing, "preferences with no control").toEqual([]);
   });
 
+  it("puts the shown section in the address in the main view, and is rebuilt for any other address", async () => {
+    const server = fakeServer({ preferences: {} });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = settingsScreen(store, "appearance");
+    const leaf = document.createElement("div");
+    leaf.className = "main-leaf";
+    leaf.append(screen.el);
+    document.body.append(leaf);
+    try {
+      screen.el.querySelector<HTMLElement>(`#settings-tab-${settingsTabSlug("About")}`)!.click();
+      expect(location.hash).toBe("#/settings/about");
+      expect(screen.show!("settings/about")).toBe(true);
+      expect(screen.show!("settings/appearance")).toBe(false);
+      screen.el.querySelector<HTMLElement>("[data-subpage=webhooks]")!.click();
+      expect(location.hash).toBe("#/settings/about/webhooks");
+    } finally {
+      screen.dispose!();
+      leaf.remove();
+      location.hash = "";
+    }
+  });
+
   it("saves a change as soon as it is made", async () => {
     const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, weekly_report_email: true }, "workday");
     const focus = el.querySelector<HTMLInputElement>('input[type="number"]')!;
