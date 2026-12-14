@@ -40,7 +40,7 @@ A session starts from any of these:
 
 If a session is already running, starting another does nothing and returns the running one: there is never a second one.
 
-The planned length is the first of: the time left in the task's calendar block if the block is under way; the task's own length; the "Focus length" preference (25 minutes unless changed). A task with no length of its own does not use "Default task length" here. It is kept between 1 and 240 minutes. If the task was paused, it is no longer paused.
+From every entry point, a session on a task runs as long as that task's span in Today's Now row would: to the end of its time if that is under way (its own length, else the end time set for it, else "Default task length"), and for a task with no time, its length or "Default task length", cut at midnight. Where that span is not under way (a task planned for later, or one whose time is over), the planned length is the first of: the time left in its calendar block if under way; its own length; the "Focus length" preference (25 minutes unless changed). Without a task it is "Focus length". It is kept between 1 and 240 minutes. If the task was paused, it is no longer paused.
 
 ### Ending at once
 

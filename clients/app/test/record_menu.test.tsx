@@ -123,6 +123,23 @@ describe("right-clicking in the shell", () => {
     expect(rightClick(el).defaultPrevented).toBe(false);
     dispose();
   });
+
+  it("starts focus on a task for the minutes left in the day at 23:54, as the Now row does", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 23, 54));
+    try {
+      const { server, store, root, dispose } = await shell("#/tasks/list");
+      rightClick(root.querySelector<HTMLElement>('[data-ref="task:a"]')!);
+      await vi.waitFor(() => expect(items()).toContain("Start focus"));
+      pick("Start focus");
+      await vi.waitFor(() => expect(store.runningFocus).not.toBeNull());
+      await store.flush();
+      expect(server.state.focusSessions[0].planned_minutes).toBe(6);
+      dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("right-clicking in an extension view", () => {

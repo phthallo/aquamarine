@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline, endOfWeek, nextQuestion, pastDay, questions, tooLateForLater, type TimelineInput } from "../src/today_timeline";
+import { buildTimeline, endOfWeek, focusMinutes, nextQuestion, pastDay, questions, tooLateForLater, type TimelineInput } from "../src/today_timeline";
+import { blockMinutes } from "../src/store";
 import type { CalendarEvent, Task } from "../src/types";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 3, h, m).getTime();
@@ -41,6 +42,14 @@ describe("today timeline", () => {
     expect(nowRow({ scheduled: [missed, running] })).toEqual(["now running"]);
     expect(nowRow({ scheduled: [missed] })).toEqual(["now missed"]);
     expect(nowRow({ scheduled: [missed, running], skipped: new Set(["running"]) })).toEqual(["now missed"]);
+  });
+
+  it("draws a scheduled task with an end time and no length for as long as the calendar does", () => {
+    const late = task("late", { scheduled_at: iso(23, 30), scheduled_end: new Date(2026, 10, 4, 0, 30).toISOString() });
+    const row = timeline({ now: at(23, 54), scheduled: [late] }).rows.find((r) => r.kind === "now");
+    expect(row).toMatchObject({ task: { id: "late" }, minutes: 60 });
+    expect(blockMinutes(late)).toBe(60);
+    expect(focusMinutes(late, at(23, 54), new Date(2026, 10, 4).getTime(), 30)).toBe(36);
   });
 
   it("fills free time with unscheduled tasks that fit, each suggested once, most urgent first", () => {

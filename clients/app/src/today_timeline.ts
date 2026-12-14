@@ -46,7 +46,13 @@ export interface Timeline {
   left: Task[];
 }
 
-const minutesOf = (t: Task, fallback: number) => t.duration_minutes || fallback;
+// A task's length: its own, else the end time set for it, as the calendar
+// draws its block, else the default.
+export function minutesOf(t: Task, fallback: number) {
+  if (t.duration_minutes) return Number(t.duration_minutes);
+  const set = t.scheduled_at && typeof t.scheduled_end === "string" ? Math.round((Date.parse(t.scheduled_end) - Date.parse(t.scheduled_at)) / MINUTE) : 0;
+  return set > 0 ? set : fallback;
+}
 const startOf = (t: Task) => Date.parse(t.scheduled_at || "");
 
 // Due soonest first, then higher priority, then the one waiting longest.
@@ -66,6 +72,25 @@ export function minutesLeftToday(now: number, dayEnd: number | undefined) {
 // With less time left in the day than the shortest free time shown, "Later
 // today" has no later to move a task to.
 export const tooLateForLater = (now: number, dayEnd: number | undefined) => minutesLeftToday(now, dayEnd) < MIN_GAP;
+
+// Where and how long `task` sits in the Now row: from its time for its
+// length when it has one, else from now for its length, cut at midnight.
+function nowSpan(task: Task, now: number, dayLeft: number, defaultMinutes: number) {
+  return task.scheduled_at
+    ? { at: startOf(task), minutes: minutesOf(task, defaultMinutes) }
+    : { at: now, minutes: Math.min(minutesOf(task, defaultMinutes), dayLeft) };
+}
+
+// How long focus on `task` started at `now` runs: to the end of its Now row
+// span. Undefined when that span has not started or is already over, such
+// as a task planned for later or one that is late, which then takes its
+// usual length.
+export function focusMinutes(task: Task, now: number, dayEnd: number | undefined, defaultMinutes: number): number | undefined {
+  const span = nowSpan(task, now, minutesLeftToday(now, dayEnd), defaultMinutes);
+  if (span.at > now) return undefined;
+  const left = Math.ceil((span.at + span.minutes * MINUTE - now) / MINUTE);
+  return left > 0 ? left : undefined;
+}
 
 export function buildTimeline(input: TimelineInput): Timeline {
   const { now, defaultMinutes } = input;
@@ -127,7 +152,8 @@ export function buildTimeline(input: TimelineInput): Timeline {
     current = fits > 0 ? take(fits, 1, input.skipped)[0] : undefined;
   }
   // A picked task gets only the time left in the day.
-  const nowMinutes = current && (current.scheduled_at ? minutesOf(current, defaultMinutes) : Math.min(minutesOf(current, defaultMinutes), dayLeft));
+  const span = current && nowSpan(current, now, dayLeft, defaultMinutes);
+  const nowMinutes = span?.minutes;
   if (current && !current.scheduled_at) {
     used.add(current.id);
     if (startsNow) {
@@ -136,7 +162,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
       if (first.minutes < MIN_GAP) gaps.shift();
     }
   }
-  if (current) rows.push({ kind: "now", at: current.scheduled_at ? startOf(current) : now, task: current, minutes: nowMinutes! });
+  if (current) rows.push({ kind: "now", at: span!.at, task: current, minutes: nowMinutes! });
 
   // A second task with the Now task's title would read as the same task
   // twice; it stays in the tasks without a time.
