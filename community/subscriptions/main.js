@@ -386,7 +386,7 @@ function listPage(records, size) {
   notice = "";
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   if (!records.length) {
-    return header + shown + html`<div class="ext-empty"><p>No subscriptions yet. Add what you pay for, or ask Claude or another MCP client to add them.</p><button type="button" class="btn-primary" data-go="new">Add a subscription</button></div>`;
+    return header + shown + html`<div class="ext-empty"><p>No subscriptions yet. Add what you pay for, or ask Claude or another MCP client to add them.</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
   }
   const active = records.filter((r) => isActive(r.data));
   const groups = new Map();
