@@ -73,7 +73,7 @@ interface Ctx {
   timeFormat: string;
   tagColors: Record<string, string>;
   onOpen?: ((task: Task) => void) | undefined;
-  onToggle?: ((task: Task) => void) | undefined;
+  onToggle?: ((task: Task, byPointer?: boolean) => void) | undefined;
   onMove?: ((task: Task, patch: Patch) => void) | undefined;
   onReorder?: ((task: Task, ids: string[]) => void) | undefined;
   onAdd?: ((patch: Patch) => void) | undefined;
@@ -93,7 +93,11 @@ interface Ctx {
   // How many rows a list group or board column renders; the rest come a page at a time.
   rowsShown: (group: string, page?: number) => number;
   showMoreRows: (group: string, page?: number) => void;
+  // Tasks just ticked, drawn done where they were.
+  settling?: Map<string, Task>;
 }
+
+export const SETTLE_MS = 1500;
 
 const DONE_PAGE = 20;
 const ROW_PAGE = 200;
@@ -140,8 +144,35 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
-  const roots = () => props.tasks.filter((t) => t.parent_id == null);
-  return <div class={`view view-${id()}`}>{RENDER[id()](roots(), ctx())}</div>;
+  // A task just ticked with the pointer keeps its place, struck through,
+  // until the pointer leaves the view or SETTLE_MS pass, so the row after it
+  // does not slide under the pointer and take a quick second click. A
+  // keyboard tick lets the row go at once, so the cursor moves on.
+  const [settling, setSettling] = createSignal(new Map<string, Task>());
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  const settle = () => { clearTimeout(settleTimer); if (settling().size) setSettling(new Map()); };
+  onCleanup(() => clearTimeout(settleTimer));
+  const toggle = (task: Task, byPointer = false) => {
+    if (settling().has(task.id)) {
+      const next = new Map(settling());
+      next.delete(task.id);
+      setSettling(next);
+      props.onToggle?.(props.tasks.find((t) => t.id === task.id) ?? task);
+      return;
+    }
+    if (byPointer && !isDone(task)) {
+      setSettling(new Map(settling()).set(task.id, task));
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(settle, SETTLE_MS);
+    }
+    props.onToggle?.(task);
+  };
+  const shown = () => {
+    const held = settling();
+    return held.size ? props.tasks.map((t) => (held.has(t.id) && isDone(t) ? held.get(t.id)! : t)) : props.tasks;
+  };
+  const roots = () => shown().filter((t) => t.parent_id == null);
+  return <div class={`view view-${id()}`} onPointerLeave={settle}>{RENDER[id()](roots(), { ...ctx(), onToggle: props.onToggle && toggle, settling: settling() })}</div>;
 }
 
 // Views -------------------------------------------------------------------
@@ -414,7 +445,8 @@ function nav(ctx: Ctx, unit: string, label: string, back: string, forward: strin
 }
 
 function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay }: CardOptions = {}) {
-  const done = isDone(task);
+  const settling = !!ctx.settling?.has(task.id);
+  const done = isDone(task) || settling;
   const project = ctx.projects.find((p) => p.id === task.project_id);
   const parts = taskMeta(task, { today: ctx.today, tz: ctx.tz, timeFormat: ctx.timeFormat, project: compact ? undefined : project, planned: showDay, due: showDay, groupDay });
   const meta: JSX.Element[] = [];
@@ -446,6 +478,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
       data-id={task.id}
       data-row=""
       data-task-id={task.id}
+      data-settling={settling ? "" : undefined}
       data-ref={`task:${task.id}`}
       onClick={() => ctx.onOpen?.(task)}
       onDragStart={movable ? (e) => {
@@ -458,7 +491,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
       } : undefined}
       onDragEnd={movable ? (e) => { dragged = null; e.currentTarget.classList.remove("dragging"); } : undefined}
     >
-      <CheckButton done={done} label={task.title} onCheck={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }} />
+      <CheckButton done={done} label={task.title} onCheck={(e) => { e.stopPropagation(); ctx.onToggle?.(task, e.detail > 0); }} />
       <div class="vbody">
         <button type="button" class="vtitle open-task">
           {task.title}

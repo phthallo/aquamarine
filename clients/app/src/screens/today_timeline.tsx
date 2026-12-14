@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
+import { SETTLE_MS } from "../views/task_views";
 import { CalendarPlus, Flag } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -217,6 +218,17 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // before Now are open.
   const [picked, setPicked] = createSignal<string | null>(null);
   const [earlierOpen, setEarlierOpen] = createSignal(false);
+  // After Done the next task takes the Now card under the pointer; its Done
+  // waits until the pointer leaves the timeline or SETTLE_MS pass.
+  const [settling, setSettling] = createSignal(false);
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(settleTimer));
+  const finishNow = (id: string) => {
+    setSettling(true);
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => setSettling(false), SETTLE_MS);
+    void finishTask(props.store, id);
+  };
   const [allLeft, setAllLeft] = createSignal(false);
 
   const day = () => store().today!;
@@ -294,7 +306,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           <span>{progress().done} of {progress().total}<span class="tl-done-word"> done</span></span>
         </div>
       </Show>
-      <ol class="tl" data-clock={tf()}>
+      <ol class="tl" data-clock={tf()} onPointerLeave={() => { clearTimeout(settleTimer); setSettling(false); }}>
         <Show when={split().earlier.length}>
           <li class="tl-row tl-earlier"><time>{clock(split().earlier[0].at, tf(), tz())}</time><i />
             <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier, progress())}</button></li>
@@ -323,7 +335,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                   <DraftNotice store={props.store} id={r().task.id} />
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r().task.id)}>Start focus</Button>
-                    <Button variant="outline" size="sm" data-check onClick={() => finishTask(props.store, r().task.id)}>Done</Button>
+                    <Button variant="outline" size="sm" data-check disabled={settling()} onClick={() => finishNow(r().task.id)}>Done</Button>
                     <Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button>
                   </div>
                 </div></li>
