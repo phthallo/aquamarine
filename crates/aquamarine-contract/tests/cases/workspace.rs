@@ -24,6 +24,10 @@ pub const CASES: &[Case] = &[
         "workspace/onboarding-finish-writes-member-answers",
         onboarding_member_finish,
     ),
+    case(
+        "workspace/onboarding-joining-member-steps",
+        onboarding_joining_member,
+    ),
     case("workspace/onboarding-model-routes", onboarding_model_routes),
     case("workspace/today-show", today_show),
     case("workspace/search-show", search_show),
@@ -636,6 +640,111 @@ fn onboarding_member_finish(env: &Env) -> Outcome {
         return Err(format!("skipping made {made:?}"));
     }
     Ok(())
+}
+
+/// Someone who joins a workspace after its onboarding owes their own steps
+/// (`/account/setup_pending`) until they finish or skip them. Finishing
+/// writes their answers to their About me and leaves the workspace's
+/// projects, step and notes as they were. Members from before, and anyone
+/// joining a workspace not yet onboarded, owe nothing.
+fn onboarding_joining_member(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.get("/me")?
+        .same("/account/setup_pending", json!(false))?;
+    ws.patch("/onboarding", json!({ "at": "look" }))?.ok()?;
+    let account = ws.account();
+    let (ana_id, ana) = join(env, &ws, "ana", json!(true))?;
+    let as_ana = |method: &str, path: &str, body: Option<Value>| match body {
+        Some(body) => env.call(method, path, Some(&ana), Some(&account), Body::Json(&body)),
+        None => env.call(method, path, Some(&ana), Some(&account), Body::None),
+    };
+    let me = as_ana("GET", "/me", None)?;
+    me.same("/account/setup_pending", json!(true))?;
+    // The list says so too, so switching there opens the steps before /me answers.
+    me.same("/accounts/0/setup_pending", Value::Null)?;
+    me.same("/accounts/1/setup_pending", json!(true))?;
+    as_ana(
+        "PATCH",
+        "/onboarding",
+        Some(json!({ "member": { "answers": { "working_on": "Grant report" } } })),
+    )?
+    .ok()?;
+    as_ana("GET", "/me", None)?.same("/account/setup_pending", json!(true))?;
+    let done = as_ana("PATCH", "/onboarding", Some(json!({ "step": "first" })))?;
+    done.same("/member/done", json!(true))?;
+    done.same("/step", json!("look"))?;
+    let me = as_ana("GET", "/me", None)?;
+    me.same("/account/setup_pending", json!(false))?;
+    me.same("/accounts/1/setup_pending", Value::Null)?;
+    let about_me: Option<String> =
+        env.scalar(sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1").bind(ana_id))?;
+    if about_me.as_deref() != Some("## Working on\n\nGrant report") {
+        return Err(format!("Ana's About me: {about_me:?}"));
+    }
+    if !ws.get("/pages")?.pluck("", "title").is_empty()
+        || !ws.get("/projects")?.pluck("", "name").is_empty()
+    {
+        return Err("a joining member's finish made notes or projects".into());
+    }
+    ws.get("/me")?
+        .same("/account/setup_pending", json!(false))?;
+
+    // Skipping clears what is owed too.
+    let (_, cy) = join(env, &ws, "cy", json!(true))?;
+    let as_cy = |method: &str, body: Option<Value>| match body {
+        Some(body) => env.call(
+            method,
+            "/onboarding",
+            Some(&cy),
+            Some(&account),
+            Body::Json(&body),
+        ),
+        None => env.call(method, "/me", Some(&cy), Some(&account), Body::None),
+    };
+    as_cy("GET", None)?.same("/account/setup_pending", json!(true))?;
+    as_cy("PATCH", Some(json!({ "step": "first", "skip": true })))?.ok()?;
+    as_cy("GET", None)?.same("/account/setup_pending", json!(false))?;
+
+    // Joining before onboarding leaves the workspace's own steps to do.
+    let ws = env.workspace()?;
+    not_onboarded(&ws)?;
+    let (_, dee) = join(env, &ws, "dee", Value::Null)?;
+    env.call("GET", "/me", Some(&dee), Some(&ws.account()), Body::None)?
+        .same("/account/setup_pending", json!(false))
+}
+
+/// `name` accepts an invitation to `ws`, as the app does; their own
+/// workspace is where they read it.
+/// `pending` is the accept response's `setup_pending`, null when left out.
+fn join(
+    env: &Env,
+    ws: &Workspace,
+    name: &str,
+    pending: Value,
+) -> Result<(uuid::Uuid, String), String> {
+    let (_, user, email, token) = env.identity(name, Some(name))?;
+    let user = user.ok_or("no user")?;
+    let own = env
+        .account(&format!("{name}'s workspace"), user)?
+        .to_string();
+    ws.post("/settings/invitations", json!({ "email_address": email }))?
+        .status(201)?;
+    let invitation = env
+        .call("GET", "/me", Some(&token), Some(&own), Body::None)?
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no invitation in /me")?
+        .to_string();
+    let accepted = env.call(
+        "POST",
+        &format!("/invitations/{invitation}/accept"),
+        Some(&token),
+        None,
+        Body::Json(&json!({})),
+    )?;
+    accepted.status(200)?;
+    accepted.same("/setup_pending", pending)?;
+    Ok((user, token))
 }
 
 /// The questions step's model routes need "Use AI" and the app's own

@@ -6,7 +6,7 @@ import { fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
 import { addDays, weekTitle } from "./calendar";
 import { dayOf, validTimezone } from "./zone";
-import { CORE, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
+import { CORE, forgetKeyAnswers, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
 import { occurrencesIn, writtenEvent } from "./recurrence";
@@ -164,7 +164,10 @@ export interface StoreOptions {
 // Text kept in the snapshot sealed with the workspace's key for pages or
 // events, bound to `id`. `loaded`: a page's body is its own, not a blank
 // stand-in for one never fetched.
-interface SavedSeal { id: string; ciphertext: string; key_version: number; loaded?: boolean }
+// A queued write this device had no collection key to seal is kept sealed
+// to the device key instead: `device` and `ephemeral_public_key` are set,
+// and `key_version` is 0.
+interface SavedSeal { id: string; ciphertext: string; key_version: number; loaded?: boolean; device?: string; ephemeral_public_key?: string }
 // The records a held delete took out or changed (Store.holds), as they were.
 // `under`: the subtask lists it was taken out of, and where. `projectTasks`:
 // the tasks a held project's delete took out of it.
@@ -183,6 +186,8 @@ const SEND_WAIT = 10000;
 // Marks a queued write that had to be sealed to be kept and could not be.
 const WITHHELD = Symbol("withheld");
 const SWITCHED = "Not saved: the workspace changed.";
+// Why a write is held: this device cannot seal it yet. It is sent once the key arrives.
+const KEY_WAIT = "waiting for this device's key";
 const DROPPED = "dropped_notes";
 const DROPPED_KEPT = 200;
 // How many times a locked keychain is asked for the session token at launch.
@@ -711,6 +716,10 @@ export class Store extends EventTarget {
     return text ? copyKind(text) : null;
   }
 
+  // See KeyOwner.personId and KeyOwner.online.
+  personId() { return this.me?.user?.id ?? null; }
+  online() { return this.syncedAt != null && !this.offline; }
+
   get server() { return this.read("server"); }
   get lastServer() { return this.read("last_server"); }
   get token() { return this._keychainToken !== undefined ? this._keychainToken : this._token; }
@@ -731,6 +740,8 @@ export class Store extends EventTarget {
 
   // The workspace has not been through onboarding. Unknown until `me` loaded.
   get needsOnboarding() { return this.me?.account?.onboarded === false; }
+  // Joined an onboarded workspace: the model and questions steps are theirs to do.
+  get needsMemberSetup() { return !!this.me?.account?.onboarded && !!this.me.account.setup_pending; }
   // The open workspace is known by its id alone (no copy on this device and
   // `me` not back yet), so whether it needs onboarding is not known either.
   get workspacePending() { return this.me?.account?.onboarded === undefined && !this.offline && !this.error; }
@@ -760,9 +771,20 @@ export class Store extends EventTarget {
   private draftIds() {
     return new Set(this.outbox.flatMap((e) => (isCreate(e) && e.refused != null ? madeIds(e) : [])));
   }
-  // A refused create, or a write naming a record it would make.
+  // A refused create, a write held for this device's key, or a write naming
+  // a record either is about.
   private waitsOnDraft(e: Entry, drafts = this.draftIds()) {
-    return (isCreate(e) && e.refused != null) || names(e).some((id) => typeof id === "string" && drafts.has(id));
+    return e.refused != null || this._unopenable.has(e) || names(e).some((id) => typeof id === "string" && drafts.has(id));
+  }
+  // The ids of records with an edit held for this device's key.
+  private keyWaitIds() {
+    return new Set(this.outbox.flatMap((e) => ((e.refused === KEY_WAIT || this._unopenable.has(e)) && "id" in e && typeof e.id === "string" ? [e.id] : [])));
+  }
+  // Writes kept sealed to a device key this device could not open them with.
+  private _unopenable = new WeakSet<Entry>();
+  // Why the latest edit to `id` is not saved yet, while it is held for this device's key.
+  keyWait(id: string): string | null {
+    return this.keyWaitIds().has(id) ? KEY_WAIT : null;
   }
   private draftOf(id: string) {
     return this.outbox.find((e): e is Extract<Entry, { uid: string }> => isCreate(e) && e.refused != null && madeIds(e).includes(id));
@@ -951,6 +973,10 @@ export class Store extends EventTarget {
     // The open workspace's own are left to leaveIfGone, which also stops
     // the writes still in memory.
     if (this.accountId) mine.add(this.accountId);
+    forgetKeyAnswers(this, (slot) => {
+      const [s, account, person] = slot.split("|");
+      return s === server && person === user && !mine.has(account);
+    });
     // In the outbox chain, so two answers close together, or a leave that
     // already dropped them, do not drop and report the same writes twice.
     this._outboxWrites = this._outboxWrites.then(async () => {
@@ -1437,6 +1463,7 @@ export class Store extends EventTarget {
     if (this.sessionCurrent) {
       for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
       for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
+      forgetKeyAnswers(this);
       if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
       else this.write("token", null);
     }
@@ -1499,6 +1526,7 @@ export class Store extends EventTarget {
     const prefix = `${this.server}|${id}|`;
     this._forgotten.add(prefix);
     if (this.server) this.write(lastPerson(this.server, id), null);
+    forgetKeyAnswers(this, (slot) => slot.startsWith(prefix));
     this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
       console.warn("Unsent changes for a removed workspace could not be cleared", e);
     });
@@ -2194,8 +2222,17 @@ export class Store extends EventTarget {
     const generation = this._generation;
     // Writes kept from before go first; until they are read, nothing is sent.
     if (this._outboxKey == null || this.keychainLocked) return;
+    // Not awaited when nothing waits: the first write goes out before anything else can run.
+    // Writes kept for the device key open first, so their notes show them while they wait.
+    if (this.outbox.some((e) => e.sealed?.device && !this._unopenable.has(e))) {
+      await this._opening;
+      await this.openSaved();
+      if (this.stale(generation)) return;
+      for (const e of this.outbox) if (e.sealed?.device) this._unopenable.add(e);
+    }
+    if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
     while (!this.stale(generation) && !this._flushHalted) {
-      const drafts = this.draftIds();
+      const drafts = new Set([...this.draftIds(), ...this.keyWaitIds()]);
       const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts));
       if (!entry) break;
       // Restored sealed: it waits until this device can open it. An opening
@@ -2205,6 +2242,12 @@ export class Store extends EventTarget {
         await this.openSaved();
       }
       if (this.stale(generation)) return;
+      // Kept for a device key this device no longer has: it waits, with the
+      // writes to its record, and the others go on.
+      if (entry.sealed?.device) {
+        this._unopenable.add(entry);
+        continue;
+      }
       if (entry.sealed) return;
       if (isCreate(entry) && !entry.tried) {
         entry.tried = true;
@@ -2244,6 +2287,15 @@ export class Store extends EventTarget {
           this.changed();
           return;
         }
+        // Note or event text this device has no key to seal stays queued,
+        // held until the key arrives (releaseKeyWaits), never reverted.
+        if (refusal.data?.locked && splitEntry(entry) && (!isCreate(entry) || this.keepsDraft(entry))) {
+          entry.refused = KEY_WAIT;
+          this.dispatchEvent(new CustomEvent("refused-locked", { detail: `Not saved: ${KEY_WAIT}.` }));
+          this.snapshot();
+          this.changed();
+          continue;
+        }
         // A draft says "Not saved" where it is shown and in the sync status,
         // so only a refusal that wants the encryption settings is also told,
         // and the sync is not failed: its Retry would only refresh.
@@ -2271,6 +2323,25 @@ export class Store extends EventTarget {
         continue;
       }
       this.dequeue(entry);
+      this.snapshot();
+      this.changed();
+    }
+  }
+
+  // Writes held for this device's key go again once it can seal their
+  // collection, or the collection is no longer encrypted.
+  private async releaseKeyWaits() {
+    const held = this.outbox.filter((e) => e.refused === KEY_WAIT);
+    if (!held.length || !this.api.sealing) return;
+    // The key may have been granted since the keys last loaded.
+    await this.api.sealing.reload().catch(() => {});
+    const open = new Map<Sealable, boolean>();
+    for (const entry of held) {
+      const collection = splitEntry(entry)?.collection ?? (entry.kind.startsWith("page.") ? "pages" : "calendar_events");
+      if (!open.has(collection)) open.set(collection, (await this.api.sealing.blocked(collection).catch(() => "")) == null);
+      if (open.get(collection)) delete entry.refused;
+    }
+    if (held.some((e) => e.refused == null)) {
       this.snapshot();
       this.changed();
     }
@@ -2829,10 +2900,15 @@ export class Store extends EventTarget {
       this.changed();
       return page;
     } catch (e) {
-      if (e instanceof ApiError && e.unreachable && known?.body != null) {
+      if (!(e instanceof ApiError) || !e.unreachable) throw e;
+      // A sealed copy from before the start opens once the keys load,
+      // from the cached key answers when the server cannot give them.
+      if (known && this._unopened.has(known)) await this.openSaved();
+      const saved = this.pages.get(id);
+      if (saved?.body != null) {
         this.fail(e);
         this.changed();
-        return known;
+        return saved;
       }
       throw e;
     }
@@ -3573,7 +3649,10 @@ export class Store extends EventTarget {
 
   async onboardingStep(step: OnboardingStep | null, body: OnboardingUpdate) {
     const state = await this.api.updateOnboarding(step, body);
-    if (this.me) this.me = { ...this.me, account: { ...this.me.account, onboarded: state.done, preferences: { ...this.me.account.preferences, ...state.preferences } } };
+    if (this.me) {
+      const setup_pending = !!this.me.account.setup_pending && !state.member?.done;
+      this.me = { ...this.me, account: { ...this.me.account, onboarded: state.done, setup_pending, preferences: { ...this.me.account.preferences, ...state.preferences } } };
+    }
     this.changed();
     if (state.done) await this.refresh();
     return state;
@@ -4031,7 +4110,7 @@ export class Store extends EventTarget {
       const sealing = sealer ? encrypts(sealer) : { pages: true, calendar_events: true };
       // After a switch or sign-out only the outbox is still kept.
       const records = this.stale(generation) ? { pages: [], today: null, calendars: [] } : data;
-      const swaps = await this.sealedRecords({ ...records, outbox }, sealing, sealer);
+      const swaps = await this.sealedRecords({ ...records, outbox }, sealing, sealer, account);
       if (this.stale(generation)) return this.keepOutbox(key, outbox, swaps);
       if (seq !== this._saveSeq) return;
       store(this.savedText(data, swaps));
@@ -4292,35 +4371,42 @@ export class Store extends EventTarget {
 
   // The sealed form of every page, event and queued write whose text the
   // workspace encrypts.
-  private async sealedRecords(data: { pages: Page[]; today: Today | null; calendars: [string, Calendar][]; outbox: Entry[] }, sealing: Record<Sealable, boolean>, sealer: Sealer | null) {
+  private async sealedRecords(data: { pages: Page[]; today: Today | null; calendars: [string, Calendar][]; outbox: Entry[] }, sealing: Record<Sealable, boolean>, sealer: Sealer | null, account: string | null) {
     const swaps = new Map<object, unknown>();
     const work: Promise<void>[] = [];
-    // `unsealed`: what to save when sealing fails.
-    const add = (record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, saved: (form: SavedSeal) => unknown, unsealed: unknown) => {
+    // `unsealed`: what to save when sealing fails. `account`: for a queued
+    // write, the workspace it is kept sealed to the device key for then.
+    const add = (record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, saved: (form: SavedSeal) => unknown, unsealed: unknown, account?: string) => {
       if (!sealing[collection] || this._unopened.has(record) || swaps.has(record)) return;
       swaps.set(record, null);
-      work.push(this.sealText(record, collection, id, text, sealer).then(
-        (form) => { swaps.set(record, saved(form)); },
-        () => { swaps.set(record, unsealed); }
-      ));
+      work.push(this.sealText(record, collection, id, text, sealer)
+        .catch((e) => (account ? this.sealHeld(record, account, collection, text) : Promise.reject(e)))
+        .then(
+          (form) => { swaps.set(record, saved(form)); },
+          () => { swaps.set(record, unsealed); }
+        ));
     };
     // A page or event whose text fails to seal is saved without it, marked
     // to be left out on restore; the server still has it.
+    // A note with a write held for this device's key keeps its text sealed
+    // to the device key, so it shows that text again after a restart.
+    const held = new Set(data.outbox.flatMap((e) => (e.refused === KEY_WAIT && "id" in e ? [e.id] : [])));
     for (const page of data.pages) {
       if (page.locked) continue;
       const loaded = page.body != null;
-      add(page, "pages", page.id, { title: page.title, body: page.body ?? "" }, (form) => ({ ...withoutText(page, PAGE_FIELDS), sealed: { ...form, loaded } }), { ...withoutText(page, PAGE_FIELDS), text_dropped: true });
+      add(page, "pages", page.id, { title: page.title, body: page.body ?? "" }, (form) => ({ ...withoutText(page, PAGE_FIELDS), sealed: { ...form, loaded } }), { ...withoutText(page, PAGE_FIELDS), text_dropped: true }, held.has(page.id) ? account ?? undefined : undefined);
     }
     const days = [...(data.today ? [{ events: data.today.events }] : []), ...data.calendars.flatMap(([, c]) => c.days)];
     for (const event of days.flatMap((d) => d.events)) {
       if (event.locked || this.plainEvent(event)) continue;
       add(event, "calendar_events", event.id, pick(event, EVENT_FIELDS), (form) => ({ ...withoutText(event, EVENT_FIELDS), sealed: form }), { ...withoutText(event, EVENT_FIELDS), text_dropped: true });
     }
-    // A queued write that fails to seal is not kept at all (see keepOutbox).
+    // A queued write that fails to seal with the collection key is kept
+    // sealed to the device key, or else not kept at all (see keepOutbox).
     for (const entry of data.outbox) {
       if (entry.sealed) continue;
       const split = splitEntry(entry);
-      if (split) add(entry, split.collection, null, split.text, (form) => ({ ...split.rest, sealed: form }), WITHHELD);
+      if (split) add(entry, split.collection, null, split.text, (form) => ({ ...split.rest, sealed: form }), WITHHELD, account ?? undefined);
     }
     await Promise.all(work);
     return swaps;
@@ -4335,6 +4421,19 @@ export class Store extends EventTarget {
     if (cached?.plain === plain) return cached.form;
     const sealed = await sealer.seal(CORE, collection, id ?? `outbox-${crypto.randomUUID()}`, text);
     const form = { id: sealed.id, ciphertext: sealed.ciphertext, key_version: sealed.key_version };
+    this._sealCache.set(record, { plain, form });
+    return form;
+  }
+
+  // Seals a queued write's text to this device's key, bound to `account`
+  // and an id of its own. The last form is reused while the text is unchanged.
+  private async sealHeld(record: object, account: string, collection: Sealable, text: Record<string, unknown>): Promise<SavedSeal> {
+    const plain = JSON.stringify(["held", account, collection, text]);
+    const cached = this._sealCache.get(record);
+    if (cached?.plain === plain) return cached.form;
+    const id = `held-${crypto.randomUUID()}`;
+    const held = await keysFor(this).sealHeld(account, collection, id, JSON.stringify(text));
+    const form = { id, ciphertext: held.ciphertext, key_version: 0, device: held.device, ephemeral_public_key: held.ephemeral_public_key };
     this._sealCache.set(record, { plain, form });
     return form;
   }
@@ -4417,24 +4516,26 @@ export class Store extends EventTarget {
   private async runOpenSaved() {
     const generation = this._generation;
     const keys = keysFor(this);
-    try {
-      await keys.ready();
-    } catch {
-      return;
-    }
-    if (this.stale(generation)) return;
+    const account = this.accountId;
+    // Writes kept sealed to the device key open without the workspace's keys.
+    const ready = await keys.ready().then(() => true, () => false);
+    if (this.stale(generation) || !account) return;
     const days = () => [...(this.today ? [{ events: this.today.events }] : []), ...[...this.calendars.values()].flatMap((c) => c.days)];
-    const pages = [...this.pages.values()].filter((p) => this._unopened.has(p));
-    const events = [...new Set(days().flatMap((d) => d.events).filter((e) => this._unopened.has(e)))];
-    const entries = this.outbox.filter((e) => e.sealed);
+    const pages = [...this.pages.values()].filter((p) => this._unopened.has(p) && (ready || this._unopened.get(p)!.device));
+    const events = ready ? [...new Set(days().flatMap((d) => d.events).filter((e) => this._unopened.has(e)))] : [];
+    const entries = this.outbox.filter((e) => e.sealed && (ready || e.sealed.device));
+    if (!ready && !entries.length) return;
     const sealed: [object, Sealable, SavedSeal][] = [
       ...pages.map((p): [object, Sealable, SavedSeal] => [p, "pages", this._unopened.get(p)!]),
       ...events.map((e): [object, Sealable, SavedSeal] => [e, "calendar_events", this._unopened.get(e)!]),
       ...entries.map((e): [object, Sealable, SavedSeal] => [e, e.kind.startsWith("page.") ? "pages" : "calendar_events", e.sealed!])
     ];
-    const opened = await Promise.all(sealed.map(([, collection, form]) =>
-      keys.open({ id: form.id, extension_id: CORE, collection, created_at: "", updated_at: "", ciphertext: form.ciphertext, key_version: form.key_version })
-        .then((row) => row.data ?? null, () => null)));
+    const opened = await Promise.all(sealed.map(([, collection, form]) => (form.device && form.ephemeral_public_key
+      ? keys.openHeld(account, collection, form.id, { device: form.device, ephemeral_public_key: form.ephemeral_public_key, ciphertext: form.ciphertext })
+        .then((json) => JSON.parse(json) as Record<string, unknown>)
+      : keys.open({ id: form.id, extension_id: CORE, collection, created_at: "", updated_at: "", ciphertext: form.ciphertext, key_version: form.key_version })
+        .then((row) => row.data ?? null)
+    ).catch(() => null)));
     if (this.stale(generation)) return;
     const openedEvents = new Map<object, CalendarEvent>();
     sealed.forEach(([record, , form], i) => {

@@ -957,7 +957,8 @@ fn invitations(env: &Env) -> Outcome {
     )?;
     joined.same(
         "",
-        json!({ "id": ws.account(), "name": "Kim's workspace", "onboarded": true }),
+        json!({ "id": ws.account(), "name": "Kim's workspace", "onboarded": true,
+            "setup_pending": true }),
     )?;
     env.call(
         "POST",

@@ -17,6 +17,7 @@
       "name": "Kim's workspace",
       "onboarded": true,
       "role": "owner",
+      "setup_pending": false,
       "preferences": {
         "theme": "system",
         "accent": "blue",

@@ -10,7 +10,7 @@ Installing, turning on and uninstalling need a workspace owner or admin. A membe
 
 ## The simple case
 
-The owner opens Settings, Extensions. "Installed" says "No extensions installed". "Available" lists Word count, Recipes, People and Personal, each with Install. They press Install on Word count. It appears under "Installed", with its switch off, and its row in "Available" stays where it was with "Installed" in place of the button, so nothing under the pointer moves. They turn the switch on. A confirm "Enable Word count?" says "It asks to: read notes. It gets a token with only these scopes." They press Enable. The switch is on, and a Word count widget appears in the widget tray.
+The owner opens Settings, Extensions. "Installed" says "No extensions installed". "Available" lists Word count, Recipes, People and Personal, each with Install. They press Install on Word count. A confirm "Install Word count?" says "It asks to: read notes. It can do only these things." They press Install. Word count appears under "Installed" with its switch on, and a Word count widget appears in the widget tray. Its row in "Available" stays where it was with "Installed" in place of the button, so nothing under the pointer moves. Cancel installs nothing. Recipes asks for no access, so its Install button installs and turns it on without a confirm. An extension with a scope question asks it in the install dialog instead. The sidebar's "Extensions" heading ends with "Add extensions", which opens Settings, Extensions; owners and admins see it even before any extension is installed, and members don't see it.
 
 ## The interaction, event by event
 
@@ -54,7 +54,7 @@ An extension whose code throws while it loads, or whose registration is invalid,
 
 ### Finishing
 
-- **Enable:** the extension's widgets, commands and tabs appear. An extension that asks for no scopes says "It asks for no access to your data."
+- **Enable:** the extension's widgets, commands and tabs appear. Turning the switch back on asks "Enable <name>?" with the scopes, and an extension that asks for no scopes turns on without a confirm.
 - **Disable:** no confirm. The token is revoked on the server, the extension stops and its widgets and commands go. Its MCP tools are removed from the server and come back when it is turned on again. Its records stay.
 - **Uninstall:** the confirm "Uninstall <name>?" says "Its token is revoked and its settings on this device are removed." The registration and its MCP tools are removed from the server. Its records stay, so installing it again finds them.
 - **Update:** an "Update to X" button shows when the index the copy came from has a newer version. It opens "Update <name> to <version>?", which lists "Source" and "Access", and for each change "Adds" or "Removes" a scope, or "Adds", "Removes" or "Changes" an "AI tool <name>". An update with no change reads "No change to access or AI tools". Update installs the new version and, for an enabled extension, grants the scopes it adds with a new token. If the server refuses the new version's data, the old version stays installed and the error reads "The server refused <name> <version>: <reason>". If the manifest changed since the person looked, it reads "<name> changed since you reviewed it. Try again."

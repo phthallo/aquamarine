@@ -59,6 +59,8 @@ describe("workspace switch and encryption keys", () => {
     await vi.waitFor(() => expect(store.syncedAt).not.toBeNull());
     await keysFor(store).ready();
     sealed.state.down = plain.state.down = true;
+    // No key answers kept, so the keys cannot load offline.
+    storage.removeItem("key_answers");
     await store.switchWorkspace("a1");
     store.createPage("Plans", "Dinner with Bob on Friday");
     await store.saveNow();
@@ -66,7 +68,7 @@ describe("workspace switch and encryption keys", () => {
       .filter((k) => k === "snapshot" || k.startsWith("outbox:"))
       .map((k) => storage.getItem(k));
     expect(JSON.stringify(kept)).not.toContain("Dinner with Bob");
-    // Held in memory until the keys load, not dropped.
+    // Held in memory until the keys load, not dropped: this device key lives only in memory.
     expect(store.pending).toBe(1);
     expect(store.withheld).toBe(true);
     store.stop();
@@ -278,10 +280,10 @@ describe("sealed calendar events", () => {
         const label = `${name}${restart ? ", after a restart" : ""}`;
         expect(JSON.stringify(sent.map((r) => r.body)), label).not.toContain("ada-1");
         // A browser's device key lives only as long as the page here, so after
-        // the restart this device has no key and the edit is refused instead.
+        // the restart this device has no key and the edit waits for one instead.
         if (restart) {
           expect(sent, label).toEqual([]);
-          expect(String(store.error), label).toContain("This device doesn't have the key");
+          expect(store.keyWait(id), label).toBe("waiting for this device's key");
         } else {
           expect(sent[0]?.body.ciphertext, label).toEqual(expect.any(String));
         }
