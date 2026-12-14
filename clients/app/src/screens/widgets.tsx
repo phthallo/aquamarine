@@ -799,7 +799,7 @@ function ProjectsWidget(props: WidgetProps) {
             const next = () => (atLeast(props.size(), "medium") ? [...open()].sort(byDue).slice(0, 3) : []);
             return (
               <li>
-                <a class={`c-${p.color || "gray"}`} href={`#/${route}`} onClick={(e) => { e.preventDefault(); props.nav.open(route); }} {...draggable({ type: "route", route }, p.name)}>
+                <a class={`c-${p.color || "gray"}`} href={`#/${route}`} onClick={(e) => { e.preventDefault(); props.nav.openTab(route); }} {...draggable({ type: "route", route }, p.name)}>
                   <span class="dot" /><span class="name">{p.name}</span><Show when={open().length}><span class="count">{open().length} open</span></Show>
                 </a>
                 <Show when={next().length}>

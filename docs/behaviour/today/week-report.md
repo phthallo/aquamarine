@@ -8,7 +8,7 @@ The widget reads the figures from the server, so it needs a connection. It shows
 
 ## The simple case
 
-The user adds the "Week report" widget to a pane, or opens a pane that already holds it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then a list of five figures, label on the left and value on the right: "Focused" "2 h 40 min", "Flow sessions (25 min+)", "Tasks done", "Work hours in flow" "18%" and "Routines finished". When the widget's tile is full size (the widest tile size), bars show focus time for each day, with the busiest day highlighted, followed by the project and routine tables. In compact and medium tiles only the figure list shows. They click ‹ and the previous week loads.
+The user adds the "Week report" widget to a pane, or opens a pane that already holds it. It reads "Week of 3 Nov" with ‹, "This week" and › buttons, then a list of five figures, label on the left and value on the right: "Time in focus sessions" "2 h 40 min", "Sessions of 25 min or more", "Tasks done", "Work hours spent in focus sessions" "18%", "Sessions never ended, not counted" (only when there are any) and "Routines finished". When the widget's tile is full size (the widest tile size), bars show focus time for each day, with the busiest day highlighted, followed by the project and routine tables. In compact and medium tiles only the figure list shows. They click ‹ and the previous week loads.
 
 ## The interaction, event by event
 
@@ -46,10 +46,11 @@ When the answer arrives, the widget shows a list of figures, each with its label
 
 | Figure | Meaning |
 |---|---|
-| Focused | Minutes of finished focus sessions that started in the week, shown as minutes or hours. "0 min" when none. |
-| Flow sessions (25 min+) | Finished focus sessions of at least 25 minutes. |
+| Time in focus sessions | Minutes of finished focus sessions that started in the week, shown as minutes or hours. "0 min" when none. |
+| Sessions of 25 min or more | Finished focus sessions of at least 25 minutes. |
 | Tasks done | Tasks completed in the week. |
-| Work hours in flow | Minutes of flow sessions divided by the work hours of the week's work days (from the "Workday" start, end and days preferences), as a rounded percentage. 0 when the week has no work days. |
+| Work hours spent in focus sessions | Minutes of flow sessions divided by the work hours of the week's work days (from the "Workday" start, end and days preferences), as a rounded percentage. 0 when the week has no work days. |
+| Sessions never ended, not counted | Shown only when there are any: focus sessions that started in the week, were never stopped or finished, and are past their planned length. Their time is in no other figure. A week with only these is not "Nothing recorded this week". |
 | Routines finished | Routine runs finished in the week. |
 
 Below the list, only when the widget's tile is full size (the widest tile size). In compact and medium tiles these parts are not shown and only the figure list remains:

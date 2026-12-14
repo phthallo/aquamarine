@@ -745,6 +745,7 @@ async fn report(
         "flow_sessions": week.flow_sessions(),
         "tasks_done": week.completed.len(),
         "flow_efficiency": week.flow_efficiency,
+        "unended_sessions": week.unended,
         "routines_finished": runs.len(),
         "peak_day": week.peak_day.map(|day| day.to_string()),
         "by_day": week.by_day.iter().map(|(date, minutes, flows, done)| json!({

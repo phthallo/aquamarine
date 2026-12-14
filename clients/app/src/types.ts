@@ -380,6 +380,8 @@ export interface Report {
   tasks_done: number;
   // Flow time as a percentage of the week's planned work hours.
   flow_efficiency: number;
+  // Sessions started this week and never ended; their time isn't counted.
+  unended_sessions?: number;
   routines_finished: number;
   peak_day: string | null;
   by_day: ReportDay[];

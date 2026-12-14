@@ -297,6 +297,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 :is(.widget-body, .link-graph-sheet) .link-graph-canvas a.gnode { position: absolute; display: flex; align-items: center; justify-content: center; padding: 0; overflow: visible; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--ink-2); background: var(--surface); color: var(--ink-2); text-decoration: none; }
 .link-graph-canvas a.gnode.centre { background: var(--accent); border-color: var(--accent); }
 .link-graph-canvas a.gnode.missing { border-style: dashed; border-color: var(--line-strong); }
+.link-graph-canvas a.gnode.gone { border-style: dashed; border-color: var(--line-strong); color: var(--ink-3); opacity: 0.6; }
 .link-graph-canvas a.gnode:is(.task, .event, .record, .more, .daily) { border-color: var(--line-strong); }
 .link-graph-canvas a.gnode:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .link-graph-canvas .gicon { display: flex; pointer-events: none; }

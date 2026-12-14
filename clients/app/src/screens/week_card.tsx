@@ -50,10 +50,13 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
       <Show when={data()} fallback={<LoadState error={error()} retry={load} />}>{(r) => (
         <Show when={!r().empty} fallback={<WidgetEmpty text="Nothing recorded this week" />}>
           <dl class="week-figures">
-            <div><dt>Focused</dt><dd>{fmtMinutes(r().focus_minutes) || "0 min"}</dd></div>
-            <div><dt>Flow sessions (25 min+)</dt><dd>{r().flow_sessions}</dd></div>
+            <div><dt>Time in focus sessions</dt><dd>{fmtMinutes(r().focus_minutes) || "0 min"}</dd></div>
+            <div><dt>Sessions of 25 min or more</dt><dd>{r().flow_sessions}</dd></div>
             <div><dt>Tasks done</dt><dd>{r().tasks_done}</dd></div>
-            <div><dt>Work hours in flow</dt><dd>{r().flow_efficiency}%</dd></div>
+            <div><dt>Work hours spent in focus sessions</dt><dd>{r().flow_efficiency}%</dd></div>
+            <Show when={r().unended_sessions}>
+              <div><dt>Sessions never ended, not counted</dt><dd>{r().unended_sessions}</dd></div>
+            </Show>
             <div><dt>Routines finished</dt><dd>{r().routines_finished}</dd></div>
           </dl>
           <Show when={props.detailed !== false}>
