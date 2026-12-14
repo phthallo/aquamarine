@@ -3,7 +3,7 @@ import type { AttachmentSource } from "./page_editors";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
-import { isNote, type Store } from "../store";
+import { isLocal, isNote, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
@@ -707,7 +707,16 @@ function PageEditor(props: PageViewProps) {
         {(reason) => (
           <div class="draft-notice" role="status">
             <span>Not saved: {reason()}</span>
-            <Button size="sm" variant="outline" onClick={() => props.nav.go("settings/encryption")}>Open settings</Button>
+            <Show
+              when={store().keyLost(page()!.id)}
+              fallback={<Button size="sm" variant="outline" onClick={() => props.nav.go("settings/encryption")}>Open settings</Button>}
+            >
+              <Button size="sm" variant="outline" onClick={() => {
+                const id = page()!.id;
+                props.store.discardKeyLost(id);
+                if (isLocal(id)) props.nav.go("pages");
+              }}>Discard edit</Button>
+            </Show>
           </div>
         )}
       </Show>

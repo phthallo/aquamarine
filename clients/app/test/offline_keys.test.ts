@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { CORE, keysFor } from "../src/collection_keys";
 import * as cc from "../src/collection_crypto";
@@ -170,10 +171,88 @@ describe("encryption keys after a restart with no network", () => {
       await again.refresh();
       again.createTask({ title: "Buy milk" });
       await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Buy milk"));
-      expect(again.keyWait(id)).toBe("waiting for this device's key");
+      expect(again.keyWait(id)).toBe("this device no longer has the key this edit was kept for");
     } finally {
       again.stop();
     }
+  });
+
+  it("drops a held edit whose device key is gone when discarded, and sends the note's later edits", async () => {
+    const { storage, server, id, restart, share, read } = await heldEdit();
+    const other = (await cc.generateKeyPair()).publicKey;
+    for (const k of outboxText(storage)) storage.setItem(k, storage.getItem(k)!.replace(/"device":"[^"]+"/, `"device":"${other}"`));
+    const again = restart();
+    try {
+      await again.refresh();
+      await again.flush();
+      expect(again.keyLost(id)).toBe(true);
+      again.discardKeyLost(id);
+      await vi.waitFor(() => expect(again.pages.get(id)?.body).toBe("Lunch with Anna"));
+      expect(again.keyWait(id)).toBeNull();
+      expect(again.pending).toBe(0);
+
+      await share();
+      await again.refresh();
+      await again.updatePage(id, { body: "Tea with Dana" });
+      await vi.waitFor(() => expect(again.pending).toBe(0));
+      expect((await read(server.state.pages.find((p: { id: string }) => p.id === id))).body).toBe("Tea with Dana");
+    } finally {
+      again.stop();
+    }
+  });
+
+  it("deletes the cached key answers of another person on this server once this person's session loads", async () => {
+    const { storage, server } = await synced();
+    const answers = JSON.parse(storage.getItem("key_answers")!);
+    const [own] = Object.keys(answers);
+    storage.setItem("key_answers", JSON.stringify({ ...answers, "https://s|a1|someone-else": answers[own], "https://elsewhere|a1|someone-else": answers[own] }));
+    const store = Store.load(storage, { fetch: server.fetch });
+    try {
+      await store.refresh();
+      expect(Object.keys(JSON.parse(storage.getItem("key_answers")!)).sort()).toEqual(["https://elsewhere|a1|someone-else", own]);
+    } finally {
+      store.stop();
+    }
+  });
+
+  describe("on a start with no network and a session still stored", () => {
+    // clearMocks leaves the marker that says the app runs in Tauri.
+    afterEach(() => { clearMocks(); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
+
+    it.each([
+      ["in a browser", null],
+      ["in the desktop app", "tok"],
+      ["in the desktop app, with a keychain that can't be read", new Error("no keychain")]
+    ] as const)("keeps the cached key answers %s", async (_, keychain) => {
+      const { storage, server } = await synced();
+      const answers = storage.getItem("key_answers");
+      expect(answers).not.toBeNull();
+      if (keychain != null) {
+        // The desktop app keeps its token in the keychain, not in storage.
+        storage.removeItem("token");
+        mockIPC((cmd) => {
+          if (cmd !== "session_token_get") return null;
+          if (keychain instanceof Error) throw keychain;
+          return keychain;
+        });
+      }
+      server.state.down = true;
+      const store = await Store.open(storage, { fetch: server.fetch });
+      try {
+        await store.refresh().catch(() => {});
+        expect(storage.getItem("key_answers")).toBe(answers);
+      } finally {
+        store.stop();
+      }
+    });
+  });
+
+  it("deletes the cached key answers on a start with no session", async () => {
+    const { storage } = await synced();
+    expect(storage.getItem("key_answers")).not.toBeNull();
+    storage.removeItem("token");
+    Store.load(storage).stop();
+    expect(storage.getItem("key_answers")).toBeNull();
   });
 
   it("deletes the cached key answers on sign-out", async () => {
