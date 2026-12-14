@@ -721,6 +721,14 @@ export function pastOf(action: AiAction) {
   return (verb && PAST[verb[0]]) || "accepted";
 }
 
+// A group label once every change in it is done: "Add 2 tasks" reads
+// "2 tasks added". Null for a label that doesn't start with a verb and a count.
+export function doneLabel(label: string) {
+  const [verb, ...rest] = label.split(" ");
+  const past = PAST[verb ?? ""];
+  return past && /^\d/.test(rest[0] ?? "") ? `${rest.join(" ")} ${past}` : null;
+}
+
 export function pastOfAll(actions: AiAction[]) {
   const verbs = new Set(actions.map(pastOf));
   return verbs.size === 1 ? [...verbs][0] : "accepted";

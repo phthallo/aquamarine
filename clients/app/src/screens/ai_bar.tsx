@@ -6,7 +6,7 @@ import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
 import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
-import { acceptVerb, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
+import { acceptVerb, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
@@ -306,6 +306,7 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
   const applied = () => actions().filter((a) => a.status === "applied");
   const undoable = () => applied().filter((a) => a.undoable);
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;
+  const done = () => (!proposed().length && applied().length === actions().length ? doneLabel(props.group.label) : null);
   // Where the screen already shows every waiting change in place, if it
   // does; the group then folds to one line, since the rows are right there.
   const [shownIn, setShownIn] = createSignal<string | null>(null);
@@ -331,12 +332,12 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
       <Show when={props.group.actions.length > 1}>
         <div class="ai-group-head">
           <button type="button" class="toggle" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
-            <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{props.group.label}</span>
+            <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{done() ?? props.group.label}</span>
             <Show when={shownIn()}>{(where) => <span class="where">· shown in {where()}</span>}</Show>
           </button>
           <Show when={applied().length}>
             <span class="ai-applied">
-              · {applied().length} {pastOfAll(applied())}
+              <Show when={!done()}>· {applied().length} {pastOfAll(applied())}</Show>
               <Show when={!running() && undoable().length}>
                 <Button variant="ghost" size="sm" onClick={() => bulk(undoable, "undo")}>Undo {undoable().length}</Button>
               </Show>

@@ -2990,7 +2990,7 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 
 /* Today's tray docked under the current page by Ctrl+N or the bottom bar's capture button. */
 .app > .today-tray.docked { position: static; max-height: calc(45vh + var(--kb-inset)); min-height: 0; padding: 10px 16px calc(8px + max(var(--kb-inset), env(safe-area-inset-bottom))); background: var(--bg); }
-.today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.today-tray.docked .tray-log { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
 .tray-head-actions { display: flex; align-items: center; gap: 8px; }
 .tray-found { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .tray-found > p { margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
