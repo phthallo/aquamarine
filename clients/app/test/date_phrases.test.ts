@@ -17,6 +17,14 @@ describe("date phrases", () => {
   });
 
   it.each([
+    ["Saturday 19 Dec at the boathouse", undefined],
+    ["Friday 19 Dec at the boathouse", true]
+  ])("reads a weekday and the date after it as one day, and says when they differ: %s", (line, differs) => {
+    const day = line.indexOf(" 19 Dec") === 6 ? "Friday" : "Saturday";
+    expect(datePhrases(line, TUESDAY)).toEqual([{ from: 0, to: `${day} 19 Dec`.length, date: "2026-12-19", time: null, day: "month_day", ...(differs ? { weekday_differs: true } : {}) }]);
+  });
+
+  it.each([
     ["mdy", "2027-04-05"],
     ["dmy", "2027-05-04"]
   ] as const)("reads 4/5 in the user's order, %s", (order, date) => {
