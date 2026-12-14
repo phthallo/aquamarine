@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::accounts::account_errors;
 use super::ai::agent;
 use super::ai::settings::ABOUT_ME_LIMIT;
-use super::{pages, projects, routines, tasks};
+use super::{pages, projects, routines, sealed, tasks};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -552,8 +552,9 @@ fn remembered(setup: &MemberSetup) -> Option<String> {
 }
 
 /// Writes the member's answers where the assistant reads them: the
-/// "memory" note when they are the workspace's only member, else the end
-/// of their own "About me", cut to its limit.
+/// "memory" note when they are the workspace's only member and its notes
+/// are not end-to-end encrypted, else the end of their own "About me", cut
+/// to its limit.
 async fn remember(
     conn: &mut PgConnection,
     changes: &mut Changes,
@@ -564,7 +565,11 @@ async fn remember(
         return Ok(());
     };
     let account = ctx.account.id;
-    if agent::alone(conn, account).await? {
+    // The server cannot write or find a note in end-to-end encrypted pages.
+    let notes_sealed = sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some();
+    if !notes_sealed && agent::alone(conn, account).await? {
         let keys = pages::ring(conn, ctx).await?;
         let (id, body) = match agent::memory_note(conn, account).await? {
             Some((id, body)) if !params::blank(&body) => {

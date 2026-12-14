@@ -591,6 +591,24 @@ fn onboarding_member_finish(env: &Env) -> Outcome {
     ws.get("/onboarding")?
         .same("/member/answers/people", json!("Sam"))?;
 
+    // Alone with encrypted notes: the server cannot write the note, so the
+    // answers go to About me.
+    let ws = env.workspace()?;
+    not_onboarded(&ws)?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    ws.patch("/onboarding", answers.clone())?.ok()?;
+    ws.patch("/onboarding", json!({ "step": "first" }))?
+        .same("/member", cleared.clone())?;
+    let about_me: Option<String> = env.scalar(
+        sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1").bind(ws.user_id),
+    )?;
+    if about_me.as_deref() != Some(&body["Likes tea\n\n".len()..body.len() - 1]) {
+        return Err(format!("encrypted sole member's About me: {about_me:?}"));
+    }
+    if !ws.get("/pages")?.pluck("", "title").is_empty() {
+        return Err("an encrypted workspace got a memory note".into());
+    }
+
     // Skipping makes nothing and clears the answers.
     let ws = env.workspace()?;
     not_onboarded(&ws)?;
