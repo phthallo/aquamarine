@@ -101,8 +101,12 @@ Before opening a pull request, check that the extension:
 1. Put the folder next to this file, named after its `id`.
 2. Add an entry to `index.json` with `id`, `name`, `description`, `author`,
    `version` (the manifest's) and `url` (the folder, relative to the index,
-   with a trailing slash). When you release a change, raise `version` in
-   both files. Installed copies show Update when the index's is newer.
+   with a trailing slash), and `sha256`, the SHA-256 of the entry script in
+   lowercase hex (`sha256sum main.js`). When you release a change, raise
+   `version` in both files and update `sha256`. Installed copies show Update
+   when the index's version is newer. Install refuses code that doesn't
+   match `sha256`, and a person's other devices install the extension by
+   themselves only when it has one.
 3. Run the client tests from `clients/app` with `pnpm test`; they install
    every entry of the index and check its manifest.
 4. Open a pull request. Say what the extension does and why it needs each

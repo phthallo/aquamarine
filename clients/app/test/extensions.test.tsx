@@ -104,6 +104,16 @@ describe("manifest", () => {
     expect(() => validateManifest({ ...MANIFEST, main: "../../main.js" })).toThrow(/main/);
     expect(() => validateIndex({ not: "a list" })).toThrow(/list/);
     expect(() => validateIndex([{ id: "x", name: "X" }])).toThrow(/url/);
+    expect(() => validateIndex([{ id: "xy", name: "X", url: "xy/", sha256: "not hex" }])).toThrow(/sha256/);
+  });
+
+  it("lists each bundled extension at its manifest's version and its code's hash", () => {
+    const index = validateIndex(JSON.parse(readFileSync(resolve(COMMUNITY, "index.json"), "utf8")));
+    for (const entry of index) {
+      const manifest = JSON.parse(readFileSync(resolve(COMMUNITY, entry.url, "manifest.json"), "utf8"));
+      const code = readFileSync(resolve(COMMUNITY, entry.url, manifest.main));
+      expect([entry.id, entry.version, entry.sha256]).toEqual([entry.id, manifest.version, createHash("sha256").update(code).digest("hex")]);
+    }
   });
 
   it("refuses a reference claim the editor could not offer", () => {
@@ -570,10 +580,51 @@ describe("install, enable, disable, uninstall", () => {
     expect(b.events).toEqual([{ id: "word-count", name: "Word count", enabled: false }]);
   });
 
-  it("turns off only this device when its code is gone here", async () => {
+  it("installs and turns on an official extension approved on another device, and not again once uninstalled here", async () => {
+    const server = fakeServer({ preferences: { extensions: { "word-count": { scopes: ["read:notes"], source: "official" } } } });
+    const b = await secondDevice(server, async () => {});
+    await vi.waitFor(() => expect(b.host.states()).toMatchObject([{ id: "word-count", enabled: true, running: true, official: true }]));
+    expect(mints(server, "word-count")).toBe(1);
+
+    await b.host.uninstall("word-count");
+    for (let i = 0; i < 4; i++) await settle();
+    expect(b.host.states()).toEqual([]);
+    const again = new ExtensionHost(b.store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(again.states()).toEqual([]);
+  });
+
+  const tamper = (url: string) => url.endsWith("/main.js")
+    ? Promise.resolve(new Response('aquamarine.widgets.register({ kind: "count", name: "Word count", render: () => "" });'))
+    : communityFetch(url);
+  const wider = (url: string) => url.endsWith("/manifest.json")
+    ? communityFetch(url).then(async (r) => new Response(JSON.stringify({ ...(await r.json()), scopes: ["read:notes", "write:notes"] })))
+    : communityFetch(url);
+  it.each([
+    ["the approval came from another index", { source: "index https://mirror.test/extensions/index.json" }, null, null],
+    ["this device reads another index", {}, "https://mirror.test/extensions/index.json", null],
+    ["the version asks for more than was approved", {}, null, wider],
+    ["the code doesn't match the index", {}, null, tamper],
+    ["the index can't be read", {}, null, () => Promise.resolve(new Response("down", { status: 503 }))]
+  ])("leaves an approved extension to be installed by hand when %s", async (_, approval, indexUrl, fetchFn) => {
+    const server = fakeServer({ preferences: { extensions: { "word-count": { scopes: ["read:notes"], source: "official", ...approval } } } });
+    const b = await secondDevice(server, async (h, store) => {
+      if (indexUrl) store.write("ext_index_url", indexUrl);
+      if (fetchFn) h.fetchFn = fetchFn as typeof fetch;
+    });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(b.host.states()).toEqual([]);
+    expect(mints(server, "word-count")).toBe(0);
+  });
+
+  it("turns off only this device when its code is gone here and the index can't be read", async () => {
     const approved = { "word-count": { scopes: ["read:notes"], source: "official" } };
     const server = fakeServer({ preferences: { extensions: approved } });
-    const b = await secondDevice(server, async (_, store) => { store.write("ext_enabled:a1", JSON.stringify(["word-count"])); });
+    const b = await secondDevice(server, async (h, store) => {
+      h.fetchFn = (() => Promise.resolve(new Response("down", { status: 503 }))) as typeof fetch;
+      store.write("ext_enabled:a1", JSON.stringify(["word-count"]));
+    });
     expect(b.store.read("ext_enabled:a1")).toBeNull();
     await b.store.flush();
     const sent = await b.store.api.me();
@@ -750,7 +801,7 @@ describe("install, enable, disable, uninstall", () => {
 
   it("refuses an index entry whose manifest claims another id", async () => {
     const { host } = await workspace();
-    await expect(host.install({ id: "other", name: "Other", url: "word-count/", description: "", author: "", version: null })).rejects.toThrow(/lists other but its manifest says word-count/);
+    await expect(host.install({ id: "other", name: "Other", url: "word-count/", description: "", author: "", version: null, sha256: null })).rejects.toThrow(/lists other but its manifest says word-count/);
     expect(host.states()).toEqual([]);
   });
 });
