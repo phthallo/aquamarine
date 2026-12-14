@@ -1492,6 +1492,8 @@ button.notif { position: relative; padding-right: 32px; }
 /* Wraps the image so the selected-node outline goes around all of it. */
 .doc .rich .wikilink[data-embed]:has(> img.attachment-image) { display: inline-block; vertical-align: top; max-width: 100%; margin-bottom: 12px; background: none; padding: 0; border-radius: var(--radius); }
 .doc .rich a { color: var(--accent-text); }
+.doc .rich .note-link { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 2px; }
+.doc .rich .wikilink.missing, .doc .rich .note-link.missing { color: var(--ink-3); text-decoration-style: dashed; text-decoration-color: currentColor; }
 .doc .rich sup.footnote-ref { color: var(--link); font-size: 0.75em; line-height: 0; }
 .doc .rich .footnote-def { display: flex; gap: 6px; align-items: baseline; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 8px; }
 .doc .rich .footnote-label { color: var(--link); font-size: 0.75em; flex: none; }

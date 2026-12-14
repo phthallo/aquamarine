@@ -61,9 +61,26 @@ function titleDay(title) {
   return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
 }
 
-// Links as their words: the alias, else a daily note's day as "21 Nov"
-// (with the year when it isn't this year's), else the title. A bare link
-// to a daily note right after its day in words adds nothing.
+// How the workspace writes dates (workspace.dateFormat); the view reads it
+// before each draw.
+let dateFormat = "day_month";
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const two = (n) => String(n).padStart(2, "0");
+
+// A day as the app writes it in running text: "21 Nov" or "Nov 21", with
+// the year when it isn't this year's; the numeric formats always have it.
+function dayLabel(day) {
+  const [d, m, y] = [day.getDate(), day.getMonth(), day.getFullYear()];
+  if (dateFormat === "dmy") return `${two(d)}/${two(m + 1)}/${y}`;
+  if (dateFormat === "mdy") return `${two(m + 1)}/${two(d)}/${y}`;
+  if (dateFormat === "iso") return `${y}-${two(m + 1)}-${two(d)}`;
+  const label = dateFormat === "month_day" ? `${SHORT_MONTHS[m]} ${d}` : `${d} ${SHORT_MONTHS[m]}`;
+  return y === new Date().getFullYear() ? label : `${label} ${y}`;
+}
+
+// Links as their words: the alias, else a daily note's day in the
+// workspace's date format, else the title. A bare link to a daily note
+// right after its day in words adds nothing.
 function linkWords(text) {
   return text.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, title, alias, at, all) => {
     if (alias?.trim()) return alias.trim();
@@ -74,9 +91,7 @@ function linkWords(text) {
     const dm = DAY_MONTH.exec(before);
     const md = MONTH_DAY.exec(before);
     if (same(dm, dm?.[1], dm?.[2], dm?.[3]) || same(md, md?.[2], md?.[1], md?.[3])) return "\0";
-    const options = { day: "numeric", month: "short" };
-    if (day.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
-    return day.toLocaleDateString(undefined, options);
+    return dayLabel(day);
   }).replace(/\s*\0/g, "");
 }
 
@@ -126,7 +141,7 @@ function sorted(notes, section) {
 // The note's first paragraph, or null while its body is still to come.
 function paragraphOf(note) {
   const known = paragraphs.get(note.id);
-  return known && known.at === note.updated_at ? known : null;
+  return known && known.at === note.updated_at && known.dates === dateFormat ? known : null;
 }
 
 // Reads the bodies of `notes` that have no current paragraph, waiting at
@@ -135,7 +150,7 @@ function readParagraphs(notes) {
   const reads = notes.filter((n) => n && !n.locked && !paragraphOf(n)).map((note) => {
     if (!reading.has(note.id)) {
       reading.set(note.id, aquamarine.notes.get(note.id).then((page) => {
-        if (page.body != null) paragraphs.set(note.id, { at: page.updated_at, text: firstParagraph(page.body), long: page.body.length > MEMORY_LIMIT });
+        if (page.body != null) paragraphs.set(note.id, { at: page.updated_at, dates: dateFormat, text: firstParagraph(page.body), long: page.body.length > MEMORY_LIMIT });
       }, () => {}).finally(() => reading.delete(note.id)));
     }
     return reading.get(note.id);
@@ -414,12 +429,15 @@ aquamarine.views.register({
     }
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
-    const [notes, old, status, saved] = await Promise.all([
+    const [notes, old, status, saved, dates] = await Promise.all([
       aquamarine.notes.list(),
       oldRecords().catch(() => none),
       aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
-      aquamarine.settings.get()
+      aquamarine.settings.get(),
+      // An app from before workspace.dateFormat has no such method.
+      Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month")
     ]);
+    dateFormat = dates;
     fileNewPages(notes, status);
     await readParagraphs([memoryNote(notes), ...notes.filter(isPage)]);
     return indexPage(notes, old, status, unreadPages(status, saved));

@@ -40,6 +40,7 @@
         "week_start": "monday",
         "time_format": "24h",
         "date_format": "day_month",
+        "link_style": "wikilink",
         "work_start": "09:00",
         "work_end": "17:00",
         "work_days": [

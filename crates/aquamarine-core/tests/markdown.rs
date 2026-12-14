@@ -418,7 +418,7 @@ fn references_render_as_reference_links() {
 /// closer must not each be read to the end of the text.
 #[test]
 fn openers_without_a_closer_are_read_once() {
-    for opener in ["[[a", "[a", "![[a|"] {
+    for opener in ["[[a", "[a", "![[a|", "[a](<", "![a](b.md \""] {
         let source = opener.repeat(60_000);
         let started = std::time::Instant::now();
         assert!(parse(&source).wikilinks().is_empty());

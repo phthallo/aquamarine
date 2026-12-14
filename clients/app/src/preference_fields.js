@@ -44,6 +44,7 @@ export const PREFERENCE_GROUPS = [
       { key: "timezone", label: "Timezone", type: "timezone" },
       { key: "time_format", label: "Clock", type: "segment", options: [["24h", "24-hour"], ["12h", "12-hour"]] },
       { key: "date_format", label: "Dates", type: "select", options: [["day_month", "4 Nov 2026"], ["month_day", "Nov 4 2026"], ["dmy", "04/11/2026"], ["mdy", "11/04/2026"], ["iso", "2026-11-04"]] },
+      { key: "link_style", label: "Link style", type: "select", hint: "How links to notes are written. Links already in notes stay as they are.", options: [["wikilink", "Wikilinks [[Note]]"], ["markdown", "Markdown links [text](note.md)"]] },
       { key: "week_start", label: "Week starts", type: "segment", options: [["monday", "Monday"], ["sunday", "Sunday"]] },
       { key: "focus_minutes", label: "Focus length", type: "number", min: 5, max: 240, unit: "min" },
       { key: "default_task_minutes", label: "Default task length", type: "number", min: 5, max: 240, unit: "min" },

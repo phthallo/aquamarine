@@ -3,7 +3,7 @@ import { Portal } from "solid-js/web";
 import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
-import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
+import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { slashAt, slashHint } from "../editor/slash";
@@ -16,6 +16,7 @@ import { NodeSelection, TextSelection } from "prosemirror-state";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { CaretMenu, stepIndex } from "./caret_menu";
+import { noteLinkMarkdown } from "../note_links";
 import { IconButton } from "~/ui/icon-button";
 import { COARSE, useMedia } from "~/ui/responsive";
 import { noteTitle } from "~/format";
@@ -121,6 +122,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       if (!view) return;
       const { tr } = view.state;
       if (link.kind === "wikilink") tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw: link.markdown }));
+      else if (link.kind === "notelink") tr.replaceWith(from, to, schema.text(link.text, [schema.marks.link.create({ href: link.href })]));
       else if (link.kind === "reference") tr.replaceWith(from, to, schema.nodes.reference.create({ raw: link.markdown, href: link.href, label: link.label }));
       else tr.insertText(link.markdown, from, to);
       view.dispatch(markPulse(tr).scrollIntoView());
@@ -129,9 +131,12 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       if (!view) return;
       let at: number | null = null;
       let size = 0;
+      // A Markdown link is held as its words with a link mark.
+      const href = /\]\(([^)]*)\)$/.exec(markdown)?.[1];
       view.state.doc.descendants((node, pos) => {
         if (at != null) return false;
         if ((node.type === schema.nodes.wikilink || node.type === schema.nodes.reference) && node.attrs.raw === markdown) { at = pos; size = node.nodeSize; return false; }
+        if (href && node.isText && node.marks.some((m) => m.type === schema.marks.link && m.attrs.href === href)) { at = pos; size = node.nodeSize; return false; }
         if (node.isText && node.text!.includes(markdown)) { at = pos + node.text!.indexOf(markdown); size = markdown.length; }
         return true;
       });
@@ -171,12 +176,12 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   });
 
   props.suggestRef?.(suggestions.openAtCaret);
-  const options = { placeholder: "Start writing", plugins: [richSuggestions(suggestions.hooks), slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } })] };
+  const options = { placeholder: "Start writing", exists: (title: string) => props.exists(title), plugins: [richSuggestions(suggestions.hooks), slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } })] };
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
     if (claim === WIKILINK_CLAIM) {
-      view.dispatch(markPulse(view.state.tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw: `[[${match.title}]]` }))).scrollIntoView());
+      view.dispatch(markPulse(view.state.tr.replaceWith(from, to, noteLinkNode(match.title))).scrollIntoView());
       view.focus();
       return;
     }
@@ -270,7 +275,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     else if (!linkTyped().trim()) applyLink("");
   }
 
-  // The selected text, or the link the cursor is in, as a [[link]] to `title`.
+  // The selected text, or the link the cursor is in, as a link to `title`.
   function applyNote(title: string) {
     if (!view) return;
     const { state } = view;
@@ -278,8 +283,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const from = range?.from ?? state.selection.from;
     const to = range?.to ?? state.selection.to;
     const text = state.doc.textBetween(from, to, " ", "").trim();
-    const raw = text && text.toLowerCase() !== title.toLowerCase() && !/[[\]|]/.test(text) ? `[[${title}|${text}]]` : `[[${title}]]`;
-    view.dispatch(markPulse(state.tr.replaceWith(from, to, schema.nodes.wikilink.create({ raw }))));
+    view.dispatch(markPulse(state.tr.replaceWith(from, to, noteLinkNode(title, text))));
     setLinking(null);
     view.focus();
   }
@@ -723,7 +727,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
   props.suggestRef?.(suggestions.openAtCaret);
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
-    const insert = claim === WIKILINK_CLAIM ? `[[${match.title}]]` : `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
+    const insert = claim === WIKILINK_CLAIM ? noteLinkMarkdown(match.title) : `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
     view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.complete" });
     view.focus();
   });

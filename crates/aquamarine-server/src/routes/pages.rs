@@ -841,8 +841,33 @@ async fn current_tags(conn: &mut PgConnection, page: Uuid) -> Result<Vec<Uuid>, 
     .await?)
 }
 
+/// A note's title as its file in the workspace folder is named, lowercased
+/// (`file_name` in aquamarine-core), for links that name the file.
+const FILE_NAME: &str = "LOWER(BTRIM(TRANSLATE(title, '\\/:*?\"<>|', '---------')))";
+
+/// SQL that holds when the note in `pages` is the one the lowercased link
+/// name `key` goes to: by title or alias, then by file name, then either
+/// without a trailing " (N)", which the workspace folder adds to a second
+/// file of the same name.
+pub(crate) fn link_match(key: &str) -> String {
+    let plain = format!("regexp_replace({key}, ' \\(\\d+\\)$', '')");
+    format!(
+        "(LOWER(title) = {key} OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = {key}) \
+         OR {FILE_NAME} = {key} OR LOWER(title) = {plain} OR {FILE_NAME} = {plain})"
+    )
+}
+
+/// The order of [`link_match`]'s ways of matching, best first.
+pub(crate) fn link_rank(key: &str) -> String {
+    format!(
+        "CASE WHEN LOWER(title) = {key} OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = {key}) \
+         THEN 0 WHEN {FILE_NAME} = {key} THEN 1 ELSE 2 END"
+    )
+}
+
 /// `Page#refresh_links`: a link row to the first active note titled or
-/// aliased as each `[[link]]`, by id as `.first` orders them.
+/// aliased as each `[[link]]`, by id as `.first` orders them, or whose file
+/// a Markdown link names.
 async fn refresh_links(
     conn: &mut PgConnection,
     account: Uuid,
@@ -859,12 +884,13 @@ async fn refresh_links(
     };
     let mut targets: Vec<Uuid> = Vec::new();
     if !titles.is_empty() {
-        let found: Vec<Option<Uuid>> = sqlx::query_scalar(
+        let found: Vec<Option<Uuid>> = sqlx::query_scalar(&format!(
             "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
-             AND (LOWER(title) = t.title OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = t.title)) \
-             ORDER BY id LIMIT 1) \
+             AND {} ORDER BY {}, id LIMIT 1) \
              FROM unnest($2::text[]) WITH ORDINALITY t(title, n) ORDER BY n",
-        )
+            link_match("t.title"),
+            link_rank("t.title"),
+        ))
         .bind(account)
         .bind(&titles)
         .fetch_all(&mut *conn)

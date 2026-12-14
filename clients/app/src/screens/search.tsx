@@ -247,7 +247,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       <Show when={error()}><LoadState error={error()} retry={() => retry()} /></Show>
       <Show when={answer()}>{(a) => (
         <>
-          <article class="prose ask-answer" innerHTML={render(a().answer, { remoteImages: "drop" })} />
+          <article class="prose ask-answer" innerHTML={render(a().answer, { remoteImages: "drop", dates: true })} />
           <Show when={a().sources.length}>
             <section class="section">
               <h2>Sources</h2>
