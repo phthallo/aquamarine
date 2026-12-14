@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("mcp/scopes", scopes),
     case("mcp/tool-calls", tool_calls),
     case("mcp/tasks-list-limit", tasks_list_limit),
+    case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case("mcp/resources", resources),
@@ -438,6 +439,69 @@ fn tasks_list_limit(env: &Env) -> Outcome {
     let listed = structured(&call_tool(&ws, "tasks_list", json!({}))?)?;
     if listed["items"].as_array().map(Vec::len) != Some(3) {
         return Err(format!("tasks_list answered {}", excerpt(&listed)));
+    }
+    Ok(())
+}
+
+/// `tasks_list` with `date`, and `to`, lists the tasks scheduled or due on
+/// those days, so a task due with no time is in a week's list.
+fn tasks_list_days(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Check prod deploy", "scheduled_at": "2026-12-15T09:30:00Z" }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Merge widgets branch", "due_on": "2026-12-16" }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Book flights", "due_on": "2027-01-04" }),
+    )?;
+    ws.create("/tasks", json!({ "title": "Someday" }))?;
+    // [arguments, titles listed]
+    let cases: [(Value, &[&str]); 5] = [
+        (json!({ "date": "2026-12-15" }), &["Check prod deploy"]),
+        (json!({ "date": "2026-12-16" }), &["Merge widgets branch"]),
+        (
+            json!({ "date": "2026-12-14", "to": "2026-12-20" }),
+            &["Check prod deploy", "Merge widgets branch"],
+        ),
+        (
+            json!({ "date": "2026-12-16", "to": "2026-12-16" }),
+            &["Merge widgets branch"],
+        ),
+        (json!({ "date": "2026-12-17", "to": "2026-12-31" }), &[]),
+    ];
+    for (arguments, titles) in cases {
+        let listed = structured(&call_tool(&ws, "tasks_list", arguments.clone())?)?;
+        let mut got: Vec<&str> = listed["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["title"].as_str())
+            .collect();
+        got.sort_unstable();
+        let mut want = titles.to_vec();
+        want.sort_unstable();
+        if got != want {
+            return Err(format!("tasks_list {arguments}: {got:?}"));
+        }
+    }
+    for arguments in [
+        json!({ "date": "2026-12-16", "to": "2026-12-15" }),
+        json!({ "date": "2026-12-01", "to": "2027-01-04" }),
+    ] {
+        let resp = call_tool(&ws, "tasks_list", arguments.clone())?;
+        resp.same("/result/isError", json!(true))?;
+        let text = resp
+            .at("/result/content/0/text")
+            .as_str()
+            .unwrap_or_default();
+        if !text.contains("to must be on or after date, at most 31 days later") {
+            return Err(format!("tasks_list {arguments} answered {text:?}"));
+        }
     }
     Ok(())
 }
