@@ -749,25 +749,34 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side .head .workspace { flex: 1; min-width: 0; padding: 6px 8px; }
 .side .head .icon-btn { position: relative; width: 28px; height: 28px; flex: none; color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .side .head .icon-btn:hover { color: var(--ink); } }
+/* The unread count: a quiet pill off the bell's top-right corner, placed from
+   the button's centre so it clears the 16px glyph at any button size. */
 .side .head .icon-btn .dot {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 14px;
-  height: 14px;
+  top: calc(50% - 13px);
+  left: calc(50% + 5px);
+  min-width: 13px;
+  height: 13px;
   padding: 0 3px;
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: var(--text-2xs);
-  line-height: 14px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--surface-2);
+  color: var(--accent-text);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Desktop: the workspace name has a row of its own, the buttons a row under it. */
-.side .head.stacked { flex-wrap: wrap; }
+.side .head.stacked { flex-wrap: wrap; column-gap: 0; }
 .side .head.stacked .workspace { flex-basis: 100%; }
+/* Each glyph gets the nav rows' inset on both sides, so the first lines up
+   with the logo and the nav glyphs below. */
+.side .head.stacked .icon-btn { width: calc(16px + 2 * var(--space)); }
+/* Touch buttons are 44px wide, so the first one moves back by the extra inset. */
+@media (pointer: coarse) { .side .head.stacked > .workspace + .icon-btn { margin-left: calc(var(--space) - 14px); } }
 .workspace-menu { width: 260px; max-height: 60vh; overflow-y: auto; padding: 6px; }
 .workspace-menu .workspace-list button { margin: 0; padding: 8px; border: 0; background: none; }
 .workspace-menu .workspace-list button[aria-current] { font-weight: 600; }
