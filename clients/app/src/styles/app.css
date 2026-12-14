@@ -1855,6 +1855,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .secret .token { flex: 1; min-width: 0; }
 .settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
 /* Prose, so it reads in the body font and grows with what is written. */
+.settings textarea.css-editor { width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; tab-size: 2; field-sizing: content; min-height: 6lh; max-height: 30lh; resize: vertical; }
+.settings textarea.css-editor + .row-warning:empty { display: none; }
 .settings .row.block textarea.instructions { font-family: inherit; font-size: var(--text-sm); line-height: 1.5; field-sizing: content; min-height: 4lh; max-height: 24lh; resize: vertical; }
 .settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .settings .checks { justify-content: flex-end; }
