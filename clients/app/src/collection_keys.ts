@@ -419,8 +419,9 @@ export class CollectionKeys {
   // Seals a queued edit to this device's own key, for an edit it has no
   // collection key to seal; see heldAad. Never makes a device key.
   async sealHeld(account: string, collection: string, id: string, json: string): Promise<HeldForm> {
-    const device = (await this.deviceKeys.keys())[0];
-    if (!device) throw new Error("this device has no key");
+    // A key kept only in memory would be gone before the edit could be opened.
+    const device = (await this.deviceKeys.keys()).find((k) => k.durable);
+    if (!device) throw new Error("this device has no lasting key");
     const held = await cc.sealHeld(json, device.publicKey, cc.heldAad(account, collection, id, device.publicKey));
     return { ...held, device: device.publicKey };
   }

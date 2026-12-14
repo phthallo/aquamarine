@@ -6,10 +6,13 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages, grant } from "./account_key_fixture";
 
 // jsdom has no IndexedDB, where a browser keeps its device key across a
-// restart; one key store serves every Store here, as IndexedDB would.
+// restart; one key store serves every Store here, and its keys count as
+// lasting, as IndexedDB's would.
 vi.mock("../src/device_key", async (load) => {
   const actual = await load<typeof import("../src/device_key")>();
   const shared = actual.deviceKeys();
+  const keys = shared.keys.bind(shared);
+  shared.keys = async () => (await keys()).map((k) => ({ ...k, durable: true }));
   return { ...actual, deviceKeys: () => shared };
 });
 
@@ -86,15 +89,18 @@ describe("encryption keys after a restart with no network", () => {
     }
   });
 
-  it("keeps an edit this device has no key for sealed to the device key, and sends it once the key arrives", async () => {
+  const outboxText = (storage: ReturnType<typeof memoryStorage>) =>
+    Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:"));
+
+  // An edit to the synced note after another device moved the notes to a new
+  // key (version 2) it has not shared with this one, then the app restarted.
+  async function heldEdit() {
     const { storage, server, id, me, key } = await synced();
-    // Another device moved the notes to a new key and has not shared it with this one.
     const newKey = cc.randomBytes(32);
     server.state.encrypted[CORE] = { pages: 2 };
     // One tab, reloaded: the second start reads the first one's outbox.
     const session = memoryStorage();
     const store = Store.load(storage, { fetch: server.fetch, session });
-    let again: Store | null = null;
     try {
       await store.refresh();
       await store.loadPage(id);
@@ -102,26 +108,71 @@ describe("encryption keys after a restart with no network", () => {
       await vi.waitFor(() => expect(store.keyWait(id)).toBe("waiting for this device's key"));
       await store.saveNow();
       expect(store.pages.get(id)?.body).toBe("Dinner with Carl");
-      expect(server.state.requests.some((r) => r.method === "PATCH" && r.path === `/pages/${id}`)).toBe(false);
-      expect(deviceText(storage)).not.toContain("Dinner with Carl");
-      const outbox = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:")).map((k) => storage.getItem(k)!);
-      expect(outbox.join()).toContain('"ephemeral_public_key"');
+    } finally {
       store.stop();
+    }
+    const restart = () => Store.load(storage, { fetch: server.fetch, session });
+    const share = async () => { server.state.grants.push(await grant("a1", CORE, "pages", newKey, key, me, key.id, 2)); };
+    const read = async (page: { id: string; ciphertext: string }) => JSON.parse(await cc.decrypt(newKey, page.ciphertext, cc.recordAad("a1", CORE, "pages", page.id, 2)));
+    return { storage, server, id, newKey, restart, share, read };
+  }
 
-      again = Store.load(storage, { fetch: server.fetch, session });
+  it("keeps an edit this device has no key for sealed to the device key, and sends it once the key arrives", async () => {
+    const { storage, server, id, restart, share, read } = await heldEdit();
+    expect(server.state.requests.some((r) => r.method === "PATCH" && r.path === `/pages/${id}`)).toBe(false);
+    expect(deviceText(storage)).not.toContain("Dinner with Carl");
+    expect(outboxText(storage).map((k) => storage.getItem(k)).join()).toContain('"ephemeral_public_key"');
+
+    const again = restart();
+    try {
       await again.refresh();
       await again.flush();
       expect(again.keyWait(id)).toBe("waiting for this device's key");
-      server.state.grants.push(await grant("a1", CORE, "pages", newKey, key, me, key.id, 2));
+      expect(again.pages.get(id)?.body).toBe("Dinner with Carl");
+      await share();
       await again.refresh();
-      await vi.waitFor(() => expect(again!.pending).toBe(0));
+      await vi.waitFor(() => expect(again.pending).toBe(0));
       expect(again.keyWait(id)).toBeNull();
       const stored = server.state.pages.find((p: { id: string }) => p.id === id);
       expect(stored.key_version).toBe(2);
-      expect(JSON.parse(await cc.decrypt(newKey, stored.ciphertext, cc.recordAad("a1", CORE, "pages", id, 2))).body).toBe("Dinner with Carl");
+      expect((await read(stored)).body).toBe("Dinner with Carl");
     } finally {
-      store.stop();
-      again?.stop();
+      again.stop();
+    }
+  });
+
+  it("keeps the other device's text as a conflict copy when a held edit is sent after the note changed", async () => {
+    const { server, id, newKey, restart, share, read } = await heldEdit();
+    const theirs = server.state.pages.find((p: { id: string }) => p.id === id);
+    Object.assign(theirs, {
+      ciphertext: await cc.encrypt(newKey, JSON.stringify({ title: "Diary", body: "Lunch moved to Friday" }), cc.recordAad("a1", CORE, "pages", id, 2)),
+      key_version: 2, updated_at: "2026-11-05T10:00:00Z"
+    });
+    await share();
+    const again = restart();
+    try {
+      await again.refresh();
+      await vi.waitFor(() => expect(again.pending).toBe(0));
+      const bodies = await Promise.all(server.state.pages.filter((p: { ciphertext?: string }) => p.ciphertext).map(async (p: { id: string; ciphertext: string }) => (await read(p)).body));
+      expect(bodies.sort()).toEqual(["Dinner with Carl", "Lunch moved to Friday"]);
+    } finally {
+      again.stop();
+    }
+  });
+
+  it("sends other writes when a held edit was kept for a device key this device no longer has", async () => {
+    const { storage, server, id, restart } = await heldEdit();
+    // The held edit now names another device key.
+    const other = (await cc.generateKeyPair()).publicKey;
+    for (const k of outboxText(storage)) storage.setItem(k, storage.getItem(k)!.replace(/"device":"[^"]+"/, `"device":"${other}"`));
+    const again = restart();
+    try {
+      await again.refresh();
+      again.createTask({ title: "Buy milk" });
+      await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Buy milk"));
+      expect(again.keyWait(id)).toBe("waiting for this device's key");
+    } finally {
+      again.stop();
     }
   });
 

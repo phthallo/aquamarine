@@ -68,10 +68,9 @@ describe("workspace switch and encryption keys", () => {
       .filter((k) => k === "snapshot" || k.startsWith("outbox:"))
       .map((k) => storage.getItem(k));
     expect(JSON.stringify(kept)).not.toContain("Dinner with Bob");
-    // Kept sealed to the device key until the keys load, not dropped.
+    // Held in memory until the keys load, not dropped: this device key lives only in memory.
     expect(store.pending).toBe(1);
-    expect(JSON.stringify(kept)).toContain("ephemeral_public_key");
-    expect(store.withheld).toBe(false);
+    expect(store.withheld).toBe(true);
     store.stop();
   });
 

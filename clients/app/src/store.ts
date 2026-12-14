@@ -769,12 +769,14 @@ export class Store extends EventTarget {
   // A refused create, a write held for this device's key, or a write naming
   // a record either is about.
   private waitsOnDraft(e: Entry, drafts = this.draftIds()) {
-    return e.refused != null || names(e).some((id) => typeof id === "string" && drafts.has(id));
+    return e.refused != null || this._unopenable.has(e) || names(e).some((id) => typeof id === "string" && drafts.has(id));
   }
   // The ids of records with an edit held for this device's key.
   private keyWaitIds() {
-    return new Set(this.outbox.flatMap((e) => (e.refused === KEY_WAIT && "id" in e && typeof e.id === "string" ? [e.id] : [])));
+    return new Set(this.outbox.flatMap((e) => ((e.refused === KEY_WAIT || this._unopenable.has(e)) && "id" in e && typeof e.id === "string" ? [e.id] : [])));
   }
+  // Writes kept sealed to a device key this device could not open them with.
+  private _unopenable = new WeakSet<Entry>();
   // Why the latest edit to `id` is not saved yet, while it is held for this device's key.
   keyWait(id: string): string | null {
     return this.keyWaitIds().has(id) ? KEY_WAIT : null;
@@ -2212,7 +2214,15 @@ export class Store extends EventTarget {
     const generation = this._generation;
     // Writes kept from before go first; until they are read, nothing is sent.
     if (this._outboxKey == null || this.keychainLocked) return;
-    await this.releaseKeyWaits();
+    // Not awaited when nothing waits: the first write goes out before anything else can run.
+    // Writes kept for the device key open first, so their notes show them while they wait.
+    if (this.outbox.some((e) => e.sealed?.device && !this._unopenable.has(e))) {
+      await this._opening;
+      await this.openSaved();
+      if (this.stale(generation)) return;
+      for (const e of this.outbox) if (e.sealed?.device) this._unopenable.add(e);
+    }
+    if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
     while (!this.stale(generation) && !this._flushHalted) {
       const drafts = new Set([...this.draftIds(), ...this.keyWaitIds()]);
       const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts));
@@ -2224,6 +2234,12 @@ export class Store extends EventTarget {
         await this.openSaved();
       }
       if (this.stale(generation)) return;
+      // Kept for a device key this device no longer has: it waits, with the
+      // writes to its record, and the others go on.
+      if (entry.sealed?.device) {
+        this._unopenable.add(entry);
+        continue;
+      }
       if (entry.sealed) return;
       if (isCreate(entry) && !entry.tried) {
         entry.tried = true;
@@ -4361,10 +4377,13 @@ export class Store extends EventTarget {
     };
     // A page or event whose text fails to seal is saved without it, marked
     // to be left out on restore; the server still has it.
+    // A note with a write held for this device's key keeps its text sealed
+    // to the device key, so it shows that text again after a restart.
+    const held = new Set(data.outbox.flatMap((e) => (e.refused === KEY_WAIT && "id" in e ? [e.id] : [])));
     for (const page of data.pages) {
       if (page.locked) continue;
       const loaded = page.body != null;
-      add(page, "pages", page.id, { title: page.title, body: page.body ?? "" }, (form) => ({ ...withoutText(page, PAGE_FIELDS), sealed: { ...form, loaded } }), { ...withoutText(page, PAGE_FIELDS), text_dropped: true });
+      add(page, "pages", page.id, { title: page.title, body: page.body ?? "" }, (form) => ({ ...withoutText(page, PAGE_FIELDS), sealed: { ...form, loaded } }), { ...withoutText(page, PAGE_FIELDS), text_dropped: true }, held.has(page.id) ? account ?? undefined : undefined);
     }
     const days = [...(data.today ? [{ events: data.today.events }] : []), ...data.calendars.flatMap(([, c]) => c.days)];
     for (const event of days.flatMap((d) => d.events)) {
@@ -4491,7 +4510,7 @@ export class Store extends EventTarget {
     const ready = await keys.ready().then(() => true, () => false);
     if (this.stale(generation) || !account) return;
     const days = () => [...(this.today ? [{ events: this.today.events }] : []), ...[...this.calendars.values()].flatMap((c) => c.days)];
-    const pages = ready ? [...this.pages.values()].filter((p) => this._unopened.has(p)) : [];
+    const pages = [...this.pages.values()].filter((p) => this._unopened.has(p) && (ready || this._unopened.get(p)!.device));
     const events = ready ? [...new Set(days().flatMap((d) => d.events).filter((e) => this._unopened.has(e)))] : [];
     const entries = this.outbox.filter((e) => e.sealed && (ready || e.sealed.device));
     if (!ready && !entries.length) return;
