@@ -148,6 +148,20 @@ describe("calendar widget", () => {
     expect([...container.querySelectorAll(".cal-grid button.busy")].map((b) => [b.querySelector(".n")!.textContent, b.querySelector(".cal-items")?.textContent])).toEqual([["4", "Dig"], ["12", "Dentist"]]);
     done();
   });
+
+  // This week's range follows the workspace's today, which the store holds.
+  it("fetches events again for a sync, not for every other store change", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { store, done } = await mountWidget("week", { today: "2026-11-03" });
+    const calendar = vi.spyOn(store, "calendar");
+    store.dispatchEvent(new Event("change"));
+    store.dispatchEvent(new Event("change"));
+    expect(calendar).not.toHaveBeenCalled();
+    store.syncedAt = new Date("2026-11-03T07:05:00Z");
+    store.dispatchEvent(new Event("change"));
+    expect(calendar).toHaveBeenCalledTimes(1);
+    done();
+  });
 });
 
 describe("routine widget", () => {
