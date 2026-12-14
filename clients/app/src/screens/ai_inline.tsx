@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { Check, X } from "lucide-solid";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -8,7 +8,7 @@ import { Decide, ProposalRow } from "~/ui/proposal-row";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
-import { extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type Verb } from "../ai_session";
+import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type Verb } from "../ai_session";
 import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
 import { PRIORITIES } from "./task_editor";
 import { todayDate } from "./tasks";
@@ -65,8 +65,14 @@ function placeOf(store: Store, action: AiAction): { path?: string; task?: string
 // Reveals the change on this screen, or opens the screen it lives on and
 // reveals it there. Answers false when it has no place to go.
 export function showChange(store: Store, nav: Pick<Nav, "go" | "task" | "page">, action: AiAction) {
-  if (revealOnScreen(action)) return true;
   const place = placeOf(store, action);
+  // A task already saved opens in its editor, as a list row does; the row
+  // found on screen may be the one clicked.
+  if (action.status === "applied" && place?.task) {
+    nav.task(place.task);
+    return true;
+  }
+  if (revealOnScreen(action)) return true;
   if (!place) return false;
   if (place.task) nav.task(place.task);
   else if (place.page) nav.page(place.page);
@@ -103,7 +109,8 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
   );
 }
 
-// Accept all and Dismiss all over the proposals shown in one place. Given
+// Add all (or the verb all the changes share) and Dismiss all over the
+// proposals shown in one place. Given
 // `nav`, the label goes to the changes, the next one on each click; a
 // change no screen shows opens the list of changes instead.
 export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; label?: string; nav?: Pick<Nav, "go" | "task" | "page"> }) {
@@ -144,11 +151,46 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
         <Show when={props.actions.length && !running() && !failed()}>
           <span class="ai-decide">
-            <Button variant="outline" size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>Accept all</Button>
+            <Button variant="outline" size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "apply")}>{allVerb(props.actions)}</Button>
             <Button variant="ghost" size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>Dismiss all</Button>
           </span>
         </Show>
       </div>
+    </Show>
+  );
+}
+
+// On a phone: "2 to review" above the bottom bar while no waiting change's
+// row is in view. It scrolls to the first change's row, going to the screen
+// that shows it, or opens the AI when no screen does.
+export function ReviewBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; openAi: () => void }) {
+  const store = useStore(props.store);
+  const [rowsInView, setRowsInView] = createSignal(false);
+  const check = () => {
+    const bottom = window.innerHeight - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bnav-h")) || 0);
+    setRowsInView([...document.querySelectorAll(".content [data-ai-action]")].some((row) => {
+      const r = row.getBoundingClientRect();
+      return r.height > 0 && r.bottom > 0 && r.top < bottom;
+    }));
+  };
+  let frame = 0;
+  const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(check); };
+  createEffect(on(store, schedule));
+  document.addEventListener("scroll", schedule, true);
+  window.addEventListener("hashchange", schedule);
+  onCleanup(() => {
+    cancelAnimationFrame(frame);
+    document.removeEventListener("scroll", schedule, true);
+    window.removeEventListener("hashchange", schedule);
+  });
+  const count = () => store().ai.proposals.length;
+  const go = () => {
+    const waiting = store().ai.proposals;
+    if (!waiting.some((a) => revealOnScreen(a)) && !waiting.some((a) => showChange(props.store, props.nav, a))) props.openAi();
+  };
+  return (
+    <Show when={count() && !rowsInView()}>
+      <button type="button" class="ai-review-bar" data-ai-ui onClick={go}>{count()} to review</button>
     </Show>
   );
 }

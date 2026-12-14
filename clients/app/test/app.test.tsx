@@ -160,8 +160,7 @@ describe("app", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await wait();
-    expect(heading(container)).toBe("Appearance");
+    await vi.waitFor(() => expect(heading(container)).toBe("Appearance"));
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(heading(container)).toBe("Projects");
@@ -186,8 +185,7 @@ describe("app", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await wait();
-    expect(heading(container)).toBe("Welcome, Ada");
+    await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
     expect(container.querySelector("input[type=time]")).toBeNull();
     fireEvent.click(button(container, "Change days, time zone or week start"));
     fireEvent.click(button(container, "12-hour"));

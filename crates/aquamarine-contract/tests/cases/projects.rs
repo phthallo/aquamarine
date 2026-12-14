@@ -18,7 +18,12 @@ pub const CASES: &[Case] = &[
 
 /// A project written straight to the database, so the list can be checked
 /// without the write routes.
-fn seed(ws: &Workspace, name: &str, position: i32, archived: bool) -> Result<Uuid, String> {
+pub(super) fn seed(
+    ws: &Workspace,
+    name: &str,
+    position: i32,
+    archived: bool,
+) -> Result<Uuid, String> {
     ws.env.insert(
         sqlx::query("INSERT INTO projects (account_id, name, color, keyword, position, archived_at, created_at, updated_at) VALUES ($1, $2, 'green', $3, $4, CASE WHEN $5 THEN now() END, now(), now()) RETURNING id")
             .bind(ws.account_id)

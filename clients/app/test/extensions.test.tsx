@@ -32,7 +32,8 @@ import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
-import { Extensions, watchAutoEnable } from "../src/screens/settings/extensions";
+import { Extensions } from "../src/screens/settings/extensions";
+import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 
@@ -2737,7 +2738,7 @@ describe("note references", () => {
     expect(document.querySelector(".suggest-menu")?.textContent).toContain("Same as Meet Alice");
     choose("Link");
     // The task link takes the whole clause, and Alice goes onto the task.
-    expect(view.state.doc.toString()).toBe("[Meet Alice](aquamarine:aquamarine/task-t9)\n");
+    expect(view.state.doc.toString()).toBe("[meet with @Alice on friday](aquamarine:aquamarine/task-t9)\n");
     expect(store.tasks.get("t9")!.record_refs).toEqual([`people/${alice}`]);
     // Words linked to the task are not offered as a new task again.
     await new Promise((r) => setTimeout(r, 100));

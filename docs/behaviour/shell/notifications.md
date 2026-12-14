@@ -64,7 +64,7 @@ The row does not become unread again once read; there is no "mark as unread" in 
 
 ## Status notes
 
-- A note shows at the bottom of the window for 2.5 seconds. Errors and warnings stay for 6 seconds. A note with a button, such as Undo, stays 8 seconds.
+- A note shows at the bottom of the window for 2.5 seconds; on a phone it is a strip along the top edge that moves the screen, and any full-screen sheet, down by its height while it shows, so it never covers a field, the bottom bar, the keyboard or the toolbar docked above it. Errors and warnings stay for 6 seconds. A note with a button, such as Undo, stays 8 seconds.
 - One note at a time; a new note replaces the old one.
 - An action that fails without a message shows "That didn't work. Try again."
 - A write the server refuses shows its message as an error note.

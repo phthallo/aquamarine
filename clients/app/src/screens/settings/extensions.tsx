@@ -10,7 +10,7 @@ import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
-import { hostFor, manifestChanges, type AutoEnable, type ExtensionHost, type ExtensionState } from "../../extensions/host";
+import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
 import { chosenOption, effectiveScopes, narrowScope, type IndexEntry, type Manifest } from "../../extensions/manifest";
 
 // Scopes that reach beyond the family name suggests.
@@ -95,31 +95,6 @@ export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
 async function changeScopes(host: ExtensionHost, manifest: Manifest) {
   const choice = await chooseScopes(host, manifest, `Change what ${manifest.name} can reach?`, "Save");
   if (choice && choice !== host.choiceOf(manifest.id)) await attempt(() => host.setScopeChoice(manifest.id, choice));
-}
-
-// Notes the extensions that turned on by themselves, with a way to turn
-// them off, or else one that waits for the enable prompt. The status line
-// holds one note, so the events of one load share it.
-export function watchAutoEnable(host: ExtensionHost) {
-  let waiting: AutoEnable[] = [];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  host.addEventListener("auto-enable", (e) => {
-    waiting.push((e as CustomEvent<AutoEnable>).detail);
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const shown = waiting;
-      waiting = [];
-      const on = shown.filter((d) => d.enabled);
-      if (on.length) {
-        const names = on.map((d) => d.name);
-        const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-        note(`${list} turned on from your other devices`, "", { label: "Turn off everywhere", run: () => { for (const d of on) void attempt(() => host.disable(d.id)); } });
-        return;
-      }
-      const manifest = host.installed.get(shown[0].id)?.manifest;
-      if (manifest) note(`Turn on ${manifest.name} here too?`, "", { label: "Review", run: () => void confirmEnable(host, manifest) });
-    }, 300);
-  });
 }
 
 // Marks an extension that ships with Aquamarine, from the server's own index.
