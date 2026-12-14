@@ -188,7 +188,7 @@ describe("install, enable, disable, uninstall", () => {
 
     await host.uninstall("word-count");
     expect(host.states()).toEqual([]);
-    expect(store.read("ext:word-count")).toBeNull();
+    expect(store.read("ext:a1:word-count")).toBeNull();
   });
 
   it("lets a plain member neither install, enable nor uninstall an extension in Settings", async () => {
@@ -283,8 +283,8 @@ describe("install, enable, disable, uninstall", () => {
     await host.enable("word-count");
     expect(host.updates(entries)).toEqual([]);
 
-    const saved = JSON.parse(store.read("ext:word-count")!);
-    store.write("ext:word-count", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.9.0" } }));
+    const saved = JSON.parse(store.read("ext:a1:word-count")!);
+    store.write("ext:a1:word-count", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.9.0" } }));
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     const [update] = again.updates(entries);
@@ -301,8 +301,8 @@ describe("install, enable, disable, uninstall", () => {
     const entries = await host.index();
     const people = entries.find((e) => e.id === "people")!;
     await host.install(people);
-    const saved = JSON.parse(store.read("ext:people")!);
-    store.write("ext:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "1.0.0", scopes: ["write:tasks"] } }));
+    const saved = JSON.parse(store.read("ext:a1:people")!);
+    store.write("ext:a1:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "1.0.0", scopes: ["write:tasks"] } }));
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     await again.enable("people");
@@ -339,8 +339,8 @@ describe("install, enable, disable, uninstall", () => {
     const people = entries.find((e) => e.id === "people")!;
     await host.install(people);
     await host.enable("people");
-    const saved = JSON.parse(store.read("ext:people")!);
-    store.write("ext:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.9.0" } }));
+    const saved = JSON.parse(store.read("ext:a1:people")!);
+    store.write("ext:a1:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.9.0" } }));
     store.write("ext_registered:a1:people", "0.9.0");
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
@@ -351,7 +351,7 @@ describe("install, enable, disable, uninstall", () => {
 
     await expect(again.install(people)).rejects.toThrow(/refused People/);
     expect(again.states()[0]).toMatchObject({ id: "people", enabled: true, manifest: { version: "0.9.0" } });
-    expect(JSON.parse(store.read("ext:people")!).manifest.version).toBe("0.9.0");
+    expect(JSON.parse(store.read("ext:a1:people")!).manifest.version).toBe("0.9.0");
   });
 
   it("offers updates only from the index a copy came from, and installs another index's copy with no token", async () => {
@@ -390,8 +390,8 @@ describe("install, enable, disable, uninstall", () => {
     const { store, host } = await workspace();
     const people = (await host.index()).find((e) => e.id === "people")!;
     await host.install(people);
-    const saved = JSON.parse(store.read("ext:people")!);
-    store.write("ext:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "1.0.0", scopes: ["write:tasks"], tools: [] } }));
+    const saved = JSON.parse(store.read("ext:a1:people")!);
+    store.write("ext:a1:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "1.0.0", scopes: ["write:tasks"], tools: [] } }));
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     await again.enable("people");
@@ -421,8 +421,8 @@ describe("install, enable, disable, uninstall", () => {
     const index = await host.index();
     for (const id of ["people", "recipes"]) {
       await host.install(index.find((e) => e.id === id)!);
-      const saved = JSON.parse(store.read(`ext:${id}`)!);
-      store.write(`ext:${id}`, JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1" } }));
+      const saved = JSON.parse(store.read(`ext:a1:${id}`)!);
+      store.write(`ext:a1:${id}`, JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1" } }));
     }
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
@@ -640,11 +640,11 @@ describe("install, enable, disable, uninstall", () => {
     await host.install(entry);
     await host.enable("personal", false, "people");
     await store.flush();
-    const saved = JSON.parse(store.read("ext:personal")!);
+    const saved = JSON.parse(store.read("ext:a1:personal")!);
     const { scopeChoices: _, ...before } = saved.manifest;
     const old = await secondDevice(server, async (_h, s) => {
-      s.write("ext_installed", JSON.stringify(["personal"]));
-      s.write("ext:personal", JSON.stringify({ ...saved, manifest: { ...before, version: "2.0.1", scopes: EVERY } }));
+      s.write("ext_installed:a1", JSON.stringify(["personal"]));
+      s.write("ext:a1:personal", JSON.stringify({ ...saved, manifest: { ...before, version: "2.0.1", scopes: EVERY } }));
       s.write("ext_registered:a1:personal", "2.0.1");
       s.write("ext_token:a1:personal", "tok-old");
       s.write("ext_scopes:a1:personal", JSON.stringify(EVERY));
@@ -664,9 +664,9 @@ describe("install, enable, disable, uninstall", () => {
     const { server, store, host } = await workspace();
     const entry = (await host.index()).find((e) => e.id === "personal")!;
     await host.install(entry);
-    const saved = JSON.parse(store.read("ext:personal")!);
+    const saved = JSON.parse(store.read("ext:a1:personal")!);
     const { scopeChoices: _, ...before } = saved.manifest;
-    store.write("ext:personal", JSON.stringify({ ...saved, manifest: { ...before, version: "2.0.1", scopes: EVERY } }));
+    store.write("ext:a1:personal", JSON.stringify({ ...saved, manifest: { ...before, version: "2.0.1", scopes: EVERY } }));
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     await again.enable("personal");
@@ -742,6 +742,33 @@ describe("the aquamarine object", () => {
     expect(await seeing.host.render("probe", "w", { route: "page/p1", pageId: "p1" })).toBe("page/p1");
   });
 
+  it("moves installs saved for the whole device into the workspace open when it loads", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const server = fakeServer({});
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    const host = new ExtensionHost(first, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    storage.setItem("ext_installed", JSON.stringify(["recipes"]));
+    storage.setItem("ext:recipes", storage.getItem("ext:a1:recipes")!);
+    storage.removeItem("ext:a1:recipes");
+    storage.removeItem("ext_installed:a1");
+    storage.setItem("ext_enabled:a3", JSON.stringify(["recipes"]));
+
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    expect(again.states().map((s) => s.id)).toEqual(["recipes"]);
+    expect([storage.getItem("ext_installed"), storage.getItem("ext:recipes")]).toEqual([null, null]);
+    // A workspace that had it turned on keeps it; others start without it.
+    expect([storage.getItem("ext_installed:a3"), storage.getItem("ext_installed:a2")]).toEqual(['["recipes"]', null]);
+    store.switchWorkspace("a2");
+    await settle();
+    expect(again.states()).toEqual([]);
+  });
+
   it("draws nothing for an icon name it does not know, including object built-ins", () => {
     const root = document.createElement("div");
     root.innerHTML = sanitizeWidget('<span data-icon="__proto__"></span><span data-icon="toString"></span><span data-icon="nope"></span>');
@@ -749,13 +776,15 @@ describe("the aquamarine object", () => {
     expect([...root.querySelectorAll("span")].map((s) => s.innerHTML)).toEqual(["", "", ""]);
   });
 
-  it("keeps tokens and settings per workspace and drops all of them on sign-out", async () => {
+  it("keeps installs, tokens and settings per workspace and drops tokens and settings on sign-out", async () => {
     const { host, store, server, call } = await running("", ["read:notes"]);
     expect(host.states()[0]).toMatchObject({ enabled: true, running: true });
     await call("settings.set", { city: "Lisbon" });
 
     store.switchWorkspace("a2");
     await settle();
+    expect(host.states()).toEqual([]);
+    await host.install((await host.index())[0]);
     expect(host.states()[0]).toMatchObject({ enabled: false, running: false });
     await host.enable("probe");
     expect(store.read("ext_token:a2:probe")).not.toBeNull();
@@ -787,9 +816,9 @@ describe("the aquamarine object", () => {
 
   it("does not start an extension whose manifest asks for more than it was granted", async () => {
     const { host, store, call } = await running("", ["read:notes"]);
-    const saved = JSON.parse(store.read("ext:probe")!);
+    const saved = JSON.parse(store.read("ext:a1:probe")!);
     saved.manifest.scopes = ["read:notes", "read:tasks"];
-    store.write("ext:probe", JSON.stringify(saved));
+    store.write("ext:a1:probe", JSON.stringify(saved));
     const again = new Store(store.storage, { fetch: store.fetchFn });
     await again.refresh();
     const host2 = new ExtensionHost(again, { fetch: host.fetchFn, sandbox: inlineSandbox });
@@ -2709,7 +2738,7 @@ describe("note references", () => {
     expect(document.querySelector(".suggest-menu")?.textContent).toContain("Same as Meet Alice");
     choose("Link");
     // The task link takes the whole clause, and Alice goes onto the task.
-    expect(view.state.doc.toString()).toBe("[Meet Alice](aquamarine:aquamarine/task-t9)\n");
+    expect(view.state.doc.toString()).toBe("[meet with @Alice on friday](aquamarine:aquamarine/task-t9)\n");
     expect(store.tasks.get("t9")!.record_refs).toEqual([`people/${alice}`]);
     // Words linked to the task are not offered as a new task again.
     await new Promise((r) => setTimeout(r, 100));

@@ -976,7 +976,7 @@ async fn starter_content(
     let starter = starter_for(uses);
     let mut start = String::from(
         "Pages hold notes. Link one with [[double brackets]], tag it with #tags.\n\n\
-         - Tasks live in the inbox until you plan them onto a day.\n\
+         - Tasks live in Lists until you plan them onto a day.\n\
          - Press ? anywhere for the keyboard shortcuts.\n",
     );
     if starter.work {

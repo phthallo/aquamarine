@@ -28,6 +28,7 @@ const CACHE_LIMIT = 300;
 const RATE_PAUSE = 60_000;
 const ERROR_PAUSE = 30_000;
 const SENTENCE_DONE = /[.!?]["')\]]?\s?$/;
+const LINE_MARKER = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?/;
 
 // "failed": an error other than a rate limit; a rate limit shows nothing,
 // and either asks again after its pause.
@@ -389,12 +390,16 @@ export class AiSuggester {
         const prev = this.previous.get(i);
         list = prev && prev.context === context ? carried(prev.text, block.text, prev.items) : [];
       }
+      // A span that takes in the line's list marker or checkbox starts after
+      // it, so linking the words keeps the checkbox.
+      const lead = block.text.match(LINE_MARKER)![0].length;
       for (const s of list) {
-        const text = block.text.slice(s.span[0], s.span[1]);
+        const start = s.span[0] < lead && s.span[1] > lead ? lead : s.span[0];
+        const text = block.text.slice(start, s.span[1]);
         const base = `ai|${s.kind}|${text.toLowerCase()}`;
         const n = seen.get(base) ?? 0;
         seen.set(base, n + 1);
-        out.push({ from: block.from + s.span[0], to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s, ...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
+        out.push({ from: block.from + start, to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s, ...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
       }
     });
     return out;

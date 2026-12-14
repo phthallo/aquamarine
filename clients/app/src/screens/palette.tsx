@@ -2,6 +2,7 @@ import { createSignal, createEffect, on, onCleanup, For, Show, type Component } 
 import { Dynamic } from "solid-js/web";
 import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes, type LucideProps } from "lucide-solid";
 import type { Store } from "../store";
+import { noteTitle } from "../format";
 import type { Nav } from "./shell";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { openEvent, openFoundRecord } from "./open_reference";
@@ -124,7 +125,7 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
         const r = await s.search(q);
         if (mine !== generation) return;
         setRemote([
-          ...r.pages.map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
+          ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
           ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(t.id) })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) })),
@@ -142,7 +143,7 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
   const recent = (): PaletteItem[] => {
     store();
     return recentRecords(s).map((row) => row.kind === "page"
-      ? { label: row.page.title || "Untitled", kind: "Recent", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id) }
+      ? { label: noteTitle(row.page), kind: "Recent", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id) }
       : { label: row.task.title, kind: "Recent", glyph: row.task.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(row.task.id) });
   };
   const items = (): PaletteItem[] => {

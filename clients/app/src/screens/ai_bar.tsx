@@ -5,7 +5,7 @@ import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
-import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
+import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
 import { allVerb, countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
@@ -88,7 +88,7 @@ function partLabel(part: ContextPart, context: AiContext, store: Store): string 
       const lines = context.selection?.split("\n").filter((l) => l.trim()).length ?? 0;
       return !lines ? null : lines > 1 ? `Selection: ${lines} lines` : `Selection: “${context.selection!.trim()}”`;
     }
-    case "page_id": return context.page_id ? `Note: ${store.pages.get(context.page_id)?.title || "Untitled"}` : null;
+    case "page_id": return context.page_id ? `Note: ${noteTitle(store.pages.get(context.page_id))}` : null;
     default: return count(context[part]?.length, LIST_NAMES.find(([key]) => key === part)![1]);
   }
 }
@@ -430,8 +430,8 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
   const store = useStore(props.store);
   const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note");
   const titleOf = (item: AiRecordItem) =>
-    (item.kind === "task" ? store().tasks.get(item.id)?.title : item.kind === "note" ? store().pages.get(item.id)?.title : null)
-    || item.title || "Untitled";
+    item.kind === "note" ? noteTitle({ title: store().pages.get(item.id)?.title || item.title })
+      : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || "Untitled";
   const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
   const open = (item: AiRecordItem) => {
     if (item.kind === "task") props.nav.task(item.id);
