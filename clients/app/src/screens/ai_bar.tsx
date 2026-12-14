@@ -237,8 +237,9 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
 // One change, one line: what it does, which finds it on screen, then its
 // buttons right after it. A new task's title and date edit in place. The
 // arguments open beneath it when asked for. Under a group head the name is
-// enough; alone, the row needs the verb too.
-function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving }) {
+// enough; alone, the row needs the verb too. `detail` tells apart rows with
+// the same name; `icons` fits the buttons into a narrow card.
+function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean }) {
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
@@ -247,7 +248,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
   return (
-    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} before={() => Promise.all(props.saving)} {...marks(action())}
+    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} icons={props.icons} before={() => Promise.all(props.saving)} {...marks(action())}
       name={
         <>
           <Show when={editable()} fallback={
@@ -255,13 +256,14 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
           }>
             <TaskFields store={props.store} action={action()} saving={props.saving} />
           </Show>
+          <Show when={props.detail}><span class="state">{props.detail}</span></Show>
           <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
         </>
       }
       state={
         <>
           <Show when={STATUS[action().status]}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
-          <Show when={!editable() && Object.keys(action().arguments || {}).length}>
+          <Show when={!editable() && !props.icons && Object.keys(action().arguments || {}).length}>
             <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
         </>
@@ -279,6 +281,23 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
 
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// When a note or task was last saved: a time today, else the day.
+function savedWhen(store: Store, kind: string, id: unknown) {
+  if (typeof id !== "string") return "";
+  const at = (kind === "note" ? store.pages.get(id) : kind === "task" ? store.tasks.get(id) : undefined)?.updated_at;
+  const d = parseTime(at);
+  if (!d) return "";
+  const today = todayDate(store);
+  return isoDate(d) === today ? store.clock(at) : fmtDay(isoDate(d), today);
+}
+
+// The names that occur more than once.
+function repeatedNames(names: string[]) {
+  const seen = new Set<string>(), twice = new Set<string>();
+  for (const name of names) (seen.has(name) ? twice : seen).add(name);
+  return twice;
+}
+
 // The word on a card's accept-all button: "Add all" when every change adds.
 function allVerb(actions: AiAction[]) {
   const verbs = new Set(actions.map(acceptVerb));
@@ -287,9 +306,12 @@ function allVerb(actions: AiAction[]) {
 
 // A run's changes as one card: "Add 3 tasks" with Add all and Dismiss all,
 // then one line per change. Accepted ones fold into "6 added · Undo 6".
-function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string }) {
+function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean }) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
+  const twice = createMemo(() => repeatedNames(actions().map(itemLabel)));
+  const detail = (a: AiAction) =>
+    twice().has(itemLabel(a)) ? savedWhen(store(), a.tool.startsWith("notes_") ? "note" : "task", a.arguments.id) : undefined;
   const proposed = () => actions().filter((a) => a.status === "proposed");
   const applied = () => actions().filter((a) => a.status === "applied");
   const undoable = () => applied().filter((a) => a.undoable);
@@ -341,7 +363,7 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
       </Show>
       <Show when={open() || props.group.actions.length === 1}>
         <ul class="ai-items">
-          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} />}</For>
+          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} />}</For>
         </ul>
       </Show>
     </div>
@@ -395,6 +417,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
   const titleOf = (item: AiRecordItem) =>
     (item.kind === "task" ? store().tasks.get(item.id)?.title : item.kind === "note" ? store().pages.get(item.id)?.title : null)
     || item.title || "Untitled";
+  const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
   const open = (item: AiRecordItem) => {
     if (item.kind === "task") props.nav.task(item.id);
     else if (item.kind === "note") props.nav.page(item.id);
@@ -413,7 +436,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
                 <button type="button" class="ai-ref" classList={{ done: done() }} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
                   <Icon size={14} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
-                  <Show when={whenOf(item, todayDate(store()), store().timeFormat, store().timezone)}>{(when) => <span class="when">{when()}</span>}</Show>
+                  <Show when={whenOf(item, todayDate(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), item.kind, item.id))}>{(when) => <span class="when">{when()}</span>}</Show>
                 </button>
               </li>
             );
@@ -461,7 +484,7 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean }) {
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean; narrow?: boolean }) {
   const blocks = (): AiBlock[] => {
     const run = props.run;
     let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
@@ -487,7 +510,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <p class="ai-journal" title={text()}>Added to today's note: {text()}</p>
         )}</Match>
         <Match when={block().type === "proposals"}>
-          <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} />}</Index>
+          <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} />}</Index>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
           <div class="ai-question">

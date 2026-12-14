@@ -86,7 +86,7 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
 
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
 // and open above it.
-export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; history?: [Accessor<boolean>, (open: boolean) => void] }) {
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
@@ -104,7 +104,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
             <For each={earlier()}>{(run) => (
               <div class="ai-run">
                 <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief />
+                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief narrow={!!props.narrow} />
               </div>
             )}</For>
           </div>
@@ -113,7 +113,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
       <Show when={runs().at(-1)}>{(run) => (
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief narrow={!!props.narrow} />
           <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), collectContext(props.route(), false), props.thread.id)} />
         </div>
       )}</Show>
@@ -483,7 +483,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={14} /></IconButton>
       </header>
       <div class="ai-card-body">
-        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} />
+        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} narrow />
       </div>
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
