@@ -44,6 +44,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go search`
 - **Proof:** `search.test.tsx`, `search_filters.test.ts`, `palette.test.tsx`; `node script/drive.mjs go search screenshot /tmp/x.png`
 
+### Server stats
+- **Reach:** operators only: the palette's Server stats command; Settings › About › Server stats.
+- **Route:** `go server-stats`
+- **Proof:** `palette.test.tsx`; `node script/drive.mjs go server-stats screenshot /tmp/x.png`
+
 ## Other routes
 
 ### Note page

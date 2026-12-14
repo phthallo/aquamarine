@@ -145,6 +145,18 @@ describe("layoutLocal", () => {
     expect(stacked.filter((p) => p.node.side === "out").every((p) => p.y < stacked[0].y)).toBe(true);
     expect(stacked.filter((p) => p.node.side === "in").every((p) => p.y > stacked[0].y)).toBe(true);
   });
+
+  it.each(sizes)("centres a graph with links on one side only at %i×%i (%s), its labels using the other side's room", (width, height, orientation) => {
+    const graph = fixedGraph(5, false);
+    graph.nodes = graph.nodes.map((n, i) => (i ? { ...n, side: "out" } : n));
+    const placed = layoutLocal(graph, width, height, orientation).nodes;
+    const parts = placed.flatMap((p) => [{ left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r }, ...(p.label ? [labelBox(p.label)] : [])]);
+    const left = Math.min(...parts.map((b) => b.left)), right = Math.max(...parts.map((b) => b.right));
+    const top = Math.min(...parts.map((b) => b.top)), bottom = Math.max(...parts.map((b) => b.bottom));
+    expect((left + right) / 2).toBeCloseTo(width / 2, 0);
+    expect((top + bottom) / 2).toBeCloseTo(height / 2, 0);
+    if (orientation === "across" && width >= 600) expect(placed.slice(1).map((p) => p.label?.text)).toEqual(graph.nodes.slice(1).map((n) => n.label));
+  });
 });
 
 describe("Links widget", () => {
