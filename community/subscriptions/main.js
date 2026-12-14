@@ -522,7 +522,9 @@ aquamarine.views.register({
       sub.anchor = sub.next_renewal;
       const saved = id === "new" ? (await aquamarine.records.create(SUBS, withoutNulls(sub))).id : id;
       if (id !== "new") await aquamarine.records.update(SUBS, id, sub);
-      await reconcile().catch(() => {});
+      // The record page shows the saved record at once; its renewals reach
+      // the calendar and tasks while it is open.
+      reconcile().catch(() => {});
       return { go: saved };
     }
     if (name === "active") {
