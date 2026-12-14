@@ -3,7 +3,9 @@ import { NodeSelection, TextSelection, type EditorState } from "prosemirror-stat
 import { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
-import { createState, command, replaceState, setLink, type Format } from "../src/editor/rich";
+import { createState, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
+import { slashHint } from "../src/editor/slash";
+import { cellAt } from "../src/editor/tables";
 import { PULSE_MS } from "../src/editor/pulse";
 import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
@@ -91,10 +93,13 @@ describe("rich editor Markdown", () => {
     expect(out).toContain("**See** [the docs](https://example.test/docs)");
   });
 
-  it("shows tables and HTML blocks as raw blocks and callouts as callouts", () => {
+  it("reads tables as rows of cells, with their header and alignment, and callouts as callouts", () => {
     const { doc } = fromMarkdown(PAGE);
-    const raw = doc.children.filter((n) => n.type === schema.nodes.raw).map((n) => n.attrs.source.split("\n")[0]);
-    expect(raw).toEqual(["| a | b |"]);
+    const table = doc.children.find((n) => n.type === schema.nodes.table)!;
+    expect(table.children.map((row) => row.children.map((c) => c.textContent))).toEqual([["a", "b"], ["1", "2"]]);
+    expect(table.firstChild!.firstChild!.attrs.header).toBe(true);
+    expect(fromMarkdown("| a | b | c |\n|:-|:-:|-:|\n").doc.firstChild!.firstChild!.children.map((c) => c.attrs.align)).toEqual(["left", "center", "right"]);
+    expect(doc.children.some((n) => n.type === schema.nodes.raw)).toBe(false);
     const callout = doc.children.find((n) => n.type === schema.nodes.callout)!;
     expect(callout.attrs).toEqual({ kind: "warning", fold: "", title: "Careful" });
     expect(callout.textContent).toBe("body");
@@ -342,6 +347,161 @@ describe("deleting a whole block", () => {
     expect(toMarkdown(view.state.doc, parsed)).toContain("| a |");
     backspace();
     expect(toMarkdown(view.state.doc, parsed)).toBe("after\n");
+    view.destroy();
+  });
+});
+
+describe("tables", () => {
+  const key = (view: EditorView, k: string, shiftKey = false) => view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: k, shiftKey })));
+  const cells = (view: EditorView) => view.state.doc.firstChild!.children.map((row) => row.children.map((c) => c.textContent));
+
+  it.each([
+    ["plain", "| a | b |\n|---|---|\n| 1 | 2 |\n"],
+    ["no outer pipes and uneven spacing", "Intro\n\nScene|Pages\n:--|--:\nArrival   at the harbour|4\nx\n\nAfter\n"],
+    ["escaped pipes, code and links", "| a \\| b | `c\\|d` | [[Note]] |\n| - | :-: | - |\n| **bold** | [link](https://x.test) | |\n"],
+    ["inside a list item", "- item\n\n  | a | b |\n  | - | - |\n  | 1 | 2 |\n- next\n"]
+  ])("writes back a table it did not change exactly as written: %s", (_name, source) => {
+    const parsed = fromMarkdown(source);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(source);
+  });
+
+  it("writes an edited table with its columns lined up, keeping alignment and escaping pipes", () => {
+    const { view, parsed } = viewAt("Intro\n\n|Scene|Pages|\n|:--|--:|\n|Arrival|4|\n|x `a|b`|\n\nAfter\n".replace("x `a|b`", "x `a\\|b`"), "Arrival");
+    view.dispatch(view.state.tr.insertText("Arrival | dawn"));
+    expect(toMarkdown(view.state.doc, parsed)).toBe([
+      "Intro",
+      "",
+      "| Scene           | Pages |",
+      "| :-------------- | ----: |",
+      "| Arrival \\| dawn | 4     |",
+      "| x `a\\|b`        |       |",
+      "",
+      "After",
+      ""
+    ].join("\n"));
+    view.destroy();
+  });
+
+  it("moves between cells with Tab and Shift-Tab, and Tab in the last cell adds a row", () => {
+    const { view, parsed } = viewAt("| a | b |\n|---|---|\n| 1 | 2 |\n", "a");
+    key(view, "Tab");
+    type(view, "B");
+    key(view, "Tab");
+    type(view, "one");
+    key(view, "Tab", true);
+    key(view, "Tab", true);
+    type(view, "A");
+    key(view, "Tab");
+    key(view, "Tab");
+    key(view, "Tab");
+    key(view, "Tab");
+    type(view, "new");
+    expect(cells(view)).toEqual([["aA", "bB"], ["1one", "2"], ["new", ""]]);
+    expect(fromMarkdown(toMarkdown(view.state.doc, parsed)).doc.firstChild!.childCount).toBe(3);
+    view.destroy();
+  });
+
+  it("goes to the cell below on Enter, adding a row from the last one", () => {
+    const { view } = viewAt("| a | b |\n|---|---|\n| 1 | 2 |\n", "b");
+    key(view, "Enter");
+    type(view, "x");
+    key(view, "Enter");
+    type(view, "y");
+    expect(cells(view)).toEqual([["a", "b"], ["1", "2x"], ["", "y"]]);
+    view.destroy();
+  });
+
+  it("deletes a row or a column, but never the header row on its own", () => {
+    const { view } = viewAt("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n", "3");
+    const actions = () => tableActions(cellAt(view.state)!);
+    const run = (label: string) => actions().find((a) => a.label === label)!.run(view.state, view.dispatch);
+    run("Delete row");
+    expect(cells(view)).toEqual([["a", "b"], ["1", "2"]]);
+    run("Delete column");
+    expect(cells(view)).toEqual([["b"], ["2"]]);
+    expect(run("Delete column")).toBe(false);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "b").from)));
+    expect(run("Delete row")).toBe(false);
+    view.destroy();
+  });
+});
+
+describe("the insert menu", () => {
+  // A page made from `source` with the caret after `after`, and the slash
+  // hint's Tab sending its slash to `opened`.
+  function slashView(source: string, after: string, shown = true) {
+    const parsed = fromMarkdown(source);
+    const opened: number[] = [];
+    const plugin = slashHint({ shown: () => shown, onOpen: (from) => opened.push(from) });
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "", plugins: [plugin] }) });
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, after).to)));
+    const key = (k: string) => view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: k })));
+    const hint = () => view.dom.querySelector(".slash-hint")?.textContent ?? null;
+    return { view, parsed, opened, key, hint };
+  }
+
+  it.each([
+    ["at a line start", "Intro\n\n/\n", "/", true],
+    ["after a space", "Meet at /\n", "at /", true],
+    ["in a list item", "- buy /\n", "buy /", true],
+    ["in a heading", "## /\n", "/", true],
+    ["after a word, as in a path", "src/\n", "src/", false],
+    ["in a code block", "```\n/\n```\n", "/", false],
+    ["in inline code", "Run `a /` now\n", "a /", false],
+    ["with text typed after it", "Meet /ta\n", "/ta", false]
+  ])("shows Tab to insert after a slash %s: %s", (_name, source, after, shown) => {
+    const { view, hint, key, opened } = slashView(source, after);
+    expect(hint()).toBe(shown ? "Tab to insert" : null);
+    expect(!!key("Tab")).toBe(shown);
+    expect(opened.length).toBe(shown ? 1 : 0);
+    view.destroy();
+  });
+
+  it("opens the menu on Tab at the slash, and on Esc keeps the slash as text with no hint", () => {
+    const opened = slashView("Meet /\n", "/");
+    expect(opened.key("Tab")).toBe(true);
+    expect(opened.opened).toEqual([find(opened.view.state, "/").from]);
+    expect(opened.hint()).toBeNull();
+    opened.view.destroy();
+
+    const { view, parsed, key, hint } = slashView("Meet /\n", "/");
+    expect(key("Escape")).toBe(true);
+    expect(hint()).toBeNull();
+    expect(key("Tab")).toBeFalsy();
+    expect(toMarkdown(view.state.doc, parsed)).toBe("Meet /\n");
+    view.destroy();
+  });
+
+  it("shows no hint where there is no Tab key", () => {
+    const { view, hint } = slashView("/\n", "/", false);
+    expect(hint()).toBeNull();
+    view.destroy();
+  });
+
+  it.each([
+    ["table", "Intro\n\nx\n", "|     |     |     |\n| --- | --- | --- |\n|     |     |     |\n|     |     |     |\n"],
+    ["divider", "Intro\n\nx\n", "---\n"],
+    ["code", "Intro\n\nx\n", "```\n\n```\n"]
+  ] as const)("puts a %s in place of an empty line, and after a line with text", (kind, source, block) => {
+    const empty = viewAt(source, "x");
+    empty.view.dispatch(empty.view.state.tr.insertText(""));
+    expect(insertBlock(kind)(empty.view.state, empty.view.dispatch)).toBe(true);
+    expect(toMarkdown(empty.view.state.doc, empty.parsed)).toBe(`Intro\n\n${block}`);
+    empty.view.destroy();
+
+    const after = viewAt(source, "x");
+    after.view.dispatch(after.view.state.tr.setSelection(TextSelection.create(after.view.state.doc, after.view.state.selection.to)));
+    insertBlock(kind)(after.view.state, after.view.dispatch);
+    expect(toMarkdown(after.view.state.doc, after.parsed)).toBe(`Intro\n\nx\n\n${block}`);
+    after.view.destroy();
+  });
+
+  it("puts the caret in the new table's first cell, so typing fills it", () => {
+    const { view, parsed } = viewAt("x\n", "x");
+    view.dispatch(view.state.tr.insertText(""));
+    insertBlock("table")(view.state, view.dispatch);
+    type(view, "Day");
+    expect(toMarkdown(view.state.doc, parsed).split("\n")[0]).toBe("| Day |     |     |");
     view.destroy();
   });
 });
