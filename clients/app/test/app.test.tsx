@@ -186,6 +186,8 @@ describe("app", () => {
     expect([...container.querySelectorAll(".person-picture .pp-bar")].map((b) => b.textContent)).toEqual(["Study"]);
     expect(server.state.onboardingStep).toBe("first");
     expect(store.needsOnboarding).toBe(true);
+    // Back sits beside the step's main button, not down in the footer.
+    expect([...container.querySelectorAll(".gate-actions button")].map((b) => b.textContent?.trim())).toEqual(["Back", "Open Today"]);
     // Projects, Appearance, the first question, the model, Welcome.
     fireEvent.click(button(container, "Back"));
     fireEvent.click(button(container, "Back"));

@@ -757,7 +757,8 @@ export function Shell(props: { store: Store }) {
         <Show when={store().manager && !store().offline}>
           <button type="button" onClick={() => { setMenuOpen(false); renameWorkspace(s); }}><Pencil size={14} aria-hidden="true" />Rename workspace…</button>
         </Show>
-        <Show when={store().me?.account?.role === "owner" && !store().offline}>
+        {/* Deleting the only workspace leaves nothing to switch to; Settings still offers it. */}
+        <Show when={store().me?.account?.role === "owner" && !store().offline && store().accounts.length > 1}>
           <button type="button" class="danger" onClick={() => { setMenuOpen(false); void deleteWorkspace(s); }}><Trash2 size={14} aria-hidden="true" />Delete workspace…</button>
         </Show>
       </div>
@@ -967,6 +968,7 @@ export function Shell(props: { store: Store }) {
             </p>
             <Button size="sm" variant="link" onClick={() => s.refresh()}>Sync now</Button>
           </section>
+          <button type="button" class="more-row" onClick={() => { setMoreOpen(false); void confirmSignOut(s); }}><LogOut size={18} aria-hidden="true" /><span class="label">Sign out</span></button>
         </DialogContent>
       </Dialog>
 
@@ -983,7 +985,7 @@ export function Shell(props: { store: Store }) {
         </PopoverContent>
       </Popover>
       <Dialog open={narrow() && menuOpen()} onOpenChange={setMenuOpen}>
-        <DialogContent>
+        <DialogContent class="workspace-sheet" sheet={false}>
           <DialogTitle>Workspaces</DialogTitle>
           {workspaceMenu()}
         </DialogContent>

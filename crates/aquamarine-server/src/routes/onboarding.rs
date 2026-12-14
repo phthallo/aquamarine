@@ -965,6 +965,20 @@ fn starter_for(uses: &[String]) -> Starter {
     }
 }
 
+/// The "Start here" page's body. "#" stays apart from the word after it, or
+/// the page would get a tag of that word.
+fn start_here(starter: &Starter) -> String {
+    let mut start = String::from(
+        "Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n\
+         - Tasks live in Lists until you plan them onto a day.\n\
+         - Press ? anywhere for the keyboard shortcuts.\n",
+    );
+    if starter.work {
+        start.push_str("- [[Weekly review]] is a template you can copy.\n");
+    }
+    start
+}
+
 /// `Seed.starter_content`, following the first step's answers: "Start
 /// here" always, then the pages, tasks and routine those uses suggest.
 async fn starter_content(
@@ -974,14 +988,7 @@ async fn starter_content(
     uses: &[String],
 ) -> Result<(), ApiError> {
     let starter = starter_for(uses);
-    let mut start = String::from(
-        "Pages hold notes. Link one with [[double brackets]], tag it with #tags.\n\n\
-         - Tasks live in Lists until you plan them onto a day.\n\
-         - Press ? anywhere for the keyboard shortcuts.\n",
-    );
-    if starter.work {
-        start.push_str("- [[Weekly review]] is a template you can copy.\n");
-    }
+    let start = start_here(&starter);
     let page =
         pages::create_page(conn, account.id, changes, "Start here", "🌊", &start, false).await?;
     if starter.work {
@@ -1066,4 +1073,22 @@ async fn starter_content(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_start_here_page_has_no_tags() {
+        for uses in [vec![], vec!["writing".to_string()]] {
+            let body = start_here(&starter_for(&uses));
+            assert!(body.contains('#'), "{body}");
+            assert_eq!(
+                pages::text::parse(&body).tag_names,
+                Vec::<String>::new(),
+                "{body}"
+            );
+        }
+    }
 }

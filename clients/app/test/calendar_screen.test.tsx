@@ -39,6 +39,36 @@ describe("calendar screen", () => {
     expect(block()?.textContent).not.toContain("Not saved yet");
   });
 
+  it("says which day a new event went to when that day is out of view, and Show moves there", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const save = async (title: string) => {
+      [...screen!.el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("New event"))!.click();
+      const input = await vi.waitFor(() => document.querySelector<HTMLInputElement>(".event-editor #event-title") ?? Promise.reject(new Error("no editor")));
+      input.value = title;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await wait(400);
+      [...document.querySelectorAll<HTMLButtonElement>(".event-editor button")].find((b) => b.textContent === "Save")!.click();
+      await vi.waitFor(() => expect(document.querySelector(".event-editor")).toBeNull());
+      await wait();
+    };
+    const noteText = () => document.querySelector("#note")?.textContent ?? "";
+
+    await save("Standup 10am");
+    expect(noteText()).not.toContain("Added to");
+
+    await save("Dentist next week 3pm");
+    expect(noteText()).toContain("Added to Tue 10 Nov");
+    expect(screen.el.querySelector('.col[data-date="2026-11-10"]')).toBeNull();
+    [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Show")!.click();
+    await vi.waitFor(() => expect(screen!.el.querySelector('.col[data-date="2026-11-10"]')).not.toBeNull());
+    store.stop();
+  });
+
   it("moves an event dragged to another day, keeping its length, and leaves connected and extension events where they are", async () => {
     const server = fakeServer({
       events: [
