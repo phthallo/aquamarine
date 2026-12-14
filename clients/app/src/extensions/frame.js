@@ -675,9 +675,21 @@ export function runFrame(root, port, keys, own) {
     measure();
   };
 
+  // The submit button of a form the app is still acting on. A render
+  // replaces it; "idle" gives it back when the action ends without one.
+  var saving = null;
+  function idle() {
+    if (!saving) return;
+    saving.button.disabled = false;
+    saving.button.removeAttribute("aria-busy");
+    saving.button.textContent = saving.label;
+    saving = null;
+  }
+
   port.onMessage((m) => {
     if (!m || typeof m !== "object") return;
-    if (m.t === "render") render(String(m.html));
+    if (m.t === "render") { saving = null; render(String(m.html)); }
+    else if (m.t === "idle") idle();
     else if (m.t === "style") { style(m); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;
@@ -747,6 +759,13 @@ export function runFrame(root, port, keys, own) {
     var form = e.target;
     if (!form.dataset.action) return;
     port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form) });
+    var button = e.submitter || form.querySelector("button[type=submit]");
+    if (!button) return;
+    idle();
+    saving = { button, label: button.textContent };
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    if (button.textContent === "Save") button.textContent = "Saving…";
   });
   // Dragging is the app's own; sortable lists use pointer events.
   root.addEventListener("dragstart", (e) => e.preventDefault());

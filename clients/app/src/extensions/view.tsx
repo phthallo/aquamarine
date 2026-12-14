@@ -115,7 +115,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
         act: (action, data, ask) => {
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
-          yes.then((ok) => { if (ok) act(action, data); });
+          // A finished action renders the view again; anything else hands
+          // the frame its submit button back.
+          yes.then((ok) => ok && act(action, data)).then((done) => { if (!done) frame?.post({ t: "idle" }); });
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
@@ -151,15 +153,17 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
 
   async function act(name: string, data: Record<string, unknown>) {
     const h = host();
-    if (!h || busy()) return;
+    if (!h || busy()) return false;
     setBusy(true);
     try {
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
       if (next.toast) toast(next.toast);
       if (next.path !== props.path) props.nav.go(viewRoute(props.extensionId, props.viewId, next.path));
       else load();
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
