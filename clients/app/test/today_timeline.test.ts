@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline, endOfWeek, nextQuestion, pastDay, questions, type TimelineInput } from "../src/today_timeline";
+import { buildTimeline, endOfWeek, nextQuestion, pastDay, questions, tooLateForLater, type TimelineInput } from "../src/today_timeline";
 import type { CalendarEvent, Task } from "../src/types";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 3, h, m).getTime();
@@ -80,6 +80,40 @@ describe("today timeline", () => {
   it("orders finished tasks by when they were done", () => {
     const t = timeline({ now: at(17, 30), doneToday: [task("late", { status: "done", completed_at: iso(15) }), task("early", { status: "done", completed_at: iso(9) })] });
     expect(shape(t)).toEqual(["done early", "done late"]);
+  });
+
+  it("doesn't suggest a second task with the Now task's title, and keeps it without a time", () => {
+    const t = timeline({ unscheduled: [task("a", { title: "Merge the widgets branch" }), task("b", { title: "merge the widgets branch " }), task("c")] });
+    expect(shape(t)).toEqual(["now a", "gap 9:30 450 [c]"]);
+    expect(t.left.map((x) => x.id)).toEqual(["b"]);
+  });
+
+  describe("near midnight", () => {
+    const midnight = new Date(2026, 10, 4).getTime();
+    const late = { now: at(23, 54), workStart: null, workEnd: null, dayEnd: midnight };
+    const nowRow = (t: ReturnType<typeof timeline>) => t.rows.find((r) => r.kind === "now");
+
+    it("ends a picked task's Now block at midnight", () => {
+      for (const now of [at(23, 54), at(23, 54) + 30_000]) {
+        const row = nowRow(timeline({ ...late, now, unscheduled: [task("a")], picked: "a" }));
+        expect(row && row.at + (row as { minutes: number }).minutes * 60_000).toBe(midnight);
+      }
+    });
+
+    it("only puts a task in the Now row by itself when it fits before midnight", () => {
+      expect(nowRow(timeline({ ...late, unscheduled: [task("a")] }))).toBeUndefined();
+      expect(nowRow(timeline({ ...late, now: at(23, 20), unscheduled: [task("a")] }))?.task.id).toBe("a");
+    });
+
+    it("stops free time at midnight when the work day runs to it", () => {
+      expect(shape(timeline({ now: at(23), workStart: at(9), workEnd: midnight + 60 * 60_000, dayEnd: midnight }))).toEqual(["gap 23:00 60 []"]);
+    });
+
+    it("offers Later today only while at least 15 minutes are left, and has no limit once the date is stale", () => {
+      expect(tooLateForLater(at(23, 45), midnight)).toBe(false);
+      expect(tooLateForLater(at(23, 46), midnight)).toBe(true);
+      expect(tooLateForLater(midnight + 60_000, midnight)).toBe(false);
+    });
   });
 });
 

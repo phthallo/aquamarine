@@ -26,7 +26,7 @@ import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
-import { buildTimeline, endOfWeek, pastDay, questions, type Question, type Row } from "../today_timeline";
+import { buildTimeline, endOfWeek, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -222,6 +222,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   const day = () => store().today!;
   const tz = () => store().pref("timezone") || undefined;
   const today = () => day().date;
+  const dayEnd = () => instant(addDays(today(), 1), 0, 0, tz()).getTime();
   const sorted = createMemo(() => {
     const s = store();
     const onToday = (iso: string | null | undefined) => !!iso && dayOf(new Date(iso), tz()) === today();
@@ -240,7 +241,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const window = workWindow(s, today(), tz());
     const { scheduled, doneToday, unscheduled } = sorted();
     return buildTimeline({
-      now: now(), workStart: window.start, workEnd: window.end,
+      now: now(), workStart: window.start, workEnd: window.end, dayEnd: dayEnd(),
       events: day().events || [], scheduled, doneToday,
       unscheduled: unscheduled.filter((t) => !asking().includes(t.id)),
       skipped: props.later.ids(), picked: picked(),
@@ -280,8 +281,11 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   const rest = () => [...split().rest, ...pending()].sort((a, b) => a.at - b.at);
 
   const skip = (id: string) => { props.later.skip(id); if (picked() === id) setPicked(null); };
-  async function focus(id: string) {
-    if (await attempt(() => props.store.startFocus(id))) props.nav.go("focus");
+  // Focus started from the Now row runs to the row's end, unless that has
+  // passed (a scheduled task that is late), where it takes its usual length.
+  async function focus(row: { task: Task; at: number; minutes: number }) {
+    const left = Math.ceil((row.at + row.minutes * 60_000 - Date.now()) / 60_000);
+    if (await attempt(() => props.store.startFocus(row.task.id, left > 0 ? left : undefined))) props.nav.go("focus");
   }
   const tf = () => store().timeFormat;
   const left = () => timeline().left;
@@ -322,9 +326,9 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                   </div>
                   <DraftNotice store={props.store} id={r().task.id} />
                   <div class="tl-actions">
-                    <Button size="sm" onClick={() => focus(r().task.id)}>Start focus</Button>
+                    <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
                     <Button variant="outline" size="sm" data-check onClick={() => finishTask(props.store, r().task.id)}>Done</Button>
-                    <Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button>
+                    <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
                   </div>
                 </div></li>
             )}</Match>
