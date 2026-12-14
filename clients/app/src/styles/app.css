@@ -494,6 +494,12 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .cal-widget .cal-grid { flex: 1 0 0; min-height: 0; align-content: start; grid-template-rows: auto; grid-auto-rows: minmax(min-content, 56px); }
 .widget-body .cal-head .cal-title { font-weight: 600; white-space: nowrap; }
 .widget-body .cal-head .stepper { display: flex; align-items: center; gap: 2px; }
+/* Under 180 px "Today" folds to its icon, so both arrows stay in the tile. */
+.cal-head .cal-today > svg { display: none; }
+@container pane (width < 180px) {
+  .cal-head .cal-today > svg { display: block; }
+  .cal-head .cal-today > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 [data-tile-short] > .cal-widget .cal-grid button { padding-bottom: 4px; }
 [data-tile-short] > .cal-widget .cal-grid .n { width: min(20px, 100%); }
 [data-tile-short] > .cal-widget .cal-head { margin-bottom: 2px; }
