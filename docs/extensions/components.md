@@ -244,9 +244,10 @@ Each action has a `label` and exactly one of `action`, `go`, `command` or
 `ask: true`. Views use `action` and `go`; widgets use `command`. In a view,
 `ask: true` makes an "Ask about this" action that asks the app's AI about the
 record marked by the closest `data-record` around the menu. The other fields are
-`icon`, `value`, `key`, `confirm`, `danger` and `primary`, which work as
+`icon`, `value`, `key`, `confirm`, `body`, `danger` and `primary`, which work as
 they do on [ui.confirm](#uiconfirm) and [keyboard shortcuts](#keyboard-shortcuts),
-and `title`, the tooltip (the label by default).
+and `title`, the tooltip (the label by default). `confirm` is the question, `body`
+the line under it, and the dialog's button repeats the label.
 
 Give at most one action `primary`: the one that creates something on this
 screen. It always comes last, never moves into the menu, and shows only
