@@ -3236,6 +3236,12 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .tray-found-item { display: flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-sm); color: var(--ink-2); }
 .tray-found-item .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-journal { margin: 0; font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A page a capture run read: title over site, one quiet card. */
+.ai-link-card { display: grid; gap: 2px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
+.ai-link-card:hover { background: var(--surface); text-decoration: none; }
+.ai-link-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ai-link-card .title { font-size: var(--text-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-link-card .site { font-size: var(--text-xs); color: var(--ink-3); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   /* The command box's result line. --bnav-h is the bottom bar's height with
      its safe-area padding, 0 while it is hidden. */

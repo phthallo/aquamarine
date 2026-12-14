@@ -893,6 +893,8 @@ export type AiBlock =
   | { type: "journal"; text: string }
   // A capture run's ask to take the user's message back out of the note.
   | { type: "not_journal" }
+  // A page a capture run read from a link in the message.
+  | { type: "link"; url: string; title: string; site: string }
   // A capture run's guess at where an entry belongs besides the daily note,
   // which the app files itself. `anchor`: the entry's stamp. `destination_id`:
   // a folder or note for "note" (null for the top level), a note for

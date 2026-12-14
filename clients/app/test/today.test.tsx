@@ -266,6 +266,30 @@ describe("today timeline", () => {
     screen.dispose!();
     store.stop();
   });
+
+  it("shows a page the capture read from a link as a card that opens it", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const url = "https://www.example.com/apple-pie";
+    const ai = fakeAi(server, [], { blocks: [{ type: "link", url, title: "Apple pie", site: "example.com" }] });
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = `try this ${url}`;
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    const card = () => screen.el.querySelector<HTMLAnchorElement>(".tray-reply a.ai-link-card");
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    expect(card()!.getAttribute("href")).toBe(url);
+    expect([...card()!.querySelectorAll("span")].map((s) => s.textContent)).toEqual(["Apple pie", "example.com"]);
+    screen.dispose!();
+    store.stop();
+  });
 });
 
 describe("today tray task preview", () => {
