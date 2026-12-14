@@ -523,6 +523,17 @@ export class ExtensionHost extends EventTarget {
     return !!ext && approval.source === this.sourceOf(id) && effectiveScopes(ext.manifest, approval.choice).every((s) => approval.scopes.includes(s));
   }
 
+  // The member's approval of the extension, with its scope option, when it
+  // covers `manifest` from where it is installed, or would be from the
+  // current index; else null, and the person is asked.
+  approvalFor(manifest: Manifest): { choice?: string } | null {
+    const approval = this.approvals()?.[manifest.id];
+    if (!approval) return null;
+    const source = this.installed.has(manifest.id) ? this.sourceOf(manifest.id) : this.indexIsOfficial ? "official" : `index ${this.indexUrl}`;
+    if (approval.source !== source || !effectiveScopes(manifest, approval.choice).every((s) => approval.scopes.includes(s))) return null;
+    return approval.choice ? { choice: approval.choice } : {};
+  }
+
   // The scope option `choice` picks for the extension, or null for its default.
   // This device's own token says what it was minted with; before it has
   // one, the synced approval does.
@@ -1278,8 +1289,9 @@ export class ExtensionHost extends EventTarget {
 
   // Views ----------------------------------------------------------------------
 
+  // In install order, so an update, which starts the extension again, keeps its place.
   views(): ViewEntry[] {
-    return [...this.running.values()].flatMap((ext) => [...ext.views.values()]);
+    return [...this.installed.keys()].flatMap((id) => [...(this.running.get(id)?.views.values() ?? [])]);
   }
 
   viewEntry(extensionId: string, viewId: string): ViewEntry | null {
@@ -1348,15 +1360,20 @@ export class ExtensionHost extends EventTarget {
   // References -----------------------------------------------------------------
 
   // What running extensions let notes refer to, in the order they started.
+  // A reference without a prefix names links only, so it is left out.
   references(): ReferenceEntry[] {
+    return this.allReferences().filter((r) => r.prefix);
+  }
+
+  private allReferences(): ReferenceEntry[] {
     return [...this.running.values()].flatMap((ext) => ext.manifest.references.map((r) => ({ ...r, extensionId: ext.manifest.id, extensionName: ext.manifest.name })));
   }
 
   // The claim a reference link belongs to: the one whose prefix starts its
   // label, else the extension's first.
   referenceFor(extensionId: string, label: string): ReferenceEntry | null {
-    const claims = this.references().filter((r) => r.extensionId === extensionId);
-    return claims.find((r) => label.startsWith(r.prefix)) || claims[0] || null;
+    const claims = this.allReferences().filter((r) => r.extensionId === extensionId);
+    return claims.find((r) => r.prefix && label.startsWith(r.prefix)) || claims[0] || null;
   }
 
   // Records whose text matches `query`, for the picker. The host reads them
@@ -1741,7 +1758,7 @@ const HANDLERS: Record<string, Handler> = {
   },
   "workspace.info"() {
     const timezone = this.store.pref("timezone");
-    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone) };
+    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone), ai_off: !this.store.aiEnabled };
   },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
   "workspace.dateFormat"() { return this.store.pref("date_format") || "day_month"; },
@@ -1758,11 +1775,13 @@ const HANDLERS: Record<string, Handler> = {
   async "workflows.ensure"(ext, [key]) {
     if (!ext.commandsRunning) throw new Error("workflows.ensure only works while one of the extension's commands or a view's action runs");
     const declared = manifestWorkflow(ext, key);
-    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id, this.scopesOf(ext.manifest.id)));
+    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id, this.scopesOf(ext.manifest.id)), !this.store.aiEnabled);
   },
   async "workflows.status"(ext, [key]) {
     const found = await extensionWorkflow(this, ext, key);
-    return found ? workflowStatus(found) : null;
+    const aiOff = !this.store.aiEnabled;
+    if (found) return workflowStatus(found, aiOff);
+    return { set_up: false, ai_off: aiOff, enabled: false, runs_on: manifestWorkflow(ext, key).runs_on === "device" ? "device" : "server", due: false, last_run: null, waiting: 0 } satisfies ExtensionWorkflowStatus;
   },
   async "workflows.run"(ext, [key]) {
     if (!ext.commandsRunning) throw new Error("workflows.run only works while one of the extension's commands or a view's action runs");
@@ -1827,6 +1846,20 @@ const HANDLERS: Record<string, Handler> = {
   // An end-to-end encrypted collection reaches the server as ciphertext:
   // this device decrypts what it reads, searches it here, and encrypts
   // what it writes.
+  // Read as People, with a scope from the extension's scope option, which
+  // `call` does not check.
+  async "people.closeness"(ext) {
+    const scopes = this.scopesOf(ext.manifest.id);
+    if (!scopes.includes("read:extensions:people") && !scopes.includes("read:extensions")) throw new ScopeError(ext.manifest.name, "read:extensions:people");
+    const people = this.running.get("people");
+    if (!people) return [];
+    const rows = await HANDLERS["records.list"].call(this, people, ["people", { limit: 500 }]) as StoredRecord[];
+    return rows.flatMap((r) => {
+      const d = r.data ?? {};
+      const label = (d.close as { kind?: unknown } | undefined)?.kind;
+      return typeof label === "string" && label.trim() && typeof d.name === "string" && !d.archived ? [{ id: r.id, name: d.name, label: label.trim() }] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  },
   async "records.list"(ext, [name, options]) {
     const o = options == null ? {} : obj(options, "options");
     const path = recordsPath(ext, name);
@@ -1916,8 +1949,10 @@ async function extensionWorkflow(host: ExtensionHost, ext: Running, key: unknown
 }
 
 // What an extension sees of its workflow: never the member's other fields.
-function workflowStatus(w: Workflow): ExtensionWorkflowStatus {
+function workflowStatus(w: Workflow, aiOff: boolean): ExtensionWorkflowStatus {
   return {
+    set_up: true,
+    ai_off: aiOff,
     enabled: w.enabled,
     runs_on: onDevice(w) ? "device" : "server",
     due: !!w.due,

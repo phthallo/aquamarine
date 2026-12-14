@@ -192,7 +192,7 @@ function unreadPages(status, saved) {
 // Whether Update now may start a run. A second run started while one is due,
 // running or has changes waiting would write the same pages again.
 function updatable(status) {
-  return !!status?.enabled && !status.due && status.last_run?.status !== "running" && !status.waiting;
+  return !!status?.enabled && !status.ai_off && !status.due && status.last_run?.status !== "running" && !status.waiting;
 }
 
 // The "Update Personal pages" workflow's state, from `workflows.status`.
@@ -207,7 +207,8 @@ function updateStatus(status) {
     : "";
   const button = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
   const block = (text, action = "") => html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">${text}${action}${waiting}</p></section>`;
-  if (status === null) {
+  if (status.ai_off) return block("Needs AI, which is off.", button("ai_settings", "Open Settings"));
+  if (!status.set_up) {
     return html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">Keep these pages updated from your notes.${button("turn_on", "Turn on")}</p><p class="muted">Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update.</p></section>`;
   }
   if (!status.enabled) return block("Paused.", button("turn_on", "Resume"));
@@ -237,8 +238,14 @@ function undoToast(undone, failed) {
 
 // The SDK reads only Personal's own records, so People's are reached by
 // opening People.
-function closePeople() {
-  return html`<section class="section personal-people"><h2>People close to you</h2><p>Set what someone is to you, such as sister, on their page in People. <button type="button" class="ext-link" data-action="close_people">Open People</button></p></section>`;
+// `close` is null when People can't be read, such as with "No other
+// extensions" chosen.
+function closePeople(close) {
+  if (!close?.length) {
+    return html`<section class="section personal-people"><h2>People close to you</h2><p>Set what someone is to you, such as sister, on their page in People. <button type="button" class="ext-link" data-action="close_people">Open People</button></p></section>`;
+  }
+  return html`<section class="section personal-people"><h2>People close to you</h2><ul class="personal-close">${close.map((p) =>
+    html`<li><button type="button" class="ext-link" data-action="open_person" data-value="${p.id}">${p.name}</button> <span class="muted">${p.label}</span></li>`)}</ul></section>`;
 }
 
 function moveNotice(old) {
@@ -250,7 +257,7 @@ function moveNotice(old) {
   return html`<p class="ext-notice">${move}${copy}</p>`;
 }
 
-function indexPage(notes, old, status, unread, left) {
+function indexPage(notes, old, status, unread, left, close) {
   const mine = notes.filter(isPage);
   const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
   const memory = memoryNote(notes);
@@ -260,14 +267,14 @@ function indexPage(notes, old, status, unread, left) {
     ...(memory ? [] : [always("Write memory note", "write_memory")]),
     ...(updatable(status) ? [always("Update now", "update_now")] : []),
     // workflows.open needs the workflow set up.
-    ...(status ? [always("Daily update settings", "review_changes")] : []),
+    ...(status?.set_up ? [always("Daily update settings", "review_changes")] : []),
     always("Folder for new pages", "folder_settings")
   ]);
   const groups = sections.length
     ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
     : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p></div>`;
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
-    html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople()}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
+    html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
 }
 
 function relationshipsPage(relationships) {
@@ -560,7 +567,7 @@ aquamarine.views.register({
     }
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
-    const [notes, old, status, saved, dates, left] = await Promise.all([
+    const [notes, old, status, saved, dates, left, close] = await Promise.all([
       aquamarine.notes.list(),
       oldRecords().catch(() => none),
       aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
@@ -568,12 +575,13 @@ aquamarine.views.register({
       // An app from before workspace.dateFormat has no such method.
       Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month"),
       // Unsynced, such as offline, the block is left out.
-      solo().then((alone) => (alone ? loadAsked().then((asked) => unanswered(asked).length) : 0)).catch(() => 0)
+      solo().then((alone) => (alone ? loadAsked().then((asked) => unanswered(asked).length) : 0)).catch(() => 0),
+      Promise.resolve().then(() => aquamarine.people.closeness()).catch(() => null)
     ]);
     dateFormat = dates;
     fileNewPages(notes, status);
     await readParagraphs([memoryNote(notes), ...notes.filter(isPage)]);
-    return indexPage(notes, old, status, unreadPages(status, saved), left);
+    return indexPage(notes, old, status, unreadPages(status, saved), left, close);
   },
   async action(name, data) {
     // A removed folder means no folder: the page goes at the top level.
@@ -628,6 +636,10 @@ aquamarine.views.register({
       aquamarine.workspace.open("ext/people/people");
       return;
     }
+    if (name === "open_person" && /^[\w-]+$/.test(String(data.value))) {
+      aquamarine.workspace.open(`ext/people/people/${data.value}`);
+      return;
+    }
     if (name === "move") {
       await move();
       return { go: "" };
@@ -662,6 +674,10 @@ aquamarine.views.register({
     }
     if (name === "review_changes") {
       await aquamarine.workflows.open(WORKFLOW);
+      return;
+    }
+    if (name === "ai_settings") {
+      await aquamarine.workspace.open("settings/behaviour");
       return;
     }
   }

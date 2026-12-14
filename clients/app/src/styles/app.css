@@ -242,7 +242,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .side nav a { touch-action: pan-y; -webkit-touch-callout: none; }
 .widget-tile { touch-action: none; }
 .tab-item, .wtab-item { position: relative; display: inline-flex; min-width: 0; }
-.tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 32px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
+.tab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 200px; padding: 5px 32px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 .tab .label { overflow: hidden; text-overflow: ellipsis; }
 .tab-item .close, .wtab-item .close { position: absolute; top: 50%; translate: 0 -50%; display: inline-flex; width: 24px; height: 24px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; font-weight: 400; cursor: pointer; visibility: hidden; }
 .tab-item .close { right: 4px; }
@@ -931,9 +931,6 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
 :where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(.ext-empty)) { max-width: var(--reading-max); }
-/* An empty state spans the pane, so its header does too. Under tabs it is
-   one tab's content, so it stays in the column with the header. */
-.ext-html:has(> .ext-empty):not(:has(> .ext-tabs)) > header { max-width: none; }
 .ext-html:has(> .ext-tabs) > .ext-empty { max-width: var(--reading-max); }
 .ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
@@ -2899,6 +2896,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-ref.unavailable { background: none; color: var(--ink-3); font-style: italic; }
 .ext-mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ext-mention-list .ext-link-kind { margin-left: 6px; color: var(--ink-3); font-size: var(--text-xs); }
+.ext-mention-list li > [data-action] { margin-left: 12px; }
 .ext-tabs { display: flex; gap: 2px; margin: 4px 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .ext-tabs > button { flex: none; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-base); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-tabs > button:hover { color: var(--ink); } }
@@ -3093,6 +3091,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--text-sm); }
 @container ext-view (width < 900px) {
   .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .personal-para { -webkit-line-clamp: 1; }
