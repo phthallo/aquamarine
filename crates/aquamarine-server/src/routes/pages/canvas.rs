@@ -10,7 +10,6 @@ use super::text;
 
 pub const KIND: &str = "canvas";
 
-const NODE_TYPES: &[&str] = &["text", "file", "link", "group"];
 const SIDES: &[&str] = &["top", "right", "bottom", "left"];
 const ENDS: &[&str] = &["none", "arrow"];
 const NODE_LIMIT: usize = 5_000;
@@ -78,10 +77,15 @@ pub fn problem(body: &str) -> Option<String> {
             return Some(format!("node {n} repeats the id \"{id}\""));
         }
         node_ids.insert(id);
-        let kind = node.get("type").and_then(Value::as_str).unwrap_or_default();
-        if !NODE_TYPES.contains(&kind) {
-            return Some(format!("node {n} has an unknown type \"{kind}\""));
-        }
+        // Obsidian plugins add node types of their own; those are kept and
+        // need only an id, a position and a size.
+        let Some(kind) = node
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|kind| !kind.is_empty())
+        else {
+            return Some(format!("node {n} has no type"));
+        };
         for field in ["x", "y", "width", "height"] {
             if !node.get(field).is_some_and(integer) {
                 return Some(format!("node {n} has no whole-number {field}"));
@@ -206,7 +210,8 @@ pub fn link_titles(body: &str) -> Vec<String> {
     let (nodes, _) = nodes(body);
     let mut out: Vec<String> = Vec::new();
     for node in nodes.iter().filter(|n| field(n, "type") == "file") {
-        if let Some(title) = note_title(field(node, "file"))
+        let path = field(node, "file");
+        if let Some(title) = note_title(path).or_else(|| canvas_file(path))
             && !out.contains(&title)
         {
             out.push(title);
@@ -228,6 +233,36 @@ fn note_title(path: &str) -> Option<String> {
     (stem > 0 && name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".md"))
         .then(|| crate::params::strip(&name[..stem]).to_string())
         .filter(|title| !title.is_empty())
+}
+
+/// The name a Markdown link to "Folder/Board.canvas" links by,
+/// "Board.canvas", read as a link to "Folder/Board.md" is, so escapes and
+/// the query or fragment are treated the same.
+pub fn path_title(href: &str) -> Option<String> {
+    let end = href.find(['?', '#']).unwrap_or(href.len());
+    let stem = end.checked_sub(".canvas".len())?;
+    if !href.is_char_boundary(stem) || !href[stem..end].eq_ignore_ascii_case(".canvas") {
+        return None;
+    }
+    aquamarine_core::markdown::note_path_title(&format!("{}.md{}", &href[..stem], &href[end..]))
+        .map(|title| format!("{title}.canvas"))
+}
+
+/// The name a link is matched by: `[[Board.canvas]]` goes to the canvas
+/// titled "Board".
+pub fn link_name(title: &str) -> &str {
+    let stem = title.len().saturating_sub(".canvas".len());
+    if stem > 0 && title.is_char_boundary(stem) && title[stem..].eq_ignore_ascii_case(".canvas") {
+        &title[..stem]
+    } else {
+        title
+    }
+}
+
+/// "Folder/Board.canvas" in a file card links by "Board.canvas".
+fn canvas_file(path: &str) -> Option<String> {
+    let name = &path[path.rfind('/').map_or(0, |i| i + 1)..];
+    (link_name(name).len() < name.len()).then(|| name.to_string())
 }
 
 /// What the AI reads of a canvas in place of its JSON: each card with its
@@ -262,10 +297,15 @@ pub fn cards(body: &str) -> Value {
                     card.insert("kind".into(), json!("group"));
                     card.insert("label".into(), json!(field(n, "label")));
                 }
-                _ => {
+                "text" => {
                     card.insert("kind".into(), json!("text"));
                     let text: String = field(n, "text").chars().take(CARD_TEXT_LIMIT).collect();
                     card.insert("text".into(), json!(text));
+                }
+                // A plugin's node type: the AI sees that a card is there.
+                other => {
+                    card.insert("kind".into(), json!("other"));
+                    card.insert("type".into(), json!(other));
                 }
             }
             for key in ["x", "y", "width", "height"] {
@@ -304,6 +344,10 @@ mod tests {
         assert_eq!(problem(GOOD), None);
         assert_eq!(problem(""), None);
         assert_eq!(problem("{}"), None);
+        assert_eq!(
+            problem(r#"{"nodes":[{"id":"m","type":"mindmap","x":0,"y":0,"width":1,"height":1}]}"#),
+            None
+        );
     }
 
     #[test]
@@ -338,8 +382,20 @@ mod tests {
                 "node 2 repeats the id \"a\"".to_string(),
             ),
             (
-                &node(r#",{"id":"b","type":"shape","x":0,"y":0,"width":1,"height":1}"#),
-                "node 2 has an unknown type \"shape\"".to_string(),
+                &node(r#",{"id":"b","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 has no type".to_string(),
+            ),
+            (
+                &node(r#",{"id":"b","type":"","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 has no type".to_string(),
+            ),
+            (
+                &node(r#",{"id":"b","type":"shape","x":0,"y":0,"width":1}"#),
+                "node 2 has no whole-number height".to_string(),
+            ),
+            (
+                &node(r#",{"type":"shape","x":0,"y":0,"width":1,"height":1}"#),
+                "node 2 has no id".to_string(),
             ),
             (
                 &node(r#",{"id":"b","type":"group","x":0.5,"y":0,"width":1,"height":1}"#),
@@ -438,5 +494,24 @@ mod tests {
             read["connections"],
             json!([{ "from": "a", "to": "b", "label": "costs" }])
         );
+    }
+
+    #[test]
+    fn a_canvas_path_or_name_keeps_canvas_only_and_others_are_not_canvases() {
+        let cases = [
+            ("Plans/Board.canvas", Some("Board.canvas")),
+            ("My%20Board.CANVAS#cards", Some("My Board.canvas")),
+            ("Board.canvas?x=1", Some("Board.canvas")),
+            (".canvas", None),
+            ("Board.md", None),
+            ("https://example.com/Board.canvas", None),
+            ("Board.canvasx", None),
+        ];
+        for (href, title) in cases {
+            assert_eq!(path_title(href).as_deref(), title, "{href}");
+        }
+        assert_eq!(link_name("Board.Canvas"), "Board");
+        assert_eq!(link_name("Board"), "Board");
+        assert_eq!(link_name(".canvas"), ".canvas");
     }
 }

@@ -18,6 +18,7 @@ use super::providers::{self, Stored, text_reply};
 use super::{internal, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
+use crate::routes::pages::canvas;
 use crate::{ApiError, AppState, preferences};
 
 pub struct AsksController;
@@ -134,18 +135,20 @@ pub(crate) async fn answering<C: Controller>(
     providers::own_or_chosen(conn, ctx.user.id, &picked).await
 }
 
-/// `pick`: the active notes that match the question, best first.
+/// `pick`: the active notes that match the question, best first. A canvas
+/// is read, matched and quoted by its cards' text, not its JSON.
 async fn pick(
     conn: &mut PgConnection,
     account: Uuid,
     question: &str,
 ) -> Result<Vec<Note>, sqlx::Error> {
-    const VECTOR: &str = "to_tsvector('english', title || ' ' || body)";
-    let base = "SELECT id, title, icon, body FROM pages \
-                WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page'";
+    let text = canvas::SEARCHED_BODY;
+    let vector = format!("to_tsvector('english', title || ' ' || {text})");
     sqlx::query_as(&format!(
-        "{base} AND {VECTOR} @@ plainto_tsquery('english', $2) \
-         ORDER BY ts_rank({VECTOR}, plainto_tsquery('english', $2)) DESC LIMIT $3"
+        "SELECT id, title, icon, {text} AS body FROM pages \
+         WHERE account_id = $1 AND archived_at IS NULL AND kind IN ('page', 'canvas') \
+         AND {vector} @@ plainto_tsquery('english', $2) \
+         ORDER BY ts_rank({vector}, plainto_tsquery('english', $2)) DESC LIMIT $3"
     ))
     .bind(account)
     .bind(question)
