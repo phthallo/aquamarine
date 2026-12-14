@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { createRoot } from "solid-js";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { SidebarNav, type NavItem } from "../src/screens/sidebar";
+import { SidebarNav, sidebarWidth, type NavItem } from "../src/screens/sidebar";
+import { screen } from "./screen_media";
 
 const icon = () => null;
 const items: NavItem[] = [
@@ -91,6 +93,31 @@ describe("sidebar links", () => {
       expect(add(other.root)).toBeNull();
       expect(other.root.querySelector("#side-extensions")).toBeNull();
       other.dispose();
+    }
+  });
+});
+
+describe("sidebar width", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function widthFor(sidebar: object, pointer: "fine" | "coarse") {
+    screen(1180, 820, pointer);
+    const server = fakeServer({ preferences: { sidebar } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    return createRoot((dispose) => { const w = sidebarWidth(store); return { w, dispose }; });
+  }
+
+  it("is wide enough on a touch screen for the Notes heading's 44px buttons, whatever width another device saved", async () => {
+    for (const [sidebar, fine, coarse] of [[{}, 220, 256], [{ width: 210 }, 210, 256], [{ width: 300 }, 300, 300]] as const) {
+      const a = await widthFor(sidebar, "fine");
+      expect(a.w.width()).toBe(fine);
+      a.dispose();
+      const b = await widthFor(sidebar, "coarse");
+      expect(b.w.width()).toBe(coarse);
+      b.w.set(150, true);
+      expect(b.w.width()).toBe(256);
+      b.dispose();
     }
   });
 });
