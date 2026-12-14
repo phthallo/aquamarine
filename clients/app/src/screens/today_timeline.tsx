@@ -442,7 +442,9 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
         <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
-          <small>{r().event.feed?.name ?? eventLength(r().event)}</small></li>
+          <Show when={store().eventNotSent(r().event.id)} fallback={<small>{r().event.feed?.name ?? eventLength(r().event)}</small>}>
+            {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
+          </Show></li>
       )}</Match>
     </Switch>
   );

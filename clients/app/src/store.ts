@@ -788,10 +788,11 @@ export class Store extends EventTarget {
     if (this.keyLostEntries(id).length) return KEY_LOST;
     return this.keyWaitIds().has(id) ? KEY_WAIT : null;
   }
-  // Why an event made on this device is not on the server yet, while the
-  // server can't be reached or the write waits for this device's key.
+  // Why an event made or changed on this device is not saved on the server
+  // yet, while the server can't be reached or the write waits for this
+  // device's key.
   eventNotSent(id: string): string | null {
-    if (!this.outbox.some((e) => e.kind === "event.create" && e.id === id)) return null;
+    if (!this.outbox.some((e) => (e.kind === "event.create" || e.kind === "event.update") && e.id === id)) return null;
     return this.keyWait(id) ?? (this.offline ? "waiting for the connection" : null);
   }
   private keyLostEntries(id: string) {
