@@ -5,6 +5,8 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace";
 import { leaves } from "../src/layout";
 import { begin } from "../src/dnd";
+import { ExtensionHost } from "../src/extensions/host";
+import { inlineSandbox } from "../src/extensions/sandbox";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // jsdom has no layout, so the pointer is "over" whatever element the move
@@ -312,6 +314,19 @@ describe("workspace", () => {
     expect(tabChanges()).toBe(2);
   });
 
+  it("names a new note's tab after its title once the server has the note, and as the title changes", async () => {
+    const { store, ws } = await setup();
+    const made = store.createPage("Release plan", "");
+    ws.setTabRoute(`page/${made.id}`);
+    await store.flush();
+    expect(store.pages.has(made.id)).toBe(false);
+    await wait(0);
+    expect(ws.el.querySelector(".tab .label").textContent).toBe("Release plan");
+    await store.updatePage(store.serverId(made.id), { title: "Release plan v2" });
+    await wait(0);
+    expect(ws.el.querySelector(".tab .label").textContent).toBe("Release plan v2");
+  });
+
   it("opens projects and filtered lists as task lists and routines as routine widgets", async () => {
     const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
@@ -360,5 +375,28 @@ describe("workspace", () => {
     ws.setRoute("today");
     expect(went).toEqual(["page/p1"]);
     expect(ws.layout.tabs[0].route).toBe("page/p1");
+  });
+
+  it("draws an extension's widget once the extension starts after the pane", async () => {
+    const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "ext:probe:w" })], sizes: [3, 1] } });
+    const pane = () => ws.el.querySelector('[data-kind="ext:probe:w"]');
+    expect(pane().textContent).toContain("Unknown widget");
+
+    const files = {
+      "index.json": [{ id: "probe", name: "Probe", url: "probe/" }],
+      "manifest.json": { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: "0.1.0", scopes: [], main: "main.js" },
+      "main.js": 'aquamarine.widgets.register({ kind: "w", name: "W", render: () => "drawn" });'
+    };
+    const fetch = (url) => {
+      const body = files[url.split("/").pop()];
+      return Promise.resolve(new Response(typeof body === "string" ? body : JSON.stringify(body)));
+    };
+    const host = new ExtensionHost(store, { fetch, sandbox: inlineSandbox });
+    await host.load();
+    await host.install((await host.index())[0]);
+    await host.enable("probe");
+    await wait(20);
+    expect(pane().textContent).not.toContain("Unknown widget");
+    expect(pane().querySelector(".ext-frame-host")).not.toBeNull();
   });
 });

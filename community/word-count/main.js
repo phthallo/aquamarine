@@ -2,7 +2,8 @@
 // counts every note for the widget to show.
 const WORDS_PER_MINUTE = 200;
 
-function count(text) {
+function count(body) {
+  const text = body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   return { words, characters: text.length, minutes: Math.max(1, Math.round(words / WORDS_PER_MINUTE)) };
 }
@@ -21,8 +22,12 @@ aquamarine.widgets.register({
     if (!note) return `<p class="empty">Open a note to count it.</p>${total}${button}`;
     if (note.body == null) return '<p class="empty">Loading</p>';
     const c = count(note.body);
-    return `<p><strong>${c.words}</strong> words · ${c.characters} characters · ${c.minutes} min read</p>` +
-      `<p>${escape(note.title)}</p>${total}${button}`;
+    const stats = aquamarine.ui.stats([
+      { label: "Words", value: c.words.toLocaleString() },
+      { label: "Characters", value: c.characters.toLocaleString() },
+      { label: "Reading time", value: `${c.minutes} min` }
+    ]);
+    return `<p>${escape(note.title)}</p>${stats}${total}${button}`;
   }
 });
 

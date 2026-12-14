@@ -192,6 +192,12 @@ function hideNote(el: HTMLElement) {
   pauseNote(false);
 }
 
+// A note from another workspace, such as "Added to Mon 21 Dec · Show", has
+// nothing to act on in this one.
+export function clearNote() {
+  if (noteBox && !noteBox.hidden) hideNote(noteBox);
+}
+
 // On wide screens the note moves up off anything fixed or sticky under it,
 // such as Today's tray or a document's status line, off the first-run foot,
 // and off an open dialog. Phones show the note as a strip along the top

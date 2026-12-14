@@ -31,6 +31,7 @@ import type { DirEntry, LocalFs } from "./platform";
 import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 import { fileName } from "./note_links";
+import { restoredFields } from "./task_restore";
 
 const META = ".aquamarine";
 const TASK_FILES: Record<string, string> = { inbox: "Tasks/Unscheduled.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
@@ -53,10 +54,6 @@ export const FROM_FOLDER = " (from folder)";
 const FROM_FOLDER_UNASKED = 5;
 // Past this many notes with no file in one run, none is archived unasked.
 const MISSING_UNASKED = 5;
-const RESTORED_FIELDS = [
-  "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
-  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion", "reminder_minutes"
-] as const satisfies readonly (keyof Task)[];
 
 // `title` and `parent` are what the page had when its file was written; a
 // file stays at its path until one of them changes. `base` is the hash of
@@ -1238,8 +1235,7 @@ export class Vault extends EventTarget {
     const store = this.store;
     const made = new Map<string, string>();
     const restore = async (task: Task, parent?: string) => {
-      const attrs: Partial<Task> = {};
-      for (const key of RESTORED_FIELDS) if (task[key] != null) (attrs as Record<string, unknown>)[key] = task[key];
+      const attrs = restoredFields(task);
       if (parent) attrs.parent_id = parent;
       const copy = await store.createTask({ ...attrs, status: task.status === "done" ? "inbox" : task.status });
       if (task.status === "done") await store.completeTask(copy.id);

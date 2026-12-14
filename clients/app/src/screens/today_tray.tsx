@@ -360,6 +360,10 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
   );
 }
 
+// The note keeps the words as typed; the tray leaves out a leading bullet
+// or task box.
+const LIST_MARKER = /^[-*+]\s+(?:\[[ xX]\]\s+)?/;
+
 // One journal entry, on one line until opened. A message sent this session
 // also shows what became of it, with Undo.
 function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage | undefined; children?: JSX.Element }) {
@@ -377,7 +381,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   return (
     <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed, earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
-      <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text}</button>
+      <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text.replace(LIST_MARKER, "")}</button>
       <span class="tray-meta">
         <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
         <Show when={m()?.plain && !m()!.chip && !m()!.tasks && !m()!.failed}>

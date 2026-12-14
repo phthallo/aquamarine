@@ -14,7 +14,7 @@ import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTi
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
 import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
-import { note as notify } from "../notify";
+import { note as notify, undoNote } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
 import { checklistOf, todoLines } from "../todo_lines";
 import { derivedFields, properties } from "../markdown";
@@ -22,7 +22,7 @@ import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
 import { answerStore, forgetAnswers, type AnswerStore } from "../ai_answers";
 import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionVerdict } from "../types";
-import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
+import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, takeBack, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
@@ -87,6 +87,8 @@ export interface SuggestSource {
   // there exactly once.
   linkSaved: (pageId: string, words: string, markdown: string) => boolean;
   remove: (made: Made) => Promise<void>;
+  // remove, returning what makes a task again; null for other records.
+  takeBack: (made: Made, written: Fields | null) => Promise<(() => Promise<Made>) | null>;
   // The server's id of a task or event made here, once its create is sent,
   // or null when that takes too long. A link holding the id the device
   // gave it would break once the record has the server's.
@@ -133,6 +135,9 @@ export interface SuggestEdit {
   link: (from: number, to: number, link: Link) => void;
   // Puts `text` back where the link written as `markdown` is.
   unlink: (markdown: string, text: string) => void;
+  // Points the link written as `markdown` at `link` instead, outside the
+  // editor's undo history so a redo still waiting stays.
+  relink: (markdown: string, link: Link) => void;
   text: (from: number, to: number) => string;
   // The selection head, and where the menu goes for a match at `pos`.
   caret: () => number | null;
@@ -377,6 +382,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       return true;
     },
     remove: (m) => removeMade(store, m),
+    takeBack: (m, w) => takeBack(store, m, w),
     settled: (m) => new Promise((done) => {
       const sent = () => { const id = store.serverId(m.id); return isLocal(id) ? null : id; };
       if (sent()) { done(sent()); return; }
@@ -482,7 +488,7 @@ type Placed =
 // the entries it then linked, which undo takes back. Records Auto made share
 // one line: those under one lead-in or heading (`lead`), else those from one
 // checklist (`list`, its first line), else those made in one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; list?: number; pass?: number }
+interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; list?: number; pass?: number }
 type Undoable = Pick<Auto, "link" | "linked">;
 const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
 const MADE_PLACE: Record<Made["type"], string> = { task: "Lists", event: "Calendar", note: "Notes", person: "People" };
@@ -1095,6 +1101,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const lines: Line[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
     if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}), ...(status.status === "failed" && s.settings ? { action: "Settings" } : {}) });
+    if (frame.history) followEditorUndo(s, frame);
     // An Auto line goes once its paragraph is written in again: the record
     // was kept.
     autos = autos.filter((a) => {
@@ -1376,6 +1383,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!s) return;
     const sug = item.suggestion;
     let made: Made | null = null;
+    let written: Fields | null = null;
     let link: Auto["link"] = null;
     let linked: Auto["linked"];
     if (same) {
@@ -1394,14 +1402,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     } else {
       made = await s.make(sug.kind, plan.fields, plan.who).catch(() => null);
       if (!made) return;
-      const written = made.type === "task" || made.type === "event" ? s.current(made) : null;
+      written = made.type === "task" || made.type === "event" ? s.current(made) : null;
       if (written) s.accepted.save([...s.accepted.load(), { quote: item.text, made, written }]);
       if (made.type === "note") link = linkOver(item, linkFor({ kind: "note", id: made.id, title: sug.fields.title }, item.text));
     }
     const lead = same ? null : plan.lead;
     const list = same ? null : plan.list;
     const record = made?.type === "task" || made?.type === "event";
-    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, written, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
     autos.push(entry);
     edit.refresh();
     if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
@@ -1430,7 +1438,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!s) return;
     const made = await s.make("task", a.fields, a.who).catch(() => null);
     if (!made) return;
-    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
+    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, written: s.current(made), link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
     autos.push(entry);
     edit.refresh();
     await linkMade(s, made, a.title, a.words, entry);
@@ -1452,6 +1460,63 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     for (const a of undone) if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
     await removeAll(s, undone.flatMap((a) => (a.made ? [a.made] : [])));
     edit.refresh();
+  }
+
+  // Auto's tasks whose links an editor undo took out. They are removed
+  // then, as the margin's Undo does, and made again when a redo writes the
+  // links back or the notice's Undo is used.
+  let unlinked: { entries: Auto[]; remake: ((() => Promise<Made>) | null)[] }[] = [];
+
+  // Read from the frame: while it is made, the editor's state is still the
+  // one before the change.
+  function followEditorUndo(s: SuggestSource, frame: Frame) {
+    const has = (markdown: string) => {
+      const href = /\]\(([^)]*)\)$/.exec(markdown)?.[1];
+      return frame.blocks.some((b) => b.text.includes(markdown) || (!!href && !!b.linked?.some((l) => l.href === href)));
+    };
+    const gone = autos.filter((a) => a.made?.type === "task" && a.link && !has(a.link.markdown));
+    if (gone.length) void removeUnlinked(s, gone);
+    for (const group of unlinked) if (group.entries.every((a) => has(a.link!.markdown))) void remakeUnlinked(s, group, true);
+  }
+
+  async function removeUnlinked(s: SuggestSource, gone: Auto[]) {
+    autos = autos.filter((a) => !gone.includes(a));
+    for (const a of gone) {
+      a.undone = true;
+      if (a.kind) s.count(a.kind, "undone", { key: a.key, text: blocks[a.block]?.text ?? "" });
+      if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
+    }
+    // A task changed since it was made, or not on this device, is kept and
+    // only loses the link.
+    const remake = await Promise.all(gone.map((a) => s.takeBack(a.made!, a.written ?? null).catch(() => null)));
+    edit.refresh();
+    const entries = gone.filter((_, i) => remake[i]);
+    if (!entries.length) return;
+    unlinked.push({ entries, remake: remake.filter((r) => r) });
+    // One notice for undos in a row; its Undo makes all of them again.
+    const removed = unlinked.reduce((n, g) => n + g.entries.length, 0);
+    undoNote(`Removed ${removed} ${removed === 1 ? "task" : "tasks"}`, () => Promise.all(unlinked.map((g) => remakeUnlinked(s, g, false))));
+  }
+
+  // With `written`, a redo put the old links back: they point at the
+  // removed tasks, so they are pointed at the new ones.
+  async function remakeUnlinked(s: SuggestSource, group: (typeof unlinked)[number], written: boolean) {
+    if (!unlinked.includes(group)) return;
+    unlinked = unlinked.filter((g) => g !== group);
+    await Promise.all(group.entries.map(async (a, i) => {
+      const made = await group.remake[i]?.().catch(() => null);
+      if (!made) return;
+      const words = a.link!.text;
+      const entry: Auto = { ...a, made, link: null, undone: false };
+      autos.push(entry);
+      edit.refresh();
+      if (!written) { await linkMade(s, made, words, { from: -1, to: -1, text: words }, entry); return; }
+      const id = await s.settled(made);
+      if (!id) return;
+      const link = recordLink({ kind: "task", id, title: words });
+      edit.relink(a.link!.markdown, link);
+      entry.link = { markdown: link.markdown, text: words };
+    }));
   }
 
   // Removes records an undo made; the ones still there get a note with Retry.

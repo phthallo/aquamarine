@@ -15,13 +15,13 @@ import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
 import { batches, copyTitle, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
-import { anyFilter, passes, type SearchFilters } from "./search_filters";
+import { anyFilter, passes, typedFilters, type SearchFilters } from "./search_filters";
 import type { PublishedText, SealedNote } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
-import { clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
+import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", link_style: "wikilink", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
@@ -1430,6 +1430,7 @@ export class Store extends EventTarget {
     this._cursor = 0;
     this._api = null;
     this.nextGeneration();
+    clearNote();
     const me = this.me;
     const accounts = this.accounts;
     this.clearRecords();
@@ -3864,7 +3865,8 @@ export class Store extends EventTarget {
 
   // The server's search, with the encrypted bodies it cannot read searched
   // here. The server still matches their titles.
-  async search(query: string, filters: SearchFilters = {}): Promise<SearchResults> {
+  async search(typed: string, chosen: SearchFilters = {}): Promise<SearchResults> {
+    const { query, filters } = typedFilters(typed, chosen);
     const answer = await this.api.search(query, filters);
     // A server from before events and records were searched leaves them out.
     const results = { ...answer, events: answer.events || [], records: answer.records || [] };
@@ -3907,7 +3909,8 @@ export class Store extends EventTarget {
 
   // What the server's search answers, in its order, from the records on
   // this device: events of the days it last fetched, and no extension records.
-  localSearch(query: string, filters: SearchFilters = {}): SearchResults {
+  localSearch(typed: string, chosen: SearchFilters = {}): SearchResults {
+    const { query, filters } = typedFilters(typed, chosen);
     const q = query.trim().toLowerCase();
     const open = q === "" && anyFilter(filters);
     const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));

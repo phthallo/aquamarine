@@ -331,7 +331,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const merged = currentRoute(given.route);
     const tab = merged.filter ? { route: merged.route, filter: merged.filter } : { ...given, route: merged.route };
     const [head, id] = tab.route.split("/");
-    if (head === "page") { const page = id === "new" ? null : store.pages.get(id); return id === "new" ? "New note" : page?.title ? noteTitle(page) : "Note"; }
+    if (head === "page") { const page = id === "new" ? null : store.pages.get(store.serverId(id)); return id === "new" ? "New note" : page?.title ? noteTitle(page) : "Note"; }
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
     if (head === "project" && id) return store.projects.get(id)?.name || "Project";
@@ -624,8 +624,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               in place of the old widget. */}
           <div class="drop-overlay" hidden />
           <Show when={widget()} keyed>{(w) => {
-            const def = widgetByKind(w.kind);
-            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>;
+            // Read again on each store change: an extension registers its
+            // widgets once it has started, which can be after this pane drew.
+            const component = createMemo(() => (s(), widgetByKind(w.kind)?.component));
+            return <Show when={component()} keyed fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(c) =>
+              <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} />}</Show>;
           }}</Show>
         </div>
       </section>

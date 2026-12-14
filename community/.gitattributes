@@ -1,0 +1,2 @@
+# index.json holds each script's SHA-256, so a checkout must keep its bytes.
+*.js -text

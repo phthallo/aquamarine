@@ -261,7 +261,12 @@ export interface IndexEntry {
   url: string;
   // The manifest's version, so installed copies can be checked without fetching each manifest.
   version: string | null;
+  // The SHA-256 of the entry file, in lowercase hex. Install refuses other
+  // code, and only an entry with one is installed on a device by itself.
+  sha256: string | null;
 }
+
+const SHA256 = /^[0-9a-f]{64}$/;
 
 // The community index: a JSON list of entries.
 export function validateIndex(raw: unknown): IndexEntry[] {
@@ -272,6 +277,7 @@ export function validateIndex(raw: unknown): IndexEntry[] {
     for (const key of ["id", "name", "url"]) if (typeof e[key] !== "string" || !e[key]) throw new Error(`index entry ${i} needs "${key}"`);
     if (!ID.test(e.id as string)) throw new Error(`index entry ${i} has a bad id`);
     if (e.version !== undefined && (typeof e.version !== "string" || !SEMVER.test(e.version))) throw new Error(`index entry ${i} has a bad version`);
-    return { id: e.id as string, name: e.name as string, url: e.url as string, description: typeof e.description === "string" ? e.description : "", author: typeof e.author === "string" ? e.author : "", version: (e.version as string | undefined) ?? null };
+    if (e.sha256 !== undefined && (typeof e.sha256 !== "string" || !SHA256.test(e.sha256))) throw new Error(`index entry ${i} has a bad sha256`);
+    return { id: e.id as string, name: e.name as string, url: e.url as string, description: typeof e.description === "string" ? e.description : "", author: typeof e.author === "string" ? e.author : "", version: (e.version as string | undefined) ?? null, sha256: (e.sha256 as string | undefined) ?? null };
   });
 }

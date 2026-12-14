@@ -104,6 +104,16 @@ describe("manifest", () => {
     expect(() => validateManifest({ ...MANIFEST, main: "../../main.js" })).toThrow(/main/);
     expect(() => validateIndex({ not: "a list" })).toThrow(/list/);
     expect(() => validateIndex([{ id: "x", name: "X" }])).toThrow(/url/);
+    expect(() => validateIndex([{ id: "xy", name: "X", url: "xy/", sha256: "not hex" }])).toThrow(/sha256/);
+  });
+
+  it("lists each bundled extension at its manifest's version and its code's hash", () => {
+    const index = validateIndex(JSON.parse(readFileSync(resolve(COMMUNITY, "index.json"), "utf8")));
+    for (const entry of index) {
+      const manifest = JSON.parse(readFileSync(resolve(COMMUNITY, entry.url, "manifest.json"), "utf8"));
+      const code = readFileSync(resolve(COMMUNITY, entry.url, manifest.main));
+      expect([entry.id, entry.version, entry.sha256]).toEqual([entry.id, manifest.version, createHash("sha256").update(code).digest("hex")]);
+    }
   });
 
   it("refuses a reference claim the editor could not offer", () => {
@@ -174,9 +184,11 @@ describe("install, enable, disable, uninstall", () => {
     expect(host.commands().map((c) => c.name)).toEqual(["Count every note"]);
 
     const page = store.pageList[0];
-    store.pages.set(page.id, { ...page, body: "one two three" });
+    // Frontmatter is not counted, as the note's own footer does not count it.
+    store.pages.set(page.id, { ...page, body: "---\ntags: [personal]\ncategory: theme\n---\none two three" });
     const html = await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id });
-    expect(html).toContain("<strong>3</strong> words");
+    expect(html).toContain('<dt class="l">Words</dt><dd class="v">3</dd>');
+    expect(html).toContain('<dt class="l">Characters</dt><dd class="v">13</dd>');
     expect(html).not.toContain("Every note");
     await host.runCommand("word-count", "total");
     expect(await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id })).toContain("Every note: <strong>5</strong> words");
@@ -351,12 +363,13 @@ describe("install, enable, disable, uninstall", () => {
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     const [update] = again.updates(entries);
-    expect(update).toMatchObject({ id: "word-count", version: "1.0.1" });
+    const { version } = saved.manifest;
+    expect(update).toMatchObject({ id: "word-count", version });
 
     await again.install(update);
     await settle();
     expect(again.updates(entries)).toEqual([]);
-    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.1" } });
+    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version } });
   });
 
   it("holds an update that asks for more scopes until they are allowed", async () => {
@@ -523,11 +536,14 @@ describe("install, enable, disable, uninstall", () => {
     const { server, store, host } = await workspace();
     const entry = (await host.index()).find((e) => e.id === "people")!;
     await host.install(entry);
+    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: false });
+
     await host.enable("people");
     await store.flush();
     expect(mints(server, "people")).toBe(1);
-
-    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    await b.store.refresh();
+    for (let i = 0; i < 4; i++) await settle();
     expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: true, running: true });
     const note = await vi.waitFor(() => {
       const el = document.getElementById("note")!;
@@ -556,6 +572,21 @@ describe("install, enable, disable, uninstall", () => {
     expect(tools()).not.toEqual([]);
   });
 
+  it("turns on with no note when installed on a device after another device turned it on", async () => {
+    const { server, store, host } = await workspace();
+    const entry = (await host.index()).find((e) => e.id === "people")!;
+    await host.install(entry);
+    await host.enable("people");
+    await store.flush();
+    document.getElementById("note")?.remove();
+
+    const b = await secondDevice(server, (h) => h.install(entry).then(() => {}));
+    expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: true, running: true });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(b.events).toEqual([]);
+    expect(document.getElementById("note")?.textContent ?? "").not.toContain("turned on from your other devices");
+  });
+
   it.each([
     ["asks for more scopes than were approved", { scopes: [] as string[], source: "official" }],
     ["came from another source", { scopes: ["read:notes"], source: "folder" }]
@@ -567,10 +598,53 @@ describe("install, enable, disable, uninstall", () => {
     expect(b.events).toEqual([{ id: "word-count", name: "Word count", enabled: false }]);
   });
 
-  it("turns off only this device when its code is gone here", async () => {
+  it("installs and turns on an official extension approved on another device, and not again once uninstalled here", async () => {
+    const server = fakeServer({ preferences: { extensions: { "word-count": { scopes: ["read:notes"], source: "official" } } } });
+    const b = await secondDevice(server, async () => {});
+    await vi.waitFor(() => expect(b.host.states()).toMatchObject([{ id: "word-count", enabled: true, running: true, official: true }]));
+    expect(mints(server, "word-count")).toBe(1);
+    // Not chosen on this device, so it still says it was turned on elsewhere.
+    await vi.waitFor(() => expect(b.events).toEqual([{ id: "word-count", name: "Word count", enabled: true }]));
+
+    await b.host.uninstall("word-count");
+    for (let i = 0; i < 4; i++) await settle();
+    expect(b.host.states()).toEqual([]);
+    const again = new ExtensionHost(b.store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(again.states()).toEqual([]);
+  });
+
+  const tamper = (url: string) => url.endsWith("/main.js")
+    ? Promise.resolve(new Response('aquamarine.widgets.register({ kind: "count", name: "Word count", render: () => "" });'))
+    : communityFetch(url);
+  const wider = (url: string) => url.endsWith("/manifest.json")
+    ? communityFetch(url).then(async (r) => new Response(JSON.stringify({ ...(await r.json()), scopes: ["read:notes", "write:notes"] })))
+    : communityFetch(url);
+  it.each([
+    ["the approval came from another index", { source: "index https://mirror.test/extensions/index.json" }, null, null],
+    ["this device reads another index", {}, "https://mirror.test/extensions/index.json", null],
+    ["the version asks for more than was approved", {}, null, wider],
+    ["the code doesn't match the index", {}, null, tamper],
+    ["the index can't be read", {}, null, () => Promise.resolve(new Response("down", { status: 503 }))]
+  ])("leaves an approved extension to be installed by hand when %s", async (_, approval, indexUrl, fetchFn) => {
+    const server = fakeServer({ preferences: { extensions: { "word-count": { scopes: ["read:notes"], source: "official", ...approval } } } });
+    const b = await secondDevice(server, async (h, store) => {
+      if (indexUrl) store.write("ext_index_url", indexUrl);
+      if (fetchFn) h.fetchFn = fetchFn as typeof fetch;
+    });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(b.host.states()).toEqual([]);
+    expect(mints(server, "word-count")).toBe(0);
+  });
+
+  it("turns off only this device when its code is gone here and the index can't be read", async () => {
     const approved = { "word-count": { scopes: ["read:notes"], source: "official" } };
     const server = fakeServer({ preferences: { extensions: approved } });
-    const b = await secondDevice(server, async (_, store) => { store.write("ext_enabled:a1", JSON.stringify(["word-count"])); });
+    const b = await secondDevice(server, async (h, store) => {
+      h.fetchFn = (() => Promise.resolve(new Response("down", { status: 503 }))) as typeof fetch;
+      store.write("ext_enabled:a1", JSON.stringify(["word-count"]));
+    });
     expect(b.store.read("ext_enabled:a1")).toBeNull();
     await b.store.flush();
     const sent = await b.store.api.me();
@@ -747,7 +821,7 @@ describe("install, enable, disable, uninstall", () => {
 
   it("refuses an index entry whose manifest claims another id", async () => {
     const { host } = await workspace();
-    await expect(host.install({ id: "other", name: "Other", url: "word-count/", description: "", author: "", version: null })).rejects.toThrow(/lists other but its manifest says word-count/);
+    await expect(host.install({ id: "other", name: "Other", url: "word-count/", description: "", author: "", version: null, sha256: null })).rejects.toThrow(/lists other but its manifest says word-count/);
     expect(host.states()).toEqual([]);
   });
 });
@@ -2385,7 +2459,9 @@ describe("extension tabs", () => {
   });
 
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
-    const { host, server, store } = await community("people");
+    // A zone no test machine is in, so a birthday drawn at the device's
+    // midnight would show on two days.
+    const { host, server, store } = await community("people", undefined, { preferences: { timezone: "Pacific/Kiritimati" } });
     const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("people", "people", name, data, path)).path;
     const ada = await act("save", {
       full_name: "Ada", birthday: "2000-12-10", birthday_no_year: "1", photo: `data:image/jpeg;base64,${btoa("a portrait")}`,
@@ -2396,7 +2472,10 @@ describe("extension tabs", () => {
     const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
     expect(adaData()).toMatchObject({ birthday: "--12-10", contacts: [{ type: "email", label: "work", value: "ada@example.test" }] });
     expect(JSON.stringify(server.state.files)).not.toContain(btoa("a portrait"));
-    expect(server.state.events).toEqual([expect.objectContaining({ title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada })]);
+    expect(server.state.events).toEqual([expect.objectContaining({
+      title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada,
+      starts_at: "2000-12-09T10:00:00.000Z", ends_at: "2000-12-10T10:00:00.000Z"
+    })]);
 
     const overview = await host.renderView("people", "people", ada);
     expect(overview).toContain(`data-image="${adaData().photo}"`);

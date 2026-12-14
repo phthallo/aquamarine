@@ -59,6 +59,30 @@ function iso(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+// All-day events start at midnight in the workspace's zone, as the calendar
+// draws them, so a device in another zone neither spreads them over two days
+// nor keeps moving a birthday another device wrote.
+function midnightIn(y, m, d, zone) {
+  if (!zone) return new Date(y, m - 1, d);
+  const offset = (at) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+      timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric"
+    }).formatToParts(new Date(at)).map((part) => [part.type, Number(part.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - at;
+  };
+  const wall = Date.UTC(y, m - 1, d);
+  return new Date(wall - offset(wall - offset(wall)));
+}
+
+async function workspaceZone() {
+  const zone = (await aquamarine.workspace.info().catch(() => null))?.timezone;
+  try {
+    return zone && new Intl.DateTimeFormat("en-US", { timeZone: zone }) ? zone : null;
+  } catch {
+    return null;
+  }
+}
+
 function dayOrToday(value) {
   return FULL_DATE.test(String(value || "")) ? String(value) : iso(today());
 }
@@ -484,7 +508,8 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
         html: simpleItem(`${d.data.direction === "they_owe" ? "They borrowed" : "You borrowed"} ${money(d.data.amount)}`, d.data.date, [escape(d.data.reason || ""), others ? `split with ${others}` : ""].filter(Boolean).join(", "), "")
       };
     }),
-    ...(record.created_at ? [{ date: record.created_at.slice(0, 10), html: simpleItem("Added to People", record.created_at.slice(0, 10), "", "") }] : [])
+    // created_at is UTC; the day shown is the local one.
+    ...(record.created_at ? [{ date: iso(new Date(record.created_at)), html: simpleItem("Added to People", iso(new Date(record.created_at)), "", "") }] : [])
   ].sort((a, b) => b.date.localeCompare(a.date));
   const years = new Map();
   for (const item of items) {
@@ -796,12 +821,12 @@ function shares(amount, people, parts) {
 
 // The birthday as an all-day event that repeats every year, from the year
 // of birth when it is known.
-function birthdayEvent(p) {
+function birthdayEvent(p, zone) {
   const m = DATE.exec(p.birthday || "");
   if (!m || p.archived) return null;
   const year = m[1] ? Number(m[1]) : 2000;
-  const start = new Date(year, Number(m[2]) - 1, Number(m[3]));
-  const end = new Date(year, Number(m[2]) - 1, Number(m[3]) + 1);
+  const start = midnightIn(year, Number(m[2]), Number(m[3]), zone);
+  const end = midnightIn(year, Number(m[2]), Number(m[3]) + 1, zone);
   return { title: `${p.name}'s birthday`, starts_at: start.toISOString(), ends_at: end.toISOString(), all_day: true, recurrence: "yearly" };
 }
 
@@ -809,7 +834,7 @@ function birthdayEvent(p) {
 // person's only yearly event is their birthday.
 async function syncBirthday(id, person) {
   try {
-    const wanted = birthdayEvent(person);
+    const wanted = birthdayEvent(person, await workspaceZone());
     const current = (await aquamarine.calendar.list({ record_id: id })).find((e) => e.recurrence === "yearly");
     if (wanted && current) {
       const same = current.title === wanted.title && Date.parse(current.starts_at) === Date.parse(wanted.starts_at);
@@ -827,8 +852,9 @@ async function syncBirthday(id, person) {
 async function hangoutEvent(id, names, entry) {
   const [y, mo, d] = entry.date.split("-").map(Number);
   const timed = TIME.test(entry.time || "");
-  const start = timed ? new Date(y, mo - 1, d, ...entry.time.split(":").map(Number)) : new Date(y, mo - 1, d);
-  const end = timed ? new Date(start.getTime() + HOUR) : new Date(y, mo - 1, d + 1);
+  const zone = timed ? null : await workspaceZone();
+  const start = timed ? new Date(y, mo - 1, d, ...entry.time.split(":").map(Number)) : midnightIn(y, mo, d, zone);
+  const end = timed ? new Date(start.getTime() + HOUR) : midnightIn(y, mo, d + 1, zone);
   const event = await aquamarine.calendar.create({
     title: `${KINDS[entry.kind] || "Hangout"} with ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}`, starts_at: start.toISOString(), ends_at: end.toISOString(), all_day: !timed, record_id: id
   });
