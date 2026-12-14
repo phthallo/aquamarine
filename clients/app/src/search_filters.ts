@@ -43,6 +43,17 @@ export function flipped(f: SearchFilters, key: FilterKey): SearchFilters | null 
   return null;
 }
 
+const TYPED_TAG = /(^|\s)(-?)tag:#?([^\s#]+)(?=\s|$)/i;
+
+// A `tag:name` or `-tag:name` typed in the search words, taken out of them
+// as a tag filter. A filter already chosen wins.
+export function typedFilters(query: string, filters: SearchFilters = {}): { query: string; filters: SearchFilters } {
+  const m = TYPED_TAG.exec(query);
+  if (!m || filters.tag) return { query, filters };
+  const rest = (query.slice(0, m.index) + m[1] + query.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim();
+  return { query: rest, filters: { ...filters, tag: { name: m[3], not: m[2] === "-" } } };
+}
+
 export function filterParams(f: SearchFilters): Record<string, string> {
   const out: Record<string, string> = {};
   if (f.kind) out.kind = f.kind;

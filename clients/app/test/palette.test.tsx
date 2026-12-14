@@ -120,6 +120,26 @@ describe("command palette", () => {
     await waitFor(() => expect(location.hash).toBe("#/settings/data"), { timeout: SLOW });
   });
 
+  it.each([
+    ["tag:release", ["Release plan", "Ship list"]],
+    ["tag:Release ship", ["Ship list"]]
+  ])("finds notes and tasks by a typed %s", async (query, wanted) => {
+    await boot({
+      pages: [
+        { id: "p1", title: "Release plan", body: "Goals", tags: ["release"], icon: null },
+        { id: "p2", title: "Release notes draft", body: "", tags: [], icon: null }
+      ],
+      tasks: [{ id: "t1", title: "Ship list", status: "inbox", position: 1, tags: ["release"] }]
+    });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    fireEvent.input(input, { target: { value: query } });
+    await wait(400);
+    const labels = [...palette()!.querySelectorAll('[role="option"]')].map((li) => li.textContent!);
+    for (const label of wanted) expect(labels.some((l) => l.startsWith(label)), `${label} in ${labels.join(" | ")}`).toBe(true);
+    expect(labels.some((l) => l.startsWith("Release notes draft"))).toBe(false);
+  });
+
   it("asks before archiving a published page and archives once confirmed", async () => {
     const { store } = await boot({
       pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/home", live: true, stale: false, published_at: "2026-11-02T10:00:00Z" } }]

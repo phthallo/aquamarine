@@ -590,12 +590,15 @@ export function fakeServer(options = {}) {
     if (path === "/search") {
       const q = (u.searchParams.get("q") || "").toLowerCase();
       const hit = (text) => (text || "").toLowerCase().includes(q);
+      // As views.rs: a tag filter leaves out the families without tags.
+      const tag = u.searchParams.get("tag")?.toLowerCase();
+      const tagged = (r) => !tag || (r.tags || []).some((t) => t.toLowerCase() === tag);
       return json({
         query: q,
-        pages: state.pages.filter((p) => hit(p.title) || hit(p.body)).map(({ body: _b, ...p }) => p),
-        tasks: state.tasks.filter((t) => hit(t.title)),
-        projects: state.projects.filter((p) => hit(p.name)),
-        routines: state.routines.filter((r) => hit(r.name)),
+        pages: state.pages.filter((p) => (hit(p.title) || hit(p.body)) && tagged(p)).map(({ body: _b, ...p }) => p),
+        tasks: state.tasks.filter((t) => hit(t.title) && tagged(t)),
+        projects: tag ? [] : state.projects.filter((p) => hit(p.name)),
+        routines: tag ? [] : state.routines.filter((r) => hit(r.name)),
         events: [],
         records: []
       });
