@@ -291,7 +291,12 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     }
     return [];
   }));
-  const rest = () => [...split().rest, ...pending()].sort((a, b) => a.at - b.at);
+  // The Earlier line sorts at its first row's time, so a missed task in the
+  // Now row stays above it; on a tie it comes first. One object per time, so
+  // <For> keeps the line (and its focus) across ticks.
+  const foldAt = createMemo(() => split().earlier[0]?.at);
+  const fold = createMemo(() => { const at = foldAt(); return at == null ? [] : [{ kind: "earlier" as const, at }]; });
+  const rest = () => [...fold(), ...split().rest, ...pending()].sort((a, b) => a.at - b.at);
 
   const skip = (id: string) => { props.later.skip(id); if (picked() === id) setPicked(null); };
   // startFocus runs it to the Now row's end, as from every entry point.
@@ -310,39 +315,51 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         </div>
       </Show>
       <ol class="tl" data-clock={tf()} onPointerLeave={() => { clearTimeout(settleTimer); setSettling(false); }}>
-        <Show when={split().earlier.length}>
-          <li class="tl-row tl-earlier"><time>{clock(split().earlier[0].at, tf(), tz())}</time><i />
-            <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier, progress())}</button></li>
-          <Show when={earlierOpen()}><For each={split().earlier}>{(row) => <PlainRow store={props.store} nav={props.nav} row={row} />}</For></Show>
-        </Show>
-        <For each={rest()} fallback={<Show when={!split().earlier.length}><li class="tl-empty">
+        <For each={rest()} fallback={<li class="tl-empty">
           <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>}>
             Write a plan in today's note.
           </EmptyState>
-        </li></Show>}>{(row) => row.kind === "ai" ? (
+        </li>}>{(row) => row.kind === "earlier" ? (
+          <>
+            <li class="tl-row tl-earlier"><time>{clock(row.at, tf(), tz())}</time><i />
+              <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier, progress())}</button></li>
+            <Show when={earlierOpen()}><For each={split().earlier}>{(r) => <PlainRow store={props.store} nav={props.nav} row={r} />}</For></Show>
+          </>
+        ) : row.kind === "ai" ? (
           <li class="tl-row ai-pending" {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
             <span class="tl-title">{row.title}</span>
             <Decide store={props.store} action={row.action} icons />
           </li>
         ) : (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} />}>
-            <Match when={row.kind === "now" && row}>{(r) => (
+            <Match when={row.kind === "now" && row}>{(r) => {
+              const end = () => r().at + r().minutes * 60_000;
+              // The earliest missed task takes the Now row when nothing runs.
+              const missed = () => end() <= now();
+              const when = () => missed() ? `Missed · was ${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}` : `Until ${clock(end(), tf(), tz())}`;
+              const [moving, setMoving] = createSignal(false);
+              return (
               <li class="tl-row now" data-row data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-now">
-                  <span class="tl-now-when">Now · until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
+                  <span class="tl-now-when">{missed() ? when() : `Now · until ${clock(end(), tf(), tz())}`}</span>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
                   <div class="tl-meta">
-                    <span class="tl-until">Until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
+                    <span class="tl-until">{when()}</span>
                     <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
                   </div>
                   <DraftNotice store={props.store} id={r().task.id} />
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
                     <Button variant="outline" size="sm" data-check disabled={settling()} onClick={() => finishNow(r().task.id)}>Done</Button>
+                    <Show when={missed()}>
+                      <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} open={moving()} setOpen={setMoving} done="Rescheduled"
+                        trigger={<PopoverTrigger as={Button} variant="ghost" size="sm">Reschedule</PopoverTrigger>} />
+                    </Show>
                     <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
                   </div>
                 </div></li>
-            )}</Match>
+              );
+            }}</Match>
             <Match when={row.kind === "gap" && row}>{(r) => (
               <li class="tl-row gap"><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-gap" classList={{ "tl-gap-empty": !r().tasks.length }}>
@@ -459,40 +476,50 @@ function eventLength(e: CalendarEvent) {
 function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gaps: { at: number; minutes: number }[] }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
+  const minutes = () => minutesOf(props.task, store());
+  return (
+    <div class="tl-left-row" onContextMenu={(e) => { e.preventDefault(); setOpen(true); }}>
+      <button type="button" class="tl-pick" onClick={() => props.nav.task(props.task.id)} {...draggable(() => ({ type: "task", task_id: props.task.id }), () => props.task.title)}>
+        <span>{props.task.title}</span><small>{fmtMinutes(minutes())}</small>
+      </button>
+      <ScheduleMenu store={props.store} task={props.task} date={props.date} gaps={props.gaps} open={open()} setOpen={setOpen} done="Added to the timeline"
+        trigger={<PopoverTrigger as={IconButton} class="tl-add" label="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>} />
+      <DraftNotice store={props.store} id={props.task.id} />
+    </div>
+  );
+}
+
+// The free slots `task` fits and an "At" field; choosing one sets its time,
+// with Undo back to the time it had.
+function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { at: number; minutes: number }[]; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element }) {
+  const store = useStore(props.store);
   const [time, setTime] = createSignal("");
   const tz = () => store().pref("timezone") || undefined;
-  const minutes = () => minutesOf(props.task, store());
-  const fits = () => props.gaps.filter((g) => g.minutes >= minutes());
+  const fits = () => props.gaps.filter((g) => g.minutes >= minutesOf(props.task, store()));
   async function schedule(at: Date) {
-    setOpen(false);
-    const id = props.task.id;
-    if (await attempt(() => props.store.updateTask(id, { scheduled_at: at.toISOString() }))) undoNote("Added to the timeline", () => props.store.updateTask(id, { scheduled_at: null }), () => props.store.updateTask(id, { scheduled_at: at.toISOString() }));
+    props.setOpen(false);
+    const id = props.task.id, before = props.task.scheduled_at ?? null;
+    if (await attempt(() => props.store.updateTask(id, { scheduled_at: at.toISOString() }))) undoNote(props.done, () => props.store.updateTask(id, { scheduled_at: before }), () => props.store.updateTask(id, { scheduled_at: at.toISOString() }));
   }
   function scheduleAt() {
     const [h, m] = time().split(":").map(Number);
     if (Number.isFinite(h)) void schedule(instant(props.date, h, m || 0, tz()));
   }
   return (
-    <div class="tl-left-row" onContextMenu={(e) => { e.preventDefault(); setOpen(true); }}>
-      <button type="button" class="tl-pick" onClick={() => props.nav.task(props.task.id)} {...draggable(() => ({ type: "task", task_id: props.task.id }), () => props.task.title)}>
-        <span>{props.task.title}</span><small>{fmtMinutes(minutes())}</small>
-      </button>
-      <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
-        <PopoverTrigger as={IconButton} class="tl-add" label="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>
-        <PopoverContent class="tl-slots w-60 p-1.5">
-          <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
-            <button type="button" class="tl-slot" onClick={() => void schedule(new Date(g.at))}>
-              <span>{clock(g.at, store().timeFormat, tz())}</span><small>{fmtMinutes(g.minutes)} free</small>
-            </button>
-          )}</For>
-          <form class="tl-slot-at" onSubmit={(e) => { e.preventDefault(); scheduleAt(); }}>
-            <label>At <input type="time" value={time()} onInput={(e) => setTime(e.currentTarget.value)} /></label>
-            <Button type="submit" variant="outline" size="sm" disabled={!time()}>Add</Button>
-          </form>
-        </PopoverContent>
-      </Popover>
-      <DraftNotice store={props.store} id={props.task.id} />
-    </div>
+    <Popover open={props.open} onOpenChange={props.setOpen} placement="bottom-end">
+      {props.trigger}
+      <PopoverContent class="tl-slots w-60 p-1.5">
+        <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
+          <button type="button" class="tl-slot" onClick={() => void schedule(new Date(g.at))}>
+            <span>{clock(g.at, store().timeFormat, tz())}</span><small>{fmtMinutes(g.minutes)} free</small>
+          </button>
+        )}</For>
+        <form class="tl-slot-at" onSubmit={(e) => { e.preventDefault(); scheduleAt(); }}>
+          <label>At <input type="time" value={time()} onInput={(e) => setTime(e.currentTarget.value)} /></label>
+          <Button type="submit" variant="outline" size="sm" disabled={!time()}>Add</Button>
+        </form>
+      </PopoverContent>
+    </Popover>
   );
 }
 
