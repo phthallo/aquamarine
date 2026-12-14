@@ -55,6 +55,8 @@ The new range is shown. Each answer replaces what was drawn before. Ranges fetch
 
 "Fit day in pane" is on by default. On, the hour rows shrink so the whole visible day fits without scrolling; an hour never shrinks below 8 px, and when hours are too short to label they merge into rows of 2, 3, 4 or 6 hours. The choice is stored on this device only (`calendar_fit_day`).
 
+In week view the "View" menu also has the check item "Week starts on the day shown", off by default. On, the week is the seven days from the day shown instead of the calendar week, so "Today" shows today and the six days after it, and the stepper moves seven days at a time. The choice is stored on this device only (`calendar_rolling_week`).
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |

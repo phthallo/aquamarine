@@ -11,7 +11,7 @@ const KINDS: [RecordKind, string][] = [["task", "Task"], ["event", "Event"], ["n
 export function ConvertItems(props: { from: RecordKind; convert: boolean; onPick: (to: RecordKind, mode: ConvertMode) => void }) {
   const kinds = (mode: ConvertMode) => KINDS.filter(([kind]) => kind !== props.from || (mode === "copy" && !props.convert));
   const sub = (mode: ConvertMode, label: string) => (
-    <DropdownMenuSub overlap gutter={4}>
+    <DropdownMenuSub gutter={4}>
       <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
         <For each={kinds(mode)}>{([kind, name]) => <DropdownMenuItem onSelect={() => props.onPick(kind, mode)}>{name}</DropdownMenuItem>}</For>

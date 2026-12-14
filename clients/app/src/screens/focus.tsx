@@ -356,7 +356,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                         <DropdownMenuItem onSelect={() => finish("pause")}>Pause<DropdownMenuShortcut>Space</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuSeparator />
                       </Show>
-                      <DropdownMenuSub overlap gutter={4}>
+                      <DropdownMenuSub gutter={4}>
                         <DropdownMenuSubTrigger>Extend</DropdownMenuSubTrigger>
                         <DropdownMenuSubContent>
                           <For each={EXTEND_STEPS}>{(m) => <DropdownMenuItem onSelect={() => stretch(m)}>+{fmtMinutes(m)}</DropdownMenuItem>}</For>

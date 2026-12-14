@@ -756,7 +756,9 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
         </Show>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
-        <DropdownMenuCheckboxItem checked={!!props.store.pages.get(props.pageId)?.template} onChange={(on: boolean) => setTemplate(props.store, props.pageId, on)}>Use as template</DropdownMenuCheckboxItem>
+        <Show when={props.store.pages.get(props.pageId)?.template} fallback={<DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, true)}>Use as template</DropdownMenuItem>}>
+          <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, false)}>Stop using as template</DropdownMenuItem>
+        </Show>
         <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
