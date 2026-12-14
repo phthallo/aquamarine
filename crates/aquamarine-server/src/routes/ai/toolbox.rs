@@ -483,6 +483,9 @@ pub(super) struct Toolbox {
     limited: Option<(String, Vec<String>)>,
     /// For a run sent outside input: the scopes of the token that sent it.
     caller: Option<Vec<String>>,
+    /// For a capture run: the links in the user's message, the only pages
+    /// its `web_fetch` may read.
+    links: Option<Vec<String>>,
 }
 
 /// What `search` reads, so all of them are needed for it.
@@ -642,6 +645,7 @@ impl Toolbox {
             device: None,
             limited: None,
             caller: None,
+            links: None,
         })
     }
 
@@ -1069,6 +1073,25 @@ impl Toolbox {
         });
     }
 
+    /// Adds `web_fetch` for a capture run whose message holds links. It
+    /// reads those pages only, as a URL the model made up could carry
+    /// workspace text to another host.
+    pub(super) fn fetching_links(&mut self, links: Vec<String>) {
+        if links.is_empty() || self.find(WEB_FETCH).is_some() {
+            return;
+        }
+        self.fetching();
+        self.links = Some(links);
+    }
+
+    /// Whether `url` is a page this run may not fetch: one not in the
+    /// capture message it was given.
+    fn unlisted(&self, url: &str) -> bool {
+        self.links
+            .as_ref()
+            .is_some_and(|links| !links.iter().any(|link| link == url.trim()))
+    }
+
     /// Keeps only the workspace's own tools that change nothing, for an
     /// answer shown as text.
     pub(super) fn read_only(&mut self) {
@@ -1208,6 +1231,10 @@ impl Toolbox {
             (reply.text, reply.error)
         } else if tool.name == WEB_SEARCH {
             self.web_search(&args).await?
+        } else if tool.name == WEB_FETCH
+            && self.unlisted(&args.get("url").map(params::to_s).unwrap_or_default())
+        {
+            (LINKS_ONLY.to_string(), true)
         } else if tool.name == WEB_FETCH {
             fetch(&args).await?
         } else if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
@@ -1292,6 +1319,9 @@ impl Toolbox {
         })
     }
 }
+
+/// What a capture run's `web_fetch` of a page not in the message answers.
+const LINKS_ONLY: &str = "Only the links in the user's message can be fetched.";
 
 /// `web_fetch`: the page's text, already cut to `RESULT_LIMIT` with a note,
 /// or why there is none.

@@ -525,6 +525,12 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => (
           <p class="ai-journal" title={text()}>Added to today's note: {text()}</p>
         )}</Match>
+        <Match when={block().type === "link" && (block() as Extract<AiBlock, { type: "link" }>)}>{(link) => (
+          <a class="ai-link-card" href={link().url} target="_blank" rel="noopener noreferrer" title={link().url}>
+            <span class="title">{link().title}</span>
+            <span class="site">{link().site}</span>
+          </a>
+        )}</Match>
         <Match when={block().type === "proposals"}>
           <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} />}</Index>
         </Match>
