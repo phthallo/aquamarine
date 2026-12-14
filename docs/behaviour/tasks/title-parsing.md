@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-Parsing starts with a change to the title field of the task editor, for a new task or an existing one. Opening the dialog does not parse the saved title, and pressing Save does not parse an existing task's title that was not edited. A blank title is not parsed.
+Parsing starts with a change to the title field of the task editor, for a new task or an existing one. On an existing task the answer never replaces a value the task already has: it offers it instead (see below). Opening the dialog does not parse the saved title, and pressing Save does not parse an existing task's title that was not edited. A blank title is not parsed.
 
 ### Ending at once
 
@@ -41,10 +41,13 @@ Each keystroke discards the previous answer and restarts a 300 ms timer. When th
 When the answer arrives and the title has not changed since it was sent, the editor fills fields. If the title has changed, the answer is dropped.
 
 - A field is filled only if the answer has a value for it and the user has not set that field by hand in this dialog. Fields set by the control that opened the dialog count as set by hand ([task editor](task-editor.md#modifiers)).
-- An existing task's fields do not count as set by hand. Typing a title with a date into an existing task replaces its due date unless the user changed the "Due" field in this dialog.
+- Renaming an existing task never overwrites a field it already holds. When the answer has a different value for one, a chip under the title offers it with the old value, as in "Due Sat 7 Nov, was Fri 6 Nov", and a "Use" button. "Use" sets the field and turns the offer into a filled chip.
+- On an existing task, each field the answer filled shows as a chip under the title, with × to put the field back as it was. A field put back with × is not filled again while the dialog is open.
 - Tags from the answer are added to the tags already in the field. Others are never removed.
-- A field is never cleared. Deleting the word "tomorrow" from the title leaves the due date as it is. Each filled field can be changed by hand.
-- The line "Saved as “<clean title>”" shows under the title when the clean title differs from what is typed.
+- Deleting a parsed word from the title puts back the field it filled, unless that field was then set by hand. The same goes for returning an existing task's title to its saved text.
+- The clean title is saved only when every field the answer read went into its field. While an offer is unused, or after a chip's ×, the title is saved as typed, so the words stay.
+- The line "Saved as “<clean title>”" shows under the title when the clean title will be saved and differs from what is typed.
+- A new task has no chips: its fields fill as described above.
 
 ### Finishing
 
@@ -157,8 +160,6 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 ## Open questions and verification
 
 - **Looks like a bug (low): a title that is edited and still holds a day word is parsed.** A user who edits "Monday meeting notes" gets its due date set to the next Monday unless that field was set by hand in the dialog.
-- **Product question:** should deleting a word from the title clear the field it filled? Today it does not.
-- **Product question:** should an existing task's title edit replace its saved due date?
-- Kept tests: unit tests in `crates/aquamarine-core/src/dates.rs` (task lines) and `crates/aquamarine-core/src/dates/phrases.rs` (the day and time rules, shared with note suggestions); `a_parse_answers_in_the_workspace_zone_with_project_ids` in `crates/aquamarine-server/src/routes/captures.rs`. Contract case `tasks/parse`. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests use a stand-in server that reads only "!high", "#tag", "@ place" and "tomorrow"; no kept test covers "next week", "by 15" or the ISO date.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "renaming an existing task with a date in the title keeps its due date and offers the new one" (a table of phrasings: "on Saturday", "sat", "next week", "tmrw"); "puts a field back when its fragment is deleted from the title, unless it was set by hand". unit tests in `crates/aquamarine-core/src/dates.rs` (task lines) and `crates/aquamarine-core/src/dates/phrases.rs` (the day and time rules, shared with note suggestions); `a_parse_answers_in_the_workspace_zone_with_project_ids` in `crates/aquamarine-server/src/routes/captures.rs`. Contract case `tasks/parse`. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests use a stand-in server that reads only "!high", "#tag", "@ place" and "tomorrow"; no kept test covers "next week", "by 15" or the ISO date.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

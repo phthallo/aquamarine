@@ -2,10 +2,10 @@ import { createSignal, createEffect, createResource, on, onCleanup, For, Show } 
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { Answer, SearchResults } from "../types";
+import type { Answer, SearchRecord, SearchResults } from "../types";
 import { ApiError } from "../api";
 import { errorText } from "../notify";
-import { FileText, Plus, Repeat } from "lucide-solid";
+import { CalendarDays, Circle, CircleCheck, FileText, History, Plus, Repeat, Shapes } from "lucide-solid";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -15,10 +15,25 @@ import { EmptyState } from "~/ui/empty-state";
 import { TaskRow } from "./tasks";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
-import { editedAt, fmtRelative } from "../format";
+import { editedAt, fmtDate, fmtRelative } from "../format";
 import { render } from "../markdown";
+import { noteSearched, recentRecords, searchedRecently } from "../recent";
+import { openEvent, openFoundRecord } from "./open_reference";
 
 const DEBOUNCE = 250;
+
+// The Filter choices offered as one tap each while nothing is searched.
+const PRESETS: [SearchFilters, FilterKey][] = [
+  [{ kind: "pages" }, "kind"],
+  [{ status: "open" }, "status"],
+  [{ updated: "week" }, "updated"],
+  [{ archived: true }, "archived"]
+];
+
+const collectionWords = (collection: string) => {
+  const words = collection.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 // The page's line around the match: the server's, or from the body on this
 // device (sealed notes are searched here). Cut as views.rs `snippet` does.
@@ -44,9 +59,9 @@ function oppositeWords(f: SearchFilters, key: FilterKey) {
   return `Show ${filterWords(f, key).toLowerCase()}`;
 }
 
-// The server's search over pages, tasks, projects and routines; local
-// records only cover what the store has synced. Enter opens the first
-// result. Ask shows only when the workspace has answers on and a key saved.
+// The server's search over pages, tasks, projects, routines, events and
+// extension records; local records only cover what the store has synced.
+// Enter opens the first result. Ask shows only when the workspace has answers on and a key saved.
 export function Search(props: { store: Store; nav: Nav; initial?: string | undefined }) {
   const [query, setQuery] = createSignal(props.initial || "");
   const [results, setResults] = createSignal<SearchResults | null>(null);
@@ -121,17 +136,37 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     }
   }
 
-  const total = () => { const r = results(); return r ? r.pages.length + r.tasks.length + r.projects.length + r.routines.length : 0; };
+  const total = () => {
+    const r = results();
+    return r ? r.pages.length + r.tasks.length + r.projects.length + r.routines.length + r.events.length + r.records.length : 0;
+  };
+  // The records found, a section per collection, in the order found.
+  const recordGroups = () => {
+    const groups = new Map<string, SearchRecord[]>();
+    for (const rec of results()?.records || []) {
+      const key = `${rec.extension_id}/${rec.collection}`;
+      groups.set(key, [...(groups.get(key) || []), rec]);
+    }
+    return [...groups.values()];
+  };
+  const openFound = (rec: SearchRecord) => openFoundRecord(props.store, props.nav, rec);
+  // Nothing typed and no filter: what was opened and searched lately.
+  const idle = () => !query().trim() && !anyFilter(filters());
+  const recent = () => { store(); return idle() ? recentRecords(props.store) : []; };
+  const searches = () => (idle() ? searchedRecently(props.store) : []);
 
   function enter() {
     if (!query().trim()) return;
     if (searching()) { entered = true; return; }
     const r = results();
     if (!r || total() === 0) return;
+    noteSearched(props.store, query());
     if (r.pages[0]) props.nav.page(r.pages[0].id);
     else if (r.tasks[0]) props.nav.task(r.tasks[0].id);
     else if (r.projects[0]) props.nav.open("tasks/list", { filter: { project_id: r.projects[0].id } });
-    else props.nav.go(`routines/${r.routines[0].id}`);
+    else if (r.routines[0]) props.nav.go(`routines/${r.routines[0].id}`);
+    else if (r.events[0]) openEvent(props.store, props.nav, r.events[0]);
+    else openFound(r.records[0]!);
   }
 
   return (
@@ -157,6 +192,9 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         </Show>
       </form>
       <div class="search-filters" role="group" aria-label="Filters">
+        <Show when={idle()}>
+          <For each={PRESETS}>{([preset, key]) => <Chip size="md" onClick={() => setFilters(preset)}>{filterWords(preset, key)}</Chip>}</For>
+        </Show>
         <For each={active()}>{(key) => (
           <Chip size="md" removable removeLabel={`Remove ${filterWords(filters(), key)}`} onRemove={() => drop(key)}>
             <Show when={flipped(filters(), key)} fallback={filterWords(filters(), key)}>{(opposite) => (
@@ -220,10 +258,26 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           </Show>
         </>
       )}</Show>
+      <Show when={recent().length}>
+        <section class="section">
+          <h2>Recent</h2>
+          <For each={recent()}>{(row) => (row.kind === "page"
+            ? <RecordRow href={`#/page/${row.page.id}`} icon={FileText} glyph={row.page.icon || undefined} title={row.page.title || "Untitled"} when={fmtRelative(editedAt(row.page))} {...draggable({ type: "page", page_id: row.page.id }, row.page.title)} />
+            : <RecordRow onClick={() => props.nav.task(row.task.id)} icon={row.task.status === "done" ? CircleCheck : Circle} title={row.task.title} />
+          )}</For>
+        </section>
+      </Show>
+      <Show when={searches().length}>
+        <section class="section">
+          <h2>Searches</h2>
+          <For each={searches()}>{(q) => <RecordRow onClick={() => setQuery(q)} icon={History} title={q} />}</For>
+        </section>
+      </Show>
       <Show when={results()}>{(_) => {
         const r = () => results()!;
         return (
-          <>
+          // A result opened from here makes its query one of the recent searches.
+          <div class="search-results" onClick={() => noteSearched(props.store, r().query)}>
             <Show when={total() === 0 && !searching()}><EmptyState title={r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"} /></Show>
             <Show when={r().pages.length}>
               <section class="section">
@@ -266,7 +320,21 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
                 )}</For>
               </section>
             </Show>
-          </>
+            <Show when={r().events.length}>
+              <section class="section">
+                <h2>Events <span class="count">{r().events.length}</span></h2>
+                <For each={r().events}>{(e) => (
+                  <RecordRow onClick={() => openEvent(props.store, props.nav, e)} icon={CalendarDays} title={e.title} when={fmtDate(new Date(e.starts_at))} />
+                )}</For>
+              </section>
+            </Show>
+            <For each={recordGroups()}>{(group) => (
+              <section class="section">
+                <h2>{collectionWords(group[0]!.collection)} <span class="count">{group.length}</span></h2>
+                <For each={group}>{(rec) => <RecordRow onClick={() => openFound(rec)} icon={Shapes} title={rec.title} when={fmtRelative(rec.updated_at)} />}</For>
+              </section>
+            )}</For>
+          </div>
         );
       }}</Show>
     </>

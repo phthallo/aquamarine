@@ -125,12 +125,31 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
         }
         let github = github::credentials().is_some();
         let email = sessions::mail_configured();
+        // Email comes first because it is the only way a new visitor has:
+        // the same form makes an account. One filled button: the first way
+        // the server offers.
         let mut body = String::from(
-            "<h1>Sign in</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
+            "<h1>Sign in or create an account</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
         );
+        if email {
+            body.push_str(&format!(
+                r#"<form class="stack tight" action="/session" accept-charset="UTF-8" method="post">{}
+      <div class="field">
+        <label for="email_address">Email</label>
+        <input required="required" autocomplete="username webauthn" autofocus="autofocus" type="email" name="email_address" id="email_address" aria-describedby="email_hint" />
+        <p class="hint" id="email_hint">A new address gets a new account.</p>
+      </div>
+      <button name="button" type="submit" class="btn-primary">Email me a code</button>
+</form>
+<p class="hint" style="text-align:center">or</p>
+"#,
+                b.csrf_field()
+            ));
+        }
         if github {
             body.push_str(&format!(
-                r#"<form class="stack tight" method="post" action="/session/github"><button class="btn-primary" type="submit">Sign in with GitHub</button>{}</form>"#,
+                r#"<form class="stack tight" method="post" action="/session/github"><button class="{}" type="submit">Sign in with GitHub</button>{}</form>"#,
+                if email { "btn" } else { "btn-primary" },
                 b.csrf_field()
             ));
         }
@@ -140,20 +159,9 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
     <p class="hint" data-passkey-status aria-live="polite"></p>
   </div>
 "#,
-            if github { "btn" } else { "btn-primary" }
+            if email || github { "btn" } else { "btn-primary" }
         ));
-        if email {
-            body.push_str(&format!(
-                r#"<form class="stack tight" action="/session" accept-charset="UTF-8" method="post">{}
-      <div class="field">
-        <label for="email_address">Email</label>
-        <input required="required" autocomplete="username webauthn" autofocus="autofocus" type="email" name="email_address" id="email_address" />
-      </div>
-      <button name="button" type="submit" class="btn">Email me a code</button>
-</form>"#,
-                b.csrf_field()
-            ));
-        } else if !github {
+        if !email && !github {
             body.push_str(r#"<p class="muted">New accounts need GitHub or outgoing email set up on this server. See <code>.env.example</code>.</p>"#);
         }
         body.push_str("\n</div>");
@@ -194,10 +202,18 @@ async fn create(
                 return Ok(redirect("/session/new"));
             }
             // A code sent earlier still works with the token this browser
-            // kept for it, so the code form stays open.
+            // kept for it, so the code form stays open. A browser without
+            // that token is told to use the emailed link instead.
             sessions::Sent::Limited(message) => {
-                b.flash("alert", message);
-                sessions::normalize_email(&typed)
+                let email = sessions::normalize_email(&typed);
+                let pending = b.get(PENDING).unwrap_or_default().to_string();
+                match sessions::live_code(&mut tx, &email, &pending).await? {
+                    Some(code) if !code.held => {
+                        b.flash("alert", &sessions::code_elsewhere(&code));
+                    }
+                    _ => b.flash("alert", message),
+                }
+                email
             }
         };
         tx.commit().await?;
@@ -276,8 +292,21 @@ fn code_form(b: &mut Browser, email: &str, code: &str, proof: &str) -> Response 
     <input{value} required="required" autofocus="autofocus" autocomplete="one-time-code" inputmode="text" pattern="[A-Za-z0-9]{{8}}" style="font-family:var(--font-mono);font-size:20px;letter-spacing:0.2em;text-transform:uppercase" type="text" name="code" id="code" />
   </div>
   <button name="button" type="submit" class="btn-primary">Sign in</button>
-</form>
+</form>{resend}
 <p style="margin-top:16px"><a href="/session/new">Use a different email</a></p>"#,
+        resend = if email.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"
+<form style="margin-top:8px" action="/session" accept-charset="UTF-8" method="post">{}
+  <input value="{}" autocomplete="off" type="hidden" name="email_address" />
+  <button type="submit" class="btn-quiet">Send a new code</button>
+</form>"#,
+                b.csrf_field(),
+                esc(email)
+            )
+        },
         email = esc(email),
         value = if code.is_empty() {
             String::new()

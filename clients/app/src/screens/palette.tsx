@@ -1,9 +1,12 @@
 import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Circle, CircleCheck, FileText, Folder, Repeat, Search, type LucideProps } from "lucide-solid";
+import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes, type LucideProps } from "lucide-solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { openEvent, openFoundRecord } from "./open_reference";
+import { recentRecords } from "../recent";
+import { useStore } from "../solid";
 
 export type Icon = Component<LucideProps>;
 
@@ -124,7 +127,9 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
           ...r.pages.map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
           ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(t.id) })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
-          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) }))
+          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) })),
+          ...r.events.map((e) => ({ label: e.title, kind: "Event", glyph: CalendarDays, run: () => openEvent(s, props.nav, e) })),
+          ...r.records.map((rec) => ({ label: rec.title, kind: "Record", glyph: Shapes, run: () => openFoundRecord(s, props.nav, rec) }))
         ]);
       } catch {
         // Local matches stand on their own when the server is unreachable.
@@ -132,11 +137,19 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
     }, DEBOUNCE);
   }, { defer: true }));
   onCleanup(() => { clearTimeout(timer); generation++; });
+  const store = useStore(s);
+  // The notes and tasks opened lately, above the commands while nothing is typed.
+  const recent = (): PaletteItem[] => {
+    store();
+    return recentRecords(s).map((row) => row.kind === "page"
+      ? { label: row.page.title || "Untitled", kind: "Recent", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id) }
+      : { label: row.task.title, kind: "Recent", glyph: row.task.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(row.task.id) });
+  };
   const items = (): PaletteItem[] => {
-    const mine = local();
+    const q = query().trim();
+    const mine = q ? local() : [...recent(), ...local()];
     const seen = new Set(mine.map((i) => `${i.kind}:${i.label}`));
     const shown = [...mine, ...remote().filter((i) => !seen.has(`${i.kind}:${i.label}`))].slice(0, SHOWN);
-    const q = query().trim();
     if (!q) return shown;
     return [...shown, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }];
   };

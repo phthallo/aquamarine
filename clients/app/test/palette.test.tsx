@@ -66,6 +66,25 @@ describe("command palette", () => {
     expect(palette()).not.toBeNull();
   });
 
+  it("lists the notes opened on this device first while nothing is typed", async () => {
+    localStorage.clear();
+    await boot({ pages: [
+      { id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Garden", icon: null, updated_at: "2026-11-01T10:00:00Z" }
+    ] });
+    await openPage("p2");
+    await openPage("p1");
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const options = await waitFor(() => {
+      const list = [...palette()!.querySelectorAll('[role="option"]')];
+      expect(list.length).toBeGreaterThan(2);
+      return list;
+    }, { timeout: SLOW });
+    expect(options.slice(0, 2).map((li) => li.textContent)).toEqual(["HomeRecent", "GardenRecent"]);
+    // The commands follow.
+    expect(options.slice(2).some((li) => li.querySelector(".kind")?.textContent !== "Recent")).toBe(true);
+  });
+
   it("asks before archiving a published page and archives once confirmed", async () => {
     const { store } = await boot({
       pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/home", live: true, stale: false, published_at: "2026-11-02T10:00:00Z" } }]

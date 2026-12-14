@@ -8,8 +8,8 @@ import { screen } from "./screen_media";
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-async function mount() {
-  const server = fakeServer({});
+async function mount(options = {}) {
+  const server = fakeServer(options);
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   location.hash = "#/today";
@@ -77,8 +77,31 @@ describe("the phone shell", () => {
       expect(el).not.toBeNull();
       return el!;
     });
-    expect([...sheet.querySelectorAll("a")].map((a) => a.textContent)).toContain("Settings");
+    const links = [...sheet.querySelectorAll("a")].map((a) => a.textContent);
+    expect(links).toContain("Settings");
+    expect(links).toContain("Routines");
+    expect(links).not.toContain("Notes");
     expect(sheet.textContent).toContain("Unlock your keychain to sync.");
+    dispose();
+  });
+
+  it("shows unread notifications on the top bar's bell, which opens them in a sheet", async () => {
+    screen(390, 844, "coarse");
+    const notification = { id: "n1", kind: "workflow_review", title: "Weekly review is waiting", body: null, path: "/a1/tasks/t1", data: null, read_at: null, created_at: new Date().toISOString() };
+    const { root, dispose } = await mount({ notifications: [notification] });
+    const bell = await vi.waitFor(() => {
+      const el = root.querySelector<HTMLElement>(".mobile-bar button[aria-label='Notifications, 1 unread']");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(bell.querySelector(".badge")!.textContent).toBe("1");
+    bell.click();
+    const sheet = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[role=dialog].notif-sheet");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(sheet.querySelector("button.notif")!.textContent).toContain("Weekly review is waiting");
     dispose();
   });
 });
