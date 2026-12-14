@@ -96,6 +96,11 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     box.addEventListener("focusin", () => pauseNote(true));
     box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget as Node | null) && !box.matches(":hover")) pauseNote(false); });
     document.body.append(el);
+    // On phones the app moves down by the note's height (app.css), so the
+    // note covers nothing; 0px while it is hidden.
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => document.documentElement.style.setProperty("--note-h", `${Math.round(box.getBoundingClientRect().height)}px`)).observe(box);
+    }
     document.addEventListener("visibilitychange", () => startNoteTimer());
     // A pointer resting on the note gets no pointerleave when the window goes.
     window.addEventListener("blur", () => pauseNote(false));

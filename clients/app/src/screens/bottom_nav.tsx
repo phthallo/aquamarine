@@ -15,7 +15,7 @@ export const BOTTOM_ROUTES = LINKS.map(([route]) => route);
 
 // Keeps `prop` on the root element at `el`'s height, 0px while it is not
 // shown, for fixed elements that sit above it. Returns the stop.
-export function trackHeight(el: HTMLElement, prop: string): () => void {
+function trackHeight(el: HTMLElement, prop: string): () => void {
   const root = document.documentElement;
   const set = () => root.style.setProperty(prop, `${Math.round(el.getBoundingClientRect().height)}px`);
   set();

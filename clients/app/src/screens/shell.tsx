@@ -47,7 +47,7 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
-import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore, trackHeight } from "./bottom_nav";
+import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 import { nextTask } from "../next_task";
 
@@ -756,11 +756,6 @@ export function Shell(props: { store: Store }) {
       </div>
     </>
   );
-  createEffect(() => {
-    if (!chatOpen() || !narrow()) return;
-    const tray = app?.querySelector<HTMLElement>(":scope > .today-tray");
-    if (tray) onCleanup(trackHeight(tray, "--tray-h"));
-  });
 
   return (
     <div class="app" ref={app} classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
