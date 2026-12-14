@@ -6,7 +6,7 @@ Navigation decides which screen the user sees and where. It has three levels. Th
 
 ## The simple case
 
-The user opens the app. It shows the screen in the tab that was active last time, or their start page (Today by default). They click Lists in the sidebar: after the double-click window, the current tab shows Lists. They double-click Calendar: a new tab opens on Calendar and becomes active. They press Ctrl+W (desktop app): that tab closes and the one before it becomes active.
+The user opens the app. It shows the screen in the tab that was active last time, or their start page (Today by default). They click Lists in the sidebar: the current tab shows Lists. They turn on "Double-click opens in a new tab" and double-click Calendar: a new tab opens on Calendar and becomes active. They press Ctrl+W (desktop app): that tab closes and the one before it becomes active.
 
 ## The interaction, event by event
 

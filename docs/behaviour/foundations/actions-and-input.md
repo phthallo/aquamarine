@@ -31,7 +31,7 @@ stateDiagram-v2
 
 **Clicks that open.** A click on something that opens a screen (a note in the tree, a task list entry in the sidebar, a search result) is one of three things:
 
-- With "Double-click opens in a new tab" on (the default), a plain left click waits for the double-click window, 225 ms by default, and then opens the target in the current tab. A second click on the same target inside the window opens it in a new tab instead, and the current tab does not change.
+- With "Double-click opens in a new tab" on (off by default), a plain left click waits for the double-click window, 225 ms by default, and then opens the target in the current tab. A second click on the same target inside the window opens it in a new tab instead, and the current tab does not change.
 - With that preference off, a click opens at once in the current tab, and a double click is free for the feature's own use (for example renaming a page).
 - These clicks open at once, with no wait: a click with Ctrl, Cmd, Shift or Alt held; a click made by the keyboard (Enter or Space on a focused link or button); a click inside a menu, dialog, list box or editable text.
 
@@ -96,7 +96,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 | Escape | Closes the open field, menu or dialog with nothing changed. | Ends the drag with nothing moved; discards a dirty field. |
 | Click outside | A pending single click still opens when its window ends. A field that commits on leaving commits. | A drag cannot meet a click. A dirty field commits. |
 | Navigate away | A pending single click opens its target before the new navigation runs. | A dirty field in the old screen commits when it loses focus. |
-| Switch workspace | Nothing to keep. | The screen is rebuilt for the new workspace; a dirty field is lost. Writes still queued are lost too ([records and sync](records-and-sync.md#cancel-and-interrupt)). |
+| Switch workspace | Nothing to keep. A status note still shown goes, with its button. | The screen is rebuilt for the new workspace; a dirty field is lost. Writes still queued are lost too ([records and sync](records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to keep. | A drag ends. Fields lose their text unless the feature saves on hide (the page editor does). |
 | Server unreachable | No effect on input. | No effect on input: writes are saved locally and queued. |
 | Signed out | The app returns to the sign-in screen. | The action ends; its text is lost. |

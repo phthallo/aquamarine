@@ -2,13 +2,13 @@
 
 ## Summary
 
-The "Webhooks" subpage, under the heading "Developer" on the "About" tab of Settings (route `settings/about/webhooks`), lets an owner or admin tell another server when something happens in the workspace. Each webhook is an address plus a set of events. When an event happens, Aquamarine sends a signed JSON request to the address. The user can add, switch off and on, and remove webhooks. There is no test button and no log of deliveries. Settings and its tabs are described in [preferences](preferences.md).
+The "Webhooks" subpage, opened from a row below the integrations on the "Integrations" tab of Settings (route `settings/integrations/webhooks`), lets an owner or admin tell another server when something happens in the workspace. Each webhook is an address plus a set of events. When an event happens, Aquamarine sends a signed JSON request to the address. The user can add, switch off and on, and remove webhooks. There is no test button and no log of deliveries. Settings and its tabs are described in [preferences](preferences.md).
 
 Webhook changes go straight to the server and wait for its answer; they are not queued. The workspace's webhooks are shared by all members, but a plain member sees the group greyed out under "Only the workspace owner and admins can change these."
 
 ## The simple case
 
-An admin opens Settings, then "About", then "Webhooks", and presses "Add webhook". The form "New webhook" opens. They type `https://hooks.example.com/aq`, leave all twelve events ticked and press "Add webhook". A row "New secret" appears with a long secret, shown once, and a row for the address with its events. The user copies the secret into their server. From then on each ticked event, such as a task created or a note deleted, sends a request to that address.
+An admin opens Settings, then "Integrations", then "Webhooks", and presses "Add webhook". The form "New webhook" opens. They type `https://hooks.example.com/aq`, leave all twelve events ticked and press "Add webhook". A row "New secret" appears with a long secret, shown once, and a row for the address with its events. The user copies the secret into their server. From then on each ticked event, such as a task created or a note deleted, sends a request to that address.
 
 ## The interaction, event by event
 

@@ -7587,9 +7587,7 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         let (title, body) = if failures == 3 {
             (
                 "News was paused after 3 failures".to_string(),
-                format!(
-                    "Resume it from its menu in Settings > Models and tools. Last error: {error}"
-                ),
+                format!("Resume it from its menu in Settings > Workflows. Last error: {error}"),
             )
         } else {
             ("News failed".to_string(), error.to_string())
@@ -13367,7 +13365,7 @@ fn workflow_key(env: &Env) -> Outcome {
         failed.same("/status", json!("failed"))?;
         failed.same(
             "/error",
-            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Models and tools."),
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Workflows."),
         )?;
         if requests.lock().map_err(|e| e.to_string())?.len() != 2 {
             return Err("a copy with a changed expiry reached the model".into());
@@ -13389,7 +13387,7 @@ fn workflow_key(env: &Env) -> Outcome {
         refused.same("/status", json!("failed"))?;
         refused.same(
             "/error",
-            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Models and tools."),
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Workflows."),
         )?;
         if keyed.key()?["expired"] != json!(true) {
             return Err("a copy the server's key no longer opens was deleted".into());
@@ -13523,8 +13521,8 @@ fn workflow_key_bound(env: &Env) -> Outcome {
             shown.same("/status", json!("failed"))?;
             shown.same("/error", json!(error))
         };
-        let other_provider = "This workflow's access was given for 127.0.0.1:3962. Confirm it again in Settings > Models and tools.";
-        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Models and tools.";
+        let other_provider = "This workflow's access was given for 127.0.0.1:3962. Confirm it again in Settings > Workflows.";
+        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Workflows.";
 
         // Web search goes only to the search the copy was given with.
         ws.patch(
@@ -13956,7 +13954,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             return Err(format!("the permitted search was not sent: {lines:?}"));
         }
         let path = format!("/{}/settings/ai?workflow={workflow}", ws.account());
-        let body = "Its runs are listed in Settings > Models and tools, where editing the workflow can turn this permission off.";
+        let body = "Its runs are listed in Settings > Workflows, where editing the workflow can turn this permission off.";
         for (kind, title) in [
             (
                 "workflow_key_search",
@@ -13981,7 +13979,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
 
         // A permission switched on in the database fails the run, and the
         // copy goes.
-        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Models and tools.";
+        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Workflows.";
         for column in ["search_after_read", "save_after_read"] {
             keyed.give(&searching)?;
             env.exec(

@@ -341,40 +341,63 @@ function CalendarWidget(props: WidgetProps) {
     return out;
   };
   const names = () => (weekStart() === 0 ? ["S", "M", "T", "W", "T", "F", "S"] : ["M", "T", "W", "T", "F", "S", "S"]);
+  // Two digits need about 24 px a column at the usual size and 18 px at the
+  // smallest; narrower, the month becomes one week as a column of days.
+  let monthEl: HTMLDivElement | undefined;
+  const box = useBox(() => monthEl);
+  const column = () => box().width / 7;
+  const small = () => box().width > 0 && column() < 24;
+  const strip = () => box().width > 0 && column() < 18;
+  // The week holding today in this month, else the month's first week.
+  const week = () => {
+    const from = today().slice(0, 7) === month() ? today() : `${month()}-01`;
+    const [y, m, d] = from.split("-").map(Number);
+    const start = addDays(from, -((new Date(y, m - 1, d).getDay() - weekStart() + 7) % 7));
+    return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  };
+  const dayButton = (ymd: string, label?: string) => (
+    <button
+      class={[ymd === today() ? "today" : "", items().has(ymd) ? "busy" : ""].join(" ").trim()}
+      aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
+      onClick={() => openDay(ymd)}
+      {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
+      data-ref={`day:${ymd}`}
+    >
+      <Show when={label}><span class="dow">{label}</span></Show>
+      <span class="n">{Number(ymd.slice(8))}</span>
+      <Show when={wide() && items().get(ymd)}>{(list) => (
+        <span class="cal-items" aria-hidden="true">
+          <For each={list().slice(0, 3)}>{(item) => <span class="cal-item">{item.title}</span>}</For>
+          <Show when={list().length > 3}><span class="cal-more">+{list().length - 3}</span></Show>
+        </span>
+      )}</Show>
+    </button>
+  );
   return (
     <WidgetBody class="cal-widget">
       <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
-      <div class="cal-month">
+      <div class="cal-month" ref={monthEl} classList={{ "cal-small": small() }}>
         <div class="cal-head">
           <span class="cal-title">{fmtMonth(first())} {first().getFullYear()}</span>
           <Stepper unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
-            <Button size="sm" variant="ghost" class="cal-today" onClick={() => setMonth(today().slice(0, 7))}>
-              <CalendarCheck size={14} aria-hidden="true" /><span>Today</span>
-            </Button>
+            {/* The strip already shows today's week; the arrows need the room. */}
+            <Show when={!strip() || month() !== today().slice(0, 7)}>
+              <Button size="sm" variant="ghost" class="cal-today" onClick={() => setMonth(today().slice(0, 7))}>
+                <CalendarCheck size={14} aria-hidden="true" /><span>Today</span>
+              </Button>
+            </Show>
           </Stepper>
         </div>
-        <div class="cal-grid">
-          <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>
-          <For each={cells()}>{(ymd) => (
-            <Show when={ymd} fallback={<span />}>
-              <button
-                class={[ymd === today() ? "today" : "", items().has(ymd!) ? "busy" : ""].join(" ").trim()}
-                aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
-                onClick={() => openDay(ymd!)}
-                {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd!)}
-                data-ref={`day:${ymd}`}
-              >
-                <span class="n">{Number(ymd!.slice(8))}</span>
-                <Show when={wide() && items().get(ymd!)}>{(list) => (
-                  <span class="cal-items" aria-hidden="true">
-                    <For each={list().slice(0, 3)}>{(item) => <span class="cal-item">{item.title}</span>}</For>
-                    <Show when={list().length > 3}><span class="cal-more">+{list().length - 3}</span></Show>
-                  </span>
-                )}</Show>
-              </button>
-            </Show>
-          )}</For>
-        </div>
+        <Show when={strip()} fallback={
+          <div class="cal-grid">
+            <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>
+            <For each={cells()}>{(ymd) => <Show when={ymd} fallback={<span />}>{(day) => dayButton(day())}</Show>}</For>
+          </div>
+        }>
+          <div class="cal-strip">
+            <For each={week()}>{(ymd, i) => dayButton(ymd, names()[i()])}</For>
+          </div>
+        </Show>
       </div>
       <Show when={props.size() === "medium" && coming().length}>
         <ul class="cal-agenda">

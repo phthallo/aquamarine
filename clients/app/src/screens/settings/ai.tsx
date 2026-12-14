@@ -110,11 +110,11 @@ export function AiSettingsPanel(props: { store: Store }) {
           <MistakeChecks store={props.store} enabled={s().ai_enabled} />
         </div>
         <SuggestionKinds store={props.store} />
-        <div class="group">
+        <fieldset class="group plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
           <ManagersOnly store={props.store}>
-            <PrefRow store={props.store} name="journal_sweep" hint="From this time, Capture lists to-dos in the day's journal that aren't tasks yet." />
+            <PrefRow store={props.store} name="journal_sweep" />
           </ManagersOnly>
-        </div>
+        </fieldset>
       </>
     )}</Show>
   );
@@ -606,6 +606,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
   return (
     <div class="group">
       <h2>MCP servers</h2>
+      <p class="group-hint">Servers your AI calls. Apps that reach this workspace are under <a href="#/settings/sign-in-and-devices/mcp-clients">MCP clients</a>.</p>
       <For each={props.servers} fallback={<div class="row empty">No MCP servers</div>}>{(s) => (
         <>
           <Row label={s.name} hint={hint(s)}>

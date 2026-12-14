@@ -129,6 +129,11 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
+  // Wider than compact but too narrow for the title group's basis beside the
+  // actions, the title drops its year and the basis halves (app.css), so the
+  // header stays on one row. Per mode, the widest width that wrapped.
+  const [wrappedAt, setWrappedAt] = createSignal<Partial<Record<Mode, number>>>({});
+  const tight = () => !compact() && width() <= (wrappedAt()[mode()] ?? 0);
   const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
   const [pickedZone, setPickedZone] = createSignal(storedZone());
   const zone = () => pickedZone() || workspaceZone();
@@ -342,9 +347,20 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const title = () => {
     const a = localDate(range().from);
     const b = localDate(range().to);
-    if (mode() === "day") return compact() ? fmtDate(a) : fmtFullDate(a);
-    return compact() ? fmtShortRange(a, b) : fmtRange(a, b);
+    const short = compact() || tight();
+    if (mode() === "day") return short ? fmtDate(a) : fmtFullDate(a);
+    return short ? fmtShortRange(a, b) : fmtRange(a, b);
   };
+  createEffect(() => {
+    const at = width(), m = mode();
+    if (!head || compact() || tight()) return;
+    requestAnimationFrame(() => {
+      const group = head?.querySelector(".title-group"), actions = head?.querySelector(".actions");
+      if (!group || !actions || width() !== at || mode() !== m) return;
+      const title = group.getBoundingClientRect();
+      if (title.height > 0 && actions.getBoundingClientRect().top >= title.bottom - 1) setWrappedAt({ ...wrappedAt(), [m]: at });
+    });
+  });
 
   const editEvent = (options: EventEditorOptions) => {
     const locations = (data()?.days || []).flatMap((d) => d.events.map((e) => e.location || ""));
@@ -530,7 +546,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   return (
     <>
-      <header ref={measure} classList={{ compact: compact() }}>
+      <header ref={measure} classList={{ compact: compact(), tight: tight() }}>
         <div class="title-group">
           <h1>{title()}</h1>
           <Show when={pickedZone()}>{(z) => (

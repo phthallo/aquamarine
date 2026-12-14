@@ -685,7 +685,7 @@ fn preferences_per_member(env: &Env) -> Outcome {
     let theme = json!({ "look": { "theme": "dark" }, "tokens": {}, "css": "body{}", "style": "" });
     let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark",
         "double_click_ms": 400, "layout": { "panes": [["tasks"]] }, "themes": { "Mine": theme },
-        "weekly_report_email": false, "sidebar": { "hidden": ["/routines"], "width": 260 },
+        "weekly_report_email": true, "sidebar": { "hidden": ["/routines"], "width": 260 },
         "extension_state": { "personal": { "state": { "questions": { "answered": ["home"] } } } } } });
     let mine = as_ana(Body::Json(&prefs))?;
     mine.same(
@@ -694,10 +694,10 @@ fn preferences_per_member(env: &Env) -> Outcome {
     )?;
     mine.same("/account/preferences/custom_css", json!("body{}"))?;
     mine.same("/account/preferences/themes/Mine/css", json!("body{}"))?;
-    mine.same("/account/preferences/weekly_report_email", json!(false))?;
+    mine.same("/account/preferences/weekly_report_email", json!(true))?;
     mine.same("/account/preferences/sidebar/width", json!(260))?;
     let owner = ws.get("/me")?;
-    owner.same("/account/preferences/weekly_report_email", json!(true))?;
+    owner.same("/account/preferences/weekly_report_email", json!(false))?;
     owner.same("/account/preferences/sidebar", json!({}))?;
     owner.same("/account/preferences/extension_state", json!({}))?;
     owner.same("/account/preferences/custom_css", json!(""))?;

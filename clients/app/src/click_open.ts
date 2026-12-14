@@ -16,7 +16,7 @@ export interface OpenTarget {
 const EXEMPT = "[role=menu], [role=menuitem], [role=dialog], [role=listbox], dialog, [contenteditable=true]";
 
 export function doubleClickOpensTab(preferences: Record<string, unknown>) {
-  return preferences.double_click_new_tab !== false;
+  return preferences.double_click_new_tab === true;
 }
 
 export function doubleClickMs(preferences: Record<string, unknown>) {

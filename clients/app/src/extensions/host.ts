@@ -230,6 +230,12 @@ export class ExtensionHost extends EventTarget {
   // offered this session, so a failure is not retried on every change.
   private busy = new Set<string>();
   private autoTried = new Set<string>();
+  // `<account>:<id>` of approved extensions this device tried to install by
+  // itself this session.
+  private installTried = new Set<string>();
+  // `<account>:<id>` installed here this session while already approved:
+  // the person chose it here, so it turning on by itself needs no note.
+  private installedApproved = new Set<string>();
   // `<account>:<id>` of extensions stopped here because the server refused
   // their token.
   private ended = new Set<string>();
@@ -499,6 +505,10 @@ export class ExtensionHost extends EventTarget {
     for (const [id, approval] of Object.entries(approved)) {
       const ext = this.installed.get(id);
       const tried = `${this.store.accountId}:${id}`;
+      if (!ext && !this.busy.has(id) && !this.installTried.has(tried)) {
+        this.installTried.add(tried);
+        void this.autoInstall(id, approval);
+      }
       if (!ext || here.includes(id) || this.busy.has(id) || this.autoTried.has(tried)) continue;
       this.autoTried.add(tried);
       if (this.approvalCovers(id, approval)) void this.autoEnable(id);
@@ -533,6 +543,28 @@ export class ExtensionHost extends EventTarget {
     return { choice: choices.options.some((o) => o.id === choice) ? choice! : choices.default };
   }
 
+  // Installs here an extension turned on on another device, when it comes
+  // from the official index, asks for no more than was approved, and its
+  // code matches the index's hash. Otherwise, or when the index can't be
+  // read, nothing is installed and its tab offers Install. Following the
+  // approvals then turns it on.
+  private async autoInstall(id: string, approval: Approval) {
+    if (approval.source !== "official" || !this.indexIsOfficial || this.store.read(this.key("ext_removed", id))) return;
+    const account = this.store.accountId;
+    try {
+      const entry = (await this.index()).find((e) => e.id === id);
+      if (!entry?.sha256 || this.store.accountId !== account || this.installed.has(id)) return;
+      const manifest = await this.preview(entry);
+      if (!effectiveScopes(manifest, approval.choice).every((s) => approval.scopes.includes(s))) return;
+      if (this.store.accountId !== account || this.installed.has(id)) return;
+      await this.install(entry, manifest);
+      // Not chosen here, so turning it on still gets the other-devices note.
+      this.installedApproved.delete(`${account}:${id}`);
+    } catch {
+      // The tab's Install line stays for the person to try.
+    }
+  }
+
   private async autoEnable(id: string) {
     const account = this.store.accountId;
     try {
@@ -545,6 +577,7 @@ export class ExtensionHost extends EventTarget {
     const noted = this.key("ext_auto_noted", id);
     if (this.store.read(noted)) return;
     this.store.write(noted, "1");
+    if (this.installedApproved.has(`${account}:${id}`)) return;
     this.announce({ id, name: this.installed.get(id)?.manifest.name ?? id, enabled: true });
   }
 
@@ -674,6 +707,7 @@ export class ExtensionHost extends EventTarget {
     }
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
     if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
+    if (entry.sha256 && await sha256Hex(code) !== entry.sha256) throw new Error(`${manifest.name}'s code doesn't match the index`);
     // A copy from another index starts with no token, registration or
     // settings.
     if (current && !this.fromThisIndex(manifest.id)) this.revokeHere(manifest.id);
@@ -686,7 +720,9 @@ export class ExtensionHost extends EventTarget {
     this.store.write(this.key("ext", manifest.id), JSON.stringify({ manifest, code, official }));
     this.setList(this.installedKey, [...new Set([...this.list(this.installedKey), manifest.id])]);
     this.installed.set(manifest.id, { manifest, code, source: "index", official });
+    if (this.approvals()?.[manifest.id]) this.installedApproved.add(`${this.store.accountId}:${manifest.id}`);
     this.store.write(this.key("ext_origin", manifest.id), official ? null : this.indexUrl);
+    this.store.write(this.key("ext_removed", manifest.id), null);
     this.errors.delete(manifest.id);
     if (current && this.running.has(manifest.id)) { this.stop(manifest.id); this.start(manifest.id); }
     this.changed();
@@ -720,6 +756,9 @@ export class ExtensionHost extends EventTarget {
     this.store.write(this.key("ext", id), null);
     this.store.write(this.key("ext_origin", id), null);
     this.store.write(this.key("ext_settings", id), null);
+    // Kept out of the installs this device makes by itself until the person
+    // installs it here again.
+    this.store.write(this.key("ext_removed", id), "1");
     this.setList(this.installedKey, this.list(this.installedKey).filter((i) => i !== id));
     this.changed();
   }
@@ -1735,7 +1774,7 @@ const HANDLERS: Record<string, Handler> = {
     if (!ext.commandsRunning) throw new Error("workflows.open only works while one of the extension's commands or a view's action runs");
     const found = await extensionWorkflow(this, ext, key);
     if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
-    this.open?.(`settings/models-and-tools?workflow=${found.id}`);
+    this.open?.(`settings/workflows?workflow=${found.id}`);
   },
   // Newest first: an earlier change to a note a later one edited again is
   // refused as edited since until the later one is undone. A change the
@@ -1857,6 +1896,11 @@ const HANDLERS: Record<string, Handler> = {
     return ext.api.post("/web/recipe", { url: str(url, "url") });
   }
 };
+
+async function sha256Hex(text: string) {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function manifestWorkflow(ext: Running, key: unknown) {
   const declared = ext.manifest.workflows.find((w) => w.id === key);

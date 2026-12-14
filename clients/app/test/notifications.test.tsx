@@ -241,7 +241,7 @@ describe("a workflow_limited notification", () => {
     expect(row.querySelector(".head .when")).not.toBeNull();
     expect(row.querySelector(".text")!.textContent).toBe("Started by Claude, which can only reach tasks.");
     row.querySelector<HTMLButtonElement>(".title")!.click();
-    expect(nav.go).toHaveBeenCalledWith("settings/models-and-tools?workflow=w1");
+    expect(nav.go).toHaveBeenCalledWith("settings/workflows?workflow=w1");
     dispose();
   });
 
