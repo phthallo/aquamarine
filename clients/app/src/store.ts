@@ -440,6 +440,20 @@ export class Store extends EventTarget {
   // Counts extension record changes from the feed, so an open extension tab
   // knows to render again.
   extensionRecordsVersion = 0;
+  // Above zero while an extension command or view action runs: record
+  // changes wait for the last one to end, so its writes render once.
+  private recordsHeld = 0;
+  private recordsWaiting = false;
+  holdRecords() { this.recordsHeld++; }
+  recordsWritten() { if (this.recordsHeld) this.recordsWaiting = true; }
+  // True when it moved extensionRecordsVersion on.
+  releaseRecords() {
+    this.recordsHeld = Math.max(0, this.recordsHeld - 1);
+    if (this.recordsHeld || !this.recordsWaiting) return false;
+    this.recordsWaiting = false;
+    this.extensionRecordsVersion++;
+    return true;
+  }
   // The last request failed to reach the server.
   offline = false;
   outbox: Entry[] = [];
@@ -1695,7 +1709,8 @@ export class Store extends EventTarget {
   apply(change: Change): boolean {
     const { type, record_id: id, record } = change;
     if (type === "ExtensionRecord") {
-      this.extensionRecordsVersion++;
+      if (this.recordsHeld) this.recordsWaiting = true;
+      else this.extensionRecordsVersion++;
       return false;
     }
     if (type === "Attachment") {
