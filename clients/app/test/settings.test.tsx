@@ -42,7 +42,8 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 
 describe("settings", () => {
   it("gives every preference a control on some tab or one of its subpages", async () => {
-    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
+    // Search answers on, as their model is offered only then.
+    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
     // The web has no workspace folder, so that tab is named for its members.
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(SETTINGS_TABS.map((t) => (t === "Members and folder" ? "Members" : t)));
     const shown = new Set<string>();
@@ -61,6 +62,29 @@ describe("settings", () => {
     // The presets and colour overrides on the Theme tab set these.
     const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => key !== "theme" && key !== "accent" && !shown.has(key));
     expect(missing, "preferences with no control").toEqual([]);
+  });
+
+  it("puts the shown section in the address in the main view, and is rebuilt for any other address", async () => {
+    const server = fakeServer({ preferences: {} });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = settingsScreen(store, "appearance");
+    const leaf = document.createElement("div");
+    leaf.className = "main-leaf";
+    leaf.append(screen.el);
+    document.body.append(leaf);
+    try {
+      screen.el.querySelector<HTMLElement>(`#settings-tab-${settingsTabSlug("About")}`)!.click();
+      expect(location.hash).toBe("#/settings/about");
+      expect(screen.show!("settings/about")).toBe(true);
+      expect(screen.show!("settings/appearance")).toBe(false);
+      screen.el.querySelector<HTMLElement>("[data-subpage=webhooks]")!.click();
+      expect(location.hash).toBe("#/settings/about/webhooks");
+    } finally {
+      screen.dispose!();
+      leaf.remove();
+      location.hash = "";
+    }
   });
 
   it("saves a change as soon as it is made", async () => {
@@ -420,6 +444,16 @@ describe("settings", () => {
     button("Colours and shape").click();
     button("Reset Background").click();
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
+
+    // The dark scheme is edited from here too, and a pair too close to read is named.
+    button("Dark").click();
+    expect(button("Dark").getAttribute("aria-pressed")).toBe("true");
+    change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Background"]')!, { value: "#111111" });
+    change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Text"]')!, { value: "#333333" });
+    const tokens = store.preferences.theme_tokens as Record<string, Record<string, string>>;
+    expect(tokens.dark).toEqual({ bg: "#111111", ink: "#333333" });
+    expect(tokens.light.bg).toBeUndefined();
+    expect(el.querySelector(".tokens [role=status]")?.textContent).toContain("Text on Background is 1.5:1");
   });
 
   it("saves the look under a name, brings it back, exports it and imports a file", async () => {

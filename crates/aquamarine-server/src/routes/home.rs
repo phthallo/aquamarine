@@ -29,6 +29,9 @@ pub fn router() -> Router<AppState> {
         .method_not_allowed_fallback(super::not_found)
 }
 
+/// The label of the filled button that opens the web app, signed in or not.
+pub(super) const WEB_LABEL: &str = "Open in browser";
+
 /// What one page puts into the site layout.
 pub(super) struct SitePage<'a> {
     pub title: Option<&'a str>,
@@ -337,14 +340,14 @@ async fn show(mut b: Browser) -> Response {
 /// the web app on other systems. With no release it offers the web app to
 /// everyone, and download.js leaves it alone.
 fn download_cta(release: Option<&str>, signed_in: bool) -> String {
-    let (web_label, web_path) = if signed_in {
-        ("Open app", "/accounts")
+    let web_path = if signed_in {
+        "/accounts"
     } else {
-        ("Open in browser", "/session/new")
+        "/session/new"
     };
     match release {
         Some(tag) => format!(
-            r#"<div class="home-cta" data-download-cta data-appimage="{REPO}/releases/latest/download/{APPIMAGE}" data-web-label="{web_label}" data-web-href="{web_path}">
+            r#"<div class="home-cta" data-download-cta data-appimage="{REPO}/releases/latest/download/{APPIMAGE}" data-web-label="{WEB_LABEL}" data-web-href="{web_path}">
           <a class="home-bar home-bar-primary" href="/download" data-download-bar><span data-download-label>Download for Linux</span>{ARROW}</a>
           <p class="home-cta-meta"><span data-download-meta>Version {version} · 64-bit</span><span data-download-other> · <a href="/download">Other platforms</a></span></p>
         </div>"#,
@@ -352,7 +355,7 @@ fn download_cta(release: Option<&str>, signed_in: bool) -> String {
         ),
         None => format!(
             r#"<div class="home-cta">
-          <a class="home-bar home-bar-primary" href="{web_path}">{web_label}{ARROW}</a>
+          <a class="home-bar home-bar-primary" href="{web_path}">{WEB_LABEL}{ARROW}</a>
           <p class="home-cta-meta">No desktop release yet</p>
         </div>"#
         ),
@@ -492,7 +495,7 @@ mod tests {
         assert!(!none.contains("releases/latest/download"));
         assert_eq!(none.matches("No desktop release yet").count(), 2);
         assert!(none.contains(r#"href="/session/new">Open in browser"#));
-        assert!(page(base, true, None).contains(r#"href="/accounts">Open app"#));
+        assert!(page(base, true, None).contains(r#"href="/accounts">Open in browser"#));
 
         let released = page(base, false, Some("v0.2.0"));
         assert_eq!(released.matches("Version 0.2.0 · 64-bit").count(), 2);

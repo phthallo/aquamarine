@@ -962,8 +962,9 @@ export interface Workflow extends WorkflowAttrs {
   proposed_by?: string | null;
   proposed_saves?: boolean;
   proposed_fetches?: boolean;
-  // `waiting`: the run's changes still to review.
-  last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
+  // `waiting`: the run's changes still to review. `changed`: the notes its
+  // applied changes made or edited. `undoable`: one of them can still be undone.
+  last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number; changed?: RunChangedNote[]; undoable?: boolean } | null;
   // The copies of collection keys the server holds for this workflow; an
   // older server leaves it out.
   key?: WorkflowKey | null;
@@ -1019,9 +1020,18 @@ export interface ExtensionWorkflowStatus {
   // "device": the member's devices run it first; with a key copy the server runs it when none does.
   runs_on: "server" | "device";
   due: boolean;
-  last_run: { at: string; status: AiRun["status"]; error: string | null } | null;
+  last_run: { id: string; at: string; status: AiRun["status"]; error: string | null; changed: RunChangedNote[]; undoable: boolean } | null;
   // Its changes still waiting to be accepted or skipped.
   waiting: number;
+}
+
+export interface RunChangedNote { note_id: string; created: boolean }
+
+// What `aquamarine.workflows.undoLast` answers: `failed` names the changes
+// that stayed, with the note's title when this device knows it.
+export interface UndoLastResult {
+  undone: number;
+  failed: { note_id: string | null; title: string; reason: string }[];
 }
 
 // GET /workflows/due: a device workflow an open app may claim and run.

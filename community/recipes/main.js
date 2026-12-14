@@ -333,10 +333,10 @@ function stepFieldset(step, i, steps, inputs) {
     `</span></div>` +
     `<input type="hidden" name="step_index[]" value="${i}">` +
     `<div class="ext-row">` +
-      `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="Cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
+      `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="e.g. cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
       `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
     `</div>` +
-    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
+    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
     (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
   `</li>`;
 }

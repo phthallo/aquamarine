@@ -476,6 +476,23 @@ describe("AI layouts", () => {
     store.stop();
   });
 
+  it("docked panel: after Hide, a labelled Ask AI in the status bar brings it back", async () => {
+    const { store } = await open("docked");
+    const status = () => document.querySelector(".status")!;
+    if (!document.querySelector(".ai-bar")) fireEvent.click(button(status(), "Ask AI"));
+    await wait();
+    fireEvent.click(button(document.querySelector(".ai-bar")!, "Hide"));
+    await wait();
+    expect(document.querySelector(".ai-bar")).toBeNull();
+    const ask = button(status(), "Ask AI");
+    expect(ask.title).toMatch(/^Show the AI \(/);
+    fireEvent.click(ask);
+    await wait();
+    expect(document.querySelector(".ai-bar")).not.toBeNull();
+    expect(button(status(), "Ask AI")).toBeUndefined();
+    store.stop();
+  });
+
   it("docked panel: reads out each finished answer once, not the error before it", async () => {
     const { store } = await failingOnce("docked");
     const bar = document.querySelector<HTMLElement>(".ai-bar")!;

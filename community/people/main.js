@@ -508,8 +508,8 @@ function giftsTab(record, everyone, gifts) {
   const statusOptions = Object.entries(GIFT_STATUS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
   return `<form class="ext-log" data-action="gift">` +
       `<select name="gift_status" aria-label="Idea, given or received">${statusOptions}</select>` +
-      `<input type="text" name="gift_title" maxlength="200" placeholder="Climbing shoes" aria-label="Gift" required>` +
-      `<input type="text" name="gift_occasion" maxlength="60" placeholder="Birthday" aria-label="Occasion (optional)">` +
+      `<input type="text" name="gift_title" maxlength="200" placeholder="Gift, e.g. climbing shoes" aria-label="Gift" required>` +
+      `<input type="text" name="gift_occasion" maxlength="60" placeholder="Occasion (optional)" aria-label="Occasion (optional)">` +
       aquamarine.ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with anyone?" }) +
       `<button class="btn">Add</button>` +
     `</form>` +
@@ -618,8 +618,8 @@ function editPage(record, everyone, draft) {
     `<section class="ext-form-section"><h2>Reach them</h2>` +
       contacts.map((c, i) =>
         `<div class="ext-repeat"><select name="contact_type[]" aria-label="Kind">${options(Object.entries(CONTACT_TYPES), c.type)}</select>` +
-        `<input type="text" name="contact_label[]" value="${escape(c.label || "")}" placeholder="Home, work" maxlength="40" aria-label="Label (optional)">` +
-        `<input type="text" name="contact_value[]" value="${escape(c.value)}" maxlength="500" aria-label="Email, number or address">${remove("contact_remove", i, "this contact")}</div>`).join("") +
+        `<input type="text" name="contact_label[]" value="${escape(c.label || "")}" placeholder="Label, e.g. work (optional)" maxlength="40" aria-label="Label (optional)">` +
+        `<input type="text" name="contact_value[]" value="${escape(c.value)}" maxlength="500" placeholder="Email, number or address" aria-label="Email, number or address">${remove("contact_remove", i, "this contact")}</div>`).join("") +
       `<div class="ext-row-actions"><button class="btn small" name="op" value="contact_add:email">Add email</button><button class="btn small" name="op" value="contact_add:phone">Add phone</button><button class="btn small" name="op" value="contact_add:address">Add address</button></div>` +
       socials.map((s, i) =>
         `<div class="ext-repeat"><select name="social_network[]" aria-label="Network">${options(Object.entries(NETWORKS), s.network)}</select>` +
@@ -628,10 +628,10 @@ function editPage(record, everyone, draft) {
       `<div><button class="btn small" name="op" value="social_add">Add a social account</button></div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>About</h2>` +
-      `<label class="ext-field"><span>How you met</span><textarea name="how_met" rows="2" maxlength="2000" placeholder="Climbing gym, spring 2021">${escape(p.how_met || "")}</textarea></label>` +
+      `<label class="ext-field"><span>How you met</span><textarea name="how_met" rows="2" maxlength="2000" placeholder="e.g. climbing gym, spring 2021">${escape(p.how_met || "")}</textarea></label>` +
       `<div class="ext-row">` +
-        field("close_kind", "What they are to you", p.close?.kind, "text", " maxlength=\"60\" placeholder=\"Climbing partner\"") +
-        field("close_since", "Since", p.close?.since, "text", " maxlength=\"10\" placeholder=\"2021\"") +
+        field("close_kind", "What they are to you", p.close?.kind, "text", " maxlength=\"60\" placeholder=\"e.g. climbing partner\"") +
+        field("close_since", "Since", p.close?.since, "text", " maxlength=\"10\" placeholder=\"e.g. 2021\"") +
       `</div>` +
       `<label class="ext-field"><span>About the two of you</span><textarea name="close_summary" rows="4" maxlength="20000">${escape(p.close?.summary || "")}</textarea></label>` +
       (others.length ? `<label class="ext-field"><span>Introduced by</span><select name="introduced_by">${personOptions(p.introduced_by, "No one")}</select></label>` : "") +
@@ -639,8 +639,8 @@ function editPage(record, everyone, draft) {
         field("job", "Job", p.job, "text", " maxlength=\"120\"") +
         field("company", "Company", p.company, "text", " maxlength=\"120\"") +
       `</div>` +
-      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", p.tags || [], { placeholder: "family" })}</label>` +
-      `<label class="ext-field"><span>Food</span><textarea name="food" rows="2" maxlength="1000" placeholder="Vegetarian, allergic to peanuts, loves dumplings">${escape(p.food || "")}</textarea></label>` +
+      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", p.tags || [], { placeholder: "e.g. family" })}</label>` +
+      `<label class="ext-field"><span>Food</span><textarea name="food" rows="2" maxlength="1000" placeholder="e.g. vegetarian, allergic to peanuts, loves dumplings">${escape(p.food || "")}</textarea></label>` +
       `<label class="ext-field ext-inline-field"><span>Get in touch every</span><input type="number" name="stay_in_touch_days" value="${escape(p.stay_in_touch_days ?? "")}" min="1" max="365" step="1" aria-label="Days between getting in touch"><span>days</span></label>` +
     `</section>` +
     `<section class="ext-form-section"><h2>People they know</h2>` +
@@ -653,13 +653,13 @@ function editPage(record, everyone, draft) {
     `</section>` +
     `<section class="ext-form-section"><h2>Pets</h2>` +
       pets.map((pet, i) =>
-        `<div class="ext-repeat"><input type="text" name="pet_name[]" value="${escape(pet.name)}" placeholder="Biscuit" maxlength="60" aria-label="Pet's name">` +
-        `<input type="text" name="pet_kind[]" value="${escape(pet.kind || "")}" placeholder="dog" maxlength="40" aria-label="What kind of animal">${remove("pet_remove", i, "this pet")}</div>`).join("") +
+        `<div class="ext-repeat"><input type="text" name="pet_name[]" value="${escape(pet.name)}" placeholder="Name, e.g. Biscuit" maxlength="60" aria-label="Pet's name">` +
+        `<input type="text" name="pet_kind[]" value="${escape(pet.kind || "")}" placeholder="Kind, e.g. dog" maxlength="40" aria-label="What kind of animal">${remove("pet_remove", i, "this pet")}</div>`).join("") +
       `<div><button class="btn small" name="op" value="pet_add">Add a pet</button></div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Other dates</h2>` +
       dates.map((d, i) =>
-        `<div class="ext-repeat"><input type="text" name="date_label[]" value="${escape(d.label)}" placeholder="Anniversary" maxlength="60" aria-label="What the date is">` +
+        `<div class="ext-repeat"><input type="text" name="date_label[]" value="${escape(d.label)}" placeholder="What it is, e.g. anniversary" maxlength="60" aria-label="What the date is">` +
         `${dateInput("date_value[]", d.date, escape(d.label || "Date"), "date_no_year[]", String(i))}${remove("date_remove", i, "this date")}</div>`).join("") +
       `<div><button class="btn small" name="op" value="date_add">Add a date</button></div>` +
     `</section>` +

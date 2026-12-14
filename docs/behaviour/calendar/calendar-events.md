@@ -147,7 +147,7 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 
 `events_create` and `events_update` take `recurrence` (an iCalendar RRULE subset: FREQ=DAILY, WEEKLY, MONTHLY or YEARLY, INTERVAL, BYDAY for weekly, and UNTIL=YYYYMMDD or COUNT; or the words daily, weekdays, weekly, monthly, yearly) and `excluded_dates` (YYYY-MM-DD days to skip). The proposal text names the repeat, for example "Create event “CS101” at …, every week on Mon and Wed". `events_delete` on a repeating event with changed occurrences is proposed as "Delete event “CS101” and its 2 changed events". With `keep_changed: true` it reads "Delete event “CS101”, keeping the 2 changed events", and the changed events stay as ordinary events. Undoing an applied delete restores the repeating event and its changed events, linked as before.
 
-**Notifications and webhooks.** No webhook fires for calendar events; webhooks cover tasks, pages, routine runs and focus sessions. Not confirmed for notifications.
+**Notifications and webhooks.** Creating, changing and deleting an event fire `calendar_event.created`, `calendar_event.updated` and `calendar_event.deleted` ([webhooks](../settings/webhooks.md)). Not confirmed for notifications.
 
 **Preferences.** Workday hours, default length and the calendar's timezone ([calendar views](calendar-views.md)).
 

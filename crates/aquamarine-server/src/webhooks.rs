@@ -13,14 +13,20 @@ use uuid::Uuid;
 
 use crate::outbound::{self, Refused};
 use crate::queue::{self, Failure, Job};
-use crate::routes::{focus, pages, routines, tasks};
+use crate::routes::{calendar, focus, pages, routines, tasks};
 use crate::{ApiError, encryption, jobs, time};
 
 pub const EVENTS: &[&str] = &[
     "task.created",
     "task.updated",
     "task.completed",
+    "task.deleted",
+    "page.created",
     "page.updated",
+    "page.deleted",
+    "calendar_event.created",
+    "calendar_event.updated",
+    "calendar_event.deleted",
     "routine_run.finished",
     "focus_session.finished",
 ];
@@ -38,7 +44,13 @@ pub fn event_name(record_type: &str, action: &str, finished: bool) -> Option<&'s
         ("Task", "created") => Some("task.created"),
         ("Task", "updated") if finished => Some("task.completed"),
         ("Task", "updated") => Some("task.updated"),
+        ("Task", "deleted") => Some("task.deleted"),
+        ("Page", "created") => Some("page.created"),
         ("Page", "updated") => Some("page.updated"),
+        ("Page", "deleted") => Some("page.deleted"),
+        ("CalendarEvent", "created") => Some("calendar_event.created"),
+        ("CalendarEvent", "updated") => Some("calendar_event.updated"),
+        ("CalendarEvent", "deleted") => Some("calendar_event.deleted"),
         ("RoutineRun", "updated") if finished => Some("routine_run.finished"),
         ("FocusSession", "updated") if finished => Some("focus_session.finished"),
         _ => None,
@@ -269,6 +281,7 @@ async fn record_json(
     let json = match record_type {
         "Task" => tasks::webhook_record(conn, account_id, id).await?,
         "Page" => pages::webhook_record(conn, id).await?,
+        "CalendarEvent" => calendar::webhook_record(conn, account_id, id).await?,
         "RoutineRun" => routines::webhook_record(conn, id).await?,
         "FocusSession" => focus::webhook_record(conn, account_id, id).await?,
         _ => None,
@@ -370,8 +383,27 @@ mod tests {
     #[test]
     fn events_follow_the_dispatcher() {
         let cases = [
-            ("Task", "deleted", false, None),
-            ("Page", "created", false, None),
+            ("Task", "deleted", false, Some("task.deleted")),
+            ("Page", "created", false, Some("page.created")),
+            ("Page", "deleted", false, Some("page.deleted")),
+            (
+                "CalendarEvent",
+                "created",
+                false,
+                Some("calendar_event.created"),
+            ),
+            (
+                "CalendarEvent",
+                "updated",
+                false,
+                Some("calendar_event.updated"),
+            ),
+            (
+                "CalendarEvent",
+                "deleted",
+                false,
+                Some("calendar_event.deleted"),
+            ),
             ("RoutineRun", "updated", false, None),
             ("RoutineRun", "updated", true, Some("routine_run.finished")),
             ("FocusSession", "updated", false, None),

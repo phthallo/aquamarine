@@ -383,7 +383,10 @@ export function WorkflowBlocksForm(props: Props) {
     if (props.triggers.includes("change")) {
       for (const r of records()) {
         if (r.record !== EXTENSION) list.push([`change:${kindKey(r)}`, capital(article(r.label))]);
-        else list.push([`change:${kindKey(r)}`, ...titleAndExtension(r)]);
+        else {
+          const [title, ext] = titleAndExtension(r);
+          list.push([`change:${kindKey(r)}`, capital(title), ext]);
+        }
       }
     }
     for (const kind of ["schedule", "interval", "call"] as const) if (props.triggers.includes(kind)) list.push([kind, START_LABELS[kind]]);

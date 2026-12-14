@@ -3104,6 +3104,15 @@ export class Store extends EventTarget {
     const sealing = this.api.sealing!;
     const arg = (key: string) => { const value = action.arguments[key]; return typeof value === "string" ? value : ""; };
     if (action.tool === "notes_create") {
+      // Only a workflow's change has a workflow_name, and every workflow
+      // run is unattended. The server cannot read these titles to refuse it.
+      const title = arg("title").trim();
+      if (action.workflow_name && title) {
+        await this._encryptedLoad;
+        if (this.pageList.some((p) => p.body == null && !p.locked)) await this.loadEncryptedBodies(generation);
+        this.current(generation);
+        if (this.pageByTitle(title)) throw new ApiError(422, `A note called "${title}" already exists. Add to it instead.`, { final: true });
+      }
       const tags = action.arguments.tags;
       const names = Array.isArray(tags) ? tags.filter((t): t is string => typeof t === "string") : [];
       return { ...(await sealing.note(crypto.randomUUID(), arg("title"), arg("body"), names)), created: true };

@@ -45,6 +45,8 @@ The user opens Settings. It opens on the tab named in the route (`settings/workd
 
 The tab list is a vertical set of tabs under the four headings above. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around from the last tab to the first and back. In a narrow window the tabs scroll sideways and the chosen one is kept in view.
 
+In the main view the address follows the tab and subpage shown, as `#/settings/<tab>` or `#/settings/<tab>/<subpage>`, so a section can be linked to and comes back on reload, and Back returns to the one before. A Settings pane keeps its own address. Each tab or subpage opens scrolled to its top.
+
 ### Subpages
 
 Some tabs show rows that each open a subpage, a page of its own inside the Settings panel, for a panel that is too long or busy to sit on the tab. A row reads the subpage's name and ends in a right-pointing chevron.
@@ -139,7 +141,7 @@ The two "Email" rows sit in their own group headed "Email", below the rows above
 
 **"Models and tools" tab.** The tab holds only rows that open subpages: "Models", "Decision model", "Workflows", "Web search", "MCP servers" and "Search answers". Each list is on its own subpage ([models and servers](../ai/models-and-servers.md), [note suggestions](../ai/note-suggestions.md), [workflows](../workflows.md)).
 
-**"Models and tools" tab, "Search answers" subpage.** The line "These use their own Anthropic key, apart from your models." comes first. Then "Answer questions typed on the Search page" (switch, default off), "Model" (text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
+**"Models and tools" tab, "Search answers" subpage.** The line "A workspace setting for every member, on an Anthropic key the workspace shares. Your models under "Models" are only yours." comes first. Then "Answer questions typed on the Search page" (switch, default off), "Model" (shown only while the switch is on; text, default `claude-opus-5-5`; letters, digits, `.`, `_` and `-` only, at most 80 characters), then the key row in [ask key](ask-key.md). All three are workspace preferences. Ask works only when the switch is on and a key is saved ([ask](../search/ask.md)).
 
 **"About" tab.** It changes no preference. It shows the "Client" and "Server" versions ("Loading" until the server answers, "Unreachable" if it does not). On the web app, when the server's version differs from the page's, a row "The server has a different version" offers "Reload". On the desktop app, a server newer than the app shows "The server is newer than this app". Under "Sync" a row named after the server's address shows the sync state as its hint ("Offline", "Syncing", or "Synced <time>", with ", N waiting to send" when writes are queued) and a "Sync now" button that reads "Syncing" and is disabled while a sync runs. Under the heading "Developer" two rows open subpages: "Webhooks" ([webhooks](webhooks.md)) and "Diagnostics", which holds "Copy diagnostics" and "Recent failures". "MCP clients" is the last row of the "Sign-in and devices" tab ([MCP server](../external/mcp-server.md)). The decision model is on the "Models and tools" tab, and the extension sources are in the "Sources" group at the end of the "Extensions" tab ([manage extensions](../extensions/manage-extensions.md)).
 

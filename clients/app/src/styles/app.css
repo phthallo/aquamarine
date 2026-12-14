@@ -859,7 +859,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* An extension view draws its header inside its frame, which gets this
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
-:where(.ext-view-body > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+.ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
@@ -1798,9 +1799,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* Theme editor */
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
 .settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }
-.settings .token-field .name { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); }
-.settings .token-field .name, .settings .token-field .name code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings .token-field .name code { padding: 0; background: none; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--ink-3); user-select: all; }
+.settings .token-scheme { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }.settings .token-field .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--ink-2); }
 .settings .token-field input[type="color"] { grid-column: 2; width: 28px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: none; cursor: pointer; }
 .settings .token-field input[type="text"] { grid-column: 3; width: 100%; height: 28px; min-height: 0; font-family: var(--font-mono); font-size: var(--text-xs); padding: 3px 6px; }
 .settings .row.block > .segment { align-self: flex-start; }
@@ -1858,6 +1857,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .secret .token { flex: 1; min-width: 0; }
 .settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
 /* Prose, so it reads in the body font and grows with what is written. */
+.settings textarea.css-editor { width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; tab-size: 2; field-sizing: content; min-height: 6lh; max-height: 30lh; resize: vertical; }
+.settings textarea.css-editor + .row-warning:empty { display: none; }
 .settings .row.block textarea.instructions { font-family: inherit; font-size: var(--text-sm); line-height: 1.5; field-sizing: content; min-height: 4lh; max-height: 24lh; resize: vertical; }
 .settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .settings .checks { justify-content: flex-end; }
@@ -1875,6 +1876,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row .row { gap: 8px; }
 .settings .check-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .settings .check-list .hint { max-width: 36ch; padding-left: 22px; }
+.settings .webhook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; margin-block: 8px; }
+.settings .webhook-events .label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.settings .webhook-events label { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
 .settings .check-list .check:has(.sub) { align-items: flex-start; }
 .settings .check-list .check:has(.sub) input { margin-top: 3px; }
 .settings .check-list .check .sub { display: block; color: var(--ink-3); font-size: var(--text-sm); }
@@ -2054,6 +2058,8 @@ span.ai-due { cursor: default; line-height: 22px; }
    Mod+J and Tab still reach it. */
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+/* The pill sits bottom right, over where a note's word count would be. */
+body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 /* Today's write box is under the pill at this width (set by the tray): the
    pill goes above the box's top edge. */
 body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
@@ -2102,6 +2108,7 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 
 /* Command box and its notice. */
 .ai-command { position: fixed; left: 50%; top: 12vh; z-index: var(--z-ai); transform: translateX(-50%); display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: 70vh; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 16px 40px rgba(0, 0, 0, 0.22)); }
+.ai-command-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ai) - 1); background: var(--scrim); }
 .ai-command > .ai-ask { font-size: var(--text-md); padding: 8px 10px; }
 .ai-command-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 8px; }
 .ai-receipt { position: fixed; left: 16px; bottom: 36px; z-index: var(--z-ai); display: flex; align-items: center; gap: 8px; max-width: min(480px, calc(100vw - 32px)); padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.16)); font-size: var(--text-sm); animation: ai-card-in 160ms var(--ease-out); }
@@ -2876,22 +2883,35 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 :is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
 
 /* Personal extension */
-.personal-lead { display: block; margin: 0 0 24px; max-width: 65ch; font-size: var(--text-md); line-height: 1.55; color: var(--ink-2); }
-button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { button.personal-lead:hover { color: var(--ink); } }
-.personal-hint { margin: 0 0 12px; font-size: var(--text-sm); color: var(--ink-3); }
-.personal-lead + .personal-hint { margin-top: -16px; margin-bottom: 24px; }
+.personal-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; }
+.personal-main > .ext-lede { margin: 0 0 28px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
+.personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
+.personal-main > .muted { margin: 0 0 28px; font-size: var(--text-sm); }
+.personal-memory { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .personal-rows { list-style: none; margin: 0; padding: 0; }
-.personal-row { display: flex; flex-direction: column; gap: 2px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.personal-rows > li { display: flex; }
+.personal-row { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .personal-row:hover { background: var(--state-hover); } }
-.personal-row-head { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin: 0; }
-.personal-row-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.personal-row-head time { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.personal-row-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-row > strong, .personal-row-head > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.personal-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.personal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
-.personal-people { margin-top: 24px; }
+.personal-side > .section { margin: 0 0 24px; }
+.personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+@container ext-view (width < 900px) {
+  .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .personal-para { -webkit-line-clamp: 1; }
+  .personal-side > .section:first-child { margin-top: 28px; }
+  .personal-side > .personal-update { margin: 32px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+  .personal-update > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .personal-update p { color: var(--ink-3); }
+}
+/* The view is wide for the index; its other paths keep the reading width. */
+.personal-page { max-width: var(--reading-max); }
 .personal-copy { padding: 8px 0 16px; }
-.personal-copy .personal-hint { margin: 2px 0 6px; }
+.personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
+.personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
 .personal-copy .personal-para { display: block; white-space: pre-wrap; }
 
 /* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
@@ -3029,6 +3049,7 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 .ext-more { position: relative; display: none; }
 .ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
 .ext-more > summary::-webkit-details-marker { display: none; }
+.ext-more > summary::before { content: none; }
 .ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .ext-more-items > button:focus-visible { background: var(--state-hover); }

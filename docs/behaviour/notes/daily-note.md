@@ -114,7 +114,7 @@ After any of these the user is on the daily note, or on the screen they were on 
 
 **AI and MCP.** The API endpoint for the daily note is available to API clients. MCP use is not confirmed.
 
-**Notifications and webhooks.** Making the note fires no webhook. Editing it fires `page.updated`.
+**Notifications and webhooks.** Making the note fires `page.created`. Editing it fires `page.updated`.
 
 **Preferences.** The date format preference does not change the title, which is always the ISO date. "Start page" and other preferences do not apply.
 

@@ -13,7 +13,7 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use super::home::{SitePage, nonce, site_response};
+use super::home::{SitePage, WEB_LABEL, nonce, site_response};
 use crate::AppState;
 use crate::browser::{Browser, esc};
 use crate::embed::embedded_str;
@@ -251,10 +251,10 @@ fn release_parts(html: &str, keep: bool) -> String {
 }
 
 fn render(release: Option<&Release>, signed_in: bool) -> String {
-    let (web_label, web_path) = if signed_in {
-        ("Open app", "/accounts")
+    let web_path = if signed_in {
+        "/accounts"
     } else {
-        ("Open in browser", "/session/new")
+        "/session/new"
     };
     let template = embedded_str!("src/routes/download.html");
     let mut body = release_parts(template.trim_end(), release.is_some())
@@ -263,7 +263,7 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
             if release.is_some() { "" } else { NO_RELEASE },
         )
         .replace("{repo}", REPO)
-        .replace("{web_label}", web_label)
+        .replace("{web_label}", WEB_LABEL)
         .replace("{web_path}", web_path);
     if let Some(r) = release {
         let version = esc(r.tag.trim_start_matches('v'));
@@ -396,8 +396,11 @@ mod tests {
         )));
 
         let page = render(None, true);
-        assert_eq!(page.matches(r#"href="/accounts">Open app</a>"#).count(), 4);
-        assert!(!page.contains("Open in browser"));
+        assert_eq!(
+            page.matches(r#"href="/accounts">Open in browser</a>"#)
+                .count(),
+            4
+        );
     }
 
     #[tokio::test]

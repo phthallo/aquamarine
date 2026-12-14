@@ -1,10 +1,24 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
-  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, declarations, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
+  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, declarations, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
 } from "../src/theme";
 
 const paper = PRESETS.find((p) => p.id === "paper")!;
+
+describe("custom CSS check", () => {
+  it.each([
+    [".a { color: red; }\n.b:hover { }", null],
+    ['.a::before { content: "}{"; } /* { */', null],
+    [".a {\n  color: red;\n", "Line 1: { not closed with }"],
+    [".a { }\n}", "Line 2: } with no { before it"],
+    [".a { }\n\n/* note", "Line 3: comment not closed with */"],
+    ["/* one\ntwo */\n.a {", "Line 3: { not closed with }"],
+    ['.a { content: "x; }', 'Line 1: string not closed with "']
+  ])("%j → %s", (css, problem) => {
+    expect(cssProblem(css)).toBe(problem);
+  });
+});
 
 describe("theme tokens", () => {
   it("keeps only known tokens with well-formed values", () => {

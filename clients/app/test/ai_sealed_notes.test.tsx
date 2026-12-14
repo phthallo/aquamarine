@@ -11,7 +11,7 @@ const signedIn = { server: "https://s", token: "tok", account: "a1" };
 const TEXT = "News: rain all week";
 const DAY = "2026-12-07";
 
-type Proposed = Pick<AiAction, "id" | "tool" | "arguments"> & { auto_apply?: boolean; created_at?: string; read_updated_at?: string };
+type Proposed = Pick<AiAction, "id" | "tool" | "arguments"> & { auto_apply?: boolean; created_at?: string; read_updated_at?: string; workflow_name?: string };
 
 // A workspace whose notes are end-to-end encrypted, on a device that holds
 // their key. The server has the encrypted note "Diary" ("Lunch with Anna").
@@ -281,6 +281,26 @@ describe("an agent's note writes in an encrypted workspace", () => {
     expect(JSON.stringify(sealed)).not.toMatch(/Trip|Pack/);
     expect(await opened(sealed)).toEqual({ title: "Trip", body: "Pack the #travel bags" });
     expect(store.pages.get(sealed.id)).toMatchObject({ title: "Trip", body: "Pack the #travel bags" });
+    store.stop();
+  });
+
+  it("dismisses a workflow's new note whose title an encrypted note already has, whatever its case, and still makes a chat's", async () => {
+    const { server, store, propose, start, opened, accepts, rejects, action } = await workspace();
+    const workflow = { workflow_name: "Update Personal pages", auto_apply: true };
+    propose({ id: "w1", tool: "notes_create", arguments: { title: " diary ", body: "Health" }, ...workflow });
+    propose({ id: "w2", tool: "notes_create", arguments: { title: "Trip", body: "Pack" }, ...workflow });
+    propose({ id: "c1", tool: "notes_create", arguments: { title: "Diary", body: "Second diary" } });
+    const notes = server.state.pages.length;
+    await start();
+    await vi.waitFor(() => expect(action("w2").status).toBe("applied"));
+
+    expect(rejects()).toEqual(["w1"]);
+    expect(action("w1").status).toBe("rejected");
+    expect(await opened(accepts()[0].sealed)).toEqual({ title: "Trip", body: "Pack" });
+    expect(server.state.pages).toHaveLength(notes + 1);
+
+    expect(await store.ai.decide(action("c1"), "apply")).toBe(true);
+    expect(await opened(accepts()[1].sealed)).toEqual({ title: "Diary", body: "Second diary" });
     store.stop();
   });
 
