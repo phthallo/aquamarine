@@ -5,6 +5,17 @@ import { EmptyState } from "./empty-state";
 // one text size, one heading and one empty line. Styled by `.widget-body`,
 // `.widget-heading` and `.widget-body .empty` in app.css; a pane sets
 // `data-tile` on the body's parent for the size rules.
+//
+// A tile can be any size from about 150 × 270 px to the whole window, so:
+// - Put WidgetEmpty directly in WidgetBody: it centres in the room left,
+//   unless the body has WidgetHeading sections, where it stays under its heading.
+// - A list keeps its rows at the top. A fixed set of rows (days, weeks,
+//   counts) goes in a direct child with the `fill-rows` class and a
+//   `grid-auto-rows: minmax(min-content, <cap>)`, so the rows use a tall
+//   tile without drifting apart.
+// - Columns are `minmax(0, 1fr)`, never `1fr`, so a narrow tile shrinks
+//   them instead of clipping the last one.
+// - Check it with script/widget-sweep.mjs at every size, in every theme.
 
 export function WidgetBody(props: JSX.HTMLAttributes<HTMLDivElement>) {
   const [own, rest] = splitProps(props, ["class", "children"]);

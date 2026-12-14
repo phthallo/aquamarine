@@ -113,6 +113,8 @@ ${WEEK_PLAIN_ITEMS}
 ${WEEK_DOW_AUTO}
 ${WEEK}, ${WEEK}[data-size] { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
 ${WEEK} .wday { grid-template-columns: minmax(0, 1fr); gap: 3px; min-height: 64px; align-content: start; padding: 10px; border-radius: 6px; background: #2a2a2a; color: #ffffff; }
+${WEEK} .wday + .wday { border-top: 0; }
+:root [data-tile] .this-week .wday > .empty { white-space: normal; }
 ${WEEK} .wday.today { background: #ffffff; color: #000000; }
 ${WEEK} .wday-head { font-size: 14px; font-weight: 800; color: inherit; }
 ${WEEK} .witem, ${WEEK} .witem > button, ${WEEK} .witem .time { font-size: 12px; color: inherit; opacity: 0.85; }
@@ -167,7 +169,7 @@ ${WEEK} .wday { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 ${WEEK} .wday-head { font-size: 12px; font-weight: 600; color: var(--ink-3); }
 ${WEEK} .wday.today .wday-head { color: var(--ok); }
 ${WEEK} .witems { gap: 6px; padding: 0; }
-${WEEK} :is(.witem, .witem > button) { flex-direction: column; gap: 1px; }
+${WEEK} :is(.witem, .witem > button) { flex-direction: column; align-items: stretch; gap: 1px; }
 ${WEEK} .witem:is(.wevent, .wtask) > button { padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); font-size: 13px; font-weight: 500; color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { ${WEEK} .witem:is(.wevent, .wtask) > button:hover { background: rgba(0, 0, 0, 0.4); } }
 ${WEEK} .witem .time { font-size: 12px; }`;
@@ -216,6 +218,7 @@ ${WEEK_PLAIN_ITEMS}
 ${WEEK_DOW_AUTO}
 ${WEEK} { gap: 4px; }
 ${WEEK} .wday { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+${WEEK} .wday + .wday { border-top: 0; }
 ${WEEK} .wday-head { align-items: center; gap: 0; font-size: 13px; font-weight: 700; }
 ${WEEK} .wday-head::before, ${WEEK} .wday-head::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 ${WEEK} .wday-head .dow { padding: 2px 4px 2px 14px; border: 1px solid var(--line); border-right: 0; border-radius: 24px 0 0 24px; background: var(--bg); }
