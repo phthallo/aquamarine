@@ -8,7 +8,7 @@ import { inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
-import { watchAutoEnable } from "./screens/settings/extensions";
+import { watchAutoEnable } from "./extensions/auto_enable";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";

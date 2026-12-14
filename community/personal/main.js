@@ -250,7 +250,7 @@ function indexPage(notes, old, status, unread) {
   ]);
   const groups = sections.length
     ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
-    : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p><button type="button" class="btn" data-action="new_page">New page</button></div>`;
+    : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p></div>`;
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
     html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople()}${updateStatus(status)}</aside></div>`;
 }

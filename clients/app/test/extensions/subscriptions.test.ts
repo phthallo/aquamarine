@@ -205,6 +205,7 @@ describe("subscriptions extension", () => {
     // Rows are markup, not escaped text.
     expect([...page.querySelectorAll(".ext-rows button.ext-item strong")].map((b) => b.textContent))
       .toEqual(["Backup", "Domain", "Lunch box", "Netflix", "Zeitung", "Old gym"]);
+    expect([...page.querySelectorAll(".ext-rows .chip")].map((c) => c.closest("li")!.querySelector("strong")!.textContent)).toEqual(["Old gym"]);
     expect(page.textContent).not.toContain("<");
     expect(s.events().map((e) => e.title).some((t) => t.startsWith("Old gym"))).toBe(false);
   });
@@ -217,11 +218,11 @@ describe("subscriptions extension", () => {
     await s.list();
     const task = s.data(id).reminder_task_id;
 
-    await s.act("active", { value: false, item: id });
+    await s.act("active", { value: id });
     expect([s.events(), s.openTasks()]).toEqual([[], []]);
     expect((s.server.state.tasks as Task[]).some((t) => t.id === task)).toBe(false);
 
-    await s.act("active", { value: true, item: id });
+    await s.act("active", { value: id });
     expect(s.events()).toHaveLength(1);
     expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
   });

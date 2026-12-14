@@ -1,7 +1,11 @@
 // Recipes: a tab that lists recipes, shows one as steps or as a table where
 // each step spans the ingredients and earlier steps it combines, and edits
-// them. Paths: "" (list), "<id>", "<id>/edit", "<id>/delete", "new".
+// them. Paths: "" (list), "<id>", "<id>/edit", "new".
 const COLLECTION = "recipes";
+// Deleted recipes by id, for Undo. The photo stays stored until Undo can no
+// longer be pressed.
+const deleted = new Map();
+const PHOTO_KEPT_MS = 2 * 60 * 1000;
 const UNITS = new Set(["g", "kg", "mg", "ml", "l", "dl", "cl", "tsp", "tbsp", "teaspoon", "teaspoons", "tablespoon", "tablespoons", "cup", "cups", "oz", "lb", "lbs", "pinch", "pinches", "clove", "cloves", "can", "cans", "stick", "sticks", "slice", "slices", "quart", "quarts", "pint", "pints", "large", "medium", "small", "bunch", "handful", "sprig", "sprigs", "dash"]);
 const FRACTIONS = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"], [3 / 4, "¾"]];
 const GLYPHS = { "⅛": 1 / 8, "¼": 1 / 4, "⅓": 1 / 3, "½": 1 / 2, "⅔": 2 / 3, "¾": 3 / 4 };
@@ -251,7 +255,10 @@ function recipePage(record) {
   const source = /^https?:\/\//.test(d.source_url || "") ? `<p class="recipe-source">From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button></p>` : "";
   const credits = (d.credits || []).length ? `<p class="recipe-source">Credit: ${d.credits.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : "";
   return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
-    `<header><h1>${escape(d.name)}</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }])}</div></header>` +
+    `<header><h1>${escape(d.name)}</h1><div class="actions">${aquamarine.ui.overflowMenu([
+      { label: "Delete recipe", action: "delete", danger: true, collapse: "always" },
+      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }
+    ])}</div></header>` +
     (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
     (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
     ((record.tags || []).length ? `<p class="ext-tag-chips">${record.tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
@@ -263,8 +270,7 @@ function recipePage(record) {
     `</div>` +
     source + credits +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "Nothing links this recipe yet. Type % in a note, or link it from a task, event or person." })}</section>` +
-    `<p class="ext-foot"><button type="button" class="ext-link danger" data-go="${escape(record.id)}/delete">Delete recipe</button></p>`;
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "Nothing links this recipe yet. Type % in a note, or link it from a task, event or person." })}</section>`;
 }
 
 function hostname(url) {
@@ -350,8 +356,10 @@ function editPage(record, draft) {
     `<label class="ext-field"><span>${label}</span><input type="${type}" name="${name}" value="${escape(value ?? "")}"${extra}></label>`;
   const cancel = record ? escape(record.id) : "";
   return `<form class="ext-form" data-action="save" novalidate>` +
-    // The first submit button is the one Enter presses, so Save comes first.
-    `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "New recipe"}</h1><div class="actions"><button type="button" class="btn small" data-go="${cancel}">Cancel</button><button class="btn-primary small" name="op" value="save">Save</button></div></header>` +
+    // The first submit button is the one Enter presses, so a hidden Save comes
+    // before the form's Add buttons.
+    `<button class="ext-sr" name="op" value="save" tabindex="-1" aria-hidden="true">Save</button>` +
+    `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "New recipe"}</h1></header>` +
     (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
     `<section class="ext-form-section">` +
       `<div class="ext-photo-field">` +
@@ -383,12 +391,6 @@ function editPage(record, draft) {
   `</form>`;
 }
 
-function deletePage(record) {
-  return `<button type="button" class="ext-back" data-go="${escape(record.id)}">${escape(record.data.name)}</button>` +
-    `<header><h1>Delete ${escape(record.data.name)}?</h1></header>` +
-    `<p>The recipe is removed from every device.</p>` +
-    `<div class="form-actions"><button class="btn-danger" data-action="delete">Delete recipe</button><button class="btn" data-go="${escape(record.id)}">Keep it</button></div>`;
-}
 
 // The steps as the form has them, each with every step it takes listed in
 // `uses`. The first step has no checkboxes, so it takes nothing.
@@ -479,7 +481,6 @@ aquamarine.views.register({
           `<p class="muted">Notes that linked to it still show its name.</p>`;
       }
       if (sub === "edit") return editPage(record, drafts.get(path));
-      if (sub === "delete") return deletePage(record);
       return recipePage(record);
     } finally {
       problem = "";
@@ -496,10 +497,22 @@ aquamarine.views.register({
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") {
-      const { photo } = (await aquamarine.records.get(COLLECTION, id)).data;
-      if (photo) await aquamarine.files.delete(photo).catch(() => {});
+      const record = await aquamarine.records.get(COLLECTION, id);
       await aquamarine.records.delete(COLLECTION, id);
-      return { go: "" };
+      deleted.set(id, record);
+      if (record.data.photo) {
+        setTimeout(() => {
+          if (deleted.get(id) === record) aquamarine.files.delete(record.data.photo).catch(() => {});
+        }, PHOTO_KEPT_MS);
+      }
+      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: id, label: "Undo" } } };
+    }
+    if (name === "restore") {
+      const record = deleted.get(String(data.value));
+      if (!record) return;
+      deleted.delete(record.id);
+      await aquamarine.records.create(COLLECTION, record.data, { id: record.id, tags: record.tags || [] });
+      return { go: record.id };
     }
     if (name === "save") {
       const draft = formToDraft(data);
