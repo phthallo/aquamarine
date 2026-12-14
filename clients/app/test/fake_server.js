@@ -862,6 +862,11 @@ export function fakeServer(options = {}) {
       notification.read_at = body.read === false ? null : notification.read_at || new Date().toISOString();
       return json(notification);
     }
+    // `options.webRecipes`: what each page address answers, as the server reads it.
+    if (path === "/web/recipe" && method === "POST") {
+      const found = options.webRecipes?.[body.url];
+      return found ? json(found) : json({ error: "This page has no recipe the app can read." }, 422);
+    }
     // `options.ai`: the member's AI settings; without it the route is missing.
     if (path === "/ai/settings" && method === "GET" && options.ai) {
       return json({ ai_enabled: true, ready: true, providers: [], servers: [], web_search: null, ai_instructions: "", decision_format: "system_one", decision_base_url: null, decision_model: null, decision_key_set: false, workflow_triggers: ["manual", "schedule", "interval", "change", "call"], workflow_blocks: WORKFLOW_BLOCKS, ...options.ai });

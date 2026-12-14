@@ -2567,7 +2567,7 @@ fn listen_with(
 
 /// [`listen_with`], where `answer` gives the whole response: status line,
 /// headers and body.
-fn listen_raw(
+pub(super) fn listen_raw(
     port: u16,
     requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,

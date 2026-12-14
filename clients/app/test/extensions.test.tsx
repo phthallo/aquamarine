@@ -1642,6 +1642,45 @@ describe("end-to-end encrypted note bodies", () => {
 });
 
 describe("extension tabs", () => {
+  it("fills the new recipe form from a web page, each ingredient under the first step that names it", async () => {
+    // Ingredient lines and steps as pages write them, and the ingredients each step should get.
+    const cases: [string[], string[], string[][]][] = [
+      [["1 cup all-purpose flour", "2 large eggs", "1 cup milk"], ["Whisk the flour.", "Beat in the egg and milk."], [["1 cup all-purpose flour"], ["2 large eggs", "1 cup milk"]]],
+      [["2 Tomatoes, chopped", "1 tsp salt"], ["Preheat the oven.", "Roast the tomato with SALT."], [[], ["2 Tomatoes, chopped", "1 tsp salt"]]],
+      [["½ cup sugar", "a pinch of nutmeg"], ["Stir everything.", "Add sugar."], [[], ["a pinch of nutmeg", "½ cup sugar"]]],
+      [["2 cups black beans", "1 tsp black pepper"], ["Rinse the beans.", "Season with pepper."], [["2 cups black beans"], ["1 tsp black pepper"]]],
+      [["3 eggs"], [], [["3 eggs"]]]
+    ];
+    const page = (n: number) => `https://cook.example/${n}`;
+    const webRecipes = Object.fromEntries(cases.map(([ingredients, steps], n) => [page(n), {
+      name: "Pancakes", description: null, servings: 4, servings_unit: "pancakes", prep_minutes: 5, cook_minutes: null, ingredients, steps, source_url: page(n)
+    }]));
+    const { host, server } = await community("recipes", undefined, { webRecipes });
+    const lines = (v: unknown) => [v ?? []].flat().map((text) => String(text).split("\n").filter(Boolean));
+    // The Import button, or Enter in the address field, which presses the hidden Save.
+    const importing = async (url: string, op: string, name = "") => {
+      const blank = submitted(await host.renderView("recipes", "recipes", "new"), op);
+      await host.viewAction("recipes", "recipes", "save", { ...blank, recipe_name: name, import_url: url }, "new");
+      return host.renderView("recipes", "recipes", "new");
+    };
+    for (const [n, [, steps, want]] of cases.entries()) {
+      const form = submitted(await importing(` ${page(n)} `, n % 2 ? "save" : "import"), "save");
+      expect([form.recipe_name, form.servings, form.servings_unit, form.prep_minutes, form.cook_minutes, form.source_url]).toEqual(["Pancakes", "4", "pancakes", "5", "", page(n)]);
+      expect([form.step_instruction].flat()).toEqual(steps.length ? steps : [""]);
+      expect(lines(form.step_ingredients)).toEqual(want);
+    }
+
+    const id = (await host.viewAction("recipes", "recipes", "save", submitted(await importing(page(0), "import"), "save"), "new")).path;
+    expect(server.state.records.find((r: any) => r.id === id)?.data).toMatchObject({
+      name: "Pancakes", source_url: page(0), steps: [{ instruction: "Whisk the flour.", ingredients: [{ amount: 1, unit: "cup", food: "all-purpose flour" }] }, { instruction: "Beat in the egg and milk." }]
+    });
+
+    // A page without recipe data keeps what was typed, the address included.
+    const refused = await importing("https://cook.example/blog", "import", "Crepes");
+    expect(refused).toContain("This page has no recipe the app can read.");
+    expect(submitted(refused, "save")).toMatchObject({ recipe_name: "Crepes", import_url: "https://cook.example/blog" });
+  });
+
   it("registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", async () => {
     const { host, server, store } = await community("recipes");
     expect(server.state.extensions.recipes).toMatchObject({ name: "Recipes", collections: { recipes: { schema: { required: ["name", "steps"] } } } });
