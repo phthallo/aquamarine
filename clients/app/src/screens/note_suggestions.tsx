@@ -1275,7 +1275,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!id || entry?.undone) return;
     // The editor is gone, so the link goes into the note as saved.
     if (closed) {
-      if (pageId) src.linkSaved(pageId, words.text, recordLink({ kind: made.type, id, title }).markdown);
+      if (pageId) src.linkSaved(pageId, words.text, recordLink({ kind: made.type, id, title: words.text.trim() || title }).markdown);
       return;
     }
     const at = wordsNow(words, entry?.block);
@@ -1322,12 +1322,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const written = writtenIn(from, words);
     const refs = written.flatMap((w) => w.href.match(ENTRY_HREF)?.[1] ?? []);
     const kept = written.filter((w) => !ENTRY_HREF.test(w.href));
-    const link = recordLink(record);
     // Undo puts the words back; in the rich editor a linked name returns as
     // its label.
     const block = blockAt(from);
     const replaced = kept.length ? words.slice(0, kept[0].start) : words;
     const text = block?.linked ? replaced.replace(new RegExp(MASK, "g"), (_, i: number) => block.linked!.find((l) => block.from + l.at === from + i)?.text ?? "") : replaced;
+    // The link's text is the writer's words as typed, not the record's
+    // title; a person linked in them is named by the link's text.
+    const typed = text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(new RegExp(MASK, "g"), "").replace(/\s+/g, " ").trim();
+    const link = recordLink({ ...record, title: typed || record.title });
     // From the end, so earlier offsets hold: the words between kept links
     // go, and the record's link takes the words before the first.
     const removed: Link = { kind: "text", markdown: "" };
