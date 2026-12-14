@@ -1,4 +1,5 @@
 import { createSignal, Show } from "solid-js";
+import { X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { fmtTime } from "../format";
@@ -35,15 +36,19 @@ export function ZoneNotice(props: { store: Store }) {
   return (
     <Show when={shown()}>{(z) => (
       <div class="zone-notice" role="status">
-        <span>
+        <span class="zn-long">
           Today uses the workspace's {zoneCity(z().w)} time ({fmtTime(new Date().toISOString(), store().timeFormat, z().w)}).
           This device is on {zoneCity(z().d)} time.
         </span>
+        {/* In a narrow pane the notice is one quiet line under the header. */}
+        <span class="zn-short">Showing {zoneCity(z().w)} time</span>
         <span class="tl-actions">
           <Show when={store().manager}>
-            <Button variant="outline" size="sm" onClick={() => void use(z().d)}>Use {zoneCity(z().d)}</Button>
+            <Button class="zn-use" variant="outline" size="sm" onClick={() => void use(z().d)}>Use {zoneCity(z().d)}</Button>
           </Show>
-          <Button variant="ghost" size="sm" onClick={() => keep(z().w, z().d)}>Keep {zoneCity(z().w)}</Button>
+          <Button class="zn-keep" variant="ghost" size="sm" aria-label={`Keep ${zoneCity(z().w)}`} onClick={() => keep(z().w, z().d)}>
+            <span class="zn-keep-text">Keep {zoneCity(z().w)}</span><X class="zn-x" aria-hidden="true" />
+          </Button>
         </span>
       </div>
     )}</Show>

@@ -29,7 +29,7 @@ The screen opens from the sidebar, Alt+1 in the web app, Mod+1 in the desktop ap
 
 Until the day's data arrives, the screen shows "Loading", or the error text with "Try again" if the store has one.
 
-The header shows the title ("Today"; on other days "Yesterday", "Tomorrow" or the weekday), the date, the day arrows ("Previous day" and "Next day"), the question chip when there are questions, and, on today only, a menu with "Autoplan" ( disabled offline with the title "Autoplan needs the server", and while the preview is loading). When this device's clock zone differs from the workspace's, a notice says "Today uses the workspace's <city> time (<time>). This device is on <city> time." with "Keep <city>" and, for managers, "Use <city>" ([preferences](../settings/preferences.md)). "Keep" hides the notice for that pair of zones on this device.
+The header shows the title ("Today"; on other days "Yesterday", "Tomorrow" or the weekday), the date, the day arrows ("Previous day" and "Next day"), the question chip when there are questions, and, on today only, a menu with "Autoplan" ( disabled offline with the title "Autoplan needs the server", and while the preview is loading). When this device's clock zone differs from the workspace's, a notice says "Today uses the workspace's <city> time (<time>). This device is on <city> time." with "Keep <city>" and, for managers, "Use <city>" ([preferences](../settings/preferences.md)). "Keep" hides the notice for that pair of zones on this device. In a pane narrower than 560 px, such as on a phone, the notice is one grey line, "Showing <city> time", with "Use <city>" as a link and "Keep" as an ×.
 
 ### Ending at once
 

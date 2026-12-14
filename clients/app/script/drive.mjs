@@ -5,6 +5,9 @@
 //   node script/drive.mjs perf    timings for docs/performance-history.md
 //   node script/drive.mjs [--size 1280x800] [--video <dir>] <step>...
 //
+// AQUAMARINE_DRIVE_VITE_PORT runs Vite on that port instead of 5173, so
+// agents driving at once don't collide.
+//
 // seed makes a user with a workspace in aquamarine_drive and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
 // model this script serves on 127.0.0.1:3972 while it drives. --long adds a
@@ -136,7 +139,8 @@ async function drive(args) {
   const model = session.ai ? await standInModel().catch((e) => fail(`the stand-in model could not listen on ${AI_PORT}: ${e.message}`)) : null;
 
   const { createServer } = await import("vite");
-  const vite = await createServer({ root: app, logLevel: "error", server: { port: 0, host: "127.0.0.1" } });
+  // Port 0 means Vite's default, 5173, which another driver may hold.
+  const vite = await createServer({ root: app, logLevel: "error", server: { port: Number(process.env.AQUAMARINE_DRIVE_VITE_PORT) || 0, host: "127.0.0.1" } });
   await vite.listen();
   const url = vite.resolvedUrls.local[0];
 
