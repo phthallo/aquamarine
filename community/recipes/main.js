@@ -224,8 +224,9 @@ function listPage(recipes, everyone, size) {
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
     : "";
-  const actions = aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", primary: true }]);
-  return `<header><h1>Recipes</h1><div class="actions">${toggle}${actions}</div></header>` +
+  // The empty state has its own add button.
+  const actions = everyone.length ? `<div class="actions">${toggle}${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", primary: true }])}</div>` : "";
+  return `<header><h1>Recipes</h1>${actions}</header>` +
     (showFilters && everyone.length ? filterBar(everyone) : "") +
     (items ? `<ul class="ext-rows">${items}</ul>` : empty);
 }

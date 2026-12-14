@@ -12,7 +12,26 @@ const MERGED: Record<string, { route: string; filter?: Record<string, string> }>
 // a typed "#/lists", shows Today, so it is moved there.
 const SCREENS = new Set(["today", "tasks", "calendar", "routines", "pages", "page", "settings", "focus", "search", "tag", "ext", "server-stats"]);
 
+// Settings tabs and subpages that moved; the query, such as ?workflow=, is kept.
+const MOVED_SETTINGS: Record<string, string> = {
+  "settings/members": "settings/workspace",
+  "settings/members-and-folder": "settings/workspace",
+  "settings/about/webhooks": "settings/integrations/webhooks",
+  "settings/models-and-tools/workflows": "settings/workflows"
+};
+
+function movedSettings(path: string): string | undefined {
+  const at = path.indexOf("?");
+  const bare = (at < 0 ? path : path.slice(0, at)).toLowerCase();
+  const query = at < 0 ? "" : path.slice(at);
+  if (bare === "settings/models-and-tools" && new URLSearchParams(query).has("workflow")) return `settings/workflows${query}`;
+  const moved = MOVED_SETTINGS[bare];
+  return moved && moved + query;
+}
+
 export function currentRoute(path: string): { route: string; filter?: Record<string, string> } {
+  const settings = movedSettings(path);
+  if (settings) return { route: settings };
   const project = /^project\/([^/]+)$/.exec(path);
   if (project) return { route: "tasks/list", filter: { project_id: project[1] } };
   const merged = MERGED[path];

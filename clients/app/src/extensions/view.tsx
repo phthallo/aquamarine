@@ -29,7 +29,7 @@ const PURIFY = {
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
     "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
+    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-note-action", "data-note-action-label","data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
     "data-record", "data-ask"
   ],
   ALLOW_DATA_ATTR: false

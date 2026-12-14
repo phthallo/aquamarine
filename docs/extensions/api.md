@@ -116,7 +116,7 @@ server refuses the same writes to a plain collection.
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `workspace.info()` | `read:workspace` | { name, user, timezone, currency } | The workspace's name, the signed-in person's name, the workspace timezone, and its currency as an ISO code ("AUD"): the one of the time zone's region, else of this device's region, else "USD". |
+| `workspace.info()` | `read:workspace` | { name, user, timezone, currency, ai_off } | The workspace's name, the signed-in person's name, the workspace timezone, and its currency as an ISO code ("AUD"): the one of the time zone's region, else of this device's region, else "USD". `ai_off` is true while the person's Use AI is off, so a view can leave out what needs AI. |
 | `workspace.layout()` | `read:workspace` | Layout | The saved pane layout (the `layout` preference). |
 | `workspace.dateFormat()` | none | string | How the workspace writes dates: `day_month` (4 Nov 2026), `month_day` (Nov 4 2026), `dmy` (04/11/2026), `mdy` (11/04/2026) or `iso` (2026-11-04). |
 | `workspace.solo()` | none | boolean | Whether the signed-in person is the workspace's only member. False when the members can't be read, such as offline. |
@@ -141,17 +141,23 @@ Small state that follows the person to each of their devices, such as what they 
 
 ### `aquamarine.workflows`
 
-For the workflows the manifest declares in `workflows` (see the [guide](guide.md#11-set-up-a-workflow)). `WorkflowStatus` is `{ enabled, runs_on, due, last_run: { id, at, status, error, changed, undoable } | null, waiting }`. `changed` lists the notes the last run's saved changes made or edited, each once, as `{ note_id, created }`: ids only, never their text. `undoable` is true while one of those saved changes can still be undone (for a day). `runs_on` is where runs happen now: `server` while the person has given the server a key for it, even when the manifest says `device`. `due` is true when a device run is waiting for an open app. `waiting` counts the changes of all its runs that the person has not accepted or skipped yet.
+For the workflows the manifest declares in `workflows` (see the [guide](guide.md#11-set-up-a-workflow)). `WorkflowStatus` is `{ set_up, ai_off, enabled, runs_on, due, last_run: { id, at, status, error, changed, undoable } | null, waiting }`. `set_up` is false before `ensure` set the workflow up. `ai_off` is true while the person's Use AI is off, when the workflow can't run. `changed` lists the notes the last run's saved changes made or edited, each once, as `{ note_id, created }`: ids only, never their text. `undoable` is true while one of those saved changes can still be undone (for a day). `runs_on` is where runs happen now: `server` while the person has given the server a key for it, even when the manifest says `device`. `due` is true when a device run is waiting for an open app. `waiting` counts the changes of all its runs that the person has not accepted or skipped yet.
 
 A device run of an extension's workflow, where notes are end-to-end encrypted, is also sent the notes tagged with the extension's id, and, where People's people are encrypted and the extension's scopes reach People, each person's id, name and `close`. The run can then change those notes and people; each change waits for a device, which encrypts it (see [workflows](../behaviour/workflows.md#runs-on-a-device)).
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
 | `workflows.ensure(id)` | none | WorkflowStatus | Sets up the workflow with this id from the manifest for the person, or resumes it when paused. Only works while one of the extension's commands or a view's `action` runs, so the person started it. Needs Use AI on. |
-| `workflows.status(id)` | none | WorkflowStatus or null | How the person's copy of the workflow stands, or null before `ensure` set it up. |
+| `workflows.status(id)` | none | WorkflowStatus | How the person's copy of the workflow stands. |
 | `workflows.run(id)` | none |  | Starts a run now, as "Run now" in Settings, Workflows does. A device workflow's run gets the notes this device decrypted since its last successful run. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. A paused workflow runs too. Needs Use AI on. |
 | `workflows.open(id)` | none |  | Opens Settings, Workflows at the person's copy of the workflow, with its runs and their changes. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. |
 | `workflows.undoLast(id)` | none | `{ undone, failed }` | Undoes the saved changes of the last run, newest first, as Undo in Settings, Workflows does for each. `undone` counts the ones undone; `failed` lists the ones that stayed as `{ note_id, title, reason }`, such as a note edited since the run. `title` is the note's title when this device knows it, otherwise the change's summary. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. |
+
+### `aquamarine.people`
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `people.closeness()` | `read:extensions:people` or `read:extensions` | `{ id, name, label }[]` | The people in People with what they are to the person, such as sister, sorted by name. Only their id, name and that label, never the rest of their record. The scope can come from a scope option. Empty while People is off on this device. |
 
 ### `aquamarine.records`
 

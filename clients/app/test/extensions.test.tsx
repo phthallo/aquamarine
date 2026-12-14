@@ -27,6 +27,7 @@ import type { AiSuggestionRequest, CalendarEvent } from "../src/types";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
+import { installAndEnable } from "../src/screens/settings/extensions";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
@@ -613,9 +614,14 @@ describe("install, enable, disable, uninstall", () => {
     await again.load();
     for (let i = 0; i < 4; i++) await settle();
     expect(again.states()).toEqual([]);
+
+    // Installing it again by hand asks nothing the approval already covers.
+    await installAndEnable(again, (await again.index()).find((e) => e.id === "word-count")!);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(again.states()).toMatchObject([{ id: "word-count", enabled: true }]);
   });
 
-  const tamper = (url: string) => url.endsWith("/main.js")
+  const tamper =(url: string) => url.endsWith("/main.js")
     ? Promise.resolve(new Response('aquamarine.widgets.register({ kind: "count", name: "Word count", render: () => "" });'))
     : communityFetch(url);
   const wider = (url: string) => url.endsWith("/manifest.json")
@@ -1236,18 +1242,23 @@ describe("the aquamarine object", () => {
       aquamarine.commands.register({ id: "setup", name: "Set up", run: async () => aquamarine.settings.set({ ensured: await aquamarine.workflows.ensure("brief") }) });
       aquamarine.commands.register({ id: "run", name: "Run", run: () => aquamarine.workflows.run("brief") });
     `;
-    const { call, host, server } = await running(code, [], { workflows: [brief] });
+    const { call, host, server, store } = await running(code, [], { workflows: [brief] });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
     expect(server.state.extensions.probe.workflows).toEqual([brief]);
-    expect(await call("workflows.status", "brief")).toBeNull();
+    expect(await call("workflows.status", "brief")).toEqual({ set_up: false, ai_off: false, enabled: false, runs_on: "device", due: false, last_run: null, waiting: 0 });
     await expect(call("workflows.ensure", "brief")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
     await expect(call("workflows.status", "other")).rejects.toThrow(/declares no workflow "other"/);
     await expect(call("workflows.run", "brief")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
     await expect(host.runCommand("probe", "run")).rejects.toThrow(/not set up/);
 
     await host.runCommand("probe", "setup");
-    const status = { enabled: true, runs_on: "device", due: false, last_run: null, waiting: 0 };
+    const status = { set_up: true, ai_off: false, enabled: true, runs_on: "device", due: false, last_run: null, waiting: 0 };
     expect(await call("settings.get")).toEqual({ ensured: status });
     expect(await call("workflows.status", "brief")).toEqual(status);
+    server.me.user.ai_enabled = false;
+    await store.refresh();
+    expect(await call("workflows.status", "brief")).toEqual({ ...status, ai_off: true });
 
     await host.disable("probe");
     const patches = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/extensions/probe");
@@ -2097,6 +2108,28 @@ describe("extension tabs", () => {
     expect(opened).toEqual(["ext/people/people"]);
   });
 
+  it("lists what people are to the person on the Personal index while its scope option reaches People", async () => {
+    const { host, server } = await community("people");
+    await host.install((await host.index()).find((e) => e.id === "personal")!);
+    await host.enable("personal");
+    await settle();
+    const person = (id: string, data: Record<string, unknown>) => server.state.records.push({ id, extension_id: "people", collection: "people", data, tags: [] });
+    person("p1", { name: "Priya", close: { kind: "sister", summary: "Kept from Personal" } });
+    person("p2", { name: "Sam" });
+    person("p3", { name: "Old friend", close: { kind: "best friend" }, archived: true });
+    const close = async () => {
+      const el = document.createElement("div");
+      el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
+      return [...el.querySelectorAll(".personal-close li")].map((li) => li.textContent);
+    };
+    expect(await host.call("personal", "people.closeness", [])).toEqual([{ id: "p1", name: "Priya", label: "sister" }]);
+    expect(await close()).toEqual(["Priya sister"]);
+
+    await host.setScopeChoice("personal", "none");
+    await expect(host.call("personal", "people.closeness", [])).rejects.toBeInstanceOf(ScopeError);
+    expect(await close()).toEqual([]);
+  });
+
   it("makes a new Personal page as an encrypted note with its frontmatter when notes are encrypted", async () => {
     const { host, server, store } = await community("personal");
     const { pagesKey } = await encryptPages(server, store, "Diary text");
@@ -2129,7 +2162,7 @@ describe("extension tabs", () => {
 
   it("files new Personal pages and the pages a finished daily update made into the chosen folder, on this device where notes are encrypted", async () => {
     const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
-    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] } });
+    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] }, aiEnabled: true });
     await encryptPages(server, store, "Diary text");
     const life = uuid(41);
     server.state.pages.push({ id: life, title: "Life", kind: "folder", body: "", archived_at: null, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
@@ -2247,7 +2280,7 @@ describe("extension tabs", () => {
 
   it("shows how the Update Personal pages workflow stands on the index, and turns it on, resumes it and runs it on this device", async () => {
     const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
-    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] } });
+    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] }, aiEnabled: true });
     const status = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
@@ -2292,6 +2325,15 @@ describe("extension tabs", () => {
     expect(opened).toEqual([`settings/workflows?workflow=${workflow.id}`]);
     Object.assign(workflow, { waiting: 0 });
 
+    // With Use AI off nothing runs, so the line says so before Update now can fail.
+    server.me.user.ai_enabled = false;
+    await store.refresh();
+    expect(await status()).toEqual(["Needs AI, which is off. Open Settings", ["ai_settings"], false]);
+    await host.viewAction("personal", "personal", "ai_settings", {}, "");
+    expect(opened.at(-1)).toBe("settings/behaviour");
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+
     // A device workflow's run is driven here and reads the notes changed since its last successful run.
     const changedAt = new Date().toISOString();
     Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } });
@@ -2311,7 +2353,7 @@ describe("extension tabs", () => {
     const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
     const [health, sleep, work] = [uuid(51), uuid(52), uuid(53)];
     const note = (id: string, title: string) => ({ id, title, body: "Text.", category: "theme", tags: ["personal"], links: [], kind: "page", updated_at: "2026-11-04T10:00:00Z" });
-    const { host, server } = await community("personal", undefined, { ai: { providers: [anthropic] }, pages: [note(health, "Health"), note(sleep, "Sleep"), note(work, "Work")] });
+    const { host, server } = await community("personal", undefined, { ai: { providers: [anthropic] }, aiEnabled: true, pages: [note(health, "Health"), note(sleep, "Sleep"), note(work, "Work")] });
     const opened: string[] = [];
     host.open = (route) => opened.push(route);
     const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "")); return el; };
@@ -2395,6 +2437,32 @@ describe("extension tabs", () => {
     expect((await render(toast)).querySelector("button.chip.tag[data-tag=breakfast]")).not.toBeNull();
   });
 
+  it.each([
+    ["people", { name: "Ada" }],
+    ["recipes", { name: "Toast", steps: [{ instruction: "Toast" }] }],
+    ["subscriptions", { name: "Netflix", amount: 16.99, currency: "AUD", cycle: "monthly", next_renewal: "2030-01-20" }]
+  ])("shows one add button on an empty %s list, in the empty state, and the header's once there is a record", async (id, data) => {
+    const { host, server } = await community(id);
+    const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView(id, id, "")); return el; };
+    const empty = await render();
+    expect([empty.querySelectorAll("header .actions").length, empty.querySelectorAll(".ext-empty [data-go=new]").length]).toEqual([0, 1]);
+    server.state.records.push({ id: "r1", extension_id: id, collection: id, data });
+    const listed = await render();
+    expect([listed.querySelectorAll("header .actions").length, listed.querySelectorAll(".ext-empty").length]).toEqual([1, 0]);
+  });
+
+  it("keeps an extension's place among the tabs when an update starts it again", async () => {
+    const { host } = await community("people");
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.enable("recipes");
+    await settle();
+    const tabs = () => host.views().map((v) => v.extensionId);
+    expect(tabs()).toEqual(["people", "recipes"]);
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await settle();
+    expect(tabs()).toEqual(["people", "recipes"]);
+  });
+
   it("links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", async () => {
     const { host, server, store } = await community("people");
     await host.install((await host.index()).find((e) => e.id === "recipes")!);
@@ -2436,6 +2504,25 @@ describe("extension tabs", () => {
     await host.disable("people");
     const orphan = (await shown("recipes", bread)).querySelector(".ext-ref")!;
     expect([orphan.textContent, orphan.classList.contains("unavailable")]).toEqual(["Unavailable", true]);
+  });
+
+  it("logs a hangout from a note that mentions the person, filled in from the note's title and date", async () => {
+    const { host, server, store } = await community("people");
+    const ada = (await host.viewAction("people", "people", "save", { full_name: "Ada" }, "new")).path;
+    store.pages.set("n1", { id: "n1", title: "Coffee with Ada", body: `Coffee with [@Ada](aquamarine:people/${ada})`, tags: [], links: [], date: "2026-12-10" });
+    const notes = document.createElement("div");
+    notes.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("people", "people", `${ada}/notes`)), store), store, "people");
+    const row = [...notes.querySelectorAll(".ext-mention-list li")].find((li) => li.querySelector(".ext-note")?.textContent === "Coffee with Ada")!;
+    const button = row.querySelector<HTMLElement>("[data-action]")!;
+    expect(button.textContent).toBe("Log as hangout");
+
+    const { path } = await host.viewAction("people", "people", button.dataset.action!, { value: button.dataset.value }, `${ada}/notes`);
+    expect(path).toBe(`${ada}/timeline`);
+    const form = submitted(await host.renderView("people", "people", path), "log");
+    expect(form).toMatchObject({ kind: "met", date: "2026-12-10", summary: "Coffee with Ada" });
+    await host.viewAction("people", "people", "log", form, path);
+    expect(server.state.records.find((r: any) => r.collection === "interactions")!.data).toMatchObject({ person_ids: [ada], kind: "met", date: "2026-12-10", summary: "Coffee with Ada" });
+    expect(submitted(await host.renderView("people", "people", path), "log").summary).toBe("");
   });
 
   it("offers projects and routines in the record picker, names them and opens their screens", async () => {

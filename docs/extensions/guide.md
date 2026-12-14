@@ -259,7 +259,9 @@ A collection can be linked from notes, tasks and calendar events. Add
 ]
 ```
 
-- `prefix` is one character from `@ % & ^ ~ $ !`.
+- `prefix` is one character from `@ % & ^ ~ $ !`. Leave it out, along with
+  `keyword`, for records that links name but that nothing typed in a note
+  picks, such as a subscription a task links to.
 - `keyword` is a word that opens the same picker when typed with a colon,
   such as `people:`. It is 2 to 20 lowercase letters and is optional: it
   defaults to the collection name made singular, so `recipes` gives
