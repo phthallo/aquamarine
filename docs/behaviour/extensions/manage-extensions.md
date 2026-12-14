@@ -10,7 +10,7 @@ Installing, turning on and uninstalling need a workspace owner or admin. A membe
 
 ## The simple case
 
-The owner opens Settings, Extensions. "Installed" says "No extensions installed". "Available" lists Word count, Recipes, People and Personal, each with Install. They press Install on Word count. It moves to "Installed", with its switch off. They turn the switch on. A confirm "Enable Word count?" says "It asks to: read notes. It gets a token with only these scopes." They press Enable. The switch is on, and a Word count widget appears in the widget tray.
+The owner opens Settings, Extensions. "Installed" says "No extensions installed". "Available" lists Word count, Recipes, People and Personal, each with Install. They press Install on Word count. It appears under "Installed", with its switch off, and its row in "Available" stays where it was with "Installed" in place of the button, so nothing under the pointer moves. They turn the switch on. A confirm "Enable Word count?" says "It asks to: read notes. It gets a token with only these scopes." They press Enable. The switch is on, and a Word count widget appears in the widget tray.
 
 ## The interaction, event by event
 
@@ -32,7 +32,7 @@ stateDiagram-v2
 
 "Installed" lists each installed extension with its name, its version, and a check mark badge ("Official") when it came from the server's own index. The row's hint joins the description, the scopes in words (or "No data access"), where it came from ("From the official index", "From <host>" for a custom index, or "From the workspace folder") and any error. Each row has a switch labelled "<name> enabled". Extensions installed from an index also have an actions menu with Uninstall. Extensions loaded from the workspace folder have no Uninstall: remove the folder to remove them.
 
-"Available" lists the index entries that are not installed, with name, description and "by <author>", and an Install button. "Refresh" reads the index again. While it loads the group shows "Loading", and with nothing to offer "Nothing else to install". An index that cannot be read shows its error as a note and an empty list.
+"Available" lists the index entries that are not installed, with name, description and "by <author>", and an Install button. An entry installed from this list keeps its row, marked "Installed", until the person leaves the Extensions tab; the page scrolls by the height of the new "Installed" row so the list stays under the pointer. "Refresh" reads the index again. While it loads the group shows "Loading", and with nothing to offer "Nothing else to install". An index that cannot be read shows its error as a note and an empty list.
 
 The index is `<server>/extensions/index.json` unless the person set another in the "Sources" group of the "Extensions" tab (Index, Change). The form takes an `https://` address, or an `http://` one on this computer or the local network. An empty address goes back to the server's index. Anything else is refused with "The index address must start with https:// (http:// only on this computer or the local network)". The server serves the community index from its `community/` folder.
 

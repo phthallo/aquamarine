@@ -214,6 +214,37 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
+  it("keeps an extension installed from Available in its place, marked Installed, until the section closes", async () => {
+    const { host, store } = await workspace();
+    const mount = () => {
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <Extensions store={store} />, el);
+      return { el, close: () => { dispose(); el.remove(); } };
+    };
+    const group = (el: HTMLElement) => [...el.querySelectorAll(".group")].find((g) => g.querySelector("h2")?.textContent === "Available")!;
+    const available = (el: HTMLElement) => [...group(el).querySelectorAll(".row label")].map((l) => l.firstChild?.textContent);
+    const first = mount();
+    try {
+      const names = await vi.waitFor(() => { const n = available(first.el); if (!n.includes("Recipes")) throw new Error("not shown yet"); return n; });
+      const row = [...group(first.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Recipes")!;
+      [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Install")!.click();
+      await vi.waitFor(() => expect(host.states().map((s) => s.id)).toContain("recipes"));
+      await vi.waitFor(() => expect(row.textContent).toContain("Installed"));
+      expect(available(first.el)).toEqual(names);
+      expect(row.querySelector("button")).toBeNull();
+    } finally {
+      first.close();
+    }
+    const second = mount();
+    try {
+      await vi.waitFor(() => expect(available(second.el).length).toBeGreaterThan(0));
+      expect(available(second.el)).not.toContain("Recipes");
+    } finally {
+      second.close();
+    }
+  });
+
   it("starts enabled extensions again on the next launch", async () => {
     const { store, host } = await workspace();
     await host.install((await host.index())[0]);
