@@ -5,11 +5,11 @@ import { ActionArgs } from "../src/screens/ai_args";
 import type { Store } from "../src/store";
 import type { AiAction } from "../src/types";
 
-const action = (tool: string, args: Record<string, unknown>): AiAction => ({
-  id: "a1", tool, summary: "", arguments: args, status: "proposed", error: null, remote: false, server: null, undoable: true, client: null, created_at: "2026-12-13T09:00:00Z"
+const action = (tool: string, args: Record<string, unknown>, more: Partial<AiAction> = {}): AiAction => ({
+  id: "a1", tool, summary: "", arguments: args, status: "proposed", error: null, remote: false, server: null, undoable: true, client: null, created_at: "2026-12-13T09:00:00Z", ...more
 });
 const daily = { id: "p1", title: "2026-12-13", body: "# 13 December\n\n- Buy milk" };
-const store = { pages: new Map([[daily.id, daily]]), pageByTitle: (t: string) => (t === daily.title ? daily : null) } as unknown as Store;
+const store = { pages: new Map([[daily.id, daily]]) } as unknown as Store;
 
 function show(a: AiAction) {
   const el = document.createElement("div");
@@ -23,11 +23,30 @@ function show(a: AiAction) {
 }
 
 describe("a proposed change's details", () => {
-  it("shows a line added to a daily note as an addition after what the note holds", () => {
-    const { added, diff, names } = show(action("notes_append", { date: "2026-12-13", text: "- Call mum about xmas plans" }));
+  it("shows a line added to a note as an addition after what the note holds", () => {
+    const { added, diff, names } = show(action("notes_append", { id: "p1", text: "- Call mum about xmas plans" }));
     expect(added.join("")).toContain("- Call mum about xmas plans");
     expect(diff).toContain("- Buy milk");
-    expect(names).toEqual(["date"]);
+    expect(names).toEqual(["id"]);
+  });
+
+  it("shows only the new text once the note already holds it, or for a section or a daily note by date", () => {
+    for (const a of [
+      action("notes_append", { id: "p1", text: "- Call mum" }, { status: "applied" }),
+      action("notes_replace_section", { id: "p1", heading: "Health", text: "- Call mum" }),
+      action("notes_append", { date: "today", text: "- Call mum" })
+    ]) {
+      const { added, removed, diff } = show(a);
+      expect(added.join("")).toBe("- Call mum");
+      expect(removed).toEqual([]);
+      expect(diff).not.toContain("Buy milk");
+    }
+  });
+
+  it("lists a change sent to another server exactly as sent", () => {
+    const { diff, names } = show(action("notes_append", { id: "p1", text: "- Call mum" }, { remote: true, server: "Work" }));
+    expect(diff).toBeNull();
+    expect(names).toEqual(["id", "text"]);
   });
 
   it("shows an edit to a note as what it removes and adds", () => {
