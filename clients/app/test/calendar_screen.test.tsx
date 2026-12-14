@@ -252,6 +252,47 @@ describe("event sheet delete", () => {
   });
 });
 
+describe("event sheet all-day dates", () => {
+  // Stored as iCalendar stores them: midnight on the first day to midnight after the last.
+  const midnight = (month: number, day: number) => new Date(2026, month - 1, day).toISOString();
+  const shown = () => [document.querySelector<HTMLInputElement>("#event-start-date")!.value, document.querySelector<HTMLInputElement>("#event-end-date")?.value];
+
+  it.each([
+    { name: "one day", starts: midnight(12, 15), ends: midnight(12, 16), source: "aquamarine", days: ["2026-12-15", "2026-12-15"] },
+    { name: "three days", starts: midnight(12, 15), ends: midnight(12, 18), source: "aquamarine", days: ["2026-12-15", "2026-12-17"] },
+    { name: "crossing a month", starts: midnight(11, 30), ends: midnight(12, 2), source: "aquamarine", days: ["2026-11-30", "2026-12-01"] },
+    { name: "from an ICS feed", starts: midnight(12, 15), ends: midnight(12, 16), source: "feed", days: ["2026-12-15", "2026-12-15"] }
+  ])("shows the last day of an all-day event, $name", async ({ starts, ends, source, days }) => {
+    const event = { id: "e1", title: "Away", starts_at: starts, ends_at: ends, all_day: true, source, read_only: source === "feed" };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    void eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector("#event-start-date")).not.toBeNull());
+    expect(shown()).toEqual(days);
+    document.body.innerHTML = "";
+    store.stop();
+  });
+
+  it("saves a last day picked in the sheet as the midnight after it", async () => {
+    const event = { id: "e1", title: "Away", starts_at: midnight(12, 15), ends_at: midnight(12, 16), all_day: true, source: "aquamarine" };
+    const server = fakeServer({ events: [event] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector("#event-end-date")).not.toBeNull());
+    const end = document.querySelector<HTMLInputElement>("#event-end-date")!;
+    end.value = "2026-12-16";
+    end.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    document.querySelector<HTMLFormElement>(".event-editor form")!.requestSubmit();
+    expect(await closed).toBe(true);
+    await store.flush();
+    const patch = server.state.requests.find((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/calendar_events/e1")!.body as Record<string, unknown>;
+    expect(patch).toMatchObject({ starts_at: midnight(12, 15), ends_at: midnight(12, 17) });
+    store.stop();
+  });
+});
+
 describe("event sheet convert", () => {
   const menuItems = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].map((m) => m.textContent?.trim());
   async function pickMenu(path: string[]) {

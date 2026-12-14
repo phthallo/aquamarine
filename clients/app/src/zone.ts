@@ -40,6 +40,26 @@ export function instant(day: string, hour: number, minute: number, tz?: string) 
   return new Date(guess - (seen - guess));
 }
 
+// An all-day event is stored as iCalendar stores it: from midnight on its
+// first day to midnight after its last. These are the first and last day
+// as people read them. An end on or before the start's day counts as the
+// start's day, for events saved before the end was exclusive.
+export function allDayDays(startsAt: string, endsAt: string | null | undefined, tz?: string) {
+  const start = new Date(startsAt);
+  const first = dayOf(start, tz);
+  const end = endsAt ? new Date(endsAt) : null;
+  const last = end && end.getTime() > start.getTime() ? dayOf(new Date(end.getTime() - 1), tz) : first;
+  return { first, last: last < first ? first : last };
+}
+
+// The stored start and exclusive end of an all-day event on the days
+// first to last, both inclusive.
+export function allDayRange(first: string, last: string, tz?: string) {
+  const end = new Date(`${last < first ? first : last}T00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return { starts_at: instant(first, 0, 0, tz).toISOString(), ends_at: instant(end.toISOString().slice(0, 10), 0, 0, tz).toISOString() };
+}
+
 // A datetime-local value on the wall clock in `tz`, or blank.
 export function toInput(d: Date | null | undefined, tz?: string): string {
   if (!d || Number.isNaN(d.getTime())) return "";

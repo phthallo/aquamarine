@@ -35,7 +35,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type Timed } from "../calendar";
-import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
+import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
@@ -862,9 +862,14 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // picking another zone keeps the clock times and moves the event.
   const [eventZone, setEventZone] = createSignal(validTimezone(existing?.timezone) || validTimezone(props.options.zone) || deviceZone());
   const [starts, setStarts] = createSignal(toInput(existing ? parseTime(existing.starts_at) : props.options.start, eventZone()));
-  const [ends, setEnds] = createSignal(toInput(existing ? parseTime(existing.ends_at) : props.options.end, eventZone()));
+  // An all-day event's end shows as its last day, not the midnight after.
+  const endInput = toInput(existing ? parseTime(existing.ends_at) : props.options.end, eventZone());
+  const [ends, setEnds] = createSignal(existing?.all_day && existing.starts_at
+    ? `${allDayDays(existing.starts_at, existing.ends_at, eventZone()).last}T${endInput.slice(11) || "00:00"}`
+    : endInput);
   const at = (value: string) => fromInput(value, eventZone());
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
+  const allDayTimes = () => allDayRange(starts().slice(0, 10), ends().slice(0, 10), eventZone());
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
   const [description, setDescription] = createSignal(existing?.description || "");
@@ -965,8 +970,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (external) return { record_refs: refs(), tags: splitTags(tags()) };
     return {
       title: savedTitle(),
-      starts_at: at(starts()).toISOString(),
-      ends_at: at(ends()).toISOString(),
+      ...(allDay() ? allDayTimes() : { starts_at: at(starts()).toISOString(), ends_at: at(ends()).toISOString() }),
       timezone: eventZone(),
       all_day: allDay(),
       location: location().trim() || null,
@@ -990,7 +994,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       if (!title().trim()) { titleInput.focus(); return false; }
       if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
       // Checked here because the write may be queued offline.
-      if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
+      if (allDay() ? ends().slice(0, 10) < starts().slice(0, 10) : at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
     }
     clearTimeout(parseTimer);
     setStatus("Saving");
