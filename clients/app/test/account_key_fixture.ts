@@ -63,8 +63,8 @@ export async function identityIndex(owner: Person, key: IdentityKey, device: str
 
 // Collection key `key` wrapped to account key `to`; `signer` null leaves
 // it unsigned.
-export async function grant(accountId: string, extensionId: string, collection: string, key: Uint8Array, to: IdentityKey, signer: Person | null, signerId: string): Promise<SignedGrant> {
-  const g = await cc.wrap(key, to.encryption_public_key, extensionId, collection, 1);
+export async function grant(accountId: string, extensionId: string, collection: string, key: Uint8Array, to: IdentityKey, signer: Person | null, signerId: string, version = 1): Promise<SignedGrant> {
+  const g = await cc.wrap(key, to.encryption_public_key, extensionId, collection, version);
   return { ...g, identity_key_id: to.id, account_id: accountId, signer_id: signerId, signature: signer ? await signer.sign(messages.collectionGrant(accountId, g, to.encryption_public_key)) : null };
 }
 
@@ -89,5 +89,5 @@ export async function encryptPages(server: ReturnType<typeof fakeServer>, store:
   await keys.ready(true);
   await keys.trustApproval();
   await store.refresh();
-  return { id, pagesKey };
+  return { id, pagesKey, me, key };
 }

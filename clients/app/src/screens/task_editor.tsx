@@ -9,7 +9,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { attempt, deleteNote, finishTask, note } from "../notify";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
-import { fmtMinutes } from "../format";
+import { fmtDate, fmtMinutes, fmtTime, isoDate } from "../format";
+import { formatRule, parseRule } from "../recurrence";
+import { taskRepeatToRule } from "../repeat";
+import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
 import { Bell, CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
@@ -23,7 +26,7 @@ import { askToNotify } from "../platform";
 import { nextTask } from "../next_task";
 
 export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
-export const REPEATS =[["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
+export const REPEATS = [["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"], ["yearly", "Every year"]];
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 
 // The preset lengths, plus the task's own when it is none of them.
@@ -62,12 +65,14 @@ export function discardDraft(store: Store, id: string) {
 export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
   return openDialog<true | null>((close) => {
     signal?.addEventListener("abort", () => close(null), { once: true });
-    const guard = unsavedGuard(() => close(null));
+    // Subtasks save as they are made, so only the sheet's own fields count.
+    let unsaved = () => false;
+    const guard = unsavedGuard(() => close(null), () => unsaved());
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save">
           <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} />
+            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
         </DialogContent>
       </Dialog>
@@ -78,7 +83,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
 // While the title is typed the server parses it with the capture rules and
 // fills the fields the person has not set by hand; the title is saved
 // without the parsed fragments.
-function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void }) {
+function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void; unsaved: (check: () => boolean) => void }) {
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
@@ -209,6 +214,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const changed = (key: string) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]);
     return Object.fromEntries(Object.entries(now).filter(([key]) => changed(key)));
   }
+  props.unsaved(() => {
+    const now = values();
+    return Object.keys(now).some((key) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]))
+      || pending().length > 0 || !!subtaskText().trim();
+  });
 
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openPage() {
@@ -367,9 +377,21 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     if (set.length) setOpened((list) => [...list, ...set]);
   });
   const shows = (key: Extra) => opened().includes(key) || has[key]();
+  // A rule that isn't one of the words shows as Custom, with its form.
+  const repeatChoice = () => (REPEATS.some(([value]) => value === recurrence()) ? recurrence() : "custom");
+  const repeatStart = () => dueOn() || scheduled().slice(0, 10) || isoDate(new Date());
+  // What a reminder counts back from, as the server does (reminders.rs).
+  const reminderBase = () => scheduled() || (dueOn() ? `${dueOn()}T${store().pref("work_start") || "09:00"}` : "");
+  const pickRepeat = (value: string) =>
+    typed("recurrence", setRecurrence)(value === "custom" ? taskRepeatToRule(recurrence()) ?? "FREQ=WEEKLY;INTERVAL=2" : value);
   function reveal(extra: (typeof EXTRAS)[number]) {
     setOpened((list) => [...list, extra.key]);
-    document.getElementById(extra.focus)?.focus();
+    const el = document.getElementById(extra.focus);
+    el?.focus();
+    // A select opens its list on the same click, so Repeat and Reminder take one click to set.
+    if (el instanceof HTMLSelectElement) {
+      try { el.showPicker(); } catch { /* Refused outside a click; focus is enough. */ }
+    }
   }
 
   const priorityName = () => PRIORITY_NAMES[Number(priority())] || PRIORITY_NAMES[0];
@@ -467,10 +489,15 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             </Field>
             <Show when={shows("recurrence")}>
               <Field id="task-recurrence" label="Repeat">
-                <select id="task-recurrence" value={recurrence()} onInput={edit("recurrence", setRecurrence)}>
+                <select id="task-recurrence" value={repeatChoice()} onInput={(e) => pickRepeat(e.currentTarget.value)}>
                   <For each={REPEATS}>{([value, name]) => <option value={value}>{name}</option>}</For>
+                  <option value="custom">Custom…</option>
                 </select>
               </Field>
+              <Show when={repeatChoice() === "custom"}>
+                <RepeatField id="task-repeat" label="Frequency" noCount value={parseRule(recurrence())} start={repeatStart()}
+                  onChange={(rule) => typed("recurrence", setRecurrence)(rule ? formatRule(rule) : "")} />
+              </Show>
               <Show when={recurrence()}>
                 <label class="check"><input type="checkbox" checked={fromCompletion()} onChange={(e) => setFromCompletion(e.currentTarget.checked)} />Count from completion</label>
               </Show>
@@ -497,7 +524,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                 }}>
                   <option value="">No reminder</option>
                   <For each={[...new Set([...REMINDERS, ...(reminder() ? [Number(reminder())] : [])])].sort((a, b) => a - b)}>
-                    {(m) => <option value={String(m)}>{reminderLabel(m, !!scheduled())}</option>}
+                    {(m) => <option value={String(m)}>{reminderLabel(m, reminderBase(), store().timeFormat)}</option>}
                   </For>
                 </select>
               </Field>
@@ -584,10 +611,16 @@ type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "page_id" | "reco
 // Minutes before the task's time; 1440 and up read as days.
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880];
 
-export function reminderLabel(minutes: number, scheduled: boolean) {
-  if (minutes === 0) return scheduled ? "At the time" : "At 09:00 on the due date";
+// A reminder option: when it comes, counted back from `at` (the scheduled
+// time, or work start on the due date, as wall-clock "YYYY-MM-DDTHH:MM"),
+// with how far before it is. Without `at` only the distance shows.
+export function reminderLabel(minutes: number, at: string, timeFormat?: string) {
   const before = minutes % 1440 === 0 ? `${minutes / 1440} ${minutes === 1440 ? "day" : "days"}` : fmtMinutes(minutes);
-  return scheduled ? `${before} before` : `${before} before 09:00`;
+  const base = at ? new Date(at) : null;
+  if (!base || Number.isNaN(base.getTime())) return minutes === 0 ? "At the time" : `${before} before`;
+  const when = new Date(base.getTime() - minutes * 60000);
+  const moment = `At ${fmtTime(when.toISOString(), timeFormat)} on ${fmtDate(when)}`;
+  return minutes === 0 ? moment : `${moment} · ${before} before`;
 }
 
 // The Add row, in the order people reach for them; `focus` is the control

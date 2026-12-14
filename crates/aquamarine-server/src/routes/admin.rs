@@ -1,0 +1,254 @@
+//! `/admin`: the server stats page's data, for the people listed in
+//! `AQUAMARINE_OPERATOR_EMAILS` signed in through the app itself. Everyone
+//! else gets 404, so the routes do not show they exist. Answers hold counts
+//! and scrubbed crash reports only; nothing here reads notes, tags, tasks,
+//! captures or extension records.
+use axum::extract::{Path, Query, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{NaiveDate, TimeDelta, Utc};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sqlx::Row;
+
+use crate::auth::{Controller, Rule, Signed};
+use crate::{ApiError, AppState, instance_stats};
+
+pub struct AdminController;
+
+impl Controller for AdminController {
+    const PATH: &'static str = "admin";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+/// Breakdown cells below this are hidden, so a shared screen or screenshot
+/// does not single anyone out. It does not hide anything from someone who
+/// can query the database.
+pub(crate) const SMALL_COUNT: i64 = 5;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/admin/stats", get(stats))
+        .route("/admin/crashes", get(crashes))
+        .route("/admin/crashes/{fingerprint}", get(crash))
+}
+
+fn require_operator(ctx: &Signed<AdminController>) -> Result<(), ApiError> {
+    if ctx.session.app() && crate::auth::operator(&ctx.email_address) {
+        Ok(())
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+fn private(body: Value) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+#[derive(Deserialize)]
+struct Range {
+    days: Option<i64>,
+}
+
+/// `GET /admin/stats?days=30`: one entry per day, oldest first, plus
+/// totals over the range. `days` is 1 to 3650; leave it out for 30.
+async fn stats(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    Query(range): Query<Range>,
+) -> Result<Response, ApiError> {
+    require_operator(&ctx)?;
+    let days = range.days.unwrap_or(30).clamp(1, 3650);
+    let today = Utc::now().date_naive();
+    let mut conn = state.pool.acquire().await?;
+    instance_stats::build_day(&mut conn, today).await?;
+    let from = today - TimeDelta::days(days - 1);
+    let rows = sqlx::query(
+        "SELECT * FROM instance_daily_stats WHERE day >= $1 AND day <= $2 ORDER BY day",
+    )
+    .bind(from)
+    .bind(today)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut entries = Vec::new();
+    let (mut cohort_1, mut retained_1, mut cohort_4, mut retained_4) = (0, 0, 0, 0);
+    let mut signups = 0;
+    for row in &rows {
+        let day: NaiveDate = row.try_get("day")?;
+        let platforms: Value = row.try_get("active_by_platform")?;
+        cohort_1 += i64::from(row.try_get::<Option<i32>, _>("cohort_week_1")?.unwrap_or(0));
+        retained_1 += i64::from(
+            row.try_get::<Option<i32>, _>("retained_week_1")?
+                .unwrap_or(0),
+        );
+        cohort_4 += i64::from(row.try_get::<Option<i32>, _>("cohort_week_4")?.unwrap_or(0));
+        retained_4 += i64::from(
+            row.try_get::<Option<i32>, _>("retained_week_4")?
+                .unwrap_or(0),
+        );
+        let n = |key: &str| row.try_get::<i32, _>(key).map(i64::from);
+        signups += n("signups")?;
+        entries.push(json!({
+            "day": day.to_string(),
+            "signups": n("signups")?,
+            "workspaces": n("workspaces")?,
+            "onboarded": n("onboarded")?,
+            "daily_active": n("daily_active")?,
+            "active_by_platform": suppress(&platforms),
+        }));
+    }
+    let latest = rows.last();
+    let latest_n = |key: &str| -> Result<i64, ApiError> {
+        Ok(latest
+            .map(|r| r.try_get::<i32, _>(key))
+            .transpose()?
+            .map_or(0, i64::from))
+    };
+    Ok(private(json!({
+        "small_count": SMALL_COUNT,
+        "days": entries,
+        "signups": signups,
+        "weekly_active": latest_n("weekly_active")?,
+        "monthly_active": latest_n("monthly_active")?,
+        "retention_week_1": retention(cohort_1, retained_1),
+        "retention_week_4": retention(cohort_4, retained_4),
+        "sealed_workspaces": latest_n("sealed_workspaces")?,
+        "consent": {
+            "granted": latest_n("consent_granted")?,
+            "declined": latest_n("consent_declined")?,
+            "unasked": latest_n("consent_unasked")?,
+        },
+    })))
+}
+
+/// The share of a signup cohort that came back, or null when the cohort
+/// is smaller than [`SMALL_COUNT`].
+fn retention(cohort: i64, retained: i64) -> Value {
+    if cohort < SMALL_COUNT {
+        Value::Null
+    } else {
+        json!({ "cohort": cohort, "retained": retained })
+    }
+}
+
+/// A breakdown with each count from 1 to `SMALL_COUNT - 1` set to null.
+/// When that hides exactly one cell, the next smallest is hidden too, so
+/// the hidden one cannot be worked out from the day's total.
+pub(crate) fn suppress(cells: &Value) -> Value {
+    let Some(cells) = cells.as_object() else {
+        return Value::Object(Map::new());
+    };
+    let small = |n: i64| n > 0 && n < SMALL_COUNT;
+    let counts: Vec<(&String, i64)> = cells
+        .iter()
+        .map(|(k, v)| (k, v.as_i64().unwrap_or(0)))
+        .collect();
+    let mut hidden: Vec<&String> = counts
+        .iter()
+        .filter(|(_, n)| small(*n))
+        .map(|(k, _)| *k)
+        .collect();
+    if hidden.len() == 1
+        && let Some((k, _)) = counts
+            .iter()
+            .filter(|(k, n)| !hidden.contains(k) && *n > 0)
+            .min_by_key(|(_, n)| *n)
+    {
+        hidden.push(k);
+    }
+    Value::Object(
+        counts
+            .iter()
+            .map(|(k, n)| {
+                let v = if hidden.contains(k) {
+                    Value::Null
+                } else {
+                    Value::from(*n)
+                };
+                ((*k).clone(), v)
+            })
+            .collect(),
+    )
+}
+
+/// `GET /admin/crashes?days=30`: reports grouped by fingerprint, most
+/// recent first. Reports carry no person, so counts are not hidden.
+async fn crashes(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    Query(range): Query<Range>,
+) -> Result<Response, ApiError> {
+    require_operator(&ctx)?;
+    let days = range
+        .days
+        .unwrap_or(30)
+        .clamp(1, instance_stats::CRASH_KEEP_DAYS);
+    let since = Utc::now().naive_utc() - TimeDelta::days(days);
+    let rows = sqlx::query(
+        "SELECT fingerprint, max(error_name) AS error_name, \
+         (array_agg(frames->0 ORDER BY received_hour DESC))[1] AS top_frame, \
+         count(*) AS reports, max(received_hour) AS last_seen, \
+         array_agg(DISTINCT app_version) AS versions, \
+         array_agg(DISTINCT platform) AS platforms \
+         FROM crash_reports WHERE received_hour >= $1 \
+         GROUP BY fingerprint ORDER BY max(received_hour) DESC LIMIT 200",
+    )
+    .bind(since)
+    .fetch_all(&state.pool)
+    .await?;
+    let groups = rows
+        .iter()
+        .map(|row| {
+            Ok(json!({
+                "fingerprint": row.try_get::<String, _>("fingerprint")?,
+                "error_name": row.try_get::<String, _>("error_name")?,
+                "top_frame": row.try_get::<Option<Value>, _>("top_frame")?,
+                "reports": row.try_get::<i64, _>("reports")?,
+                "last_seen": row.try_get::<chrono::NaiveDateTime, _>("last_seen")?
+                    .and_utc()
+                    .to_rfc3339(),
+                "versions": row.try_get::<Vec<String>, _>("versions")?,
+                "platforms": row.try_get::<Vec<String>, _>("platforms")?,
+            }))
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(private(json!({ "groups": groups })))
+}
+
+/// `GET /admin/crashes/:fingerprint`: the newest report of a group, as
+/// stored.
+async fn crash(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    Path(fingerprint): Path<String>,
+) -> Result<Response, ApiError> {
+    require_operator(&ctx)?;
+    let row = sqlx::query(
+        "SELECT * FROM crash_reports WHERE fingerprint = $1 ORDER BY received_hour DESC LIMIT 1",
+    )
+    .bind(&fingerprint)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(private(crate::routes::diagnostics::report_json(&row)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_cells_and_one_partner_are_hidden() {
+        let out = suppress(&json!({ "web": 12, "desktop": 2, "android": 7 }));
+        assert_eq!(out, json!({ "web": 12, "desktop": null, "android": null }));
+        let out = suppress(&json!({ "web": 12, "desktop": 2, "android": 3 }));
+        assert_eq!(out, json!({ "web": 12, "desktop": null, "android": null }));
+        let out = suppress(&json!({ "web": 12, "android": 7 }));
+        assert_eq!(out, json!({ "web": 12, "android": 7 }));
+        let out = suppress(&json!({ "web": 1 }));
+        assert_eq!(out, json!({ "web": null }));
+    }
+}

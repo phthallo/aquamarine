@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
@@ -24,6 +24,15 @@ const FAILURES_TO_PAUSE = 3;
 const RUNNING_POLL_MS = 3000;
 // The server sends a workflow's runs 10 at a time.
 const RUNS_PAGE = 10;
+// Offered while there are no workflows, to start the form from.
+type Example = { name: string; instructions: string; starts: WorkflowStart[] };
+const at = (run_at: string, days: string): WorkflowStart => ({ kind: "schedule", days, run_at, every_hours: null, on_record: null, on_action: null });
+const EXAMPLES: Example[] = [
+  { name: "Morning list", instructions: "List today's tasks and events in today's daily note.", starts: [at("07:00", "daily")] },
+  { name: "Friday review", instructions: "Write a note with what I finished this week and what is still open.", starts: [at("16:00", "FR")] },
+  { name: "Sort new tasks", instructions: "Give each new unscheduled task the project and tags that fit it.", starts: [{ kind: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created" }] }
+];
+
 // How a fixed step's reply starts (`fixed_step::run` on the server).
 const DEVICE_REPLY = "Waiting for one of your devices";
 const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
@@ -305,6 +314,14 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     batch(() => { setFixed(!props.enabled); setAdding(true); });
     readKeys();
     focusName();
+  }
+  function startFrom(example: Example) {
+    add();
+    batch(() => {
+      setName(example.name);
+      setInstructions(example.instructions);
+      setDraft(draftOf({ starts: example.starts, conditions: null }));
+    });
   }
   function edit(w: Workflow) {
     batch(() => { setEditing(w); fill(w); });
@@ -696,12 +713,16 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <>
         <Row label={w().name} clamp hint={(w().extension ? extensionHint : workflowHint)(w(), names, !props.enabled && !w().tool, store().timeFormat, store().timezone, waits(w()))} ref={(el) => rows.set(id, el)}>
           <div class="row">
-            <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
+            <Show when={w().last_run?.status === "running"} fallback={
+              <Button size="sm" variant="outline" onClick={() => run(w())} {...needsAi(w())}>Run now</Button>
+            }>
+              <Button size="sm" variant="outline" onClick={() => stop(w())}>Stop</Button>
+            </Show>
+            {/* The changes waiting for review are in the runs list. */}
+            <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>
+              {w().enabled && w().last_run?.waiting && open() !== id ? "Review" : "Runs"}
+            </Button>
             <MoreMenu label={`${w().name} actions`} actions={[
-              w().last_run?.status === "running"
-                ? { label: "Run now", run: () => {}, disabled: true, title: "It is running now." }
-                : { label: "Run now", run: () => run(w()), ...needsAi(w()) },
-              w().last_run?.status === "running" && { label: "Stop", run: () => stop(w()) },
               { label: "Edit", run: () => edit(w()) },
               w().enabled
                 ? { label: "Pause", run: () => pause(w()) }
@@ -740,6 +761,14 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <h2>Workflows</h2>
       <Show when={grouped()}><h3>Yours</h3></Show>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
+      <Show when={props.enabled && ids()?.length === 0 && !adding() && editing() == null}>
+        <div class="workflow-examples">
+          <p class="hint">A workflow follows its instructions on a schedule or when something changes. Start from one of these:</p>
+          <div class="row">
+            <For each={EXAMPLES}>{(e) => <Button size="sm" variant="outline" onClick={() => startFrom(e)}>{e.name}</Button>}</For>
+          </div>
+        </div>
+      </Show>
       {/* The proposal under review is in the form, not also in the list. */}
       <Show when={proposalIds().filter((id) => id !== reviewedId()).length}>
         <h3>Proposed</h3>
@@ -772,7 +801,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             <label class="check"><input type="radio" name="workflow-step" checked={fixed()} onChange={() => setFixed(true)} />Run one tool</label>
           </div>
           <Show when={fixed()} fallback={
-            <textarea aria-label="Instructions" rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
+            <textarea class="instructions" aria-label="Instructions" placeholder="What should it do? For example: list today's tasks in today's daily note." rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
           }>
             {/* The description sits outside the label, so it is not read as the select's name. */}
             <div class="field">
@@ -792,7 +821,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </Show>
           <Show when={deviceOffered()}>
             <div class="check-list">
-              <label class="check"><input type="checkbox" checked={device()} onChange={(e) => setDevice(e.currentTarget.checked)} />Run on this device when the app is open</label>
+              <label class="check"><input type="checkbox" checked={device()} aria-describedby="workflow-device-hint" onChange={(e) => setDevice(e.currentTarget.checked)} />Run on this device when the app is open</label>
+              <div class="hint sub" id="workflow-device-hint">Needed for notes encrypted end to end. It runs only while this app is open.</div>
             </div>
           </Show>
           </Show>

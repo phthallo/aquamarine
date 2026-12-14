@@ -1,9 +1,9 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "2.0.4",
+  "version": "2.0.9",
   "minAppVersion": "0.1.0",
-  "description": "Personal pages are ordinary notes tagged personal, with frontmatter category theme (a part of life, such as health), year or project. Saving to Personal means writing or appending to such a note with the note tools, creating it with tags: [personal] and its category when none exists.",
+  "description": "Your notes tagged personal, grouped by their category into themes, years and projects, under the first paragraph of your memory note.",
   "author": "Aquamarine",
   "scopes": ["read:notes", "write:notes"],
   "scopeChoices": {
@@ -43,7 +43,7 @@
       "trigger": "schedule",
       "days": "daily",
       "run_at": "07:00",
-      "saves": false,
+      "saves": true,
       "runs_on": "device"
     }
   ],

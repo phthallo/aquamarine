@@ -34,7 +34,7 @@ export interface Task {
   recurrence?: string | null;
   // The next occurrence counts from the completion day, not the due date.
   repeat_from_completion?: boolean;
-  // Minutes before the scheduled time, or before 09:00 on the due date,
+  // Minutes before the scheduled time, or before "Work starts" on the due date,
   // that the server sends a reminder.
   reminder_minutes?: number | null;
   completed_at?: string | null;
@@ -356,8 +356,10 @@ export interface Notification {
 // What the search endpoint answers for one query; pages come without bodies.
 export interface SearchResults {
   query: string;
-  pages: Page[];
-  tasks: Task[];
+  // `snippet`: a line of the body around the match, when the body matched.
+  pages: (Page & { snippet?: string })[];
+  // `snippet`: a line of the notes around the match, when the notes matched.
+  tasks: (Task & { snippet?: string })[];
   projects: Project[];
   routines: Routine[];
 }
@@ -378,6 +380,8 @@ export interface Report {
   tasks_done: number;
   // Flow time as a percentage of the week's planned work hours.
   flow_efficiency: number;
+  // Sessions started this week and never ended; their time isn't counted.
+  unended_sessions?: number;
   routines_finished: number;
   peak_day: string | null;
   by_day: ReportDay[];
@@ -402,13 +406,52 @@ export interface Account {
 }
 
 export interface Me {
-  user: { id: string; name: string; ai_enabled?: boolean };
+  user: {
+    id: string;
+    name: string;
+    ai_enabled?: boolean;
+    // Null until the person has answered the crash report question.
+    diagnostics_consent?: "granted" | "declined" | null;
+    // Only the app's own sessions are told; it opens Server stats.
+    operator?: boolean;
+  };
   account: Account;
   accounts: Account[];
   invitations?: { id: string; account_name: string }[];
   cursor: number;
   // Tag name to colour, for the tags not left gray.
   tag_colors?: Record<string, string>;
+}
+
+// GET /admin/stats. A breakdown count under `small_count` is null.
+export interface AdminStats {
+  small_count: number;
+  days: {
+    day: string;
+    signups: number;
+    workspaces: number;
+    onboarded: number;
+    daily_active: number;
+    active_by_platform: Record<string, number | null>;
+  }[];
+  signups: number;
+  weekly_active: number;
+  monthly_active: number;
+  retention_week_1: { cohort: number; retained: number } | null;
+  retention_week_4: { cohort: number; retained: number } | null;
+  sealed_workspaces: number;
+  consent: { granted: number; declined: number; unasked: number };
+}
+
+// An entry of GET /admin/crashes.
+export interface CrashGroup {
+  fingerprint: string;
+  error_name: string;
+  top_frame: { function: string; file: string; line: number; column: number } | null;
+  reports: number;
+  last_seen: string;
+  versions: string[];
+  platforms: string[];
 }
 
 // Onboarding state: the step last reached on any device, the preferences its
@@ -558,11 +601,11 @@ export interface ImportResult {
   failed_files?: number;
 }
 
+// Whether the member can ask on the Search page, and which of their own
+// models answers; null when they have none set up.
 export interface AskSettings {
   ai_enabled: boolean;
-  ai_model: string;
-  key_set: boolean;
-  key_hint: string | null;
+  answering: { id: string; name: string; model: string } | null;
 }
 
 // A model endpoint the user added for the AI bar. The key never comes back.
@@ -958,8 +1001,9 @@ export interface Workflow extends WorkflowAttrs {
   proposed_by?: string | null;
   proposed_saves?: boolean;
   proposed_fetches?: boolean;
-  // `waiting`: the run's changes still to review.
-  last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number } | null;
+  // `waiting`: the run's changes still to review. `changed`: the notes its
+  // applied changes made or edited. `undoable`: one of them can still be undone.
+  last_run: { id: string; status: AiRun["status"]; at: string; error: string | null; waiting: number; changed?: RunChangedNote[]; undoable?: boolean } | null;
   // The copies of collection keys the server holds for this workflow; an
   // older server leaves it out.
   key?: WorkflowKey | null;
@@ -1015,9 +1059,18 @@ export interface ExtensionWorkflowStatus {
   // "device": the member's devices run it first; with a key copy the server runs it when none does.
   runs_on: "server" | "device";
   due: boolean;
-  last_run: { at: string; status: AiRun["status"]; error: string | null } | null;
+  last_run: { id: string; at: string; status: AiRun["status"]; error: string | null; changed: RunChangedNote[]; undoable: boolean } | null;
   // Its changes still waiting to be accepted or skipped.
   waiting: number;
+}
+
+export interface RunChangedNote { note_id: string; created: boolean }
+
+// What `aquamarine.workflows.undoLast` answers: `failed` names the changes
+// that stayed, with the note's title when this device knows it.
+export interface UndoLastResult {
+  undone: number;
+  failed: { note_id: string | null; title: string; reason: string }[];
 }
 
 // GET /workflows/due: a device workflow an open app may claim and run.

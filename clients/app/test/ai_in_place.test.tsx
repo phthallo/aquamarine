@@ -64,7 +64,8 @@ describe("AI changes in place", () => {
     await wait(60);
     expect(content().querySelector(".ai-pending")).toBeNull();
     expect(content().querySelector('[data-ref="task:t-a1"]')!.textContent).toContain("Call the dentist");
-    expect(document.querySelector(".ai-pill")).toBeNull();
+    // Nothing waits any more, so the status bar only offers to show the AI.
+    expect(document.querySelector(".ai-pill")?.textContent).toBe("Ask AI");
 
     fireEvent.click(button(content().querySelector('[data-ref="task:t-a1"]')!, "Undo"));
     await wait(60);

@@ -265,8 +265,9 @@ function changeLines(store: Store, task: Task, action: AiAction): JSX.Element {
 // words struck, added ones marked. Each change can be kept or skipped on
 // its own; once all are decided, or on Accept, the kept ones are saved as
 // one edit. The saved note is not touched until then. Several edits to
-// one note show the newest; accepting it skips the older ones.
-export function NoteProposal(props: { store: Store; pageId: string; body: string; title: string }) {
+// one note show the newest; accepting it skips the older ones. `reading`
+// leaves out the bar that undoes an edit already applied.
+export function NoteProposal(props: { store: Store; pageId: string; body: string; title: string; reading?: boolean }) {
   const store = useStore(props.store);
   const mine = () => store().ai.proposals.filter((a) => a.tool === "notes_update" && a.arguments.id === props.pageId);
   const latest = () => mine().at(-1);
@@ -357,7 +358,7 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
           </div>
         </>
       )}</Show>
-      <Show when={!latest() && undoable()}>{(action) => (
+      <Show when={!props.reading && !latest() && undoable()}>{(action) => (
         <div class="ai-proposal-bar applied" {...marks(action())}>
           <span class="label">Edited by the assistant</span>
           <Decide store={props.store} action={action()} />

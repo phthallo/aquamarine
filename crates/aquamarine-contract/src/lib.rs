@@ -151,6 +151,18 @@ impl Env {
             .map_err(|e| format!("seed SQL failed: {e}"))
     }
 
+    /// Runs a script of several statements in one transaction, the way the
+    /// server runs a migration.
+    pub fn exec_script(&self, sql: &str) -> Result<(), String> {
+        self.rt
+            .block_on(async {
+                let mut tx = self.pool.begin().await?;
+                sqlx::raw_sql(sql).execute(&mut *tx).await?;
+                tx.commit().await
+            })
+            .map_err(|e| format!("seed SQL failed: {e}"))
+    }
+
     /// A transaction on its own connection, for holding a lock while a
     /// request runs, so that a case can change a row between a route's
     /// read and its write.

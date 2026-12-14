@@ -130,11 +130,11 @@ impl Stored {
         self.kind.as_deref().unwrap_or("")
     }
 
-    pub(super) fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         self.name.as_deref().unwrap_or("")
     }
 
-    pub(super) fn model(&self) -> &str {
+    pub(crate) fn model(&self) -> &str {
         self.model.as_deref().unwrap_or("")
     }
 
@@ -287,6 +287,31 @@ pub(crate) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option
     .bind(user)
     .fetch_optional(&mut *conn)
     .await?)
+}
+
+/// The user's provider with id `picked`, or their [`chosen`] one when it
+/// names none of theirs.
+pub(crate) async fn own_or_chosen(
+    conn: &mut PgConnection,
+    user: Uuid,
+    picked: &str,
+) -> Result<Option<Stored>, ApiError> {
+    if let Ok(id) = Uuid::parse_str(picked) {
+        let row = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM ai_providers WHERE user_id = $1 AND id = $2"
+        ))
+        .bind(user)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(row) = row {
+            return Stored::from(&row).map(Some);
+        }
+    }
+    match chosen(conn, user).await? {
+        Some(id) => load(conn, id).await,
+        None => Ok(None),
+    }
 }
 
 /// The host of a URL with its port when it has one, or the URL itself when
@@ -584,23 +609,62 @@ fn config_for(body: &Value) -> ureq::config::Config {
 
 /// The reply text, or an `Ai::ProviderError` message.
 fn ping(provider: &Stored) -> Result<String, String> {
+    let ask = Asked {
+        system: SYSTEM,
+        user: "ping",
+        max_tokens: MAX_TOKENS,
+        stream: false,
+    };
     if provider.kind() == "anthropic" {
-        anthropic(provider)
+        anthropic(provider, &ask)
     } else {
-        openai(provider)
+        openai(provider, &ask)
+    }
+}
+
+/// One question for [`text_reply`] or the test.
+struct Asked<'a> {
+    system: &'a str,
+    user: &'a str,
+    max_tokens: u32,
+    stream: bool,
+}
+
+/// The model's text answer to one question, from either kind of provider,
+/// or the message the user sees. It streams, so a long answer fails only
+/// when the provider stops sending.
+pub(super) fn text_reply(
+    provider: &Stored,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+) -> Result<String, String> {
+    let ask = Asked {
+        system,
+        user,
+        max_tokens,
+        stream: true,
+    };
+    if provider.kind() == "anthropic" {
+        anthropic(provider, &ask)
+    } else {
+        openai(provider, &ask)
     }
 }
 
 /// `Ai::AnthropicClient#turn` through the Messages API, as the anthropic
 /// gem sends it: the key as a bearer token (none when blank), one retry on
 /// a transport error, 408, 409, 429 or 5xx, and no redirects.
-fn anthropic(provider: &Stored) -> Result<String, String> {
-    let body = json!({
+fn anthropic(provider: &Stored, ask: &Asked) -> Result<String, String> {
+    let mut body = json!({
         "model": provider.model(),
-        "max_tokens": MAX_TOKENS,
-        "system": SYSTEM,
-        "messages": [{ "role": "user", "content": "ping" }],
+        "max_tokens": ask.max_tokens,
+        "system": ask.system,
+        "messages": [{ "role": "user", "content": ask.user }],
     });
+    if ask.stream {
+        body["stream"] = Value::Bool(true);
+    }
     let message = anthropic_messages(provider, &body)?;
     if message.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
         return Err("The model declined to do that.".into());
@@ -682,16 +746,19 @@ pub(super) fn anthropic_messages_streamed(
     stream::read(reply, stream::Anthropic::new(name), name, on_text, stop)
 }
 
-/// `Ai::OpenaiClient#turn` for the test.
-fn openai(provider: &Stored) -> Result<String, String> {
-    let body = json!({
+/// `Ai::OpenaiClient#turn` for one question.
+fn openai(provider: &Stored, ask: &Asked) -> Result<String, String> {
+    let mut body = json!({
         "model": provider.model(),
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": ask.max_tokens,
         "messages": [
-            { "role": "system", "content": SYSTEM },
-            { "role": "user", "content": "ping" },
+            { "role": "system", "content": ask.system },
+            { "role": "user", "content": ask.user },
         ],
     });
+    if ask.stream {
+        body["stream"] = Value::Bool(true);
+    }
     let answer = openai_chat(provider, &body)?;
     let choice = answer
         .pointer("/choices/0")

@@ -144,8 +144,9 @@ function localDateTime(value) {
 
 const optionLabel = (prop, value) => (prop["x-labels"] && prop["x-labels"][value]) || String(value);
 
-export function notePicker(name, value, { placeholder = "Find a page", required = false } = {}) {
-  return html`<input type="text" class="ext-picker" data-picker="note" name="${name}" value="${value || ""}" placeholder="${placeholder}"${raw(attr("required", required))}>`;
+export function notePicker(name, value, { placeholder, required = false, kind } = {}) {
+  const folder = kind === "folder";
+  return html`<input type="text" class="ext-picker" data-picker="${folder ? "folder" : "note"}" name="${name}" value="${value || ""}" placeholder="${placeholder || (folder ? "Find a folder" : "Find a page")}"${raw(attr("required", required))}>`;
 }
 
 export function tagPicker(name, values, { placeholder = "Add a tag" } = {}) {
@@ -351,7 +352,8 @@ function doing(a, { key = true } = {}) {
   const ways = [a.action, a.go, a.command].filter((v) => typeof v === "string").length + (a.ask === true ? 1 : 0);
   if (ways !== 1) throw new Error(`"${a.label}" needs exactly one of action, go, command or ask`);
   return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command) + attr("data-ask", a.ask === true)
-    + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm);
+    + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm)
+    + (a.confirm ? attr("data-confirm-body", a.body) + attr("data-confirm-label", a.label) + attr("data-confirm-danger", a.danger === true) : "");
 }
 
 function buttonClass(a) {

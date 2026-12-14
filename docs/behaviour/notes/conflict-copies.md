@@ -122,7 +122,7 @@ After any of these the user is left with the original note holding this device's
 
 **AI and MCP.** AI and MCP writes go to the server directly and do not run this check. They can overwrite a body without a copy.
 
-**Notifications and webhooks.** Creating the copy fires no webhook (only page updates do). The update to the original fires `page.updated`.
+**Notifications and webhooks.** Creating the copy fires `page.created`. The update to the original fires `page.updated`.
 
 **Preferences.** No interaction.
 

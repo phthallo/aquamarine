@@ -49,8 +49,6 @@ pub const CASES: &[Case] = &[
     ),
     case("settings/webhooks-refusals", webhook_refusals),
     case("settings/webhooks-delivery", webhook_delivery),
-    case("settings/ask", ask),
-    case("settings/ask-key-kept-and-cleared", ask_key),
     case("settings/tags", tags),
     case("settings/tags-rename-and-refusals", tag_rename),
     case("settings/tags-changed-meanwhile", tags_changed_meanwhile),
@@ -141,7 +139,7 @@ fn webhook_refusals(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.post(
         "/settings/webhooks",
-        json!({ "url": "ftp://hooks.example.com", "events": ["task.deleted"] }),
+        json!({ "url": "ftp://hooks.example.com", "events": ["task.archived"] }),
     )?
     .refused(
         422,
@@ -589,12 +587,6 @@ fn settings_managers(env: &Env) -> Outcome {
     };
     let hook = json!({ "url": "https://hooks.example.test/x", "events": ["task.created"] });
     as_ana("POST", "/settings/webhooks", hook.clone())?.refused(403, ADMINS_ONLY)?;
-    as_ana(
-        "PATCH",
-        "/settings/ask",
-        json!({ "ai_api_key": "sk-member" }),
-    )?
-    .refused(403, ADMINS_ONLY)?;
     let extension = json!({ "name": "Recipes", "version": "1", "tools": [] });
     as_ana("PUT", "/extensions/recipes", extension)?.refused(403, ADMINS_ONLY)?;
     as_ana(
@@ -1409,46 +1401,6 @@ fn device_refusals(env: &Env) -> Outcome {
             403,
             "only a desktop device that holds the whole account key can make a token that carries keys",
         )
-}
-
-fn ask(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let updated = ws.patch(
-        "/settings/ask",
-        json!({ "ai_enabled": true, "ai_model": "claude-sonnet-4-5", "ai_api_key": "sk-contract-1234" }),
-    )?;
-    env.expect(&updated, "settings_ask_update")?;
-    updated.same("/key_set", json!(true))?;
-    let shown = ws.get("/settings/ask")?;
-    env.expect(&shown, "settings_ask_show")?;
-    shown.same("/ai_model", json!("claude-sonnet-4-5"))?;
-    if shown.body.to_string().contains("sk-contract-1234") {
-        return Err("the model key came back in full".into());
-    }
-    Ok(())
-}
-
-fn ask_key(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    ws.patch("/settings/ask", json!({ "ai_api_key": "sk-first-9876" }))?
-        .ok()?;
-    let kept = ws.put(
-        "/settings/ask",
-        json!({ "ai_api_key": "", "ai_enabled": "1" }),
-    )?;
-    kept.same("/key_hint", json!("…9876"))?;
-    kept.same("/ai_enabled", json!(true))?;
-    let cleared = ws.patch(
-        "/settings/ask",
-        json!({ "ai_api_key": "sk-ignored-0000", "clear_key": "true" }),
-    )?;
-    cleared.same("/key_set", json!(false))?;
-    cleared.same("/key_hint", Value::Null)?;
-    ws.patch("/settings/ask", json!({ "ai_model": "claude opus!" }))?
-        .refused(422, "Ai model is invalid")?;
-    ws.patch("/settings/ask", json!({ "ai_model": "m".repeat(81) }))?
-        .refused(422, "Ai model is too long (maximum is 80 characters)")?;
-    ws.get("/settings/ask")?.same("/key_set", json!(false))
 }
 
 fn tags(env: &Env) -> Outcome {

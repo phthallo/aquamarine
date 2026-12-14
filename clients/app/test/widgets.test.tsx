@@ -84,7 +84,7 @@ describe("week widgets", () => {
     done();
   });
 
-  it("shows a task on its due day without the time it is scheduled for on another day", async () => {
+  it("shows a task on the day and at the time it is scheduled for, as the calendar does, before the day it is due", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { container, done } = await mountWidget("week", {
       preferences: { timezone: "UTC", time_format: "24h" },
@@ -95,7 +95,7 @@ describe("week widgets", () => {
     });
     await wait(50);
     const rows = [...container.querySelectorAll(".witem.wtask")].map((li) => [li.querySelector(".title")!.textContent, li.querySelector(".time")!.textContent]);
-    expect(rows).toEqual([["Tax", "09:30"], ["Venue", ""]]);
+    expect(rows).toEqual([["Venue", "18:00"], ["Tax", "09:30"]]);
     done();
   });
 
@@ -122,13 +122,14 @@ describe("week widgets", () => {
   it("shows the week report's figures as a list, with the bars in a full tile", async () => {
     const report = {
       week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: false,
-      focus_minutes: 160, flow_sessions: 3, tasks_done: 11, flow_efficiency: 18, routines_finished: 2, peak_day: null,
+      focus_minutes: 160, flow_sessions: 3, tasks_done: 11, flow_efficiency: 18, unended_sessions: 1, routines_finished: 2, peak_day: null,
       by_day: [], by_project: [], routine_runs: []
     };
     const { container, done } = await mountWidget("week-report", { report });
     await wait();
     expect([...container.querySelectorAll(".week-figures > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent])).toEqual([
-      ["Focused", "2 h 40 min"], ["Flow sessions (25 min+)", "3"], ["Tasks done", "11"], ["Work hours in flow", "18%"], ["Routines finished", "2"]
+      ["Time in focus sessions", "2 h 40 min"], ["Sessions of 25 min or more", "3"], ["Tasks done", "11"], ["Work hours spent in focus sessions", "18%"],
+      ["Sessions never ended, not counted", "1"], ["Routines finished", "2"]
     ]);
     expect(container.querySelector(".bars")).not.toBeNull();
     done();
@@ -217,7 +218,8 @@ describe("projects widget", () => {
     next[0].click();
     expect(nav.task).toHaveBeenCalledWith("t2");
     container.querySelector("a")!.click();
-    expect(nav.open).toHaveBeenCalledWith("project/pr1");
+    // In a new tab, so the note beside the widget stays open.
+    expect(nav.openTab).toHaveBeenCalledWith("project/pr1");
     done();
   });
 });

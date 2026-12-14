@@ -110,7 +110,7 @@ export function Connections(props: { store: Store }) {
                 </>
               )}</Match>
               <Match when={p.configured}>
-                <Button size="sm" onClick={() => connect(p)}>Connect</Button>
+                <Button size="sm" variant="outline" onClick={() => connect(p)}>Connect</Button>
               </Match>
             </Switch>
           </div>

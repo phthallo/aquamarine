@@ -114,12 +114,19 @@ pub struct Redirect {
     pub url: String,
 }
 
-/// `GET /settings/ask` and `PATCH /settings/ask`. The key never leaves the
-/// server; `key_hint` is its last four characters.
+/// `GET /settings/ask`: whether the signed-in member has Use AI on, and
+/// which of their own models answers questions on the Search page; `None`
+/// when they have none set up.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AskSettings {
     pub ai_enabled: bool,
-    pub ai_model: Option<String>,
-    pub key_set: bool,
-    pub key_hint: Option<String>,
+    pub answering: Option<AskModel>,
+}
+
+/// A member's model as `AskSettings` names it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AskModel {
+    pub id: String,
+    pub name: String,
+    pub model: String,
 }

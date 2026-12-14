@@ -401,7 +401,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
   // The scheduled day and time come first; the due date shows apart, since
   // a task can be planned for a day before the one it is due.
   const time = task.scheduled_at ? fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz) : "";
-  const planned = task.scheduled_at ? taskDay({ ...task, due_on: null }, ctx.tz) : null;
+  const planned = task.scheduled_at ? taskDay(task, ctx.tz) : null;
   if (showDay && planned) {
     const late = !done && planned < ctx.today;
     meta.push(<span class={late ? "vday late" : "vday"}>{planned === groupDay ? time : `${dayLabel(planned, ctx.today)} ${time}`}</span>);
@@ -509,14 +509,14 @@ function placed(e: DragEvent, order: Task[], task: Task) {
 
 // Buckets and patches -----------------------------------------------------
 
-// The day a task belongs to: its due date, else the day it is scheduled on.
+// The day a task sits on in every view, as the calendar places it: the day
+// it is scheduled for, else the day it is due.
 export function taskDay(task: Task, tz?: string): string | null {
-  if (task.due_on) return task.due_on;
   if (task.scheduled_at) {
     const d = new Date(task.scheduled_at);
     if (!Number.isNaN(d.getTime())) return dayOf(d, tz);
   }
-  return null;
+  return task.due_on || null;
 }
 
 export function isUrgent(task: Task, today: string, tz?: string) {

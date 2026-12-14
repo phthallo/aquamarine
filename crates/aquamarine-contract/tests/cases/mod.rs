@@ -5,6 +5,7 @@ mod attachments;
 mod auth;
 mod authenticator;
 mod calendar;
+mod diagnostics;
 mod extensions;
 mod focus;
 mod integrations;
@@ -58,6 +59,7 @@ pub fn all() -> Vec<Case> {
         runner::CASES,
         mcp::CASES,
         sync::CASES,
+        diagnostics::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

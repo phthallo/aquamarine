@@ -31,8 +31,10 @@ pub const CASES: &[Case] = &[
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
     case("ai/project-undo", project_undo),
+    case("ai/task-from-a-note-line", task_from_note_line),
     case("ai/orphan-action-refused", orphan_action_refused),
-    case("ai/ask-refusals", ask_refusals),
+    case("ai/ask-own-model", ask_own_model),
+    case("ai/ask-key-moves-to-owner", ask_key_moves_to_owner),
     case("ai/proposed-actions-listed", proposed_listed),
     case("ai/action-batch", action_batch),
     case("ai/action-edit", action_edit),
@@ -2119,6 +2121,66 @@ fn project_undo(env: &Env) -> Outcome {
         .same("/name", json!("Shed"))
 }
 
+/// A task made from a note's words puts a link to it in place of the words,
+/// as an accepted task suggestion does, and undo puts the words back. Words
+/// the note holds twice, or no longer holds, stay as they are.
+fn task_from_note_line(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, run) = conversation(&ws)?;
+    let body = |page: &str| -> Result<Value, String> {
+        Ok(ws.get(&format!("/pages/{page}"))?.at("/body").clone())
+    };
+
+    let plan = ws.create(
+        "/pages",
+        json!({ "title": "Party", "body": "- book the venue\n- call the caterer" }),
+    )?;
+    let venue = proposed(
+        &ws,
+        run,
+        "tasks_create",
+        json!({ "title": "Book the [main] venue", "page_id": plan, "source_text": "book the venue" }),
+    )?;
+    let made = ws.post(&format!("/ai/actions/{venue}/apply"), json!({}))?;
+    made.same("/status", json!("applied"))?;
+    let task = made.at("/result/id");
+    let task = task
+        .as_str()
+        .ok_or("applying tasks_create returned no task id")?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/title", json!("Book the [main] venue"))?;
+    let linked = format!(
+        "- [Book the \\[main\\] venue](aquamarine:aquamarine/task-{task})\n- call the caterer"
+    );
+    if body(&plan)? != json!(linked) {
+        return Err(format!("the line was not linked: {}", body(&plan)?));
+    }
+    ws.post(&format!("/ai/actions/{venue}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    if body(&plan)? != json!("- book the venue\n- call the caterer") {
+        return Err(format!("undo left the link: {}", body(&plan)?));
+    }
+
+    for (note, words) in [
+        ("call mum\ncall mum", "call mum"),
+        ("phone mum", "call mum"),
+    ] {
+        let page = ws.create("/pages", json!({ "title": "Calls", "body": note }))?;
+        let call = proposed(
+            &ws,
+            run,
+            "tasks_create",
+            json!({ "title": "Call mum", "page_id": page, "source_text": words }),
+        )?;
+        ws.post(&format!("/ai/actions/{call}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        if body(&page)? != json!(note) {
+            return Err(format!("{note:?} changed to {}", body(&page)?));
+        }
+    }
+    Ok(())
+}
+
 /// `status=proposed` lists this workspace's waiting proposals, newest first,
 /// and leaves out decided ones and those of other workspaces.
 fn proposed_listed(env: &Env) -> Outcome {
@@ -2260,28 +2322,207 @@ fn orphan_action_refused(env: &Env) -> Outcome {
         .map_err(|_| "a refused decision changed the action".to_string())
 }
 
-/// Ask needs the workspace's key and model, a question, and a note that
-/// matches it. Answering calls Anthropic, so no case reaches it.
-fn ask_refusals(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    ws.post("/ask", json!({ "question": "What did I plant?" }))?
-        .refused(403, "ask not set up")?;
-    ws.patch(
-        "/settings/ask",
-        json!({ "ai_enabled": true, "ai_api_key": "sk-contract-ask-4444" }),
-    )?
-    .ok()?;
-    let blank = ws.post("/ask", json!({ "question": " " }))?;
-    blank.refused(422, "Ask something first.")?;
-    blank.same("/sources", json!([]))?;
-    ws.post(
-        "/pages",
-        json!({ "title": "Reading list", "body": "Dune, then Hyperion." }),
-    )?
-    .ok()?;
-    let unmatched = ws.post("/ask", json!({ "question": "What did I plant?" }))?;
-    unmatched.refused(422, "Nothing in your notes matched.")?;
-    unmatched.same("/sources", json!([]))
+/// Ask runs on the asking member's own model: none while Use AI is off or
+/// they have none, then their chosen one or the one `ask_model` names, and
+/// never another member's. It also needs a question and a matching note.
+fn ask_own_model(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const ANSWER: &[&str] = &[
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Dune, then Hyperion [Reading list]."},"finish_reason":"stop"}]}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3947, requests.clone(), stop.clone(), ANSWER)?;
+    let result = (|| {
+        let ws = env.workspace()?;
+        let question = json!({ "question": "What am I reading?" });
+        ws.post("/ask", question.clone())?
+            .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
+        env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+        ws.get("/settings/ask")?.same("/answering", Value::Null)?;
+        ws.post("/ask", question.clone())?
+            .refused(403, "Set up a model to get answers.")?;
+
+        // Naming another member's model does not reach it.
+        let (_, other, _, _) = env.identity("ai", Some("Sam"))?;
+        let other = other.ok_or("a user")?;
+        env.member(ws.account_id, other, 0)?;
+        let theirs = uuid::Uuid::new_v4();
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_providers (id, user_id, name, kind, base_url, model, created_at, updated_at) \
+                 VALUES ($1, $2, 'Theirs', 'openai', 'http://127.0.0.1:3947/v1', 'theirs', now(), now())",
+            )
+            .bind(theirs)
+            .bind(other),
+        )?;
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "ask_model": theirs.to_string() } }),
+        )?
+        .ok()?;
+        ws.get("/settings/ask")?.same("/answering", Value::Null)?;
+        ws.post("/ask", question.clone())?
+            .refused(403, "Set up a model to get answers.")?;
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "ask_model": "not-an-id" } }),
+        )?
+        .refused(422, "Ask model is invalid")?;
+
+        // With two of their own, the chosen one answers until another is picked.
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3947/v1", "model": "llama3", "selected": true }),
+        )?;
+        let other_model = ws.create(
+            "/ai/providers",
+            json!({ "name": "Small", "kind": "openai", "base_url": "http://127.0.0.1:3947/v1", "model": "qwen3" }),
+        )?;
+        let shown = ws.get("/settings/ask")?;
+        shown.same("/answering/name", json!("Local"))?;
+        shown.same("/answering/model", json!("llama3"))?;
+
+        let blank = ws.post("/ask", json!({ "question": " " }))?;
+        blank.refused(422, "Ask something first.")?;
+        blank.same("/sources", json!([]))?;
+        let unmatched = ws.post("/ask", json!({ "question": "What did I plant?" }))?;
+        unmatched.refused(422, "Nothing in your notes matched.")?;
+        unmatched.same("/sources", json!([]))?;
+
+        ws.post(
+            "/pages",
+            json!({ "title": "Reading list", "body": "Reading Dune, then Hyperion." }),
+        )?
+        .ok()?;
+        let model_of = |at: usize| -> Result<Value, String> {
+            let requests = requests.lock().unwrap();
+            let sent: Value =
+                serde_json::from_str(&requests.get(at).ok_or("the model was not asked")?.body)
+                    .map_err(|e| e.to_string())?;
+            Ok(sent["model"].clone())
+        };
+        let answered = ws.post("/ask", question.clone())?;
+        answered.same("/answer", json!("Dune, then Hyperion [Reading list]."))?;
+        answered.same("/sources/0/title", json!("Reading list"))?;
+        if model_of(0)? != json!("llama3") {
+            return Err(format!(
+                "asked {} instead of the chosen model",
+                model_of(0)?
+            ));
+        }
+
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "ask_model": other_model } }),
+        )?
+        .ok()?;
+        let shown = ws.get("/settings/ask")?;
+        env.expect(&shown, "settings_ask_show")?;
+        shown.same("/answering/model", json!("qwen3"))?;
+        ws.post("/ask", question)?.ok()?;
+        if model_of(1)? != json!("qwen3") {
+            return Err(format!(
+                "asked {} instead of the picked model",
+                model_of(1)?
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// The migration that ends the workspace Ask key moves a stored key to the
+/// workspace's owner as an Anthropic model of their own, with the old model
+/// preference, and Ask then sends that same key. The case puts the old
+/// column back for the length of the migration, which drops it again.
+fn ask_key_moves_to_owner(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const MIGRATION: &str = include_str!(
+        "../../../aquamarine-server/migrations/20261214100000_drop_ai_api_key_from_accounts.sql"
+    );
+    const ANSWER: &[&str] = &[
+        r#"{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"Dune."}],"stop_reason":"end_turn"}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3948, requests.clone(), stop.clone(), ANSWER)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        // A provider's key is sealed with the same at-rest key the old
+        // column used, so it stands in for a key saved the old way.
+        let sealer = ws.create(
+            "/ai/providers",
+            json!({ "name": "Sealer", "kind": "openai", "base_url": "http://127.0.0.1:3948/v1", "model": "m", "api_key": "sk-moved-7777" }),
+        )?;
+        let sealer_id = uuid::Uuid::parse_str(&sealer).map_err(|e| e.to_string())?;
+        let sealed: String = env.scalar(
+            sqlx::query_scalar("SELECT api_key FROM ai_providers WHERE id = $1").bind(sealer_id),
+        )?;
+        ws.delete(&format!("/ai/providers/{sealer}"))?.ok()?;
+        env.exec(sqlx::query(
+            "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ai_api_key text",
+        ))?;
+        env.exec(
+            sqlx::query(
+                "UPDATE accounts SET ai_api_key = $2, \
+                 preferences = preferences || '{\"ai_enabled\": true, \"ai_model\": \"claude-sonnet-4-5\"}' \
+                 WHERE id = $1",
+            )
+            .bind(ws.account_id)
+            .bind(&sealed),
+        )?;
+        env.exec_script(MIGRATION)?;
+
+        let left: i64 = env.scalar(sqlx::query_scalar(
+            "SELECT count(*) FROM information_schema.columns \
+             WHERE table_name = 'accounts' AND column_name = 'ai_api_key'",
+        ))?;
+        if left != 0 {
+            return Err("the migration left accounts.ai_api_key".into());
+        }
+        let shown = ws.get("/settings/ask")?;
+        shown.same("/answering/name", json!("Anthropic"))?;
+        shown.same("/answering/model", json!("claude-sonnet-4-5"))?;
+        let moved = shown
+            .at("/answering/id")
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        ws.get("/me")?
+            .same("/account/preferences/ask_model", json!(moved))?;
+
+        // Sent to the stand-in, the request shows which key it carries.
+        env.exec(
+            sqlx::query("UPDATE ai_providers SET base_url = 'http://127.0.0.1:3948' WHERE id = $1")
+                .bind(uuid::Uuid::parse_str(&moved).map_err(|e| e.to_string())?),
+        )?;
+        ws.post(
+            "/pages",
+            json!({ "title": "Reading list", "body": "Reading Dune next." }),
+        )?
+        .ok()?;
+        ws.post("/ask", json!({ "question": "What am I reading?" }))?
+            .same("/answer", json!("Dune."))?;
+        let requests = requests.lock().unwrap();
+        let sent = requests.first().ok_or("the model was not asked")?;
+        if sent.header("authorization") != Some("Bearer sk-moved-7777") {
+            return Err(format!(
+                "the moved model sent {:?}",
+                sent.header("authorization")
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 /// A local stand-in for a chat completions endpoint that gives `answers`

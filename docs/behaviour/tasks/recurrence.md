@@ -21,11 +21,11 @@ stateDiagram-v2
 
 ### Starting
 
-- **The "Repeat" field** in the task editor has "Does not repeat", "Every day", "Every weekday", "Every week" and "Every month". It saves with the task like any field.
+- **The "Repeat" field** in the task editor has "Does not repeat", "Every day", "Every weekday", "Every week", "Every month", "Every year" and "Custom…". "Custom…" shows the same form as an event's repeat: how often, every how many, on which weekdays for a weekly rule, and an end ("Never" or "On a date"; a task can't end after a count). A task with a rule that isn't one of the words opens on "Custom…". It saves with the task like any field.
 - **"Count from completion".** A checkbox under "Repeat", shown once a rule is chosen. With it on, the next occurrence counts from the day the task was completed. A fixed schedule, the default, counts from the due date as below. The next occurrence keeps the setting.
 - **The title.** A phrase such as "every monday" or "daily" in a typed title sets the field ([title parsing](title-parsing.md)).
 - **Capture.** A captured line is read the same way ([unscheduled tasks](inbox.md)).
-- **The API.** `recurrence` takes "daily", "weekdays", "weekly" or "monthly"; an empty value clears it. The AI and MCP clients cannot set it. Not confirmed for MCP.
+- **The API.** `recurrence` takes "daily", "weekdays", "weekly", "monthly" or "yearly", or a rule as events take it (`FREQ`, `INTERVAL`, weekly `BYDAY`, `UNTIL`) without `COUNT`; an empty value clears it. A rule's next date counts from the date it repeats from. A monthly or yearly one falls on the month's last day when the month lacks its day, and goes back to its day after, as "monthly" does. The AI and MCP clients cannot set it. Not confirmed for MCP.
 
 ### Ending at once
 

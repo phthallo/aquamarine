@@ -44,7 +44,7 @@ stateDiagram-v2
 
 ### Starting
 
-**The group.** Opening the tab reads the member's workflows. While it loads the group shows "Loading". If the read fails it shows "Failed to load" with the error and "Try again". With none, the list reads "No workflows yet". "Add workflow" shows only once the list has loaded. With "Use AI" off the group still shows, and what needs the AI is disabled with the title "Turn on Use AI first.".
+**The group.** Opening the tab reads the member's workflows. While it loads the group shows "Loading". If the read fails it shows "Failed to load" with the error and "Try again". With none, the list reads "No workflows yet", and with "Use AI" on, the line "A workflow follows its instructions on a schedule or when something changes. Start from one of these:" offers three examples: "Morning list" (every day at 07:00, "List today's tasks and events in today's daily note."), "Friday review" (Fridays at 16:00) and "Sort new tasks" (when a task is created). Each opens "Add workflow" filled in, to change before saving. The instructions box's placeholder gives an example too. "Add workflow" shows only once the list has loaded. With "Use AI" off the group still shows, and what needs the AI is disabled with the title "Turn on Use AI first.".
 
 **A row.** The label is the workflow's name. The hint is parts joined by " · ":
 
@@ -61,7 +61,7 @@ Times and days are on the workspace's clock, the one in the workspace's time zon
 
 Two paused rows read differently. A workflow paused after failures reads "Paused after 3 failures" with nothing after it; the error is in the runs list. A workflow paused by the loop flag reads "Paused: may be in a loop with Claude. Its last 5 runs each started from a change Claude made minutes after the previous run." ("Claude" stands for the MCP client's name.)
 
-Each row has a "Runs" button, which opens the runs list under the row, and a menu "<name> actions" with "Run now", "Edit", "Pause" or "Resume", and "Delete". While a run is in progress "Run now" is disabled with the title "It is running now." and "Stop" appears in the menu. With "Use AI" off, "Run now" and "Resume" are disabled for a workflow that follows instructions and stay available for one that runs one tool.
+Each row has a "Run now" button, a "Runs" button, which opens the runs list under the row (it reads "Review" while the last run has changes waiting for review, since they are reviewed there), and a menu "<name> actions" with "Edit", "Pause" or "Resume", and "Delete". While a run is in progress "Stop" takes the place of "Run now". With "Use AI" off, "Run now" and "Resume" are disabled for a workflow that follows instructions and stay available for one that runs one tool.
 
 **The form.** "Add workflow" and "Edit" open the same form, headed "Edit <name>" when editing. Top to bottom:
 
@@ -401,7 +401,7 @@ Not ending a copy: changing the AI model's address, its API key or the model, or
 
 ### Runs on a device
 
-"Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours. It is not offered while a start is a task, calendar event, note or extension record, or an outside client asking, or for "Run one tool", and the server refuses `runs_on: "device"` with either. Clock conditions apply: while one is false the workflow is not listed as due, its due start moves on, and a device that tries to claim it is refused.
+"Run on this device when the app is open" is offered for instructions that start by hand, on days at a time or every few hours, with the hint "Needed for notes encrypted end to end. It runs only while this app is open." It is not offered while a start is a task, calendar event, note or extension record, or an outside client asking, or for "Run one tool", and the server refuses `runs_on: "device"` with either. Clock conditions apply: while one is false the workflow is not listed as due, its due start moves on, and a device that tries to claim it is refused.
 
 A run on a device reads notes the app decrypted, so it can't send them out. While "Run on this device when the app is open" is ticked, "Fetch web pages" and the remote servers are unticked and disabled, with the line "Off while this workflow runs on this device." The "Tools" hint reads "Workspace" without "and web search". The server refuses `runs_on: "device"` with `fetches` or a remote server with 422 "A workflow that runs on a device can't fetch web pages or use remote servers.", and a run a device drives gets no web page fetching, no remote servers and no web search, whatever the workflow's row says and whether or not the member has a web search set up.
 

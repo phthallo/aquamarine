@@ -164,6 +164,14 @@ describe("page", () => {
     expect(nav.newPage).toHaveBeenCalledWith("Node.js");
   });
 
+  it("shows a sum's answer in read mode, as the editor does", async () => {
+    const pages = [{ id: "p1", title: "Costs", body: "3 * 12.50 =\n\n```\n2 + 2 =\n```", updated_at: "2026-11-01T00:00:00Z" }];
+    const { el, screen } = await open(pages, "p1");
+    await showMode(screen, "Read");
+    expect(q(el, ".prose p").textContent).toBe("3 * 12.50 = 37.5");
+    expect(q(el, ".prose pre").textContent).toContain("2 + 2 =\n");
+  });
+
   it("creates a new page once and moves the route to it", async () => {
     const { server, store, screen, el } = await open([], null, "Notes");
     expect(q(el, ".title-input").value).toBe("Notes");

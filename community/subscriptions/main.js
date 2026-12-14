@@ -21,12 +21,6 @@ const CYCLE_CHOICES = [
   ["2:month", "Every 2 months"], ["quarterly", "Every 3 months"], ["6:month", "Every 6 months"], ["yearly", "Every year"], ["2:year", "Every 2 years"]
 ];
 const UNIT_SHORT = { week: "week", month: "month", year: "year" };
-const REGION_CURRENCY = {
-  US: "USD", AU: "AUD", GB: "GBP", CA: "CAD", NZ: "NZD", IN: "INR", JP: "JPY", CN: "CNY", KR: "KRW", CH: "CHF",
-  SE: "SEK", NO: "NOK", DK: "DKK", PL: "PLN", CZ: "CZK", HU: "HUF", BR: "BRL", MX: "MXN", ZA: "ZAR", SG: "SGD", HK: "HKD",
-  IL: "ILS", TR: "TRY", ID: "IDR", PH: "PHP", TH: "THB", MY: "MYR", AR: "ARS", CL: "CLP", CO: "COP"
-};
-const EURO = new Set(["AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PT", "SI", "SK"]);
 const SETTLE_MS = 2000;
 const CHANGE_GAP_MS = 60_000;
 const LIST_LIMIT = 500;
@@ -174,18 +168,13 @@ function money(amount, currency, { whole = false, locale } = {}) {
 }
 
 // The currency a new subscription starts with: the one most already use,
-// else the one of the device's region.
-function defaultCurrency(records) {
+// else the workspace's.
+async function defaultCurrency(records) {
   const counts = new Map();
   for (const r of records) counts.set(r.data.currency, (counts.get(r.data.currency) || 0) + 1);
   const used = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   if (used) return used[0];
-  try {
-    const region = new Intl.Locale(new Intl.NumberFormat().resolvedOptions().locale).maximize().region;
-    return EURO.has(region) ? "EUR" : REGION_CURRENCY[region] || "USD";
-  } catch {
-    return "USD";
-  }
+  return (await aquamarine.workspace.info().catch(() => null))?.currency || "USD";
 }
 
 function cycleText(cycle) {
@@ -232,9 +221,17 @@ function planFor(data, today) {
     next,
     event: active ? { title: `${data.name} renews · ${price}`, day: anchor, recurrence: cycleRule(cycle) } : null,
     reminder: active && remind > 0
-      ? { title: `Cancel or keep ${data.name}?`, due_on: due < today ? today : due, notes: `Renews ${next} for ${price}.`, for: next }
+      ? { title: `Cancel or keep ${data.name}?`, due_on: due < today ? today : due, notes: `Renews ${dayWords(next)} for ${price}.`, for: next }
       : null
   };
+}
+
+// "Sun 20 Dec 2026" for "2026-12-20", for text saved in a task. It is in
+// one fixed language, as the price is, since aquamarine.ui.date is markup
+// for a view and each device would write its own words.
+function dayWords(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).replace(/,/g, "");
 }
 
 function eventAttrs(wanted, zone) {
@@ -271,17 +268,19 @@ async function syncEvent(record, wanted, events, zone) {
 }
 
 // The reminder fields the record should hold once its task is in line.
-async function syncReminder(data, wanted) {
+// The task links the subscription, so it opens from the task.
+async function syncReminder(record, wanted) {
+  const data = record.data;
   const task = await taskOrNull(data.reminder_task_id);
   const open = task && task.status !== "done" ? task : null;
   if (!wanted) {
     if (open) await aquamarine.tasks.delete(open.id);
     return { reminder_task_id: null, reminder_for: null };
   }
-  const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes };
+  const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes, record_id: record.id };
   // The title is left alone, so a task the person retitled stays so.
   if (open) {
-    if (open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes });
+    if (open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes, record_id: record.id });
     return { reminder_task_id: open.id, reminder_for: wanted.for };
   }
   // This renewal's reminder was done or deleted: it is answered.
@@ -312,7 +311,7 @@ async function reconcileAll() {
     await (whole ? Promise.resolve(events) : aquamarine.calendar.list({ record_id: record.id }))
       .then((own) => syncEvent(record, plan.event, own, zone))
       .catch(() => { failed = true; });
-    await syncReminder(record.data, plan.reminder).then((fields) => Object.assign(patch, fields), () => { failed = true; });
+    await syncReminder(record, plan.reminder).then((fields) => Object.assign(patch, fields), () => { failed = true; });
     const changed = changes(record.data, patch);
     if (Object.keys(changed).length) {
       await aquamarine.records.update(SUBS, record.id, changed);
@@ -386,7 +385,7 @@ function listPage(records, size) {
   notice = "";
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   if (!records.length) {
-    return header + shown + html`<div class="ext-empty"><p>No subscriptions yet. Add what you pay for, or ask Claude or another MCP client to add them.</p><button type="button" class="btn-primary" data-go="new">Add a subscription</button></div>`;
+    return header + shown + html`<div class="ext-empty"><p>No subscriptions yet. Add what you pay for, or press Ctrl+J and ask the AI to add them.</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
   }
   const active = records.filter((r) => isActive(r.data));
   const groups = new Map();
@@ -409,19 +408,21 @@ function detailPage(record) {
   const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
   notice = "";
   return html`<button type="button" class="ext-back" data-go="">Subscriptions</button>` +
-    html`<header><h1>${d.name}</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true }])}</div></header>` +
+    html`<header><h1>${d.name}</h1><div class="actions">${aquamarine.ui.overflowMenu([
+      { label: "Delete subscription", action: "delete", value: record.id, confirm: `Delete ${d.name}?`, body: "Its renewals leave your calendar.", danger: true, collapse: "always" },
+      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true }
+    ])}</div></header>` +
     shown +
     html`<dl class="ext-facts-list">` +
     fact("Price", `${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}`) +
-    fact("Next renewal", isActive(d) && DAY.test(d.next_renewal || "") ? aquamarine.ui.date(d.next_renewal, { relative: true }) : "") +
+    fact("Next renewal", isActive(d) && DAY.test(d.next_renewal || "") ? aquamarine.ui.date(d.next_renewal) : "") +
     fact("Status", isActive(d) ? "Active" : "Paused or cancelled") +
     fact("Reminder", isActive(d) ? (remind > 0 ? `${remind} ${remind === 1 ? "day" : "days"} before it renews` : "Off") : "") +
-    fact("Category", d.category) +
+    fact("Category", (d.category || "").trim() || "Other") +
     fact("Website", /^https?:\/\//.test(d.website || "") ? html`<button type="button" class="ext-link" data-url="${d.website}">${d.website}</button>` : d.website) +
     fact("Shared with", (d.shared_with || []).length ? aquamarine.ui.raw(d.shared_with.map((ref) => aquamarine.ui.recordLink(ref)).join(", ")) : "") +
     html`</dl>` +
-    (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "") +
-    html`<p class="ext-foot">${aquamarine.ui.confirm({ label: "Delete subscription", action: "delete", value: record.id, message: `Delete ${d.name}?`, body: "Its renewals leave your calendar.", danger: true, small: true })}</p>`;
+    (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "");
 }
 
 function field(label, input) {
@@ -446,7 +447,7 @@ function editPage(record, draft, currency) {
     field("Next renewal", html`<input type="date" name="next_renewal" value="${d.next_renewal ?? ""}" required>`) +
     field("Remind me, days before", html`<input type="number" name="remind_days" value="${d.remind_days ?? DEFAULT_REMIND}" min="0" max="60" step="1">`) +
     html`</div>` +
-    field("Category", html`<input name="category" value="${d.category ?? ""}" maxlength="60" placeholder="Streaming">`) +
+    field("Category", html`<input name="category" value="${d.category ?? ""}" maxlength="60" placeholder="e.g. Streaming">`) +
     field("Website", html`<input type="url" name="website" value="${d.website ?? ""}" maxlength="2000">`) +
     html`<div class="ext-field"><span>Shared with</span>${aquamarine.ui.recordPicker("shared_with", d.shared_with || [], { placeholder: "Add a person" })}</div>` +
     field("Notes", html`<textarea name="notes" rows="3" maxlength="5000">${d.notes ?? ""}</textarea>`) +
@@ -496,7 +497,7 @@ aquamarine.views.register({
     if (id !== "new" && sub !== "edit") drafts.clear();
     try {
       if (!id) return listPage(await reconcile().catch(() => aquamarine.records.list(SUBS, { limit: LIST_LIMIT })), size);
-      if (id === "new") return editPage(null, drafts.get(path), defaultCurrency(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT })));
+      if (id === "new") return editPage(null, drafts.get(path), await defaultCurrency(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT })));
       const record = await aquamarine.records.get(SUBS, id).catch((e) => {
         if (e.message === "not found") return null;
         throw e;
@@ -522,7 +523,9 @@ aquamarine.views.register({
       sub.anchor = sub.next_renewal;
       const saved = id === "new" ? (await aquamarine.records.create(SUBS, withoutNulls(sub))).id : id;
       if (id !== "new") await aquamarine.records.update(SUBS, id, sub);
-      await reconcile().catch(() => {});
+      // The record page shows the saved record at once; its renewals reach
+      // the calendar and tasks while it is open.
+      reconcile().catch(() => {});
       return { go: saved };
     }
     if (name === "active") {

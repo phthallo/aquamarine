@@ -101,8 +101,9 @@ Callbacks that fire when a record is written, whichever route writes it:
   `Changes::save` returns the events for the rows it wrote and the route
   sends them after commit, which enqueues one `DeliverWebhookJob` per
   subscribed webhook (see units 11 and 25). Rust also sends
-  `routine_run.finished` and `focus_session.finished`, which Rails never
-  does.
+  `routine_run.finished`, `focus_session.finished`, `task.deleted`,
+  `page.created`, `page.deleted` and the three `calendar_event.*` events,
+  which Rails never does.
 - Provider push. `Synced` (Task, Project, CalendarEvent) enqueues
   `Integrations::PushJob` after commit, only when the workspace has a
   connected provider. It calls Todoist, Slack or Google. In Rust the same
@@ -456,8 +457,7 @@ pushes. The Google Calendar pull is unit 25's `Integrations::SyncJob`.
 
 Cases: `settings/tags`, `settings/tags-rename-and-refusals`,
 `settings/webhooks`, `settings/webhooks-refusals`,
-`settings/webhooks-delivery`, `settings/ask`,
-`settings/ask-key-kept-and-cleared`. Webhook routes only store the webhook;
+`settings/webhooks-delivery`. Webhook routes only store the webhook;
 delivery happens from the record callbacks described above.
 
 - [x] GET /api/v1/settings/tags
@@ -471,8 +471,8 @@ delivery happens from the record callbacks described above.
 - [x] POST /api/v1/settings/webhooks
 - [x] PATCH and PUT /api/v1/settings/webhooks/:id
 - [x] DELETE /api/v1/settings/webhooks/:id
-- [x] GET /api/v1/settings/ask
-- [x] PATCH and PUT /api/v1/settings/ask
+- [x] GET /api/v1/settings/ask (answers `ai_enabled` and `answering`, the
+  member's own model that answers, or null; `PATCH` and `PUT` no longer exist)
 
 Delivery (`webhooks.rs`) matches `DeliverWebhookJob`: the same body, key
 order, `Content-Type`, `X-Aquamarine-Event` and
@@ -504,7 +504,7 @@ Run Rust with `AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS=1` for that case
 `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
 `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` set to
 `aquamarine-test-key-not-for-production` (Rails' test fallback) for the
-`settings/ask` cases. The Ask key is read and written with
+cases that save a model key. Model keys are read and written with
 ActiveRecord encryption (`encryption.rs`).
 
 ### Unit 12: Members, invitations, export and import
@@ -2383,6 +2383,22 @@ rates and tries again 15 minutes later. The device sends no note text.
 Unit tests in `routes/rates.rs` read the ECB file.
 
 - [x] GET /api/v1/rates (`{ base: "EUR", date, rates }`: units of each currency per euro, `EUR` at 1, on `date`; `date` null and `rates` empty when the ECB was never reached; scoped tokens get 403)
+
+### Unit 30: Server stats and crash reports (new in Rust)
+
+Cases: `diagnostics/admin-hidden-from-other-people`,
+`diagnostics/consent-set-by-the-app-only`,
+`diagnostics/crash-reports-need-consent`,
+`diagnostics/crash-reports-are-scrubbed`. The contract server has no
+operators, so the operator answers are covered by unit tests in
+`routes/admin.rs` only. `PATCH /me` takes `diagnostics_consent`
+(`granted` or `declined`) from an app session only, and `GET /me` answers it
+with `operator`. See `docs/privacy-model.md`, section 5.
+
+- [x] GET /api/v1/admin/stats?days= (operators only, 404 otherwise; scoped tokens get 403; `no-store`)
+- [x] GET /api/v1/admin/crashes (crash groups of the last 30 days, by fingerprint)
+- [x] GET /api/v1/admin/crashes/:fingerprint (the newest report of a group)
+- [x] POST /api/v1/diagnostics/crash_reports (app session with consent `granted`; at most 16 KB and 20 an hour per session; 204)
 
 ## Not yet covered by contract cases
 

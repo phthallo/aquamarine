@@ -11,7 +11,7 @@ import { currentRoute } from "../merged_routes";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
-  focus: "Focus", search: "Search"
+  focus: "Focus", search: "Search", "server-stats": "Server stats"
 };
 
 // Screens off the usual start pages load on first visit, keeping them out of
@@ -51,6 +51,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "focus") return lazyScreen(async () => (await import("./focus")).focusScreen(store, nav, id || undefined));
   if (head === "tasks") return viewsScreen(store, nav, id);
   if (head === "settings") return lazyScreen(async () => (await import("./settings")).settingsScreen(store, path.slice("settings/".length)));
+  if (head === "server-stats") return lazyScreen(async () => (await import("./server_stats")).serverStatsScreen(store));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
   if (head === "search" && id) return searchScreen(store, nav, decodeURIComponent(id));

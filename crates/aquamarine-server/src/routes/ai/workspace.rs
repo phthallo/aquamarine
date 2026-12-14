@@ -158,6 +158,16 @@ pub(super) fn tools() -> Vec<Tool> {
         }
         Value::Object(properties)
     };
+    let with_source = |fields: &Value| {
+        let mut fields = fields.clone();
+        if let Value::Object(properties) = &mut fields {
+            properties.insert(
+                "source_text".into(),
+                json!({ "type": "string", "description": "When the task is made from words in the note page_id, those words copied exactly, as they occur once in the note. They become a link to the task, as an accepted task suggestion does." }),
+            );
+        }
+        fields
+    };
     let display: Map<String, Value> = DISPLAY
         .iter()
         .map(|key| (key.to_string(), json!({ "type": "boolean" })))
@@ -305,7 +315,7 @@ pub(super) fn tools() -> Vec<Tool> {
             "tasks_create",
             "write:tasks",
             "Create a task.",
-            task_fields.clone(),
+            with_source(&task_fields),
             &["title"],
         ),
         tool(

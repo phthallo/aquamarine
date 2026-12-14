@@ -25,6 +25,8 @@ pub(crate) const CHECK_PUBLISHING_DOMAIN: &str = "CheckPublishingDomainJob";
 pub(crate) const WORKFLOWS_DUE: &str = "WorkflowsDueJob";
 /// Not from Rails: sends the task reminders whose time has come.
 pub(crate) const REMINDERS_DUE: &str = "RemindersDueJob";
+/// Not from Rails: the server stats page's daily counts.
+pub(crate) const INSTANCE_STATS: &str = "InstanceStatsJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -63,6 +65,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         CHECK_PUBLISHING_DOMAIN => routes::publishing_domains::perform_check(pool, &args).await,
         WORKFLOWS_DUE => routes::workflows::run_due(pool).await,
         REMINDERS_DUE => crate::reminders::send_due(pool).await,
+        INSTANCE_STATS => crate::instance_stats::nightly(pool).await,
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             mailer::deliver(pool, kind, &args).await
         }

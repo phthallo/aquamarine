@@ -400,6 +400,52 @@ async fn today(
 }
 
 const SEARCH_LIMIT: i64 = 20;
+/// Characters a search snippet keeps before and after the match.
+const SNIPPET_BEFORE: usize = 40;
+const SNIPPET_AFTER: usize = 80;
+
+/// Markdown as one line of its words: without frontmatter, heading and quote
+/// marks, emphasis, code ticks or wiki-link brackets.
+fn plain(text: &str) -> String {
+    let body = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---").map(|(_, after)| after))
+        .unwrap_or(text);
+    let words: Vec<&str> = body
+        .lines()
+        .map(|line| line.trim_start().trim_start_matches(['#', '>', '-', '*']))
+        .flat_map(str::split_whitespace)
+        .collect();
+    let mut line = words.join(" ");
+    for mark in ["**", "__", "`", "[[", "]]"] {
+        line = line.replace(mark, "");
+    }
+    line
+}
+
+/// The words around the first place `query` occurs in `text`, on one line,
+/// with "…" where it was cut; none when it doesn't occur.
+fn snippet(text: &str, query: &str) -> Option<String> {
+    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let chars: Vec<char> = plain(text).chars().collect();
+    let needle: Vec<char> = query.chars().map(fold).collect();
+    if needle.is_empty() {
+        return None;
+    }
+    let at = chars
+        .windows(needle.len())
+        .position(|w| w.iter().map(|c| fold(*c)).eq(needle.iter().copied()))?;
+    let start = at.saturating_sub(SNIPPET_BEFORE);
+    let end = (at + needle.len() + SNIPPET_AFTER).min(chars.len());
+    let mut out: String = chars[start..end].iter().collect();
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if end < chars.len() {
+        out.push('…');
+    }
+    Some(out)
+}
 
 /// The filters `GET /search` narrows by besides its text. Pages and tasks
 /// carry tags; only tasks carry a status, so a tag or status filter leaves
@@ -555,6 +601,15 @@ async fn search(
         }
         let rows = select.fetch_all(&mut *conn).await?;
         pages = records::pages(&mut conn, ws.zone, &rows, false).await?;
+        // The body stays out of search results; a line of it around the match goes in.
+        for (page, row) in pages.iter_mut().zip(&rows) {
+            let body: Option<String> = row.try_get("body")?;
+            if let Some(line) = body.as_deref().and_then(|b| snippet(b, query))
+                && let Some(page) = page.as_object_mut()
+            {
+                page.insert("snippet".into(), json!(line));
+            }
+        }
     }
     let mut found_tasks = Vec::new();
     if can_read(&ctx, Some("tasks")) && filter.wants("tasks", true, true) {
@@ -578,6 +633,15 @@ async fn search(
             .iter()
             .map(|t| json!(t))
             .collect();
+        // A line of the notes around the match, as for notes.
+        for (task, row) in found_tasks.iter_mut().zip(&rows) {
+            let notes: Option<String> = row.try_get("notes")?;
+            if let Some(line) = notes.as_deref().and_then(|n| snippet(n, query))
+                && let Some(task) = task.as_object_mut()
+            {
+                task.insert("snippet".into(), json!(line));
+            }
+        }
     }
     let mut found_projects = Vec::new();
     if can_read(&ctx, Some("projects")) && filter.wants("projects", false, false) {
@@ -681,6 +745,7 @@ async fn report(
         "flow_sessions": week.flow_sessions(),
         "tasks_done": week.completed.len(),
         "flow_efficiency": week.flow_efficiency,
+        "unended_sessions": week.unended,
         "routines_finished": runs.len(),
         "peak_day": week.peak_day.map(|day| day.to_string()),
         "by_day": week.by_day.iter().map(|(date, minutes, flows, done)| json!({
@@ -703,5 +768,26 @@ mod tests {
     #[test]
     fn like_patterns_escape_wildcards() {
         assert_eq!(like_escape(r"50%_off\"), r"50\%\_off\\");
+    }
+
+    #[test]
+    fn snippets_cut_around_the_first_match_on_one_line() {
+        assert_eq!(
+            snippet("Ring the\n\nvenue first", "VENUE").as_deref(),
+            Some("Ring the venue first")
+        );
+        let long = format!("{} Café booking {}", "a ".repeat(40), "b ".repeat(60));
+        let line = snippet(&long, "café").unwrap();
+        assert!(line.starts_with('…') && line.ends_with('…'), "{line}");
+        assert!(line.contains("Café booking"), "{line}");
+        assert_eq!(snippet("Only the title matched", "venue"), None);
+        assert_eq!(
+            snippet(
+                "---\ntags: venue\n---\n## Plan\n- Ring the **venue** about [[Hall]]",
+                "venue"
+            )
+            .as_deref(),
+            Some("Plan Ring the venue about Hall")
+        );
     }
 }

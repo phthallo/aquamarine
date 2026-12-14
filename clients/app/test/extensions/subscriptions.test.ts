@@ -12,7 +12,7 @@ import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
 import type { CalendarEvent, Task } from "../../src/types";
 
-vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -52,6 +52,7 @@ async function subscriptions(preferences: Record<string, unknown> = {}) {
       return id;
     },
     list: () => host.renderView("subscriptions", "subscriptions", ""),
+    view: (path: string) => host.renderView("subscriptions", "subscriptions", path),
     outcome: (name: string, data: Record<string, unknown>, path = "") => host.viewAction("subscriptions", "subscriptions", name, data, path),
     act: async (name: string, data: Record<string, unknown>, path = "") => (await host.viewAction("subscriptions", "subscriptions", name, data, path)).path
   };
@@ -70,9 +71,13 @@ describe("subscriptions extension", () => {
     const s = await subscriptions();
     const id = await s.act("save", { sub_name: "Netflix", amount: "15.99", currency: "usd", cycle: "quarterly", next_renewal: "2026-03-20", remind_days: "3", active: "1" }, "new");
 
-    expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" });
+    // The renewals follow the save, while the record's page is already open.
+    await vi.waitFor(() => expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" }));
     expect(s.events()).toEqual([expect.objectContaining({ record_id: id, extension_id: "subscriptions", all_day: true, recurrence: "FREQ=MONTHLY;INTERVAL=3", title: expect.stringMatching(/^Netflix renews · .*15\.99/) })]);
-    expect(s.openTasks()).toEqual([expect.objectContaining({ id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
+    expect(s.openTasks()).toEqual([expect.objectContaining({
+      id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17",
+      notes: expect.stringMatching(/^Renews Fri 20 Mar 2026 for .*15\.99\.$/), record_refs: [`subscriptions/${id}`]
+    })]);
 
     // Rendering again finds everything in place and changes nothing.
     const before = JSON.stringify([s.records(), s.events(), s.server.state.tasks]);
@@ -172,6 +177,13 @@ describe("subscriptions extension", () => {
     await s.list();
     expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Spotify?", due_on: "2026-06-12" })]);
     expect(s.data(id).reminder_task_id).not.toBe(first);
+  });
+
+  it("starts the first subscription in the currency of the workspace's time zone, not the device's locale", async () => {
+    const s = await subscriptions({ timezone: "Asia/Tokyo" });
+    const page = document.createElement("div");
+    page.innerHTML = await s.view("new");
+    expect(page.querySelector<HTMLInputElement>("input[name=currency]")!.value).toBe("JPY");
   });
 
   it("adds up active subscriptions a month and a year per currency, leaving out inactive ones, and lists each as a row", async () => {

@@ -93,6 +93,11 @@ const ROW_SPANS = [1, 2, 3, 4, 6];
 function storedFit() {
   try { return localStorage.getItem(FIT_KEY) !== "0"; } catch { return true; }
 }
+// Week view as the seven days from the day shown, instead of the calendar week.
+const ROLLING_KEY = "calendar_rolling_week";
+function storedRolling() {
+  try { return localStorage.getItem(ROLLING_KEY) === "1"; } catch { return false; }
+}
 
 // A timezone picked for the calendar alone, kept per device, as it follows
 // where the device is (when travelling, say). Unset follows the workspace's.
@@ -132,6 +137,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     } catch { /* storage unavailable */ }
   };
   const [anchor, setAnchor] = createSignal(props.date || store().today?.date || dayIn(new Date(), zone()));
+  const [rolling, setRolling] = createSignal(storedRolling());
+  const toggleRolling = () => {
+    const next = !rolling();
+    setRolling(next);
+    try { localStorage.setItem(ROLLING_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
+  };
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
@@ -146,7 +157,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   const range = createMemo(() => {
     if (mode() !== "week") return { from: anchor(), to: addDays(anchor(), DAYS[mode()] - 1) };
-    const from = weekStart(anchor(), startsOnSunday());
+    const from = rolling() ? anchor() : weekStart(anchor(), startsOnSunday());
     return { from, to: addDays(from, 6) };
   });
   const today = () => data()?.today || dayIn(new Date(), zone());
@@ -528,6 +539,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 </Show>
               </Show>
               <DropdownMenuCheckboxItem checked={fit()} onChange={toggleFit}>Fit day in pane</DropdownMenuCheckboxItem>
+              <Show when={mode() === "week"}>
+                <DropdownMenuCheckboxItem checked={rolling()} onChange={toggleRolling}>Week starts on the day shown</DropdownMenuCheckboxItem>
+              </Show>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setZoneOpen(true)}><Globe size={14} aria-hidden="true" />Timezone: {zone()}</DropdownMenuItem>
             </DropdownMenuContent>

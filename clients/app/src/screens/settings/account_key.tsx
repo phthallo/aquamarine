@@ -166,10 +166,10 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
           </Row>
           <Show when={keys().desktop}>
             <Row label="Use the recovery code" hint="If no other device holds the key. The code is typed into a separate window.">
-              <Button size="sm" onClick={() => run(() => keys().recover())}>Enter recovery code</Button>
+              <Button size="sm" variant="outline" onClick={() => run(() => keys().recover())}>Enter recovery code</Button>
             </Row>
             <Row label="Replace the account key" hint="Only when the key and its recovery code are both lost.">
-              <Button size="sm" variant="destructive" onClick={startOver}>Replace</Button>
+              <Button size="sm" variant="danger-quiet" onClick={startOver}>Replace</Button>
             </Row>
           </Show>
         </Match>
@@ -216,7 +216,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
                     </Show>
                   </Show>
                   <Show when={d.approved}>
-                    <Button size="sm" variant="destructive" onClick={() => revoke(d)}>Revoke</Button>
+                    <Button size="sm" variant="danger-quiet" onClick={() => revoke(d)}>Revoke</Button>
                   </Show>
                 </div>
               </Show>

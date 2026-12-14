@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Show, Switch, Match, onCleanup, onMount } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import { useTileSize } from "~/ui/responsive";
@@ -15,6 +15,7 @@ import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
 import { Row, SwitchRow } from "./settings/row";
 import { inTauri } from "../platform";
+import { TOKENS } from "../theme";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
@@ -25,7 +26,7 @@ import { Passkeys } from "./settings/passkeys";
 import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
 import { Import } from "./settings/import";
-import { AskKey } from "./settings/ask_key";
+import { AskModel } from "./settings/ask_model";
 import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } from "./settings/ai";
 import { AiHistory } from "./settings/ai_history";
 import { Tags } from "./settings/tags";
@@ -56,6 +57,8 @@ const tabLabel = (tab: SettingsTab) => (tab === "Members and folder" && !inTauri
 
 // Panels too long or busy for one page open from a row on their tab, as a
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
+const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
+
 export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string }[]>> = {
   Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
   "Models and tools": [
@@ -74,18 +77,28 @@ const setTab = (name: SettingsTab) => {
   setSub(null);
 };
 const subLabel = () => SUBPAGES[tab()]?.find((s) => s.id === sub())?.label;
+// In the main view the address follows the section and subpage shown, so
+// it can be linked to, reloaded and gone back to. The shell then shows the
+// new address in place (settingsScreen's `show`).
+function followRoute(from: Element | null | undefined) {
+  if (!from?.closest(".main-leaf")) return;
+  const path = `/settings/${settingsTabSlug(tab())}${sub() ? `/${sub()}` : ""}`;
+  if (location.hash !== `#${path}`) location.hash = path;
+}
 // Focus goes to the way back when a subpage opens, and to the row that
 // opened it when it closes. Several Settings panes share the open subpage,
 // so each looks only inside the pane `from` is in.
 function openSub(id: string, from: Element) {
   const pane = from.closest(".page.settings");
   setSub(id);
+  followRoute(pane);
   focusOnceShown(() => pane?.querySelector<HTMLElement>(".settings-crumb, .settings-back") ?? undefined);
 }
 function closeSub(from: Element) {
   const pane = from.closest(".page.settings");
   const id = sub();
   setSub(null);
+  followRoute(pane);
   focusOnceShown(() => pane?.querySelector<HTMLElement>(`[data-subpage="${id}"]`) ?? undefined);
 }
 
@@ -199,17 +212,11 @@ function Email(props: { store: Store }) {
   );
 }
 
-// Answers on the Search page run on their own Anthropic key, apart from the
-// models above.
 function SearchAnswers(props: { store: Store }) {
   return (
     <div class="group">
-      <p class="group-hint">These use their own Anthropic key, apart from your models.</p>
-      <ManagersOnly store={props.store}>
-        <PrefRow store={props.store} name="ai_enabled" label="Answer questions typed on the Search page" />
-        <PrefRow store={props.store} name="ai_model" label="Model" />
-        <AskKey store={props.store} />
-      </ManagersOnly>
+      <p class="group-hint">Questions typed on the Search page are answered from your notes by one of your own models.</p>
+      <AskModel store={props.store} />
     </div>
   );
 }
@@ -401,10 +408,10 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
   function pick(e: MouseEvent, name: SettingsTab) {
     setTab(name);
     returnTo = name;
-    if (inMain()) return;
-    e.preventDefault();
     focusBack = true;
     setOpen(true);
+    if (inMain()) return;
+    e.preventDefault();
   }
   function back(e: MouseEvent) {
     if (sub()) {
@@ -425,6 +432,12 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     e.preventDefault();
     leave();
   }
+  // A new section or subpage opens at its top, not at the last one's scroll.
+  createEffect(on([tab, sub], () => {
+    for (let el = head?.parentElement; el; el = el.parentElement) {
+      if (el.scrollTop > 0) { el.scrollTop = 0; return; }
+    }
+  }, { defer: true }));
   const sectionKey = (e: KeyboardEvent) => escapeKey(e, () => backLink?.click());
   const panelKey = (e: KeyboardEvent) => {
     const panel = e.currentTarget as Element;
@@ -437,6 +450,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     else if (e.key === "ArrowUp" || e.key === "ArrowLeft") setTab(SETTINGS_TABS[(i + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length]);
     else return;
     e.preventDefault();
+    followRoute(e.currentTarget as HTMLElement);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }
   return (
@@ -458,7 +472,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                 <For each={group.tabs}>{(name) => (
                   <button
                     type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
-                    aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
+                    aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={(e) => { setTab(name); followRoute(e.currentTarget); }}
                     ref={(el) => createEffect(() => {
                       // At narrow widths the tabs scroll sideways; keep the chosen one in view.
                       if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
@@ -503,7 +517,7 @@ function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
         <Match when={sub() === "saved-themes"}><div class="group"><ThemeEditor store={props.store} part="saved" /></div></Match>
         <Match when={sub() === "custom-css"}>
           <div class="group">
-            <PrefRow store={props.store} name="custom_css" block label="CSS" hint="Loads after the theme's colours." />
+            <PrefRow store={props.store} name="custom_css" block label="CSS" hint={`Loads after the theme's colours. Variables: ${CSS_VARIABLES}.`} />
             <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
           </div>
         </Match>
@@ -609,5 +623,12 @@ export function settingsScreen(store: Store, initial?: string): Screen {
     if (SUBPAGES[match]?.some((s) => s.id === page)) setSub(page!);
   }
   const focus = match === "Extensions" && rest ? decodeURIComponent(rest) : undefined;
-  return mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
+  const screen = mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
+  // An address this screen set itself (followRoute) is already shown; any
+  // other, such as Back, rebuilds the screen for it.
+  const show = (route: string) => {
+    const [, slug, page] = route.split("?")[0].split("/");
+    return !route.includes("?") && settingsTabSlug(tab()) === slug?.toLowerCase() && (sub() ?? undefined) === page?.toLowerCase();
+  };
+  return { ...screen, show };
 }

@@ -36,7 +36,7 @@ import { Extensions, watchAutoEnable } from "../src/screens/settings/extensions"
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__ }));
+vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__, clientKind: () => "web" }));
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -308,7 +308,7 @@ describe("install, enable, disable, uninstall", () => {
 
     await again.install(people);
     await settle();
-    expect(again.missingScopes("people")).toEqual(["read:calendar", "write:calendar"]);
+    expect(again.missingScopes("people")).toEqual(["read:calendar", "write:calendar", "read:workspace"]);
     expect(again.states().find((s) => s.id === "people")).toMatchObject({ enabled: true, running: false, error: expect.stringContaining("Allow access") });
 
     await again.grantScopes("people");
@@ -569,7 +569,7 @@ describe("install, enable, disable, uninstall", () => {
       expect(personalMints(server)).toEqual([NOTES]);
       expect(declaredScopes(server)).toEqual(NOTES);
       // A tool-less extension reaches the assistant's prompt only through its description.
-      expect(server.state.extensions.personal.description).toMatch(/^Personal pages are ordinary notes tagged personal/);
+      expect(server.state.extensions.personal.description).toMatch(/^Your notes tagged personal/);
       await store.flush();
       expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: NOTES, source: "official", choice: "none" } });
 
@@ -674,6 +674,25 @@ describe("the aquamarine object", () => {
     await expect(call("notes.create", { title: "x" })).rejects.toMatchObject({ scope: "write:notes" });
     await expect(call("nothing.here")).rejects.toThrow(/unknown method/);
     await expect(call("workspace.view")).rejects.toMatchObject({ scope: "read:workspace" });
+  });
+
+  it("files a note only under an active folder", async () => {
+    const { call, server, store } = await running("", ["read:notes", "write:notes"]);
+    const page = (id: string, title: string, kind: string, archived_at: string | null = null) => ({ id, title, kind, body: "", archived_at, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    const [life, old, note] = [uuid(31), uuid(32), uuid(33)];
+    server.state.pages.push(page(life, "Life", "folder"), page(old, "Old", "folder", "2026-11-02T10:00:00Z"), page(note, "Note", "page"));
+    await store.refresh();
+    const writes = () => server.state.requests.filter((r: any) => r.path.startsWith("/pages") && r.method !== "GET").length;
+
+    // The server would file a note under another note, or an archived folder.
+    for (const parent of [old, note, uuid(34), "Life"]) {
+      await expect(call("notes.create", { title: "Health", parent_id: parent })).rejects.toThrow("That isn't a folder.");
+      await expect(call("notes.update", note, { parent_id: parent })).rejects.toThrow("That isn't a folder.");
+    }
+    expect(writes()).toBe(0);
+    expect(((await call("notes.create", { title: "Health", parent_id: life })) as { parent_id: string }).parent_id).toBe(life);
+    await call("notes.update", note, { parent_id: life });
+    expect(server.state.pages.find((p: any) => p.id === note).parent_id).toBe(life);
   });
 
   it("tells only extensions with read:workspace which page is open", async () => {
@@ -1536,7 +1555,7 @@ describe("extension tabs", () => {
     const { host, server, store } = await community("recipes");
     expect(server.state.extensions.recipes).toMatchObject({ name: "Recipes", collections: { recipes: { schema: { required: ["name", "steps"] } } } });
     expect(server.state.extensions.recipes.tools.map((t: any) => t.name)).toEqual(["import", "list", "get", "update"]);
-    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat" }]);
+    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false }]);
 
     // Moving "Cream together" above the preheat note goes through the redrawn
     // form; "Beat in" must follow it to its new number for the table to match.
@@ -1611,26 +1630,23 @@ describe("extension tabs", () => {
     }) as typeof server.fetch;
     const render = async (size?: "compact") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "", size)); return el; };
     const texts = (el: Element, selector: string) => [...el.querySelectorAll(selector)].map((n) => n.textContent!.trim());
-    const rows = (el: Element) => [...el.querySelectorAll("section")].map((s) => [s.querySelector("h2")!.textContent, [...s.querySelectorAll("[data-note]")].map((b) => [b.querySelector("strong")!.textContent, b.querySelector(".personal-para")?.textContent ?? null])]);
+    const rows = (el: Element) => [...el.querySelectorAll(".personal-main section")].map((s) => [s.querySelector("h2")!.textContent, [...s.querySelectorAll("[data-note]")].map((b) => [b.querySelector("strong")!.textContent, b.querySelector(".personal-para")?.textContent ?? null])]);
 
     const first = await render();
     expect(first.querySelector(".personal-memory")!.getAttribute("data-note")).toBe(memory);
     expect(first.querySelector(".personal-memory")!.textContent).toBe("I climb with Anna and write code at night.");
     expect(rows(first)).toEqual([
-      ["Themes", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", null]]],
-      ["Years", [["2025", "Stayed."], ["2024", "Moved."]]],
-      ["Projects", [["Aquamarine", "Notes app."]]]
+      ["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", null]]],
+      ["Years 2", [["2025", "Stayed."], ["2024", "Moved."]]],
+      ["Projects 1", [["Aquamarine", "Notes app."]]]
     ]);
-    expect(first.querySelectorAll("section [data-note] time")).toHaveLength(6);
     expect([...first.querySelectorAll(".personal-people [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["close_people"]);
 
     const version = store.extensionRecordsVersion;
     release();
     await vi.waitFor(() => expect(store.extensionRecordsVersion).toBeGreaterThan(version));
-    expect(rows(await render())[0]).toEqual(["Themes", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
-    const compact = await render("compact");
-    expect(compact.querySelectorAll(".personal-para, time")).toHaveLength(0);
-    expect(texts(compact, "section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
+    expect(rows(await render())[0]).toEqual(["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
+    expect(texts(await render("compact"), ".personal-main section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
 
     // People's list filters live inside People, so the row opens its list as it is.
     const opened: string[] = [];
@@ -1654,6 +1670,61 @@ describe("extension tabs", () => {
     const sealed = JSON.parse(await cc.decrypt(pagesKey, post.ciphertext, cc.recordAad("a1", CORE, "pages", post.id, 1)));
     expect(sealed).toEqual({ title: "Untitled", body: "---\ntags: [personal]\ncategory: theme\n---\n\n" });
     expect(opened).toEqual([`page/${post.id}`]);
+  });
+
+  it("files new Personal pages and the pages a finished daily update made into the chosen folder, on this device where notes are encrypted", async () => {
+    const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
+    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] } });
+    await encryptPages(server, store, "Diary text");
+    const life = uuid(41);
+    server.state.pages.push({ id: life, title: "Life", kind: "folder", body: "", archived_at: null, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    host.open = () => {};
+    const render = async (path = "") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", path)); return el; };
+    const create = async (title: string) => (await host.call("personal", "notes.create", [{ title, body: "---\ntags: [personal]\ncategory: theme\n---\n" }]) as { id: string }).id;
+    const writes = () => server.state.requests.filter((r: any) => (r.method === "POST" && r.path === "/pages") || r.method === "PATCH");
+    const old = await create("Health");
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    const workflow = server.state.workflows[0];
+    Object.assign(workflow, { due: false, last_run: null });
+
+    expect((await render("settings")).querySelector("input[data-picker=folder]")!.getAttribute("value")).toBe("");
+    await host.viewAction("personal", "personal", "save_settings", { folder: life }, "settings");
+    await render();
+    let from = writes().length;
+    await host.viewAction("personal", "personal", "new_page", {}, "");
+    expect(writes().slice(from).map((r: any) => [r.body.parent_id, typeof r.body.ciphertext, r.body.title])).toEqual([[life, "string", undefined]]);
+
+    // A page the run made moves once the run is done, and once only; a page it edited stays.
+    const made = await create("Sleep");
+    const applied = (id: string, tool: string, noteId: string) => ({ id, tool, status: "applied", undoable: true, summary: tool, arguments: { id: noteId }, result: null });
+    const run = { id: "r1", status: "running", actions: [applied("a1", "notes_create", made), applied("a2", "notes_append", old)] };
+    server.state.workflowRuns[workflow.id] = [run];
+    Object.assign(workflow, { last_run: { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 } });
+    from = writes().length;
+    await render();
+    await settle();
+    expect(writes().slice(from)).toEqual([]);
+    run.status = workflow.last_run.status = "done";
+    await render();
+    await vi.waitFor(() => expect(writes().slice(from).map((r: any) => [r.path, r.body])).toEqual([[`/pages/${made}`, { parent_id: life }]]));
+    // Moved back out by hand, it stays out.
+    await host.call("personal", "notes.update", [made, { parent_id: null }]);
+    from = writes().length;
+    await render();
+    await settle();
+    expect(writes().slice(from)).toEqual([]);
+    expect(server.state.pages.find((p: any) => p.id === old).parent_id).toBeNull();
+
+    // An archived folder means no folder.
+    server.state.pages.find((p: any) => p.id === life).archived_at = "2026-11-05T10:00:00Z";
+    await store.refresh();
+    const settings = await render("settings");
+    expect(settings.querySelector("[role=alert]")!.textContent).toBe("The folder was removed. Pick another.");
+    expect(settings.querySelector("input[data-picker=folder]")!.getAttribute("value")).toBe("");
+    from = writes().length;
+    await host.viewAction("personal", "personal", "new_page", {}, "");
+    expect(writes().slice(from).map((r: any) => r.body.parent_id)).toEqual([undefined]);
   });
 
   it("moves Personal's old pages and briefing into notes with unresolved refs kept as plain source lines, keeps a record whose delete failed without copying it twice, and lists relationships to copy by hand", async () => {
@@ -1687,7 +1758,7 @@ describe("extension tabs", () => {
       return serve(url, init);
     }) as typeof server.fetch;
 
-    expect(texts(await render(), ".personal-hint:not(.personal-status)")).toEqual(["Move 3 old pages into notes. Move", "1 old relationship to copy into People. Show"]);
+    expect(texts(await render(), ".ext-notice")).toEqual(["Move 3 old pages into notes. Move 1 old relationship to copy into People. Show"]);
     await host.viewAction("personal", "personal", "move", {}, "");
     expect(notesTitled("Sleep").map((p: any) => p.body)).toEqual([
       "My own sleep note.",
@@ -1695,7 +1766,7 @@ describe("extension tabs", () => {
     ]);
     expect(notesTitled("memory").map((p: any) => p.body)).toEqual(["I write code.\n\nYou climb.\n"]);
     expect(server.state.records.map((r: any) => r.id)).toEqual([year, anna]);
-    expect(texts(await render(), ".personal-hint:not(.personal-status)")[0]).toBe("Move 1 old page into notes. 1 page could not be moved last time. Move");
+    expect(texts(await render(), ".ext-notice")).toEqual(["Move 1 old page into notes. 1 page could not be moved last time. Move 1 old relationship to copy into People. Show"]);
 
     refuse = false;
     await host.viewAction("personal", "personal", "move", {}, "");
@@ -1704,7 +1775,7 @@ describe("extension tabs", () => {
 
     const copy = await render("relationships");
     expect(copy.querySelector(".ext-ref")!.getAttribute("data-ref")).toBe("people/anna-1");
-    expect(texts(copy, ".personal-copy .personal-hint")).toEqual(["best friend, since 2019"]);
+    expect(texts(copy, ".personal-copy .muted")).toEqual(["best friend, since 2019"]);
     expect(texts(copy, ".personal-copy .personal-para")).toEqual(["Met at uni.\nStill close."]);
     plainRefused = true;
     await expect(host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships")).rejects.toThrow("Not removed, because it could not be put back: notes are end-to-end encrypted");
@@ -1716,7 +1787,7 @@ describe("extension tabs", () => {
     await host.viewAction("personal", "personal", "undo_remove", {}, "relationships");
     expect(server.state.records.map((r: any) => [r.id, r.data.kind])).toEqual([[anna, "best friend"]]);
     await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
-    expect(texts(await render(), ".personal-hint:not(.personal-status)")).toEqual([]);
+    expect(texts(await render(), ".ext-notice")).toEqual([]);
   });
 
   it("shows how the Update Personal pages workflow stands on the index, and turns it on, resumes it and runs it on this device", async () => {
@@ -1726,38 +1797,41 @@ describe("extension tabs", () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
       const line = el.querySelector(".personal-status");
-      return line ? [line.textContent!.trim(), [...line.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action"))] : null;
+      const menu = [...el.querySelectorAll(".ext-more-items [data-action]")].map((b) => b.getAttribute("data-action"));
+      return line ? [line.textContent!.trim(), [...line.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
     };
     const ensures = () => server.state.requests.filter((r: any) => r.method === "PUT" && r.path === "/workflows/extensions/personal/daily").length;
 
-    expect(await status()).toEqual(["Keep these pages updated from your notes. Turn on", ["turn_on"]]);
+    expect(await status()).toEqual(["Keep these pages updated from your notes. Turn on", ["turn_on"], false]);
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
-    expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: false, enabled: true, extension: { id: "personal", key: "daily" } });
-    expect(await status()).toEqual(["Updates once a day. Update now", ["update_now"]]);
+    expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: true, enabled: true, extension: { id: "personal", key: "daily" } });
+    expect(await status()).toEqual(["Updates once a day.", [], true]);
 
     const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();
-    const states: [Record<string, unknown>, string | RegExp, string][] = [
+    // No Update now while a run is due, running or paused, so two runs never write the same pages.
+    const states: [Record<string, unknown>, string | RegExp, string[], boolean][] = [
       // "yesterday" when the test runs in the first five minutes of the day.
-      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\. Update now$/, "update_now"],
-      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401. Update now", "update_now"],
-      [{ due: true }, "Runs the next time the app is open. Update now", "update_now"],
-      [{ enabled: false }, "Paused. Resume", "turn_on"]
+      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\.$/, [], true],
+      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", [], true],
+      [{ due: true }, "Runs the next time the app is open.", [], false],
+      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", [], false],
+      [{ enabled: false }, "Paused. Resume", ["turn_on"], false]
     ];
-    for (const [fields, text, action] of states) {
+    for (const [fields, text, actions, update] of states) {
       Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
-      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), [action]]);
+      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), actions, update]);
     }
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect([ensures(), workflow.enabled]).toEqual([2, true]);
 
-    // Changes the run proposed and the member has not yet decided.
+    // Changes the run proposed and the member has not yet decided, which a new run would propose again.
     const opened: string[] = [];
     host.open = (route) => opened.push(route);
     for (const [waiting, text] of [[1, "1 change waiting"], [1200, "1,200 changes waiting"]] as const) {
       Object.assign(workflow, { waiting });
-      expect(await status()).toEqual([`Updates once a day. Update now ${text}`, ["update_now", "review_changes"]]);
+      expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"], false]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
     expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);
@@ -1776,6 +1850,50 @@ describe("extension tabs", () => {
     // Offline, the index leaves the line out rather than failing.
     server.state.down = true;
     expect(await status()).toBeNull();
+  });
+
+  it("marks the pages the last daily update changed until each is opened, and undoes the run, naming a page edited since", async () => {
+    const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
+    const [health, sleep, work] = [uuid(51), uuid(52), uuid(53)];
+    const note = (id: string, title: string) => ({ id, title, body: "Text.", category: "theme", tags: ["personal"], links: [], kind: "page", updated_at: "2026-11-04T10:00:00Z" });
+    const { host, server } = await community("personal", undefined, { ai: { providers: [anthropic] }, pages: [note(health, "Health"), note(sleep, "Sleep"), note(work, "Work")] });
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+    const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "")); return el; };
+    const dotted = (el: Element) => [...el.querySelectorAll(".personal-row:has(.personal-dot) strong")].map((s) => s.textContent);
+    const line = (el: Element) => el.querySelector(".personal-status")!.textContent!.trim();
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    const workflow = server.state.workflows[0];
+    const applied = (id: string, tool: string, noteId: string, undo_refused?: string) => ({ id, tool, status: "applied", undoable: true, summary: tool, arguments: { id: noteId }, result: null, undo_refused });
+    server.state.workflowRuns[workflow.id] = [{ id: "r1", status: "done", actions: [
+      applied("a1", "notes_create", health),
+      applied("a2", "notes_append", sleep),
+      applied("a3", "notes_append", work, "This was edited after the change, so undo would lose that edit.")
+    ] }];
+    Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: new Date(Date.now() - 5 * 60_000).toISOString(), error: null, waiting: 0 } });
+
+    let view = await render();
+    // "yesterday" when the test runs in the first five minutes of the day.
+    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(dotted(view)).toEqual(["Health", "Sleep", "Work"]);
+    expect(view.querySelector(".personal-dot")!.getAttribute("title")).toBe("Changed by the daily update");
+
+    await host.viewAction("personal", "personal", "open_page", { value: health }, "");
+    expect(opened).toEqual([`page/${health}`]);
+    expect(dotted(await render())).toEqual(["Sleep", "Work"]);
+
+    const undone = await host.viewAction("personal", "personal", "undo_run", {}, "");
+    expect(undone.toast?.text).toBe("Undid 2 of 3. Work was edited since.");
+    expect(server.state.workflowRuns[workflow.id][0].actions.map((a: any) => a.status)).toEqual(["undone", "undone", "applied"]);
+    view = await render();
+    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(dotted(view)).toEqual(["Work"]);
+
+    delete server.state.workflowRuns[workflow.id][0].actions[2].undo_refused;
+    expect((await host.viewAction("personal", "personal", "undo_run", {}, "")).toast?.text).toBe("Undid 1 change");
+    view = await render();
+    expect(line(view)).toMatch(/^Updated (5 minutes ago|yesterday)\.$/);
+    expect(dotted(view)).toEqual([]);
   });
 
   it("groups a recipe's ingredients by category and filters and sorts the recipe list", async () => {
@@ -1947,10 +2065,14 @@ describe("extension tabs", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("They owe you 17.50");
+    // Amounts carry the workspace's currency; with nobody else picked, how to split stays hidden (app.css).
+    const moneyView = await host.renderView("people", "people", `${ada}/money`);
+    expect(moneyView).toMatch(/They owe you [^\d<\s]+17\.50/);
+    expect(moneyView).toMatch(/<span>Amount \([A-Z]{3}\)<\/span>/);
+    expect(moneyView).toContain('class="ext-field ext-needs-choice"');
     await act("gift_given", { value: idea }, ada);
     await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe")!.id }, ada);
-    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("You owe them 12.50");
+    expect(await host.renderView("people", "people", `${ada}/money`)).toMatch(/You owe them [^\d<\s]+12\.50/);
     expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain("Mark given");
 
     // Other people on a log entry, a gift and a bill; a bill is split equally unless asked otherwise.
@@ -1973,7 +2095,7 @@ describe("extension tabs", () => {
       ["Cab", "ada", 5, 5], ["Cab", "grace", 5, 5]
     ]);
     const graceMoney = await host.renderView("people", "people", `${grace}/money`);
-    expect(graceMoney).toContain("They owe you 12.33");
+    expect(graceMoney).toMatch(/They owe you [^\d<\s]+12\.33/);
     expect(graceMoney).toContain("split with Ada");
     expect(graceMoney).toContain("10 in all");
 

@@ -1,4 +1,5 @@
-import { For, Switch, Match } from "solid-js";
+import { createSignal, For, Switch, Match } from "solid-js";
+import { cssProblem } from "../theme";
 import { TimezonePicker } from "./timezone_picker";
 import { Segmented } from "~/ui/segmented";
 import { ColorSwatches } from "~/ui/color-swatches";
@@ -93,9 +94,27 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
         <Toggle checked={current() === true} onChange={set}><SwitchControl size="sm" inputId={props.id} label={props.label}><SwitchThumb /></SwitchControl></Toggle>
       </Match>
       <Match when={props.field.type === "css"}>
-        <textarea id={props.id} rows={4} spellcheck={false} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />
+        <CssField id={props.id} value={(current() as string) || ""} onChange={set} />
       </Match>
     </Switch>
+  );
+}
+
+// Saved on change even when broken; the line under it says where.
+function CssField(props: { id?: string | undefined; value: string; onChange: (css: string) => void }) {
+  const [problem, setProblem] = createSignal(cssProblem(props.value));
+  const problemId = `css-problem-${props.id ?? "custom"}`;
+  return (
+    <>
+      <textarea
+        id={props.id} class="css-editor" rows={6} spellcheck={false} aria-describedby={problemId}
+        placeholder={".note h1 {\n  color: var(--accent);\n}"}
+        value={props.value}
+        onInput={(e) => setProblem(cssProblem(e.currentTarget.value))}
+        onChange={(e) => props.onChange(e.currentTarget.value)}
+      />
+      <div class="row-warning" id={problemId} role="status">{problem() ?? ""}</div>
+    </>
   );
 }
 

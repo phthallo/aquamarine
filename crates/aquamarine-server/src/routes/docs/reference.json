@@ -258,7 +258,7 @@
           "scope": [
             "read:workspace"
           ],
-          "description": "The signed-in user, the current workspace with every preference (the workspace's, and the user's own look, layout and click preferences), the user's workspaces, pending invitations to other workspaces, the change feed cursor and tag colours."
+          "description": "The signed-in user, the current workspace with every preference (the workspace's, and the user's own look, layout and click preferences), the user's workspaces, pending invitations to other workspaces, the change feed cursor and tag colours. `user.diagnostics_consent` is `granted`, `declined` or null when the person was never asked whether to send crash reports; `user.operator` is true only for the app's own session of someone who runs the server."
         },
         {
           "verbs": [
@@ -268,7 +268,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\", \"choice\": \"...\" } }` sets that extension's approval, with `choice` the option picked for its manifest's `scopeChoices`, and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. Answers the same shape as `GET /me`."
+          "description": "Writes any of the preferences under `preferences`: look, layout and click ones for the signed-in member only, the rest for the workspace. The `extensions` preference is changed one extension at a time through `extension_approvals`: `{ \"<id>\": { \"scopes\": [...], \"source\": \"...\", \"choice\": \"...\" } }` sets that extension's approval, with `choice` the option picked for its manifest's `scopeChoices`, and `{ \"<id>\": null }` removes it. `extensions` is null until it is first written. `diagnostics_consent` (`granted` or `declined`) is accepted from the app's own session only; an API token gets 403. Answers the same shape as `GET /me`."
         }
       ]
     },
@@ -1274,7 +1274,7 @@
           "scope": [
             "read:notes"
           ],
-          "description": "Answers `question` from the workspace's pages with the sources used. Needs Ask set up in settings."
+          "description": "Answers `question` from the workspace's pages with the sources used, on the asking member's own model. Answers 403 when Use AI is off or the member has no model set up."
         }
       ]
     },
@@ -2150,18 +2150,7 @@
           "scope": [
             "read:settings"
           ],
-          "description": "Whether Ask is on, the model and the last four characters of the API key."
-        },
-        {
-          "verbs": [
-            "PUT",
-            "PATCH"
-          ],
-          "path": "/settings/ask",
-          "scope": [
-            "write:settings"
-          ],
-          "description": "Changes `ai_enabled`, `ai_model` or `ai_api_key`. A blank key keeps the saved one, and `clear_key` removes it."
+          "description": "Whether the member has Use AI on, and `answering`: which of their own models answers questions (the one the `ask_model` preference names, or else their chosen one), or null when they have none."
         }
       ]
     },

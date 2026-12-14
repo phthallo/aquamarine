@@ -4,16 +4,18 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { searchScreen } from "../src/screens/search";
 import type { Nav } from "../src/screens/shell";
-import type { SearchResults } from "../src/types";
+import type { AskSettings, SearchResults } from "../src/types";
 
 const none: SearchResults = { query: "", pages: [], tasks: [], projects: [], routines: [] };
 
-async function open(results: Partial<SearchResults>, keySet = true) {
+const MODEL = { id: "m1", name: "Anthropic", model: "claude-sonnet-4-5" };
+
+async function open(results: Partial<SearchResults>, ask_settings: AskSettings = { ai_enabled: true, answering: MODEL }) {
   const server = fakeServer({});
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   vi.spyOn(store, "search").mockImplementation(async (query) => ({ ...none, query, ...results }));
-  vi.spyOn(store.api, "askSettings").mockResolvedValue({ ai_enabled: keySet, ai_model: "", key_set: keySet, key_hint: null });
+  vi.spyOn(store.api, "askSettings").mockResolvedValue(ask_settings);
   const ask = vi.spyOn(store.api, "ask").mockResolvedValue({ answer: "Thursday.", sources: [] });
   const nav = { page: vi.fn(), task: vi.fn(), go: vi.fn(), open: vi.fn() };
   const screen = searchScreen(store, nav as unknown as Nav);
@@ -37,7 +39,7 @@ describe("search", () => {
     screen.dispose!();
   });
 
-  it("does nothing on Enter when nothing matches, and hides Ask without a key", async () => {
+  it("does nothing on Enter when nothing matches", async () => {
     const empty = await open({});
     empty.type("when is the review?");
     await vi.waitFor(() => expect(empty.screen.el.querySelector("button[type=submit]")).not.toBeNull());
@@ -46,11 +48,20 @@ describe("search", () => {
     expect(empty.ask).not.toHaveBeenCalled();
     expect(empty.nav.page).not.toHaveBeenCalled();
     empty.screen.dispose!();
+  });
 
-    const noKey = await open({}, false);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(noKey.screen.el.querySelector("button[type=submit]")).toBeNull();
-    noKey.screen.dispose!();
+  it("offers Ask only on a model of the member's own, and says where to add one while Use AI is on", async () => {
+    const shown = async (settings: AskSettings) => {
+      const s = await open({}, settings);
+      s.type("when is the review?");
+      await new Promise((r) => setTimeout(r, 20));
+      const seen = { ask: !!s.screen.el.querySelector("button[type=submit]"), hint: s.screen.el.querySelector(".hint a")?.getAttribute("href") ?? null };
+      s.screen.dispose!();
+      return seen;
+    };
+    expect(await shown({ ai_enabled: true, answering: MODEL })).toEqual({ ask: true, hint: null });
+    expect(await shown({ ai_enabled: true, answering: null })).toEqual({ ask: false, hint: "#/settings/models-and-tools/models" });
+    expect(await shown({ ai_enabled: false, answering: MODEL })).toEqual({ ask: false, hint: null });
   });
 
   it("keeps the results under an answer from the Ask button", async () => {

@@ -3,6 +3,7 @@ import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { Segmented } from "~/ui/segmented";
 import { IconButton } from "~/ui/icon-button";
 import { attempt, note } from "../../notify";
 import { saveFile } from "../../platform";
@@ -11,8 +12,8 @@ import { previewFrameLook } from "../../extensions/frame_host";
 import { MoreMenu, Row } from "./row";
 import {
   TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme, isStyle,
-  matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs,
-  type Preset, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens
+  contrast, matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs,
+  type Preset, type Scheme, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens
 } from "../../theme";
 
 const families = presetFamilies();
@@ -62,8 +63,12 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
   const store = useStore(props.store);
   const prefs = () => store().preferences;
   const scheme = () => activeScheme(String(prefs().theme || "system"));
+  // The scheme the colour fields edit; the one on screen until another is picked.
+  const [picked, setPicked] = createSignal<Scheme | null>(null);
+  const editing = () => picked() ?? scheme();
+  const onScreen = () => editing() === scheme();
   const all = () => cleanSchemeTokens(prefs().theme_tokens);
-  const tokens = (): Tokens => all()[scheme()] || {};
+  const tokens = (): Tokens => all()[editing()] || {};
   const saved = () => cleanSaved(prefs().themes);
   const preset = () => matchingPreset(prefs());
   const activeFamily = () => families.find((f) => f.presets.some((p) => p.id === preset()?.id));
@@ -82,7 +87,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
     const next = { ...tokens() };
     if (value.trim()) next[key] = value.trim(); else delete next[key];
     const schemes = { ...all() };
-    if (Object.keys(next).length) schemes[scheme()] = next; else delete schemes[scheme()];
+    if (Object.keys(next).length) schemes[editing()] = next; else delete schemes[editing()];
     return schemes;
   }
   const setToken = (key: string, value: string) => save({ theme_tokens: withToken(key, value) });
@@ -97,11 +102,24 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
   // app's effect has put them on the document.
   const [applied, setApplied] = createSignal(0);
   createEffect(on(prefs, () => queueMicrotask(() => setApplied((n) => n + 1))));
+  // The other scheme's own values are not on the document, so its blank
+  // fields show no value.
   const computed = (key: string) => {
     applied();
-    return getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
+    return onScreen() ? getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim() : "";
   };
   const swatch = (key: string) => hex6(tokens()[key] || "") || hex6(computed(key)) || "#888888";
+  // Text pairs below WCAG AA (4.5:1) in the scheme being edited.
+  const lowContrast = () => {
+    const colour = (key: string) => hex6(tokens()[key] || "") || hex6(computed(key));
+    return ([["ink", "bg"], ["ink-2", "bg"], ["accent-ink", "accent"]] as const).flatMap(([fg, bg]) => {
+      const [a, b] = [colour(fg), colour(bg)];
+      if (!a || !b) return [];
+      const ratio = contrast(a, b);
+      const label = (k: string) => TOKENS.find((t) => t.key === k)!.label;
+      return ratio < 4.5 ? [`${label(fg)} on ${label(bg)} is ${ratio.toFixed(1)}:1`] : [];
+    });
+  };
 
   function saveCurrent() {
     const n = name().trim();
@@ -179,11 +197,14 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
       </Show>
       <Show when={props.part === "colours"}>
         <div class="row block tokens">
-          <div class="hint">Editing the {scheme()} scheme. A blank field keeps the theme's own value.</div>
+          <div class="token-scheme">
+            <Segmented<Scheme> label="Scheme" options={[["light", "Light"], ["dark", "Dark"]]} value={editing()} onChange={setPicked} />
+            <span class="hint">A blank field keeps the theme's own value.</span>
+          </div>
           <div class="token-grid">
             <For each={TOKENS}>{(t) => (
               <div class="token-field">
-                <span class="name">{t.label}<code>--{t.key}</code></span>
+                <span class="name" title={`--${t.key}`}>{t.label}</span>
                 <Show when={t.kind === "color"}>
                   <input
                     type="color"
@@ -217,6 +238,9 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
               <div class="preview-raised">Raised surface</div>
             </div>
           </div>
+          <Show when={lowContrast().length}>
+            <div class="row-warning" role="status">Hard to read: {lowContrast().join("; ")}. Aim for at least 4.5:1.</div>
+          </Show>
         </div>
       </Show>
       <Show when={props.part === "saved"}>
@@ -225,13 +249,11 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
             <input type="text" placeholder="Name" aria-label="Theme name" maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && saveCurrent()} />
             <Button size="sm" variant="outline" onClick={saveCurrent} disabled={!name().trim()}>Save current</Button>
             <Button size="sm" variant="outline" onClick={() => picker.click()}>Import</Button>
-            <MoreMenu label="Theme files" actions={[
-              { label: "Export current theme…", run: () => exportSnapshot(name().trim() || "Theme", snapshot(prefs())) }
-            ]} />
+            <Button size="sm" variant="outline" onClick={() => exportSnapshot(name().trim() || "Theme", snapshot(prefs()))}>Export…</Button>
             <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Theme file" onChange={(e) => importFile(e.currentTarget.files?.[0])} />
           </div>
         </Row>
-        <For each={Object.keys(saved())}>{(n) => (
+        <For each={Object.keys(saved())} fallback={<div class="row empty">No saved themes</div>}>{(n) => (
           <Row label={n} hint={describe(saved()[n])}>
             <div class="row">
               <Button size="sm" variant="outline" onClick={() => apply(n)}>Apply</Button>

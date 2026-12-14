@@ -297,6 +297,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 :is(.widget-body, .link-graph-sheet) .link-graph-canvas a.gnode { position: absolute; display: flex; align-items: center; justify-content: center; padding: 0; overflow: visible; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--ink-2); background: var(--surface); color: var(--ink-2); text-decoration: none; }
 .link-graph-canvas a.gnode.centre { background: var(--accent); border-color: var(--accent); }
 .link-graph-canvas a.gnode.missing { border-style: dashed; border-color: var(--line-strong); }
+.link-graph-canvas a.gnode.gone { border-style: dashed; border-color: var(--line-strong); color: var(--ink-3); opacity: 0.6; }
 .link-graph-canvas a.gnode:is(.task, .event, .record, .more, .daily) { border-color: var(--line-strong); }
 .link-graph-canvas a.gnode:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .link-graph-canvas .gicon { display: flex; pointer-events: none; }
@@ -858,7 +859,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* An extension view draws its header inside its frame, which gets this
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
-:where(.ext-view-body > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+.ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
@@ -1085,10 +1087,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-gap-task .tl-pick { flex: 1 1 10rem; min-width: 0; flex-direction: column; align-items: stretch; gap: 0; }
 .tl-gap-task .tl-pick span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .tl-gap-task > :last-child { flex: none; }
-/* A text action in the accent, the row's title stays the thing to read. :root outranks the kit's utilities. */
-:root .tl-do-now { color: var(--accent-text); }
-/* Beside a Now card, the card's Start focus is the one accented action. */
-:root .tl:has(> .now) .tl-do-now, :root .tl-left > button { color: var(--ink-2); }
+/* Quiet text actions, so the task titles stay the thing to read. :root outranks the kit's utilities. */
+:root .tl-do-now, :root .tl-left > button { color: var(--ink-2); }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
 .empty-state { display: flex; align-items: center; gap: 16px; max-width: 52ch; padding: 20px 0; }
 .empty-state-art { display: block; flex: none; width: 56px; height: 56px; border-radius: var(--radius-lg); }
@@ -1403,7 +1403,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* Page editor and viewer */
 /* Column with min-height so the status footer sits at the pane bottom on short pages. */
 .doc { max-width: 720px; margin: 0 auto; padding: 48px 48px 0; display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
-.doc .doc-status { position: sticky; bottom: 0; margin-top: auto; display: flex; justify-content: flex-end; gap: 12px; padding: 8px 0 10px; margin-bottom: 0; font-size: var(--text-xs); color: var(--ink-3); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
+.doc .doc-status { position: sticky; bottom: 0; margin-top: auto; display: flex; justify-content: flex-end; gap: 12px; padding: 8px 0 10px; margin-bottom: 0; font-size: var(--text-xs); color: var(--ink-3); background: var(--pane-bg, var(--bg)); }
 .doc > :nth-last-child(2) { margin-bottom: 48px; }
 .doc .title-input { display: block; font-size: var(--text-display); font-weight: 700; line-height: 1.2; border: 0; background: none; width: 100%; min-height: 0; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; box-shadow: none; resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .doc .title-input::placeholder { color: var(--ink-3); }
@@ -1712,6 +1712,10 @@ button.sg-chip { cursor: pointer; }
 .page-row .icon { display: inline-flex; justify-content: center; flex: none; width: 22px; color: var(--ink-3); }
 .page-row .title { flex: 1; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-row .when { font-size: var(--text-xs); color: var(--ink-3); }
+.page-row .title .name, .page-row .title .snippet { display: block; overflow: hidden; text-overflow: ellipsis; }
+.page-row .title .snippet { font-size: var(--text-sm); color: var(--ink-3); }
+.page-row .title .snippet b, .task-snippet b { font-weight: 600; color: var(--ink-2); }
+.task-snippet { margin: -4px 0 4px 34px; font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .page-row.archived .title { color: var(--ink-3); }
 .doc .toolbar .page-actions { display: inline-flex; gap: 2px; }
@@ -1792,12 +1796,28 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .failure-log li { padding: 2px 0; }
 .failure-log .at, .failure-log .id { color: var(--ink-3); }
 .failure-log strong { color: var(--danger); font-weight: 500; }
+.failure-log li:has(> details) { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.failure-log details { min-width: 0; flex: 1; }
+.failure-log summary { cursor: pointer; }
+.failure-log pre { margin: 4px 0 8px; white-space: pre-wrap; color: var(--ink-3); }
+
+/* Server stats: sign-ups per day is the focal point; the rest is quieter. */
+.server-stats { display: flex; flex-direction: column; gap: 28px; }
+.server-stats h2 { margin: 0 0 8px; font-size: var(--text-base); font-weight: 600; }
+.stats-total { margin: 0 0 8px; color: var(--ink-2); }
+.stats-total strong { font-size: var(--text-page-title); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.stats-bars { display: grid; grid-template-columns: repeat(var(--days), 1fr); gap: 2px; align-items: end; height: 140px; border-bottom: 1px solid var(--line); }
+.stats-bars > i { background: var(--accent); border-radius: 2px 2px 0 0; min-height: 1px; }
+.stats-row { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; }
+.stats-row dt { color: var(--ink-3); font-size: var(--text-sm); }
+.stats-row dd { margin: 2px 0 0; font-size: var(--text-lg, 1.125rem); font-weight: 500; font-variant-numeric: tabular-nums; }
+.stats-row .muted dd { font-size: var(--text-base); font-weight: 400; color: var(--ink-2); }
+.stats-line { margin: 0; font-size: var(--text-sm); }
+.stats-crashes { max-height: none; }
 /* Theme editor */
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
 .settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }
-.settings .token-field .name { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); }
-.settings .token-field .name, .settings .token-field .name code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings .token-field .name code { padding: 0; background: none; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--ink-3); user-select: all; }
+.settings .token-scheme { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }.settings .token-field .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--ink-2); }
 .settings .token-field input[type="color"] { grid-column: 2; width: 28px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: none; cursor: pointer; }
 .settings .token-field input[type="text"] { grid-column: 3; width: 100%; height: 28px; min-height: 0; font-family: var(--font-mono); font-size: var(--text-xs); padding: 3px 6px; }
 .settings .row.block > .segment { align-self: flex-start; }
@@ -1855,6 +1875,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .secret .token { flex: 1; min-width: 0; }
 .settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
 /* Prose, so it reads in the body font and grows with what is written. */
+.settings textarea.css-editor { width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; tab-size: 2; field-sizing: content; min-height: 6lh; max-height: 30lh; resize: vertical; }
+.settings textarea.css-editor + .row-warning:empty { display: none; }
 .settings .row.block textarea.instructions { font-family: inherit; font-size: var(--text-sm); line-height: 1.5; field-sizing: content; min-height: 4lh; max-height: 24lh; resize: vertical; }
 .settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .settings .checks { justify-content: flex-end; }
@@ -1872,6 +1894,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row .row { gap: 8px; }
 .settings .check-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .settings .check-list .hint { max-width: 36ch; padding-left: 22px; }
+.settings .webhook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; margin-block: 8px; }
+.settings .webhook-events .label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.settings .webhook-events label { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
 .settings .check-list .check:has(.sub) { align-items: flex-start; }
 .settings .check-list .check:has(.sub) input { margin-top: 3px; }
 .settings .check-list .check .sub { display: block; color: var(--ink-3); font-size: var(--text-sm); }
@@ -2051,6 +2076,8 @@ span.ai-due { cursor: default; line-height: 22px; }
    Mod+J and Tab still reach it. */
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+/* The pill sits bottom right, over where a note's word count would be. */
+body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 /* Today's write box is under the pill at this width (set by the tray): the
    pill goes above the box's top edge. */
 body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
@@ -2099,6 +2126,7 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 
 /* Command box and its notice. */
 .ai-command { position: fixed; left: 50%; top: 12vh; z-index: var(--z-ai); transform: translateX(-50%); display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: 70vh; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 16px 40px rgba(0, 0, 0, 0.22)); }
+.ai-command-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ai) - 1); background: var(--scrim); }
 .ai-command > .ai-ask { font-size: var(--text-md); padding: 8px 10px; }
 .ai-command-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 8px; }
 .ai-receipt { position: fixed; left: 16px; bottom: 36px; z-index: var(--z-ai); display: flex; align-items: center; gap: 8px; max-width: min(480px, calc(100vw - 32px)); padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.16)); font-size: var(--text-sm); animation: ai-card-in 160ms var(--ease-out); }
@@ -2458,6 +2486,11 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
    (float_list.ts) and may hang past its edge. */
 .task-editor.sheet { width: min(860px, calc(100vw - 32px)); max-width: none; padding: 20px 20px 16px; }
 .task-editor form.te { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 36px); }
+/* Held at the top, not centred, so adding a field grows the dialog downward instead of moving it up. */
+@media (min-width: 768px) and (min-height: 501px) {
+  .task-editor.sheet { top: 8dvh; translate: -50% 0; max-height: 88dvh; }
+  .task-editor form.te { max-height: calc(88dvh - 36px); }
+}
 .task-editor .te-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 12px; margin: -4px; padding: 4px; }
 .task-editor .te-main, .task-editor .te-props { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .task-editor .pick ul { position: fixed; right: auto; z-index: var(--z-popover); margin: 0; }
@@ -2617,6 +2650,9 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 .ext-fieldset legend { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); padding: 0 4px; }
 .ext-log { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 .ext-log select { flex: 0 0 auto; width: auto; }
+.ext-log:has(> .ext-field) { align-items: flex-end; }
+/* A field that matters only once a choices picker in its form has a pick. */
+form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice { display: none; }
 .ext-log input[type="date"] { flex: 0 0 auto; width: 150px; }
 .ext-log input[type="number"] { flex: 0 0 auto; width: 110px; }
 .ext-log input[type="text"] { flex: 1 1 200px; }
@@ -2779,7 +2815,7 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 
 #note button { margin-left: 12px; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
-.verified { display: inline-flex; vertical-align: -2px; color: var(--accent-text); }
+.verified { display: inline-flex; vertical-align: -2px; color: var(--ink-3); }
 .update-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-sm); }
 .update-changes .chip { margin-right: 6px; }
 .scope-choice { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 12px; }
@@ -2868,22 +2904,35 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 :is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
 
 /* Personal extension */
-.personal-lead { display: block; margin: 0 0 24px; max-width: 65ch; font-size: var(--text-md); line-height: 1.55; color: var(--ink-2); }
-button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { button.personal-lead:hover { color: var(--ink); } }
-.personal-hint { margin: 0 0 12px; font-size: var(--text-sm); color: var(--ink-3); }
-.personal-lead + .personal-hint { margin-top: -16px; margin-bottom: 24px; }
+.personal-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; }
+.personal-main > .ext-lede { margin: 0 0 28px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
+.personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
+.personal-main > .muted { margin: 0 0 28px; font-size: var(--text-sm); }
+.personal-memory { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .personal-rows { list-style: none; margin: 0; padding: 0; }
-.personal-row { display: flex; flex-direction: column; gap: 2px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.personal-rows > li { display: flex; }
+.personal-row { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .personal-row:hover { background: var(--state-hover); } }
-.personal-row-head { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin: 0; }
-.personal-row-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.personal-row-head time { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.personal-row-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-row > strong, .personal-row-head > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.personal-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.personal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
-.personal-people { margin-top: 24px; }
+.personal-side > .section { margin: 0 0 24px; }
+.personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+@container ext-view (width < 900px) {
+  .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .personal-para { -webkit-line-clamp: 1; }
+  .personal-side > .section:first-child { margin-top: 28px; }
+  .personal-side > .personal-update { margin: 32px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+  .personal-update > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .personal-update p { color: var(--ink-3); }
+}
+/* The view is wide for the index; its other paths keep the reading width. */
+.personal-page { max-width: var(--reading-max); }
 .personal-copy { padding: 8px 0 16px; }
-.personal-copy .personal-hint { margin: 2px 0 6px; }
+.personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
+.personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
 .personal-copy .personal-para { display: block; white-space: pre-wrap; }
 
 /* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
@@ -3021,6 +3070,7 @@ button.personal-lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-
 .ext-more { position: relative; display: none; }
 .ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
 .ext-more > summary::-webkit-details-marker { display: none; }
+.ext-more > summary::before { content: none; }
 .ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .ext-more-items > button:focus-visible { background: var(--state-hover); }

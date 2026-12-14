@@ -96,8 +96,16 @@ function ago(isoDate) {
   return `${Math.round(days / 365)} years ago`;
 }
 
+// The workspace's currency, read on each render of a person; amounts owed
+// are all in it.
+let currency = null;
+
 function money(amount) {
-  return Number(amount).toLocaleString(undefined, { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 });
+  const digits = { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 };
+  try {
+    if (currency) return Number(amount).toLocaleString(undefined, { style: "currency", currency, ...digits });
+  } catch { /* an unknown code: the number alone */ }
+  return Number(amount).toLocaleString(undefined, digits);
 }
 
 function plural(n, word) {
@@ -310,8 +318,8 @@ function listPage(everyone, interactions, ideas) {
     : filtering
       ? `<div class="ext-empty"><p>No one matches.</p><button type="button" class="btn" data-action="${list.clearAction}">Show everyone</button></div>`
       : everyone.length
-        ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn-primary" data-go="new">Add person</button></div>`
-        : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn-primary" data-go="new">Add your first person</button></div>`;
+        ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn" data-go="new">Add person</button></div>`
+        : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn" data-go="new">Add your first person</button></div>`;
   const actions = aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }]);
   return `<header><h1>People</h1><div class="actions">${actions}</div></header>` +
     (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
@@ -508,8 +516,8 @@ function giftsTab(record, everyone, gifts) {
   const statusOptions = Object.entries(GIFT_STATUS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
   return `<form class="ext-log" data-action="gift">` +
       `<select name="gift_status" aria-label="Idea, given or received">${statusOptions}</select>` +
-      `<input type="text" name="gift_title" maxlength="200" placeholder="Climbing shoes" aria-label="Gift" required>` +
-      `<input type="text" name="gift_occasion" maxlength="60" placeholder="Birthday" aria-label="Occasion (optional)">` +
+      `<input type="text" name="gift_title" maxlength="200" placeholder="Gift, e.g. climbing shoes" aria-label="Gift" required>` +
+      `<input type="text" name="gift_occasion" maxlength="60" placeholder="Occasion (optional)" aria-label="Occasion (optional)">` +
       aquamarine.ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with anyone?" }) +
       `<button class="btn">Add</button>` +
     `</form>` +
@@ -538,15 +546,16 @@ function moneyTab(record, everyone, debts) {
   };
   return (summary ? `<p><strong>${summary}</strong></p>` : "") +
     `<form class="ext-log" data-action="debt">` +
-      `<select name="debt_direction" aria-label="Who owes whom"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select>` +
-      `<input type="number" name="debt_amount" min="0.01" step="0.01" placeholder="Amount" aria-label="Amount" required>` +
-      `<input type="text" name="debt_reason" maxlength="200" placeholder="Concert tickets" aria-label="What for (optional)">` +
-      aquamarine.ui.choicesPicker("debt_with", choices(everyone, record.id), [], { label: "Split with anyone else?" }) +
-      `<select name="debt_split" aria-label="How to split it">` +
+      `<label class="ext-field"><span>Who owes</span><select name="debt_direction"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select></label>` +
+      `<label class="ext-field"><span>Amount${currency ? ` (${escape(currency)})` : ""}</span><input type="number" name="debt_amount" min="0.01" step="0.01" required></label>` +
+      `<label class="ext-field"><span>What for</span><input type="text" name="debt_reason" maxlength="200" placeholder="e.g. concert tickets"></label>` +
+      `<label class="ext-field"><span>Split with</span>${aquamarine.ui.choicesPicker("debt_with", choices(everyone, record.id), [], { label: "Split with anyone else?" })}</label>` +
+      // Shown once someone else is picked (app.css .ext-needs-choice).
+      `<label class="ext-field ext-needs-choice"><span>How to split</span><select name="debt_split">` +
         `<option value="equal">Split equally between them</option>` +
         `<option value="with_me">Split equally, you included</option>` +
         `<option value="each">Each owes the full amount</option>` +
-      `</select>` +
+      `</select></label>` +
       `<button class="btn">Add</button>` +
     `</form>` +
     (debts.length ? `<ul class="ext-log-list">${open.map(line).join("")}${settled.map(line).join("")}</ul>` : `<p class="muted">Nothing owed either way.</p>`);
@@ -618,8 +627,8 @@ function editPage(record, everyone, draft) {
     `<section class="ext-form-section"><h2>Reach them</h2>` +
       contacts.map((c, i) =>
         `<div class="ext-repeat"><select name="contact_type[]" aria-label="Kind">${options(Object.entries(CONTACT_TYPES), c.type)}</select>` +
-        `<input type="text" name="contact_label[]" value="${escape(c.label || "")}" placeholder="Home, work" maxlength="40" aria-label="Label (optional)">` +
-        `<input type="text" name="contact_value[]" value="${escape(c.value)}" maxlength="500" aria-label="Email, number or address">${remove("contact_remove", i, "this contact")}</div>`).join("") +
+        `<input type="text" name="contact_label[]" value="${escape(c.label || "")}" placeholder="Label, e.g. work (optional)" maxlength="40" aria-label="Label (optional)">` +
+        `<input type="text" name="contact_value[]" value="${escape(c.value)}" maxlength="500" placeholder="Email, number or address" aria-label="Email, number or address">${remove("contact_remove", i, "this contact")}</div>`).join("") +
       `<div class="ext-row-actions"><button class="btn small" name="op" value="contact_add:email">Add email</button><button class="btn small" name="op" value="contact_add:phone">Add phone</button><button class="btn small" name="op" value="contact_add:address">Add address</button></div>` +
       socials.map((s, i) =>
         `<div class="ext-repeat"><select name="social_network[]" aria-label="Network">${options(Object.entries(NETWORKS), s.network)}</select>` +
@@ -628,10 +637,10 @@ function editPage(record, everyone, draft) {
       `<div><button class="btn small" name="op" value="social_add">Add a social account</button></div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>About</h2>` +
-      `<label class="ext-field"><span>How you met</span><textarea name="how_met" rows="2" maxlength="2000" placeholder="Climbing gym, spring 2021">${escape(p.how_met || "")}</textarea></label>` +
+      `<label class="ext-field"><span>How you met</span><textarea name="how_met" rows="2" maxlength="2000" placeholder="e.g. climbing gym, spring 2021">${escape(p.how_met || "")}</textarea></label>` +
       `<div class="ext-row">` +
-        field("close_kind", "What they are to you", p.close?.kind, "text", " maxlength=\"60\" placeholder=\"Climbing partner\"") +
-        field("close_since", "Since", p.close?.since, "text", " maxlength=\"10\" placeholder=\"2021\"") +
+        field("close_kind", "What they are to you", p.close?.kind, "text", " maxlength=\"60\" placeholder=\"e.g. climbing partner\"") +
+        field("close_since", "Since", p.close?.since, "text", " maxlength=\"10\" placeholder=\"e.g. 2021\"") +
       `</div>` +
       `<label class="ext-field"><span>About the two of you</span><textarea name="close_summary" rows="4" maxlength="20000">${escape(p.close?.summary || "")}</textarea></label>` +
       (others.length ? `<label class="ext-field"><span>Introduced by</span><select name="introduced_by">${personOptions(p.introduced_by, "No one")}</select></label>` : "") +
@@ -639,8 +648,8 @@ function editPage(record, everyone, draft) {
         field("job", "Job", p.job, "text", " maxlength=\"120\"") +
         field("company", "Company", p.company, "text", " maxlength=\"120\"") +
       `</div>` +
-      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", p.tags || [], { placeholder: "family" })}</label>` +
-      `<label class="ext-field"><span>Food</span><textarea name="food" rows="2" maxlength="1000" placeholder="Vegetarian, allergic to peanuts, loves dumplings">${escape(p.food || "")}</textarea></label>` +
+      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", p.tags || [], { placeholder: "e.g. family" })}</label>` +
+      `<label class="ext-field"><span>Food</span><textarea name="food" rows="2" maxlength="1000" placeholder="e.g. vegetarian, allergic to peanuts, loves dumplings">${escape(p.food || "")}</textarea></label>` +
       `<label class="ext-field ext-inline-field"><span>Get in touch every</span><input type="number" name="stay_in_touch_days" value="${escape(p.stay_in_touch_days ?? "")}" min="1" max="365" step="1" aria-label="Days between getting in touch"><span>days</span></label>` +
     `</section>` +
     `<section class="ext-form-section"><h2>People they know</h2>` +
@@ -653,13 +662,13 @@ function editPage(record, everyone, draft) {
     `</section>` +
     `<section class="ext-form-section"><h2>Pets</h2>` +
       pets.map((pet, i) =>
-        `<div class="ext-repeat"><input type="text" name="pet_name[]" value="${escape(pet.name)}" placeholder="Biscuit" maxlength="60" aria-label="Pet's name">` +
-        `<input type="text" name="pet_kind[]" value="${escape(pet.kind || "")}" placeholder="dog" maxlength="40" aria-label="What kind of animal">${remove("pet_remove", i, "this pet")}</div>`).join("") +
+        `<div class="ext-repeat"><input type="text" name="pet_name[]" value="${escape(pet.name)}" placeholder="Name, e.g. Biscuit" maxlength="60" aria-label="Pet's name">` +
+        `<input type="text" name="pet_kind[]" value="${escape(pet.kind || "")}" placeholder="Kind, e.g. dog" maxlength="40" aria-label="What kind of animal">${remove("pet_remove", i, "this pet")}</div>`).join("") +
       `<div><button class="btn small" name="op" value="pet_add">Add a pet</button></div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Other dates</h2>` +
       dates.map((d, i) =>
-        `<div class="ext-repeat"><input type="text" name="date_label[]" value="${escape(d.label)}" placeholder="Anniversary" maxlength="60" aria-label="What the date is">` +
+        `<div class="ext-repeat"><input type="text" name="date_label[]" value="${escape(d.label)}" placeholder="What it is, e.g. anniversary" maxlength="60" aria-label="What the date is">` +
         `${dateInput("date_value[]", d.date, escape(d.label || "Date"), "date_no_year[]", String(i))}${remove("date_remove", i, "this date")}</div>`).join("") +
       `<div><button class="btn small" name="op" value="date_add">Add a date</button></div>` +
     `</section>` +
@@ -839,9 +848,11 @@ aquamarine.views.register({
       if (sub === "edit") return editPage(record, everyone, drafts.get(path));
       if (sub === "delete") return deletePage(record);
       const tab = TAB_PATHS.has(sub) ? sub : "";
-      const [interactions, gifts, debts] = await Promise.all([
-        aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } }), giftsFor(id), forPerson(DEBTS, id)
+      const [interactions, gifts, debts, info] = await Promise.all([
+        aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } }), giftsFor(id), forPerson(DEBTS, id),
+        aquamarine.workspace.info().catch(() => null)
       ]);
+      currency = info?.currency ?? null;
       const counts = { gifts: gifts.filter((g) => g.data.status === "idea").length, money: debts.filter((d) => !d.data.settled).length };
       const shown = notice ? `<p class="ext-notice" role="status">${escape(notice)}</p>` : "";
       notice = "";

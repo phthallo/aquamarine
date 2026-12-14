@@ -63,7 +63,7 @@ fn create(env: &Env) -> Outcome {
     child.same("/parent_id", resp.at("/id").clone())?;
     ws.post(
         "/tasks",
-        json!({ "title": " ", "priority": 7, "duration_minutes": 0, "recurrence": "yearly",
+        json!({ "title": " ", "priority": 7, "duration_minutes": 0, "recurrence": "FREQ=DAILY;COUNT=3",
             "board_column": 9, "record_refs": ["not a ref"] }),
     )?
     .refused(

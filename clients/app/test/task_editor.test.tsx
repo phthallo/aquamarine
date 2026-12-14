@@ -146,6 +146,28 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
   });
 
+  it("closes without asking after only subtask changes, which saved as they were made", async () => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },
+      { id: "t2", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" }
+    ];
+    const { server, dialog, closed } = await open({ id: "t1" }, { tasks });
+    await wait(10);
+    const socks = q(dialog, ".subtasks .subtask-title");
+    socks.value = "Wool socks";
+    socks.dispatchEvent(new Event("change", { bubbles: true }));
+    const add = q(dialog, "#task-subtask");
+    type(add, "Charger");
+    add.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+    await wait(10);
+    expect(request(server, "POST", "/tasks").body).toMatchObject({ title: "Charger", parent_id: "t1" });
+
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }));
+    await wait(0);
+    expect(document.querySelector(".confirm")).toBeNull();
+    expect(await closed).toBeNull();
+  });
+
   it("sets a repeat to count from completion", async () => {
     const tasks = [{ id: "t1", title: "Water the fig", status: "inbox", position: 1, tags: [], recurrence: "weekly" }];
     const { server, dialog } = await open({ id: "t1" }, { tasks });
@@ -156,12 +178,34 @@ describe("task editor", () => {
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ repeat_from_completion: true });
   });
 
+  it("saves a custom repeat as a rule and reopens it on Custom", async () => {
+    const tasks = [{ id: "t1", title: "Pay rent", status: "inbox", position: 1, tags: [], due_on: "2026-12-14" }];
+    const { server, dialog } = await open({ id: "t1" }, { tasks });
+    button(dialog, "Repeat").click();
+    type(q<HTMLSelectElement>(dialog, "#task-recurrence"), "custom");
+    const every = q<HTMLInputElement>(dialog, "#task-repeat-interval");
+    every.value = "3";
+    every.dispatchEvent(new Event("change", { bubbles: true }));
+    expect([...q<HTMLSelectElement>(dialog, "#task-repeat-ends").options].map((o) => o.value)).toEqual(["never", "until"]);
+    submit(dialog);
+    await wait(10);
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ recurrence: "FREQ=WEEKLY;INTERVAL=3" });
+  });
+
+  it("counts a due date's reminder back from the workspace's work start", async () => {
+    const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], due_on: "2026-12-18" }];
+    const { dialog } = await open({ id: "t1" }, { tasks, preferences: { work_start: "18:00" } });
+    button(dialog, "Reminder").click();
+    type(q<HTMLSelectElement>(dialog, "#task-reminder"), "0");
+    expect(q<HTMLSelectElement>(dialog, "#task-reminder").selectedOptions[0].textContent).toBe("At 18:00 on Fri 18 Dec");
+  });
+
   it("adds a reminder from the Add row and removes it again", async () => {
     const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], scheduled_at: "2026-11-20T04:15:00.000Z" }];
     const { server, dialog } = await open({ id: "t1" }, { tasks });
     button(dialog, "Reminder").click();
     type(q<HTMLSelectElement>(dialog, "#task-reminder"), "15");
-    expect(q<HTMLSelectElement>(dialog, "#task-reminder").selectedOptions[0].textContent).toBe("15 min before");
+    expect(q<HTMLSelectElement>(dialog, "#task-reminder").selectedOptions[0].textContent).toBe("At 15:00 on Fri 20 Nov · 15 min before");
     submit(dialog);
     await wait(10);
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ reminder_minutes: 15 });

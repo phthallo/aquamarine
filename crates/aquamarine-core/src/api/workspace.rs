@@ -37,7 +37,19 @@ pub struct User {
     pub name: String,
     pub email_address: String,
     pub ai_enabled: bool,
+    /// Whether this person agreed to send crash reports: "granted",
+    /// "declined", or none when not asked yet.
+    #[serde(default)]
+    pub diagnostics_consent: Option<String>,
+    /// Whether this person runs the server and may open its stats page.
+    /// Only the app's own sessions are told.
+    #[serde(default)]
+    pub operator: bool,
 }
+
+/// The wording version of the crash report question. Raise it when the
+/// question's text changes, so a stored answer names the text it answered.
+pub const DIAGNOSTICS_CONSENT_VERSION: i32 = 1;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Account {

@@ -12,6 +12,11 @@ export const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_I
 // its own folder access (`androidFs`).
 export const inTauriMobile = () => inTauri() && /Android/.test(navigator.userAgent);
 
+// Which build this is, sent with each request so the server can count
+// active people by platform.
+export const clientKind = (): "web" | "desktop" | "android" =>
+  inTauriMobile() ? "android" : inTauri() ? "desktop" : "web";
+
 // A browser keeps reload, print, new window and the tab keys for itself, so
 // the app binds Mod+R, P, N, T, W, Tab and the digits only on the desktop.
 export const desktopKeys = () => inTauri() && !inTauriMobile();

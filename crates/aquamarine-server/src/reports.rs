@@ -39,6 +39,8 @@ pub(crate) struct Week {
     /// Project name, task minutes, task count; most minutes first.
     pub by_project: Vec<(String, i64, usize)>,
     pub flow_efficiency: i64,
+    /// Sessions started this week that were never ended, so not counted.
+    pub unended: i64,
 }
 
 impl Week {
@@ -55,7 +57,10 @@ impl Week {
     }
 
     pub fn empty(&self) -> bool {
-        self.sessions.is_empty() && self.completed.is_empty() && self.runs.is_empty()
+        self.sessions.is_empty()
+            && self.completed.is_empty()
+            && self.runs.is_empty()
+            && self.unended == 0
     }
 }
 
@@ -176,7 +181,21 @@ pub(crate) async fn week(
         ((flow_seconds / 60.0) / work_minutes as f64 * 100.0).round() as i64
     };
 
+    // One still within its planned time is running, not left.
+    let unended: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM focus_sessions WHERE account_id = $1 AND ended_at IS NULL \
+         AND started_at BETWEEN $2 AND $3 \
+         AND started_at + make_interval(mins => planned_minutes) < $4",
+    )
+    .bind(ws.account_id)
+    .bind(from)
+    .bind(to)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+
     Ok(Week {
+        unended,
         start,
         sessions,
         completed,

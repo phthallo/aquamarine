@@ -20,6 +20,24 @@ import { render } from "../markdown";
 
 const DEBOUNCE = 250;
 
+// The page's line around the match: the server's, or from the body on this
+// device (sealed notes are searched here). Cut as views.rs `snippet` does.
+function snippetOf(page: SearchResults["pages"][number], query: string) {
+  if (page.snippet || !page.body || !query) return page.snippet ?? "";
+  const text = page.body.split(/\s+/).filter(Boolean).join(" ");
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0) return "";
+  const start = Math.max(0, at - 40);
+  const end = Math.min(text.length, at + query.length + 80);
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+// The line with each place the query occurs in bold.
+function Snippet(props: { text: string; query: string }) {
+  const parts = () => props.text.split(new RegExp(`(${props.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "i"));
+  return <span class="snippet"><For each={parts()}>{(part, i) => (i() % 2 ? <b>{part}</b> : part)}</For></span>;
+}
+
 // The chip menu's words for switching a filter to `f`, its opposite.
 function oppositeWords(f: SearchFilters, key: FilterKey) {
   if (key === "tag") return `${f.tag!.not ? "Exclude" : "Include"} #${f.tag!.name}`;
@@ -36,12 +54,13 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const [searching, setSearching] = createSignal(false);
   const [answer, setAnswer] = createSignal<Answer | null>(null);
   const [asking, setAsking] = createSignal(false);
-  const [notSetUp, setNotSetUp] = createSignal(false);
   const [filters, setFilters] = createSignal<SearchFilters>({});
   const store = useStore(props.store);
   // Fetched again when the server is back after being offline.
-  const [askSettings] = createResource(() => !store().offline || null, () => props.store.api.askSettings().catch(() => null));
-  const canAsk = () => !notSetUp() && !!askSettings()?.ai_enabled && !!askSettings()?.key_set;
+  const [askSettings, { refetch: refetchAsk }] = createResource(() => !store().offline || null, () => props.store.api.askSettings().catch(() => null));
+  const canAsk = () => !!askSettings()?.ai_enabled && !!askSettings()?.answering;
+  // With Use AI on and no model of their own, the member is told where to add one.
+  const needsModel = () => !!askSettings()?.ai_enabled && !askSettings()?.answering;
   const tags = () => {
     const names = new Set<string>();
     for (const t of store().tasks.values()) for (const name of t.tags || []) names.add(name);
@@ -94,7 +113,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       setAnswer(await props.store.api.ask(q));
     } catch (e) {
       setAnswer(null);
-      if (e instanceof ApiError && e.status === 403) setNotSetUp(true);
+      // Use AI was turned off, or the model removed, since the page opened.
+      if (e instanceof ApiError && e.status === 403) refetchAsk();
       else { retry = ask; setError(errorText(e)); }
     } finally {
       setAsking(false);
@@ -152,27 +172,27 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         <DropdownMenu>
           <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}><Plus size={14} />Filter</DropdownMenuTrigger>
           <DropdownMenuContent>
-            <DropdownMenuSub overlap gutter={4}>
+            <DropdownMenuSub gutter={4}>
               <DropdownMenuSubTrigger>Type</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <For each={FAMILIES}>{(kind) => <DropdownMenuItem onSelect={() => set({ kind })}>{familyWords(kind)}</DropdownMenuItem>}</For>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             <Show when={tags().length}>
-              <DropdownMenuSub overlap gutter={4}>
+              <DropdownMenuSub gutter={4}>
                 <DropdownMenuSubTrigger>Tag</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent class="max-h-[50vh] overflow-y-auto">
                   <For each={tags()}>{(name) => <DropdownMenuItem onSelect={() => set({ tag: { name, not: false } })}>#{name}</DropdownMenuItem>}</For>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
             </Show>
-            <DropdownMenuSub overlap gutter={4}>
+            <DropdownMenuSub gutter={4}>
               <DropdownMenuSubTrigger>Changed</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <For each={UPDATED}>{(updated) => <DropdownMenuItem onSelect={() => set({ updated })}>{updatedWords(updated)}</DropdownMenuItem>}</For>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            <DropdownMenuSub overlap gutter={4}>
+            <DropdownMenuSub gutter={4}>
               <DropdownMenuSubTrigger>Task status</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <DropdownMenuItem onSelect={() => set({ status: "open" })}>Open tasks</DropdownMenuItem>
@@ -183,8 +203,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <Show when={notSetUp()}>
-        <p class="empty">Answers in search need a key. Add one under <a href="#/settings/models-and-tools/search-answers">Settings, Search answers</a>.</p>
+      <Show when={needsModel() && query().trim()}>
+        <p class="hint">Set up a model to get answers. <a href="#/settings/models-and-tools/models">Settings, Models</a></p>
       </Show>
       <Show when={error()}><LoadState error={error()} retry={() => retry()} /></Show>
       <Show when={answer()}>{(a) => (
@@ -209,14 +229,20 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>
                 <For each={r().pages}>{(p) => (
-                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, p.title)} />
+                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, p.title)}
+                    title={<Show when={snippetOf(p, r().query)} fallback={p.title}>{(line) => <><span class="name">{p.title}</span><Snippet text={line()} query={r().query} /></>}</Show>} />
                 )}</For>
               </section>
             </Show>
             <Show when={r().tasks.length}>
               <section class="section">
                 <h2>Tasks <span class="count">{r().tasks.length}</span></h2>
-                <For each={r().tasks}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
+                <For each={r().tasks}>{(t) => (
+                  <>
+                    <TaskRow store={props.store} task={t} showDue showParent />
+                    <Show when={t.snippet}>{(line) => <p class="task-snippet"><Snippet text={line()} query={r().query} /></p>}</Show>
+                  </>
+                )}</For>
               </section>
             </Show>
             <Show when={r().projects.length}>

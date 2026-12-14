@@ -18,7 +18,9 @@
       "id": "00000000-0000-4000-8000-000000000002",
       "name": "Kim",
       "email_address": "kim@example.com",
-      "ai_enabled": true
+      "ai_enabled": true,
+      "diagnostics_consent": null,
+      "operator": false
     },
     "account": {
       "id": "00000000-0000-4000-8000-000000000003",
@@ -55,8 +57,6 @@
         "double_click_ms": 225,
         "custom_css": "",
         "custom_css_in_extensions": false,
-        "ai_enabled": true,
-        "ai_model": "claude-sonnet-4-5",
         "task_filter": {},
         "layout": {},
         "today_dashboard": {},
@@ -67,7 +67,8 @@
         "extensions": {},
         "journal_sweep": "18:00",
         "journal_swept_on": "",
-        "workflow_fallback": {}
+        "workflow_fallback": {},
+        "ask_model": ""
       }
     },
     "accounts": [

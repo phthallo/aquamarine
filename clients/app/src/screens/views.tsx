@@ -147,7 +147,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     <>
       <Show when={!props.compact}>
         <header ref={head}>
-          <h1>{props.title || "Lists"}</h1>
+          {/* A project's list is titled as its tab is (workspace.tsx tabName). */}
+          <h1>{props.title || (filter().project_id ? store().projects.get(String(filter().project_id))?.name : "") || "Lists"}</h1>
           <div class="actions">
             <Show when={!narrow()}><ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} /></Show>
             <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>

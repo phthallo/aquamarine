@@ -40,6 +40,7 @@ const RELATION: Record<string, string> = { centre: "this note", out: "a link out
 
 function describe(node: GraphNode) {
   if (node.kind === "missing") return `${node.label}, not created yet`;
+  if (node.gone) return `${node.label}, not found`;
   if (node.side === "centre") return `${node.label}, ${RELATION.centre}`;
   return `${node.label}, ${node.both ? "linked both ways" : RELATION[node.side]}`;
 }
@@ -149,7 +150,7 @@ export function LinkGraph(props: LinkGraphProps) {
             const Icon = nodeIcon(props.store, p.node);
             const page = p.node.kind === "note" ? p.node.id : null;
             return (
-              <a href="#" ref={(el) => refs.set(p.node.id, el)} class={`gnode ${p.node.kind} ${p.node.side}`}
+              <a href="#" ref={(el) => refs.set(p.node.id, el)} class={`gnode ${p.node.kind} ${p.node.side}${p.node.gone ? " gone" : ""}`}
                 style={{ left: `${p.x - p.r}px`, top: `${p.y - p.r}px`, width: `${2 * p.r}px`, height: `${2 * p.r}px` }}
                 tabindex={focusable() === p.node.id ? 0 : -1} title={p.node.label} aria-label={describe(p.node)}
                 onFocus={() => setCurrent(p.node.id)} onClick={(e) => activate(e, p.node)} onKeyDown={(e) => onKey(e, p)}

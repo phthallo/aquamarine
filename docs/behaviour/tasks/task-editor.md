@@ -68,7 +68,7 @@ These fields show only once they hold a value or are picked from the "Add" row u
 |---|---|---|
 | Subtasks | List and "Subtask" field | [Subtasks](subtasks.md). |
 | Tags | Text with suggestions | Placeholder "Tags"; comma separated. |
-| Repeat | Drop-down | "Does not repeat", "Every day", "Every weekday", "Every week", "Every month"; with a rule, a "Count from completion" check box ([recurrence](recurrence.md)). |
+| Repeat | Drop-down | "Does not repeat", "Every day", "Every weekday", "Every week", "Every month", "Every year", "Custom…" (which shows the repeat form); with a rule, a "Count from completion" check box ([recurrence](recurrence.md)). |
 | Note | Note picker | Links a note; the "New" choice makes a note with the task's title. |
 | Links | Record picker, label "Linked" | Links to other records; "Linked from" lists records that link here. |
 | Location | Text with suggestions | Placeholder "Location". |

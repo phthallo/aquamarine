@@ -80,6 +80,7 @@ const HIDDEN: &[&str] = &[
     "record_refs",
     "series_id",
     "source_anchor",
+    "source_text",
 ];
 
 const A_TIME: &str = "A date and time, such as 2026-12-08T09:00";

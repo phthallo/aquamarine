@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 const COMMANDS: &[&str] = &[
     "open_workspace_folder",
     "first_instance",
+    "crash_pending",
     "create_workspace_folder",
     "keep_workspace_folder",
     "forget_workspace_folder",

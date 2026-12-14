@@ -90,7 +90,7 @@ function AskField(props: { placeholder: string; busy: boolean; send: (text: stri
 
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
 // and open above it.
-export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; history?: [Accessor<boolean>, (open: boolean) => void] }) {
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
@@ -108,7 +108,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
             <For each={earlier()}>{(run) => (
               <div class="ai-run">
                 <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief />
+                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief narrow={!!props.narrow} />
               </div>
             )}</For>
           </div>
@@ -117,7 +117,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
       <Show when={runs().at(-1)}>{(run) => (
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief narrow={!!props.narrow} />
           <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), collectContext(props.route(), false), props.thread.id)} />
         </div>
       )}</Show>
@@ -197,15 +197,18 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     const cached = found.get(t.id);
     if (cached && cached.key === key && (!held || held.isConnected) && cached.els.every((e) => e.isConnected)) return held?.isConnected ? [held, ...cached.els.filter((e) => e !== held)] : cached.els;
     const content = document.querySelector(".content") || document.body;
+    // A record's row in the sidebar is never a target: a card there sits
+    // far from the change, so without one in the page it waits by the pill.
+    const onPage = (selector: string) => [...document.querySelectorAll(selector)].find((e) => outsideAi(e) && !e.closest(".side"));
     const out: Element[] = [];
     if (held?.isConnected) out.push(held);
     else if (t.anchor) {
-      const el = [...document.querySelectorAll(t.anchor)].find(outsideAi);
+      const el = onPage(t.anchor);
       if (el) out.push(el);
     }
     for (const selector of t.also || []) {
       if (out.length >= MAX_WIRES) break;
-      const el = [...document.querySelectorAll(selector)].find(outsideAi);
+      const el = onPage(selector);
       if (el && !out.includes(el)) out.push(el);
     }
     outer: for (const run of t.runs) for (const action of run.actions) {
@@ -532,7 +535,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       {/* A click on Allow or Not now ends this card's ask. */}
       <Show when={asking() && unsent()}><div class="ai-consent" onClick={() => setAsking(false)}><CaptureConsent store={props.store} /></div></Show>
       <div class="ai-card-body">
-        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} />
+        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} send={(text) => void send(text)} other={() => input.focus()} history={[historyOpen, setHistoryOpen]} narrow />
       </div>
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
@@ -593,6 +596,8 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
   return (
     <>
       <Show when={props.open}>
+        {/* Dims the page, which the box covers the top of. */}
+        <div class="ai-command-scrim" aria-hidden="true" />
         <section class="ai-command ai-convo" data-ai-ui role="dialog" aria-label="Ask AI" onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
           <AskField placeholder={ai().runs.length ? "Reply" : ai().thread.label ? `Ask about ${ai().thread.label}` : "Ask, or describe a change"} busy={ai().busy} send={send} onEscape={props.onClose} ref={(el) => { input = el; queueMicrotask(() => el.focus()); }} />
           <Show when={ai().runs.length || ai().busy || ai().error}>

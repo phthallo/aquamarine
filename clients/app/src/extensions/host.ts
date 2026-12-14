@@ -25,7 +25,7 @@ import { Api, ApiError, Superseded, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
 import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
 import type { LocalFs } from "../platform";
-import type { CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, Workflow } from "../types";
+import type { AiRun, CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, UndoLastResult, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
@@ -35,6 +35,7 @@ import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
 import { parseRule } from "../recurrence";
+import { workspaceCurrency } from "../currency";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -67,7 +68,7 @@ export interface Installed {
 
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
-export interface ViewEntry { extensionId: string; id: string; name: string; icon: string }
+export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
 // `saved` is the name written into the note when it must not be the title.
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
@@ -179,6 +180,13 @@ const pick = (value: unknown, keys: string[], what: string) => {
   return Object.fromEntries(keys.filter((k) => k in source).map((k) => [k, source[k]]));
 };
 const withoutBody = ({ body: _body, ...page }: Page) => page;
+// The server files a page under any page; an extension may file only under
+// an active folder.
+const folderId = (store: Store, value: unknown) => {
+  const folder = typeof value === "string" ? store.pages.get(value) : undefined;
+  if (folder?.kind !== "folder" || folder.archived_at) throw new Error("That isn't a folder.");
+  return folder.id;
+};
 
 export interface ProposedRecord { extension: string; collection: string; values: Record<string, unknown> }
 
@@ -941,7 +949,7 @@ export class ExtensionHost extends EventTarget {
         if (!KIND.test(id)) throw new Error("view id must be lowercase letters, digits and dashes");
         if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
         const icon = VIEW_ICONS.includes(String(d.icon)) ? String(d.icon) : "box";
-        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon });
+        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true });
       } else if (what === "command") {
         const id = str(d.id, "command id");
         if (!KIND.test(id)) throw new Error("command id must be lowercase letters, digits and dashes");
@@ -1363,14 +1371,17 @@ const HANDLERS: Record<string, Handler> = {
   "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
   async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
-    const a = pick(attrs, ["title", "body"], "note");
-    const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "");
+    const a = pick(attrs, ["title", "body", "parent_id"], "note");
+    const parent = a.parent_id == null ? null : folderId(this.store, a.parent_id);
+    const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "", parent);
     this.store.pages.set(page.id, page);
     this.store.changed();
     return page;
   },
   async "notes.update"(ext, [pageId, attrs]) {
-    const page = await ext.api.updatePage(id(pageId), pick(attrs, ["title", "body", "tag_names"], "changes"));
+    const a = pick(attrs, ["title", "body", "tag_names", "parent_id"], "changes");
+    if (a.parent_id != null) a.parent_id = folderId(this.store, a.parent_id);
+    const page = await ext.api.updatePage(id(pageId), a);
     this.store.pages.set(page.id, page);
     this.store.changed();
     return page;
@@ -1385,12 +1396,12 @@ const HANDLERS: Record<string, Handler> = {
     return task;
   },
   async "tasks.create"(ext, [attrs]) {
-    const a = pick(attrs, ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags"], "task");
+    const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "task"));
     str(a.title, "title");
     return this.adoptTask(await ext.api.createTask(a as Partial<Task>));
   },
   async "tasks.update"(ext, [taskId, attrs]) {
-    const a = pick(attrs, ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags"], "changes");
+    const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "changes"));
     return this.adoptTask(await ext.api.updateTask(id(taskId), a as Partial<Task>));
   },
   async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
@@ -1443,7 +1454,10 @@ const HANDLERS: Record<string, Handler> = {
     const uses: TagUse[] = await this.store.api.tagUses();
     return uses.filter((t) => t.uses > 0).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).map((t) => ({ name: t.name, count: t.uses }));
   },
-  "workspace.info"() { return { name: this.store.workspaceName, user: this.store.userName, timezone: this.store.pref("timezone") }; },
+  "workspace.info"() {
+    const timezone = this.store.pref("timezone");
+    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone) };
+  },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
   "workspace.view"() { return this.view?.() || NO_VIEW; },
   "workspace.open"(ext, [route]) {
@@ -1474,6 +1488,34 @@ const HANDLERS: Record<string, Handler> = {
     const found = await extensionWorkflow(this, ext, key);
     if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
     this.open?.(`settings/models-and-tools?workflow=${found.id}`);
+  },
+  // Newest first: an earlier change to a note a later one edited again is
+  // refused as edited since until the later one is undone. A change the
+  // server refuses, such as one whose note was edited since, is reported,
+  // not thrown.
+  async "workflows.undoLast"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.undoLast only works while one of the extension's commands or a view's action runs");
+    const found = await extensionWorkflow(this, ext, key);
+    if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
+    const result: UndoLastResult = { undone: 0, failed: [] };
+    const last = found.last_run;
+    if (!last) return result;
+    const runs: AiRun[] = await this.store.api.workflowRuns(found.id);
+    const run = runs.find((r) => r.id === last.id);
+    const actions = (run?.actions ?? []).filter((a) => a.status === "applied" && a.undoable).reverse();
+    for (const action of actions) {
+      try {
+        await this.store.api.undoAiAction(action.id);
+        result.undone++;
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        const noteId = typeof action.arguments?.id === "string" ? action.arguments.id : action.result?.id ?? null;
+        const title = (noteId && this.store.pages.get(noteId)?.title) || action.summary;
+        result.failed.push({ note_id: noteId, title, reason: e.message });
+      }
+    }
+    if (result.undone) void this.store.sync();
+    return result;
   },
   "settings.get"(ext) {
     try { return JSON.parse(this.store.read(`ext_settings:${this.store.accountId}:${ext.manifest.id}`) || "{}"); } catch { return {}; }
@@ -1573,7 +1615,10 @@ function workflowStatus(w: Workflow): ExtensionWorkflowStatus {
     enabled: w.enabled,
     runs_on: onDevice(w) ? "device" : "server",
     due: !!w.due,
-    last_run: w.last_run ? { at: w.last_run.at, status: w.last_run.status, error: w.last_run.error } : null,
+    last_run: w.last_run ? {
+      id: w.last_run.id, at: w.last_run.at, status: w.last_run.status, error: w.last_run.error,
+      changed: (w.last_run.changed ?? []).map((c) => ({ note_id: c.note_id, created: c.created })), undoable: !!w.last_run.undoable
+    } : null,
     waiting: w.waiting ?? 0
   };
 }
@@ -1601,6 +1646,15 @@ function tagOption(options: unknown): { tags?: string[] } {
   if (tags === undefined) return {};
   if (!Array.isArray(tags) || !tags.every((t) => typeof t === "string")) throw new Error("tags must be a list of strings");
   return { tags };
+}
+
+const TASK_FIELDS = ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags", "record_id"];
+// A task's `record_id` links it to one of the extension's own records, as
+// the "<extension>/<record id>" ref the task's links hold; null removes it.
+function taskAttrs(ext: Running, a: Record<string, unknown>) {
+  if (!("record_id" in a)) return a;
+  const { record_id: record, ...rest } = a;
+  return { ...rest, record_refs: record == null ? [] : [`${ext.manifest.id}/${id(record)}`] };
 }
 
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];

@@ -696,7 +696,8 @@ export function fakeServer(options = {}) {
       const known = repeat(state.pages, body);
       if (known) return json(known.ciphertext ? { ...known, body: null } : known);
       const sealed = body.ciphertext ? { ciphertext: body.ciphertext, key_version: body.key_version, title: null, body: null } : {};
-      const page = { id: body.id || `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed };
+      const tags = typeof body.tag_names === "string" ? { tags: body.tag_names.split(",").filter(Boolean) } : {};
+      const page = { id: body.id || `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed, ...tags };
       state.pages.push(page);
       return json(page, 201);
     }
@@ -846,6 +847,17 @@ export function fakeServer(options = {}) {
       if (run?.status === "running") run.status = "cancelled";
       return json(run || { id: cancelled[1], status: workflow.last_run.status, actions: [] });
     }
+    // Undoes a workflow run's applied change. An action's `undo_refused` is
+    // the server's 409, such as for a note edited since.
+    const undone = method === "POST" && path.match(/^\/ai\/actions\/([^/]+)\/undo$/);
+    if (undone) {
+      const action = Object.values(state.workflowRuns).flat().flatMap((r) => r.actions || []).find((a) => a.id === undone[1]);
+      if (!action) return json({ error: "Not found" }, 404);
+      if (action.status !== "applied" || !action.undoable) return json({ error: "This change cannot be undone.", action }, 409);
+      if (action.undo_refused) return json({ error: action.undo_refused, action }, 409);
+      Object.assign(action, { status: "undone", undoable: false });
+      return json(action);
+    }
     // Workflows. A run ends at once, and no next start is worked out.
     // `waiting_for_device` counts, across its runs, the changes a device applies by itself.
     const waitingForDevice = (/** @type {any} */ w) => (state.workflowRuns[w.id] || []).flatMap((r) => r.actions || []).filter((a) => a.auto_apply && a.status === "proposed").length;
@@ -858,7 +870,19 @@ export function fakeServer(options = {}) {
       return (w.conditions?.items ?? []).flatMap((/** @type {any} */ item, /** @type {number} */ i) => ("kind" in item ? (gone(item) ? [[i]] : [])
         : item.items.flatMap((/** @type {any} */ c, /** @type {number} */ j) => (gone(c) ? [[i, j]] : []))));
     };
-    const answer = (/** @type {any} */ w) => ({ ...w, conditions_gone: conditionsGone(w) });
+    // The last run's `changed` and `undoable`, from its applied changes (`run_changes`).
+    const lastRun = (/** @type {any} */ w) => {
+      const run = (state.workflowRuns[w.id] || []).find((r) => r.id === w.last_run?.id);
+      if (!run) return w.last_run;
+      const applied = (run.actions || []).filter((/** @type {any} */ a) => a.status === "applied");
+      const notes = new Map();
+      for (const a of applied) {
+        const id = a.arguments?.id ?? a.result?.id;
+        if (id && a.tool.startsWith("notes_")) notes.set(id, notes.get(id) || a.tool === "notes_create");
+      }
+      return { ...w.last_run, changed: [...notes].map(([note_id, created]) => ({ note_id, created })), undoable: applied.some((/** @type {any} */ a) => a.undoable) };
+    };
+    const answer = (/** @type {any} */ w) => ({ ...w, last_run: lastRun(w), conditions_gone: conditionsGone(w) });
     // Sets a workflow's `full_access_clients` and its writers' `full_access`.
     const trust = (/** @type {any} */ w, /** @type {string[]} */ ids) => {
       w.full_access_clients = [...new Set(ids)];

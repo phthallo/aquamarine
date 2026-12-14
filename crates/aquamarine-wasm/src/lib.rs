@@ -1,7 +1,9 @@
-//! The date phrase parser for clients/app/src/date_phrases.ts and the
-//! repeat rules for clients/app/src/recurrence.ts. Notes are parsed on the
+//! The date phrase parser for clients/app/src/date_phrases.ts, the
+//! repeat rules for clients/app/src/recurrence.ts and the crash report
+//! scrub for clients/app/src/crash_report.ts. Notes are parsed on the
 //! device, so their text never goes to the server for this. Offsets in and
 //! out are UTF-16 code units, as JavaScript strings count.
+use aquamarine_core::api::crash;
 use aquamarine_core::dates::{DateOrder, DatePhrase, phrases};
 use aquamarine_core::recurrence::{Freq, Rule};
 use chrono::{NaiveDate, Weekday};
@@ -167,6 +169,20 @@ pub fn recurrence_shifted(
     rule_of(freq, interval, days, until, count)
         .map_or(Value::Null, |r| rule_json(&r.shifted(by.into())))
         .to_string()
+}
+
+/// A crash report (crash_report.ts) cut down to what may be sent, by the
+/// rules the server applies again: the scrubbed report as JSON, or
+/// `{"error": why}` when it cannot be sent at all.
+#[wasm_bindgen]
+pub fn crash_scrub(report: &str) -> String {
+    let scrubbed = serde_json::from_str::<crash::CrashReport>(report)
+        .map_err(|e| e.to_string())
+        .and_then(crash::scrub);
+    match scrubbed {
+        Ok(report) => serde_json::to_string(&report).unwrap_or_default(),
+        Err(why) => json!({ "error": why }).to_string(),
+    }
 }
 
 fn day(text: &str) -> Option<NaiveDate> {

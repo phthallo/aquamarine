@@ -103,7 +103,14 @@ describe("settings sections", () => {
     // The menu's item runs once the menu has closed, which jsdom never
     // reports, so after the 400 ms fallback in ui/menu-defer. An earlier
     // menu stays in the document for the same reason; the open one is last.
+    // Run now and Stop are buttons on the row; the rest are in its menu.
     const pick = async (name: string, item: string) => {
+      const onRow = [...rowOf(el, name).querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === item);
+      if (onRow) {
+        onRow.click();
+        await wait(450);
+        return;
+      }
       const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
       trigger.focus();
       trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -1012,7 +1019,7 @@ describe("settings sections", () => {
       await answer("Keep running");
       expect(patches()).toEqual([]);
       // The menu just used stays in the document under jsdom.
-      expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Run now", "Edit", "Pause"]);
+      expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Edit", "Pause"]);
       await answer("Pause");
       expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ enabled: false }]);
     } finally {
@@ -1061,7 +1068,7 @@ describe("settings sections", () => {
       const timed = { ...saved, starts: [daily()] };
       const run = (status: string, more = {}) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0, ...more });
       const overloaded = "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts";
-      const { pick, hint } = await workflows({
+      const { el, pick, hint } = await workflows({
         workflows: [
           { ...timed, id: "n1", name: "New", next_run_at: at(8, 7) },
           { ...timed, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
@@ -1083,6 +1090,9 @@ describe("settings sections", () => {
         "1,284 changes to review · every day at 07:00 · next tomorrow at 07:00",
         "Paused after 3 failures"
       ]);
+      // The runs list, where the changes are reviewed, opens from "Review".
+      const runsButton = (name: string) => [...rowOf(el, name).querySelectorAll("button")].find((b) => b.getAttribute("aria-expanded") != null)!.textContent;
+      expect(["Ran", "Waiting"].map(runsButton)).toEqual(["Runs", "Review"]);
 
       await pick("New", "Pause");
       expect(hint("New")).toBe("Paused · every day at 07:00");
@@ -1095,10 +1105,10 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const running = { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 };
-      const { server, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", last_run: running }] });
+      const { server, el, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", last_run: running }] });
       const sent = (path: string) => server.state.requests.filter((r) => r.method === "POST" && r.path === path);
 
-      await pick("Long", "Run now");
+      expect([...rowOf(el, "Long").querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Run now");
       expect(sent("/workflows/s1/run")).toEqual([]);
 
       await pick("Long", "Stop");
@@ -1107,6 +1117,24 @@ describe("settings sections", () => {
 
       await pick("Long", "Run now");
       expect(sent("/workflows/s1/run")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers examples while there are no workflows, and fills the form from the one picked", async () => {
+    vi.useFakeTimers();
+    try {
+      const { el, wait, form, field, inCard } = await workflows({ workflows: [] });
+      const examples = () => [...el.querySelectorAll<HTMLButtonElement>(".workflow-examples button")];
+      expect(examples().map((b) => b.textContent)).toEqual(["Morning list", "Friday review", "Sort new tasks"]);
+      examples()[0].click();
+      await wait();
+      expect(field("Name").value).toBe("Morning list");
+      expect(field<HTMLTextAreaElement>("Instructions").value).toBe("List today's tasks and events in today's daily note.");
+      expect(inCard("Start 1", "Start").value).toBe("schedule");
+      expect(form().querySelector<HTMLInputElement>("input[type=time]")!.value).toBe("07:00");
+      expect(examples()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -1669,10 +1697,16 @@ describe("settings sections", () => {
     button(el, "Add webhook").click();
     const form = el.querySelector<HTMLFormElement>("form:has(#webhook-url)")!;
     type(form.querySelector("#webhook-url")!, "https://hooks.example.com/a");
+    // Every event starts ticked; untick notes being deleted.
+    const notes = form.querySelector<HTMLElement>("[role=group][aria-label=Notes]")!;
+    [...notes.querySelectorAll("label")].find((l) => l.textContent === "Deleted")!.querySelector("input")!.click();
     submit(form);
     await tick();
     expect(el.querySelector(".token")!.textContent).toBe("secret-w1");
-    expect(server.state.requests.find((r) => r.path === "/settings/webhooks" && r.method === "POST")!.body.events).toHaveLength(6);
+    expect(server.state.requests.find((r) => r.path === "/settings/webhooks" && r.method === "POST")!.body.events).toEqual([
+      "task.created", "task.updated", "task.completed", "task.deleted", "page.created", "page.updated",
+      "calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "routine_run.finished", "focus_session.finished"
+    ]);
   });
 
   it("shows what an import will do and sends nothing until it is confirmed", async () => {

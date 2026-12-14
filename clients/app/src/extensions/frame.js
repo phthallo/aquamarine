@@ -271,7 +271,8 @@ function combo(input, suggest, choose) {
   return list;
 }
 
-function notePicker(input, suggest) {
+// `kind`: "note" offers notes, "folder" offers folders.
+function notePicker(input, suggest, kind) {
   var doc = input.ownerDocument;
   var hidden = doc.createElement("input");
   hidden.type = "hidden";
@@ -287,7 +288,7 @@ function notePicker(input, suggest) {
   if (input.required) visible.setAttribute("aria-required", "true");
   var wrap = doc.createElement("div");
   wrap.className = "ext-combo";
-  var list = combo(visible, (text) => suggest("note", text, []), (o) => { hidden.value = o.value; visible.value = o.label; });
+  var list = combo(visible, (text) => suggest(kind, text, []), (o) => { hidden.value = o.value; visible.value = o.label; });
   // Typing over a chosen page clears it until another is picked.
   visible.addEventListener("input", () => { hidden.value = ""; });
   if (input.required) {
@@ -295,7 +296,7 @@ function notePicker(input, suggest) {
       if (hidden.value) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      visible.setCustomValidity("Pick a page");
+      visible.setCustomValidity(kind === "folder" ? "Pick a folder" : "Pick a page");
       visible.reportValidity();
     }, { capture: true });
     visible.addEventListener("input", () => visible.setCustomValidity(""));
@@ -447,7 +448,7 @@ function recordPicker(input, suggest) {
 function enhancePickers(root, suggest) {
   root.querySelectorAll("input[data-picker]").forEach((input) => {
     if (!input.name) return;
-    if (input.dataset.picker === "note") notePicker(input, suggest);
+    if (input.dataset.picker === "note" || input.dataset.picker === "folder") notePicker(input, suggest, input.dataset.picker);
     else if (input.dataset.picker === "tags") tagPicker(input, suggest);
     else if (input.dataset.picker === "records") recordPicker(input, suggest);
   });
@@ -597,7 +598,7 @@ function confirmOf(el) {
     title,
     body: el.dataset.confirmBody || null,
     label: el.dataset.confirmLabel || null,
-    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger")
+    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger") || "confirmDanger" in el.dataset
   };
 }
 
@@ -675,9 +676,25 @@ export function runFrame(root, port, keys, own) {
     measure();
   };
 
+  // The submit button of a form the app is still acting on. A render
+  // replaces it; "idle" gives it back when the action ends without one.
+  var saving = null;
+  function idle() {
+    if (!saving) return;
+    saving.button.disabled = false;
+    saving.button.removeAttribute("aria-busy");
+    saving.button.textContent = saving.label;
+    saving = null;
+  }
+
   port.onMessage((m) => {
     if (!m || typeof m !== "object") return;
-    if (m.t === "render") render(String(m.html));
+    if (m.t === "render") {
+      saving = null;
+      root.parentElement?.classList.toggle("ext-wide", m.wide === true);
+      render(String(m.html));
+    }
+    else if (m.t === "idle") idle();
     else if (m.t === "style") { style(m); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;
@@ -747,6 +764,13 @@ export function runFrame(root, port, keys, own) {
     var form = e.target;
     if (!form.dataset.action) return;
     port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form) });
+    var button = e.submitter || form.querySelector("button[type=submit]");
+    if (!button) return;
+    idle();
+    saving = { button, label: button.textContent };
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    if (button.textContent === "Save") button.textContent = "Saving…";
   });
   // Dragging is the app's own; sortable lists use pointer events.
   root.addEventListener("dragstart", (e) => e.preventDefault());

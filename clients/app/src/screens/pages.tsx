@@ -25,6 +25,26 @@ import { noteDay } from "../suggestions";
 import { aiSuggestionsOn, noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
 import { PRESETS, readValuesSpec, writeValuesSpec, type ValuesSpec } from "../line_values/ai_values";
 import { askValuesSpec } from "../line_values/values_dialog";
+import { calculate, deviceLocale } from "../line_values/calc";
+import { currencyRates } from "../line_values/rates";
+import { sumsOn } from "../line_values/setting";
+
+const READER_LOCALE = deviceLocale();
+
+// The body with each sum the editor answers after its trailing "=" (such as
+// "3 * 12.50 =") written out, so reading mode shows the same results.
+// Lines in code fences and headings are left as they are.
+function withSums(body: string) {
+  if (!sumsOn()) return body;
+  const opts = { today: isoDate(new Date()), rates: currencyRates(), locale: READER_LOCALE, order: null };
+  let fenced = false;
+  return body.split("\n").map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    if (fenced || /^\s*#/.test(line) || !/=\s*$/.test(line)) return line;
+    const calc = calculate(line, opts);
+    return calc?.ghost ? `${line.trimEnd()} ${calc.value.text}` : line;
+  }).join("\n");
+}
 import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -661,7 +681,7 @@ function PageEditor(props: PageViewProps) {
           </div>
         )}
       </Show>
-      <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
+      <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} reading={mode() === "read"} />}</Show>
       <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
@@ -756,7 +776,9 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
         </Show>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
-        <DropdownMenuCheckboxItem checked={!!props.store.pages.get(props.pageId)?.template} onChange={(on: boolean) => setTemplate(props.store, props.pageId, on)}>Use as template</DropdownMenuCheckboxItem>
+        <Show when={props.store.pages.get(props.pageId)?.template} fallback={<DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, true)}>Use as template</DropdownMenuItem>}>
+          <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, false)}>Stop using as template</DropdownMenuItem>
+        </Show>
         <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
@@ -915,7 +937,7 @@ function propDate(value: string) {
 function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([, v]) => v.trim());
-  const html = () => { const target = store().linkResolver(); return render(props.body, { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
+  const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
 

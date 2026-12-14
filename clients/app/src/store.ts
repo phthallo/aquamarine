@@ -367,6 +367,15 @@ export class Store extends EventTarget {
     if (on) void this.ai.loadProposals();
     this.changed();
   }
+  // Per person: null until they answer the crash report question.
+  get diagnosticsConsent() { return this._me?.user?.diagnostics_consent ?? null; }
+  // True for the people who run this server, who may open Server stats.
+  get operator() { return !!this._me?.user?.operator; }
+  async setDiagnosticsConsent(consent: "granted" | "declined") {
+    const me = await this.api.setDiagnosticsConsent(consent);
+    if (this._me) this._me = { ...this._me, user: { ...this._me.user, diagnostics_consent: me.user.diagnostics_consent ?? consent } };
+    this.changed();
+  }
   ai = new AiSession(this);
   captureChat = new CaptureChat(this);
   attachments = new Attachments({
@@ -1559,6 +1568,12 @@ export class Store extends EventTarget {
     }
     // Not awaited: applying one may itself wait for a refresh.
     if (!this.error) void this.ai.applyWaiting();
+  }
+
+  // Whether this workspace's notes are end-to-end encrypted, as far as the
+  // keys loaded so far tell.
+  get pagesSealed() {
+    return !!loadedKeys(this)?.encrypted(CORE, "pages");
   }
 
   // Whether this device can encrypt a note right now, from the keys already
@@ -3104,6 +3119,15 @@ export class Store extends EventTarget {
     const sealing = this.api.sealing!;
     const arg = (key: string) => { const value = action.arguments[key]; return typeof value === "string" ? value : ""; };
     if (action.tool === "notes_create") {
+      // Only a workflow's change has a workflow_name, and every workflow
+      // run is unattended. The server cannot read these titles to refuse it.
+      const title = arg("title").trim();
+      if (action.workflow_name && title) {
+        await this._encryptedLoad;
+        if (this.pageList.some((p) => p.body == null && !p.locked)) await this.loadEncryptedBodies(generation);
+        this.current(generation);
+        if (this.pageByTitle(title)) throw new ApiError(422, `A note called "${title}" already exists. Add to it instead.`, { final: true });
+      }
       const tags = action.arguments.tags;
       const names = Array.isArray(tags) ? tags.filter((t): t is string => typeof t === "string") : [];
       return { ...(await sealing.note(crypto.randomUUID(), arg("title"), arg("body"), names)), created: true };
