@@ -20,7 +20,7 @@ stateDiagram-v2
     Gate --> Profile: new identity
     Gate --> Workspaces: no workspace chosen
     Gate --> Folder: desktop, workspace has no folder
-    Gate --> Onboarding: new workspace
+    Gate --> Onboarding: new workspace, or member who just joined
     Gate --> Shell: all of the above settled
     Shell --> Waiting: click on a sidebar entry or link
     Waiting --> Shell: window ends (current tab shows it)
@@ -37,7 +37,7 @@ stateDiagram-v2
 3. Profile (a new identity, for example from GitHub, with no name yet).
 4. Choose a workspace (signed in, none chosen; one workspace is chosen automatically).
 5. Choose a workspace folder (desktop app only, when this workspace has no folder on this device).
-6. Onboarding (a workspace that has not finished onboarding).
+6. Onboarding (a workspace that has not finished onboarding, or a member who joined after it did and has not done or skipped their own two steps). Until the server's first answer says which, a loading screen shows in place of the app.
 7. The app.
 
 A gate is left only by completing it. Signing out or a 401 answer returns to the sign-in gate from anywhere; in the web app, which the server serves at `/<workspace>/app`, it sends the browser to the server's own sign-in page (`/session/new`) with the current screen as `return_to`, and a second loss within 30 seconds shows the client's own gate instead. Each gate has its own document under `start/`.

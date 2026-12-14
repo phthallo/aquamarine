@@ -6,6 +6,8 @@ Two short set-up flows follow sign-in. **Profile** asks a new identity for its n
 
 A workspace the user switched to from another in the same session gets the same steps, with the hours of the workspace they came from on "Welcome" and "Back to <workspace>" in place of "Sign out".
 
+A member who joins a workspace that has already finished onboarding gets only the steps that are theirs: "Connect your model", then the four questions. The last question's "Next" or "Skip" finishes and opens Today. "Skip setup and go to Today" skips both steps. Nothing they do changes the workspace's hours, look, projects or saved step.
+
 Profile creation makes the user's first workspace, named by the "Workspace name" field ("<name>'s workspace" when the server gets a blank one), and adds the user to every workspace they were invited to. There is no invitation screen at this point. A user who already has a profile accepts or declines invitations later in the "Workspaces" dialog ([workspaces](workspaces.md)).
 
 ## The simple case
@@ -48,7 +50,7 @@ stateDiagram-v2
 - "Connect your model": two cards, "Skip for now" ("Four questions, each answer kept as typed.", chosen at first) and "Connect a model" ("Asks one follow-up per answer and adds short facts. Remove any."), which opens "Model" and "API key" with "Only you can use this key." A user who already has "Use AI" on with a model sees that model's name instead of the fields. "Next" with a new model turns "Use AI" on, adds the model and tests it; a refused key keeps the user on the step with the provider's message. Picking "Skip for now" later, or skipping setup, removes the model this step added and turns "Use AI" off again when this step turned it on.
 - The questions, one per screen, in this order: "What are you working on right now?", "What does a usual day hold?", "What do you keep losing track of?" and "Who do you deal with most?". Each has a text field (at most 2,000 characters), "Next", "Skip" and "Back", and four marks above it for the question reached. With a model, the first question also shows "Answers are sent to <host> to write follow-ups.", where the host is the model's. The last question has a link, "Bring a calendar, Todoist or notes", that opens in place the ways to bring things in that Settings already has: for an owner or admin, [calendar feeds](../calendar/feeds.md) and, when the server has Todoist credentials, a Todoist row with "Connect" ([connections](../settings/connections.md)); for everyone, the [Markdown import](../notes/import-and-export.md). What is brought in does not change the questions or the projects.
 - "Appearance": "Mode" (Light, Dark), the preset buttons under "Colours" and "Styles", and "Font" (Sans, Serif, Mono), with "Next" and "Back".
-- "Projects": a list of project fields (at most 80 characters each, at most 5 projects), each with a remove button labelled "Remove <name>", the button "Add project" while there are fewer than 5, with a model the "Drafted first tasks" it suggested, each with "Add" (pressed: "Added"), the switch "Add sample tasks and notes" (on by default), and "Open Today" with "Back".
+- "Projects": a list of project fields (at most 80 characters each, at most 5 projects), each with a remove button labelled "Remove <name>", the button "Add project" while there are fewer than 5, with a model the "Drafted first tasks" it suggested, each with "Add" (pressed: "Added"), the switch "Add sample tasks and notes" (on by default), for an owner or admin who answered at least one question the switch "Personal tab" (off at first), and "Open Today" with "Back". Turning "Personal tab" on installs the Personal extension from the server's index when it is not installed, then asks "Enable Personal?" with its question about what it may reach, as Settings does; cancelling leaves the switch off. Turning it off disables the extension.
 
 Every step has "Sign out", or "Back to <workspace>" after a switch from another workspace. Every step but "Projects" also has "Skip setup and go to Today". Every step after the first has "Back".
 
@@ -91,6 +93,7 @@ On profile a blank name (only spaces) shows "Enter your name." and sends nothing
 | Narrow window | The picture shows under the step's action, with Back, Skip setup and Sign out (or Back to the previous workspace) under the picture. | No effect. |
 | Switched to from another workspace in this session | Every step, as on a first run. "Welcome" starts with that workspace's hours (unless this one has saved its own). "Back to <workspace>" replaces "Sign out" while the user still belongs to it. | No effect. |
 | Reduced motion | What an answer adds shows in the picture without moving. | No effect. |
+| Joined a workspace that finished onboarding | Opens on "Connect your model"; no "Back" there. The first question shows "Your answers go to About me in Settings, which only you see." Neither the step reached nor the workspace's answers are sent. | The last question finishes. |
 
 ## Cancel and interrupt
 
@@ -112,7 +115,7 @@ The user is left on the same step, or past the gate.
 
 ## Interactions with other systems
 
-**Permissions.** Onboarding belongs to the workspace, not the member: any member who opens a workspace that was never onboarded sees it, and the server accepts its steps from any member. The answers to the four questions belong to the member who gave them.
+**Permissions.** Onboarding belongs to the workspace, not the member: any member who opens a workspace that was never onboarded sees it, and the server accepts its steps from any member. The answers to the four questions belong to the member who gave them. A member added to a workspace that finished onboarding owes their own steps: their membership is stored with `setup` `{"done": false}`, and `/me` answers `account.setup_pending: true` until they finish or skip. The same flag is on that workspace's entry in the workspace lists (`/me` `accounts`, sign-in answers) and on the answer to "Join", so the app opens the steps without first showing the main window. Members added before onboarding finished, and members from before this flag existed (`setup` `{}`), owe nothing.
 
 **Encryption.** None; workspaces start unencrypted.
 
@@ -130,7 +133,7 @@ The user is left on the same step, or past the gate.
 
 **Publishing.** None.
 
-**Extensions.** None.
+**Extensions.** The "Personal tab" switch on "Projects" installs and enables the Personal extension.
 
 **AI and MCP.** `POST /onboarding/follow_up` sends the member's answers so far to their model and answers one follow-up question for the question just answered (none when that question already has one) and the facts its answers give. `POST /onboarding/draft_tasks` sends the answers, follow-ups, facts, project names and any titles the client includes, and answers at most 5 first tasks; a task whose project is not one of those sent gets no project. Both need "Use AI" on and a model chosen, give the model no tools, save nothing, and refuse tokens made in Settings. Facts and tasks that do not fit the limits above are left out of the answer. A model that fails answers 502 with a message that starts with the model's name. The memory note written at finish is read by the assistant like any other memory note.
 
@@ -142,7 +145,8 @@ The user is left on the same step, or past the gate.
 
 - Profile timezone that the server does not know becomes "UTC".
 - Blank project names are skipped.
-- Until the workspace's first read finishes, the app does not know the workspace needs onboarding and shows the main window; onboarding replaces it when the read arrives.
+- Until the workspace's first read finishes, the app does not know the workspace needs onboarding and shows a loading screen; onboarding or the main window replaces it when the read arrives. A device that already has a copy of the workspace shows from that copy at once.
+- A joining member's steps do not include the drafted first tasks: those are offered on "Projects", which they do not get.
 - The "Start here" page tells the user "Press ? anywhere for the keyboard shortcuts." The key opens the shortcut list in the desktop and web builds ([actions and input](../foundations/actions-and-input.md)).
 
 ## Open questions and verification
@@ -150,6 +154,6 @@ The user is left on the same step, or past the gate.
 - The server's look step reads only `theme`, `font`, `theme_style` and `theme_tokens` (`crates/aquamarine-server/src/routes/onboarding.rs`; contract case in `crates/aquamarine-contract/tests/cases/workspace.rs`), so the client leaves `accent` out of a preset it saves there. Test: `clients/app/test/app.test.tsx` "walks a new workspace through onboarding before the shell".
 - Product question: should a person who already has a profile be told when they are added to a workspace? They are listed in the "Workspaces" dialog with "Join" and "Decline", but nothing tells them until they open it (the workspace button shows a dot).
 - Not confirmed: what happens when the workspace is deleted elsewhere during onboarding.
-- Kept tests: `clients/app/test/app.test.tsx` "resumes onboarding at the step another device reached, with its answers"; "shows an onboarding load failure with Try again instead of loading forever"; "walks a new workspace through onboarding before the shell"; "pre-fills onboarding from what the workspace is for and lands on Today with it"; "skips onboarding without creating anything"; "returns to the first step when its background save is refused". `clients/app/test/store.test.js` "asks for a profile when GitHub sign-in made a new identity" (listed in [sign in](sign-in.md)); "picks up a theme and onboarding finished on another device". Contract cases (`crates/aquamarine-contract/tests/cases/workspace.rs`): "workspace/onboarding-show", "workspace/onboarding-update", "workspace/onboarding-first-step", "workspace/onboarding-starter-follows-uses", "workspace/onboarding-validates", "workspace/onboarding-finish-writes-member-answers", "workspace/onboarding-model-routes"; and "signin/magic-link-profile-and-workspaces" (`signin.rs`) for the profile.
+- Kept tests: `clients/app/test/app.test.tsx` "resumes onboarding at the step another device reached, with its answers"; "shows an onboarding load failure with Try again instead of loading forever"; "walks a new workspace through onboarding before the shell"; "pre-fills onboarding from what the workspace is for and lands on Today with it"; "skips onboarding without creating anything"; "returns to the first step when its background save is refused"; "gives a member who joins a set-up workspace only the model and question steps, leaving the workspace's onboarding alone"; "lets a member who joins skip their steps and land on Today"; "opens a joined workspace's own steps from the Join answer, without the shell, before /me answers"; "offers the Personal tab on the last step to …" (owner who answered, owner who skipped, member). `clients/app/test/store.test.js` "asks for a profile when GitHub sign-in made a new identity" (listed in [sign in](sign-in.md)); "picks up a theme and onboarding finished on another device". Contract cases (`crates/aquamarine-contract/tests/cases/workspace.rs`): "workspace/onboarding-show", "workspace/onboarding-update", "workspace/onboarding-first-step", "workspace/onboarding-starter-follows-uses", "workspace/onboarding-validates", "workspace/onboarding-finish-writes-member-answers", "workspace/onboarding-joining-member-steps", "workspace/onboarding-model-routes"; and "signin/magic-link-profile-and-workspaces" (`signin.rs`) for the profile.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -415,6 +415,9 @@ export interface Account {
   onboarded?: boolean;
   // Only on the workspace `me` describes: the signed-in user's role there.
   role?: Member["role"];
+  // The signed-in user joined after its onboarding and has not yet done or
+  // skipped their own steps. List entries leave it out when false.
+  setup_pending?: boolean;
   preferences?: Record<string, unknown>;
 }
 

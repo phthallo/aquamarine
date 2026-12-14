@@ -26,4 +26,8 @@ pub struct AccountRef {
     pub name: String,
     /// False until someone finished the workspace's onboarding.
     pub onboarded: bool,
+    /// The signed-in user joined after that and still owes their own steps
+    /// (`Account::setup_pending`). Sent only when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup_pending: bool,
 }
