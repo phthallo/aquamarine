@@ -158,6 +158,16 @@ pub(super) fn flags_are(resp: &Resp, name: &str, expected: &[&str]) -> Outcome {
 }
 
 /// A page: 200, HTML and Rails' default headers.
+/// A 200 page whose HTML holds `text`.
+fn shows(resp: &Resp, text: &str) -> Outcome {
+    page(resp)?;
+    if resp.body.as_str().is_some_and(|b| b.contains(text)) {
+        Ok(())
+    } else {
+        Err(format!("{} does not show {text:?}", resp.path))
+    }
+}
+
 pub(super) fn page(resp: &Resp) -> Outcome {
     resp.status(200).map_err(|_| {
         format!(
@@ -286,16 +296,31 @@ fn magic_link_other_browser(env: &Env) -> Outcome {
         return Err("the emailed link carries no proof".into());
     }
 
+    // A second browser asking within the minute is told to use the link,
+    // and offered a new code.
+    let form = format!("/session/magic_link/new?email={}", encode(&email));
     let mut typing = Browser::new(env);
-    page(&typing.get(&format!("/session/magic_link/new?email={}", encode(&email)))?)?;
+    page(&typing.get("/session/new")?)?;
+    redirect_to(
+        &typing.form("POST", "/session", &format!("email_address={email}"))?,
+        &form,
+    )?;
+    let told = typing.get(&form)?;
+    shows(
+        &told,
+        "We sent a code to this address less than a minute ago. Open the link in that email to sign in here, or ask for a new code in ",
+    )?;
+    shows(&told, ">Send a new code</button>")?;
+    // The code it types is refused with the same advice, not as expired.
     let refused = typing.form(
         "POST",
         "/session/magic_link",
         &format!("code={code}&email={}", encode(&email)),
     )?;
-    redirect_to(
-        &refused,
-        &format!("/session/magic_link/new?email={}", encode(&email)),
+    redirect_to(&refused, &form)?;
+    shows(
+        &typing.get(&form)?,
+        "Open the link in the email to sign in on this device, or ask for a new code.",
     )?;
 
     let mut opening = Browser::new(env);
@@ -375,12 +400,15 @@ fn magic_link(env: &Env) -> Outcome {
         "/session/magic_link",
         &format!("code={code}&email={email}"),
     )?;
-    redirect_to(
-        &reused,
-        &format!(
-            "/session/magic_link/new?email={}",
-            email.replace('@', "%40")
-        ),
+    let again = format!(
+        "/session/magic_link/new?email={}",
+        email.replace('@', "%40")
+    );
+    redirect_to(&reused, &again)?;
+    // The address has no live code left, so this one has expired.
+    shows(
+        &browser.get(&again)?,
+        "That code has expired. Request a new one.",
     )?;
 
     redirect_to(&browser.get("/accounts")?, "/profile/new")?;
