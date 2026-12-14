@@ -4,9 +4,9 @@
 // anything that goes to the server uses a token minted for that extension
 // with just its scopes, and the sandbox never sees the token.
 //
-// Storage: `ext_installed` (ids installed from an index), `ext:<id>` (that
-// extension's manifest and code), `ext_origin:<id>` (the custom index it came
-// from), `ext_index_url`.
+// Storage: `ext_installed:<account>` (ids installed from an index),
+// `ext:<account>:<id>` (that extension's manifest and code),
+// `ext_origin:<account>:<id>` (the custom index it came from), `ext_index_url`.
 // The server binds an extension's token to one workspace, so enabling and
 // settings are per workspace: `ext_settings:<account>:<id>`, `ext_enabled:<account>`, `ext_token:<account>:<id>`,
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
@@ -243,6 +243,7 @@ export class ExtensionHost extends EventTarget {
       this.account = this.store.accountId;
       for (const id of [...this.running.keys()]) this.stop(id);
       for (const id of this.installed.keys()) this.errors.delete(id);
+      this.readInstalled();
       this.rescan();
     } else if (this.loaded && this.folder !== this.scanned) {
       this.rescan();
@@ -262,9 +263,38 @@ export class ExtensionHost extends EventTarget {
     if (this.loaded) return;
     this.loaded = true;
     this.account = this.store.accountId;
+    this.readInstalled();
+    await this.scanFolder();
+    this.startEnabled();
+    this.changed();
+  }
+
+  // The open workspace's installs. Copies saved before installs were kept
+  // per workspace go to the workspace open when this first runs, and to
+  // each workspace that has them turned on, so none is turned off.
+  private readInstalled() {
+    if (this.store.read("ext_installed") !== null) {
+      const accounts = [this.store.accountId, ...this.storedKeys("ext_enabled:").map((k) => k.slice("ext_enabled:".length))];
+      for (const id of this.list("ext_installed")) {
+        const saved = this.store.read(`ext:${id}`);
+        const origin = this.store.read(`ext_origin:${id}`);
+        for (const account of new Set(accounts)) {
+          if (!saved || (account !== this.store.accountId && !this.list(`ext_enabled:${account}`).includes(id))) continue;
+          const list = `ext_installed:${account}`;
+          if (!this.store.read(`ext:${account}:${id}`)) {
+            this.store.write(`ext:${account}:${id}`, saved);
+            this.store.write(`ext_origin:${account}:${id}`, origin);
+          }
+          this.setList(list, [...new Set([...this.list(list), id])]);
+        }
+        this.store.write(`ext:${id}`, null);
+        this.store.write(`ext_origin:${id}`, null);
+      }
+      this.store.write("ext_installed", null);
+    }
     this.installed.clear();
-    for (const id of this.list("ext_installed")) {
-      const saved = this.store.read(`ext:${id}`);
+    for (const id of this.list(this.installedKey)) {
+      const saved = this.store.read(this.key("ext", id));
       if (!saved) continue;
       try {
         const { manifest, code, official } = JSON.parse(saved);
@@ -275,9 +305,6 @@ export class ExtensionHost extends EventTarget {
         this.errors.set(id, (e as Error).message);
       }
     }
-    await this.scanFolder();
-    this.startEnabled();
-    this.changed();
   }
 
   // An enabled extension whose folder is gone is disabled so its token is
@@ -520,7 +547,7 @@ export class ExtensionHost extends EventTarget {
   }
 
   private originOf(id: string) {
-    return this.store.read(`ext_origin:${id}`);
+    return this.store.read(this.key("ext_origin", id));
   }
 
   private fromThisIndex(id: string) {
@@ -555,18 +582,18 @@ export class ExtensionHost extends EventTarget {
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
     if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
     // A copy from another index starts with no token, registration or
-    // settings in any workspace.
-    if (current && !this.fromThisIndex(manifest.id)) this.revokeEverywhere(manifest.id);
+    // settings.
+    if (current && !this.fromThisIndex(manifest.id)) this.revokeHere(manifest.id);
     // An enabled extension's new data and tools go to the server first, so a
     // version the server refuses leaves the installed one in place.
     if (current && this.list(this.enabledKey).includes(manifest.id) && this.store.read(this.key("ext_registered", manifest.id)) !== manifest.version) {
       try { await this.registerData(manifest); } catch (e) { throw new Error(`The server refused ${manifest.name} ${manifest.version}: ${(e as Error).message}`); }
     }
     const official = this.indexIsOfficial;
-    this.store.write(`ext:${manifest.id}`, JSON.stringify({ manifest, code, official }));
-    this.setList("ext_installed", [...new Set([...this.list("ext_installed"), manifest.id])]);
+    this.store.write(this.key("ext", manifest.id), JSON.stringify({ manifest, code, official }));
+    this.setList(this.installedKey, [...new Set([...this.list(this.installedKey), manifest.id])]);
     this.installed.set(manifest.id, { manifest, code, source: "index", official });
-    this.store.write(`ext_origin:${manifest.id}`, official ? null : this.indexUrl);
+    this.store.write(this.key("ext_origin", manifest.id), official ? null : this.indexUrl);
     this.errors.delete(manifest.id);
     if (current && this.running.has(manifest.id)) { this.stop(manifest.id); this.start(manifest.id); }
     this.changed();
@@ -596,10 +623,10 @@ export class ExtensionHost extends EventTarget {
     this.store.write(this.key("ext_registered", id), null);
     this.installed.delete(id);
     this.errors.delete(id);
-    this.store.write(`ext:${id}`, null);
-    this.store.write(`ext_origin:${id}`, null);
-    for (const key of this.storedKeys("ext_settings:")) if (key.endsWith(`:${id}`)) this.store.write(key, null);
-    this.setList("ext_installed", this.list("ext_installed").filter((i) => i !== id));
+    this.store.write(this.key("ext", id), null);
+    this.store.write(this.key("ext_origin", id), null);
+    this.store.write(this.key("ext_settings", id), null);
+    this.setList(this.installedKey, this.list(this.installedKey).filter((i) => i !== id));
     this.changed();
   }
 
@@ -760,18 +787,13 @@ export class ExtensionHost extends EventTarget {
     for (const key of this.storedKeys("ext_settings:")) this.store.write(key, null);
   }
 
-  private revokeEverywhere(id: string) {
+  // Other workspaces keep their own copy, so only this one's token goes.
+  private revokeHere(id: string) {
     this.stop(id);
-    for (const key of this.storedKeys("ext_token:").filter((k) => k.endsWith(`:${id}`))) {
-      const token = this.store.read(key);
-      if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
-      const rest = key.slice("ext_token:".length);
-      for (const name of TOKEN_KEYS) this.store.write(`${name}:${rest}`, null);
-    }
-    for (const prefix of ["ext_registered:", "ext_settings:"]) {
-      for (const key of this.storedKeys(prefix).filter((k) => k.endsWith(`:${id}`))) this.store.write(key, null);
-    }
-    for (const key of this.storedKeys("ext_enabled:")) this.setList(key, this.list(key).filter((i) => i !== id));
+    const token = this.store.read(this.key("ext_token", id));
+    if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
+    for (const name of [...TOKEN_KEYS, "ext_registered", "ext_settings"]) this.store.write(this.key(name, id), null);
+    this.setList(this.enabledKey, this.list(this.enabledKey).filter((i) => i !== id));
   }
 
   private storedKeys(prefix: string) {
@@ -786,6 +808,7 @@ export class ExtensionHost extends EventTarget {
 
   private key(name: string, id: string) { return `${name}:${this.store.accountId}:${id}`; }
   private get enabledKey() { return `ext_enabled:${this.store.accountId}`; }
+  private get installedKey() { return `ext_installed:${this.store.accountId}`; }
 
   private start(id: string) {
     const ext = this.installed.get(id);

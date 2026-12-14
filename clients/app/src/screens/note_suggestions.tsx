@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type 
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDay, isoDate } from "../format";
+import { fmtDay, isoDate, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -436,7 +436,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       const found = store.localSearch(term);
       const self = page.pageId();
       return [
-        ...found.pages.filter((p) => p.id !== self).map((p) => ({ label: p.title || "Untitled", open: () => page.open({ wiki: p.title }) })),
+        ...found.pages.filter((p) => p.id !== self).map((p) => ({ label: noteTitle(p), open: () => page.open({ wiki: p.title }) })),
         ...found.tasks.map((t) => ({ label: t.title, open: () => nav.task(t.id) }))
       ].slice(0, RELATED_LIMIT);
     }
@@ -1709,7 +1709,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       } else {
         const title = f.title;
         const note = src.note(title);
-        if (note) actions.push({ label: `Link to ${note.title}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
+        if (note) actions.push({ label: `Link to ${noteTitle(note)}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
         else if (!entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }

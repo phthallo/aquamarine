@@ -4,6 +4,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
+import { noteTitle } from "../format";
 import { desktopKeys } from "../platform";
 import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -326,7 +327,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const merged = currentRoute(given.route);
     const tab = merged.filter ? { route: merged.route, filter: merged.filter } : { ...given, route: merged.route };
     const [head, id] = tab.route.split("/");
-    if (head === "page") return id === "new" ? "New note" : store.pages.get(id)?.title || "Note";
+    if (head === "page") { const page = id === "new" ? null : store.pages.get(id); return id === "new" ? "New note" : page?.title ? noteTitle(page) : "Note"; }
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
     if (head === "project" && id) return store.projects.get(id)?.name || "Project";

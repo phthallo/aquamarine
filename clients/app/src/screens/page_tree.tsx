@@ -8,7 +8,7 @@ import type { Nav } from "./shell";
 import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
 import { attempt, note, undoNote } from "../notify";
-import { editedAt, fmtRelative } from "../format";
+import { editedAt, fmtRelative, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
@@ -66,7 +66,7 @@ export function movePage(store: Store, id: string, parentId: string | null) {
   store.movePage(id, parentId);
   const after = store.pages.get(id)?.parent_id ?? null;
   if (!page || after === before) return;
-  undoNote(`Moved ${page.title || "Untitled"}`, () => store.movePage(id, before), () => store.movePage(id, after));
+  undoNote(`Moved ${noteTitle(page)}`, () => store.movePage(id, before), () => store.movePage(id, after));
 }
 
 // Pages, folders and sections. Loose folders and pages come first, then
@@ -155,7 +155,7 @@ export function PageTree(props: TreeProps) {
   function Title(p: { page: Page }) {
     return (
       <Show when={renaming() === p.page.id} fallback={<>
-        <span class="title">{p.page.title || "Untitled"}</span>
+        <span class="title">{noteTitle(p.page)}</span>
         <Show when={p.page.template}><span class="tree-note">template</span></Show>
         <Show when={store().draftError(p.page.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
       </>}>
@@ -187,7 +187,7 @@ export function PageTree(props: TreeProps) {
   }
 
   async function changeIcon(p: Page) {
-    const icon = await pickIcon(p.title, p.icon);
+    const icon = await pickIcon(noteTitle(p), p.icon);
     if (icon != null && icon !== (p.icon || "")) attempt(() => props.store.updatePage(p.id, { icon: icon || null }));
   }
 
@@ -206,7 +206,7 @@ export function PageTree(props: TreeProps) {
 
   function MenuButton(p: { page: Page }) {
     return (
-      <button type="button" class="tree-menu" aria-label={`${p.page.title || "Untitled"} actions`} onClick={openMenu} onPointerDown={(e) => e.stopPropagation()}>
+      <button type="button" class="tree-menu" aria-label={`${noteTitle(p.page)} actions`} onClick={openMenu} onPointerDown={(e) => e.stopPropagation()}>
         <Ellipsis size={14} />
       </button>
     );
@@ -274,7 +274,7 @@ export function PageTree(props: TreeProps) {
           aria-current={props.active === p.page.id ? "page" : undefined}
           onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) startRename(p.page); }}
           onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page); } }}
-          {...draggable({ type: "page", page_id: p.page.id }, p.page.title)}
+          {...draggable({ type: "page", page_id: p.page.id }, noteTitle(p.page))}
         >
         <span class="glyph">{p.page.icon || <FileText size={14} />}</span>
         <Title page={p.page} />
