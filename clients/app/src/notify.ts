@@ -73,8 +73,18 @@ function pauseNote(on: boolean) {
   }
 }
 
-// `action` adds a button, such as Undo; the line then stays up longer.
-export function note(text: string, kind = "", action?: { label: string; run: () => void }) {
+const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+
+// Counts the notes shown, so a note's own hide function leaves a later one up.
+let noteCount = 0;
+let noteStays = false;
+
+// `action` adds a button, such as Undo, and a close button; the line then
+// stays up longer. Closing only hides the line: it does not run the action
+// or end an Undo window. `stay` keeps the line until one of its buttons is
+// pressed or another note takes its place, and `onDone` runs when a button
+// is pressed. Returns a function that hides this note if it is still shown.
+export function note(text: string, kind = "", action?: { label: string; run: () => void }, opts: { stay?: boolean; onDone?: () => void } = {}) {
   let el = document.getElementById("note");
   if (!el) {
     el = document.createElement("div");
@@ -102,13 +112,22 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = action.label;
-    button.addEventListener("click", () => { hideNote(shown); action.run(); }, { once: true });
-    shown.append(button);
+    button.addEventListener("click", () => { hideNote(shown); action.run(); opts.onDone?.(); }, { once: true });
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "note-close";
+    close.setAttribute("aria-label", "Dismiss");
+    close.innerHTML = CLOSE_ICON;
+    close.addEventListener("click", () => { hideNote(shown); opts.onDone?.(); }, { once: true });
+    shown.append(button, close);
   }
   shown.className = `note ${kind}`;
   shown.hidden = false;
   noteMs = action ? ACTION_MS : kind === "error" || kind === "warning" ? 6000 : 2500;
+  noteStays = !!opts.stay;
+  const count = ++noteCount;
   startNoteTimer();
+  return () => { if (count === noteCount && !shown.hidden) hideNote(shown); };
 }
 
 // The note's time on screen does not run while the tab is hidden, so a note
@@ -121,7 +140,7 @@ function startNoteTimer(over = true) {
   clearTimeout(noteTimer);
   const el = document.getElementById("note");
   if (over) noteLeft = noteMs;
-  if (document.hidden || !el || el.hidden || paused) return;
+  if (document.hidden || !el || el.hidden || paused || noteStays) return;
   noteStarted = Date.now();
   noteTimer = setTimeout(() => hideNote(el), noteLeft);
 }

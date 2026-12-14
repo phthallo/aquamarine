@@ -8,7 +8,7 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { editedAt, fmtDate, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
+import { dayLabel, editedAt, fmtDate, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
 import { dayOf, wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
@@ -20,7 +20,7 @@ import { eventEditor } from "./calendar";
 import { openRecord } from "./open_reference";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
-import { dayLabel, tagChipClass, taskDay, type ViewId } from "../views/task_views";
+import { tagChipClass, taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
@@ -292,7 +292,9 @@ function useEvents(store: Store, range: () => [string, string]) {
       // Events stay as last fetched; the status bar reports the sync error.
     }
   }
-  createEffect(on([() => range().join(), syncedAt], load));
+  // A memo, as `on` reruns whenever an accessor's sources change, and range() reads the store.
+  const span = createMemo(() => range().join());
+  createEffect(on([span, syncedAt], load));
   onCleanup(() => { generation++; });
   return { events, loaded, reload: load };
 }
@@ -562,7 +564,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   });
   const Row = (p: { row: ReturnType<typeof rows>[number]; when: string }) => (
     <div class="task" tabIndex={-1} data-task-id={p.row.task.id} onClick={() => props.nav.task(p.row.task.id)} {...draggable({ type: "task", task_id: p.row.task.id }, p.row.task.title)}>
-      <CheckButton done={false} onCheck={(e) => toggle(e, p.row.task)} />
+      <CheckButton done={false} label={p.row.task.title} onCheck={(e) => toggle(e, p.row.task)} />
       <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button><DraftNotice store={props.store} id={p.row.task.id} /></div>
       <span class="when" classList={{ overdue: !!p.row.day && p.row.day < today() }}>{p.when}</span>
     </div>
@@ -661,7 +663,7 @@ function TaskWidget(props: WidgetProps) {
           <>
             <OpenButton head={props.head} label="Open task" onOpen={() => props.nav.task(t().id)} />
             <div class="task-head">
-              <CheckButton done={t().status === "done"} onCheck={(e) => check(e, t())} />
+              <CheckButton done={t().status === "done"} label={t().title} onCheck={(e) => check(e, t())} />
               <button type="button" class="task-title" onClick={() => props.nav.task(t().id)} {...draggable({ type: "task", task_id: t().id }, t().title)}>{t().title}</button>
             </div>
             <Show when={day() || (t().tags || []).length}>
@@ -677,7 +679,7 @@ function TaskWidget(props: WidgetProps) {
               <ul class="task-subtasks">
                 <For each={subtasks()}>{(s) => (
                   <li classList={{ done: s.status === "done" }}>
-                    <CheckButton done={s.status === "done"} onCheck={(e) => check(e, s)} />
+                    <CheckButton done={s.status === "done"} label={s.title} onCheck={(e) => check(e, s)} />
                     <button type="button" class="title" onClick={() => props.nav.task(s.id)}>{s.title}</button>
                   </li>
                 )}</For>

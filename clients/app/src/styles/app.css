@@ -1377,6 +1377,12 @@ button.notif { position: relative; padding-right: 32px; }
 /* A long project name is cut to the bar's width; the chip's title has it whole. */
 .project-bar .chip.project { max-width: 100%; min-width: 0; }
 .project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* On a phone the chips are one row that scrolls sideways, + last. */
+@media (max-width: 600px) {
+  .project-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .project-bar .chip { flex: none; }
+  .project-bar .chip.project { max-width: 60vw; }
+}
 .vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): projects are picked in the Filter bar, and each task is
@@ -1454,6 +1460,14 @@ button.notif { position: relative; padding-right: 32px; }
    whitespace between table cells. */
 .doc .rich .raw-block { cursor: default; border-radius: var(--radius); margin: 0 0 12px; white-space: normal; }
 .doc .rich .raw-block > :last-child { margin-bottom: 0; }
+.doc .rich .table-block { position: relative; margin: 0 0 12px; padding: 0 28px 0 0; }
+.doc .rich .table-scroll { overflow-x: auto; }
+.doc .rich .table-block table { display: table; margin: 0; }
+.doc .rich .table-add-row, .doc .rich .table-add-col { opacity: 0; border: 1px dashed var(--line); background: transparent; color: var(--ink-3); font: inherit; font-size: var(--text-sm); border-radius: var(--radius-sm); cursor: pointer; }
+.doc .rich .table-add-row { display: block; margin-top: 4px; padding: 2px 10px; min-height: 28px; }
+.doc .rich .table-add-col { position: absolute; top: 0; right: 0; width: 22px; height: calc(100% - 36px); }
+.doc .rich .table-block:hover :is(.table-add-row, .table-add-col) { opacity: 1; }
+@media (pointer: coarse) { .doc .rich .table-add-row { opacity: 1; min-height: 44px; width: 100%; } .doc .rich .table-add-col { display: none; } }
 .doc .rich .ProseMirror-selectednode { outline: 2px solid var(--select-tint); outline-offset: 2px; }
 /* Text the editor changed for the user (src/editor/pulse.ts); PULSE_MS
    matches the animation. */
@@ -1468,6 +1482,7 @@ button.notif { position: relative; padding-right: 32px; }
 .doc .source-host .cm-placeholder { color: var(--ink-3); }
 .doc .source-host .cm-column-marker { color: var(--ink-3); }
 .doc .source-host .cm-callout-line { font-weight: 600; color: var(--accent-text); }
+.doc .source-host .cm-table-line { font-family: var(--font-mono); font-size: var(--text-sm); }
 .doc .source-host .cm-callout-line:is([data-callout="warning"], [data-callout="caution"], [data-callout="attention"], [data-callout="question"], [data-callout="help"], [data-callout="faq"]) { color: var(--warn); }
 .doc .source-host .cm-callout-line:is([data-callout="danger"], [data-callout="error"], [data-callout="bug"], [data-callout="failure"], [data-callout="fail"], [data-callout="missing"]) { color: var(--danger); }
 .doc .source-host .cm-callout-line:is([data-callout="success"], [data-callout="check"], [data-callout="done"]) { color: var(--ok); }
@@ -1508,6 +1523,12 @@ button.notif { position: relative; padding-right: 32px; }
 .ref-picker .ref-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ref-picker .ref-sub { color: var(--ink-3); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ref-picker .ref-head, .ref-picker .ref-empty { padding: 6px 8px; color: var(--ink-3); }
+/* The insert menu: a "Link to" row's trigger at its end. */
+.ref-picker kbd.ref-sub { margin-left: auto; font-family: var(--font-mono); }
+@media (pointer: coarse) { .ref-picker .ref-option { min-height: 44px; align-items: center; } }
+.format-menu button.insert { gap: 4px; padding: 0 8px; }
+/* "Tab to insert" after a slash typed at a line start. */
+.slash-hint { margin-left: 6px; color: var(--ink-3); font-family: var(--font); font-size: var(--text-xs); font-weight: normal; font-style: normal; pointer-events: none; user-select: none; white-space: nowrap; }
 .doc .suggest { text-decoration: underline dotted var(--ink-3); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .doc .suggest:hover { text-decoration-color: var(--accent); } }
 .doc .suggest-plan { margin-left: 12px; color: var(--ink-3); font-size: var(--text-xs); font-style: normal; font-weight: 400; opacity: 0.8; user-select: none; pointer-events: none; }
@@ -1901,6 +1922,12 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .settings .checks { justify-content: flex-end; }
 .settings .checks label, .onboarding .checks label { display: flex; align-items: center; gap: 4px; font-size: var(--text-sm); }
+.checks.letters { flex-wrap: nowrap; gap: 4px; }
+.checks.letters label { position: relative; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; color: var(--ink-2); cursor: pointer; }
+.checks.letters input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.checks.letters label:has(input:checked) { background: var(--accent-soft); border-color: transparent; color: var(--ink); font-weight: 600; }
+.checks.letters label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .checks.letters label { width: 40px; height: 40px; } }
 .settings input[type="number"] { width: 72px; }
 .settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--text-sm); }
 .settings .unit input { color: var(--ink); }
@@ -2842,6 +2869,9 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-chart-tip[hidden] { display: none; }
 
 #note button { margin-left: 12px; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* The padding is the touch target; the negative margin keeps the note's size. */
+#note .note-close { display: inline-flex; vertical-align: middle; margin: -10px -10px -10px 2px; padding: 10px; opacity: 0.8; }
+#note .note-close:hover { opacity: 1; }
 
 .verified { display: inline-flex; vertical-align: -2px; color: var(--ink-3); }
 .update-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-sm); }
@@ -3029,8 +3059,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .page:has(> .focus.run) { height: 100%; }
 .focus.run { max-height: none; }
 [data-tile="medium"] .settings .row, [data-tile="compact"] .settings .row { flex-wrap: wrap; row-gap: 6px; }
-/* A checkbox stays on its label's line, however long the hint. */
-:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"]) { flex-wrap: nowrap; }
+/* A checkbox or switch stays on its label's line, however long the hint. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
 [data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }

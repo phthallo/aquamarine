@@ -1168,7 +1168,8 @@ fn holding(query: &str) -> String {
 }
 
 /// `Page.matching` on the plain columns: active pages whose title or body
-/// holds the query, newest first. A sealed page's text is not searched.
+/// holds the query, and the daily notes on a date it names, as `/search`
+/// orders them. A sealed page's text is not searched.
 async fn matching(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -1177,15 +1178,29 @@ async fn matching(
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
     let pattern = holding(query);
+    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+        .bind(ws.account_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let days = views::daily_notes_on(
+        conn,
+        ws.account_id,
+        "archived_at IS NULL",
+        &searched(query),
+        crate::routes::tasks::date_order(&preferences),
+    )
+    .await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-         AND (title ILIKE $2 OR body ILIKE $2) ORDER BY {}, updated_at DESC LIMIT $3",
-        title_rank("title")
+         AND (title ILIKE $2 OR body ILIKE $2 OR id = ANY($5)) \
+         ORDER BY {}, updated_at DESC LIMIT $3",
+        views::page_rank("$5")
     ))
     .bind(ws.account_id)
     .bind(pattern)
     .bind(limit)
     .bind(searched(query))
+    .bind(&days)
     .fetch_all(&mut *conn)
     .await?;
     listed(conn, ws, keys, &ids).await

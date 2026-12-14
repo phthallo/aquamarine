@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
+import { runFrame } from "../src/extensions/frame.js";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rightClick = (el: Element) => {
@@ -19,10 +20,18 @@ const pick = (text: string) => {
   item.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
 };
 
+// On the fake server's today, which the calendar opens on.
+const at = (h: number) => new Date(2026, 10, 3, h).toISOString();
+
 async function shell(hash: string) {
   const server = fakeServer({
-    tasks: [{ id: "a", title: "Water the plants", status: "inbox", position: 1, tags: [] }],
-    pages: [{ id: "n1", title: "Plans", body: "", kind: "page", parent_id: null, tags: [] }]
+    tasks: [
+      { id: "a", title: "Water the plants", status: "inbox", position: 1, tags: [] },
+      { id: "s1", title: "Fill the can", status: "inbox", position: 1, tags: [], parent_id: "a" }
+    ],
+    pages: [{ id: "n1", title: "Plans", body: "", kind: "page", parent_id: null, tags: [] }],
+    routines: [{ id: "r1", name: "Morning", steps: [{ title: "Stretch", minutes: 5 }] }],
+    events: [{ id: "e1", title: "Standup", starts_at: at(10), ends_at: at(11), all_day: false, tags: [] }]
   });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
@@ -48,6 +57,50 @@ describe("right-clicking in the shell", () => {
     dispose();
   });
 
+  it("gives a subtask the same actions as a task", async () => {
+    const { server, store, root, dispose } = await shell("#/tasks/list");
+    await store.loadSubtasks("a");
+    const row = document.createElement("div");
+    row.dataset.ref = "task:s1";
+    root.append(row);
+    rightClick(row);
+    await vi.waitFor(() => expect(items()).toContain("Mark done"));
+    pick("Mark done");
+    await vi.waitFor(() => expect(store.subtasks.get("a")?.find((t) => t.id === "s1")?.status).toBe("done"));
+    await store.flush();
+    expect(server.state.tasks.find((t: { id: string }) => t.id === "s1").status).toBe("done");
+    dispose();
+  });
+
+  it("deletes a routine from its row, with Undo", async () => {
+    const { server, store, root, dispose } = await shell("#/routines");
+    const row = () => root.querySelector<HTMLElement>('[data-routine="r1"]');
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    rightClick(row()!);
+    await vi.waitFor(() => expect(items()).toContain("Start"));
+    pick("Delete");
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Deleted Morning"));
+    await vi.waitFor(() => expect(row()).toBeNull());
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    await store.flush();
+    expect(server.state.routines.some((r: { id: string }) => r.id === "r1")).toBe(true);
+    dispose();
+  });
+
+  it("deletes an event from its calendar block", async () => {
+    const { server, store, root, dispose } = await shell("#/calendar");
+    const block = () => root.querySelector<HTMLElement>('[data-ref="event:e1"]');
+    await vi.waitFor(() => expect(block()).not.toBeNull());
+    rightClick(block()!);
+    await vi.waitFor(() => expect(items()).toContain("Delete"));
+    pick("Delete");
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Deleted Standup"));
+    await store.flush();
+    expect(server.state.events.some((e: { id: string }) => e.id === "e1")).toBe(false);
+    dispose();
+  });
+
   it("leaves a page tree row's own menu as the only one", async () => {
     const { root, dispose } = await shell("#/pages");
     const row = [...root.querySelectorAll<HTMLElement>(".tree-row")].find((r) => r.textContent?.includes("Plans"))!;
@@ -69,5 +122,22 @@ describe("right-clicking in the shell", () => {
     root.append(host);
     expect(rightClick(el).defaultPrevented).toBe(false);
     dispose();
+  });
+});
+
+describe("right-clicking in an extension view", () => {
+  it("hands the app the record under the pointer, and nothing elsewhere", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<div data-record="books/b1"><strong>Dune</strong> by Herbert</div><p>Shelf</p>';
+    document.body.append(root);
+    const sent: Record<string, unknown>[] = [];
+    runFrame(root, { post: (m: Record<string, unknown>) => sent.push(m), onMessage: () => {} }, document.createElement("div"), true);
+    const menus = () => sent.filter((m) => m.t === "menu");
+
+    expect(rightClick(root.querySelector("strong")!).defaultPrevented).toBe(true);
+    expect(menus()).toEqual([{ t: "menu", ref: "books/b1", label: "Dune", x: 5, y: 5 }]);
+    rightClick(root.querySelector("p")!);
+    expect(menus()).toHaveLength(1);
+    root.remove();
   });
 });

@@ -1,4 +1,4 @@
-import { createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Report } from "../types";
@@ -33,7 +33,9 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
       if (mine === generation) setError((e as Error).message);
     }
   }
-  createEffect(on([anchor, () => store().syncedAt], load));
+  // A memo, as `on` reruns whenever an accessor's sources change, and this one reads store().
+  const syncedAt = createMemo(() => store().syncedAt?.getTime());
+  createEffect(on([anchor, syncedAt], load));
   onCleanup(() => { generation++; });
 
   const maxMinutes = () => Math.max(1, ...(data()?.by_day.map((d) => d.focus_minutes) || []));

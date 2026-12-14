@@ -70,8 +70,6 @@ export function AiHistory(props: { store: Store }) {
 
   return (
     <div class="group ai-history">
-      <h2>History</h2>
-      <p class="hint">Workflow runs are listed under each workflow, in <a href="#/settings/models-and-tools/workflows">Workflows</a>.</p>
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
         <Show when={list().length > SEARCH_FROM}>
@@ -97,6 +95,7 @@ export function AiHistory(props: { store: Store }) {
         )}</For>
         {paging.pager("Conversations")}
       </Show>
+      <p class="hint">Workflow runs are listed under each workflow, in <a href="#/settings/models-and-tools/workflows">Workflows</a>.</p>
     </div>
   );
 }

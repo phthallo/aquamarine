@@ -131,10 +131,10 @@ struct Rule {
     read: fn(&Match) -> Option<Read>,
 }
 
-const MONTHS: [&str; 12] = [
+pub(super) const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
-const MONTH_NAMES: &str = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+pub(super) const MONTH_NAMES: &str = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
 /// Day names with their short forms. "mon", "wed", "sat" and "sun" are also
 /// words, so they have a rule of their own.
 const DAY_NAMES: &str =
@@ -143,7 +143,7 @@ const PART_OF_DAY: &str = r"(?:[\t ]+(?:am|pm|morning|afternoon|evening|night))?
 /// Words before a day that make it a date: "on wed", "nxt sat", "b4 fri".
 const DAY_LEAD: &str = "on|next|nxt|this|by|due|before|b4|until|till";
 
-fn day_name(word: &str) -> Option<&'static str> {
+pub(super) fn day_name(word: &str) -> Option<&'static str> {
     let w = word.to_lowercase();
     let full = match w.as_str() {
         "tue" | "tues" => "tuesday",

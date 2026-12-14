@@ -4,7 +4,7 @@
 
 The server serves a public home page at `/` and documentation under `/docs`. Anyone can open them without an account. The home page introduces Aquamarine under the heading "A second brain on your own server", offers "Sign in" (or "Open app" when the visitor is already signed in) and "Host your own", and has demos that run in the page: a sample app window, an example-question strip, quick add and a Markdown sheet. The docs describe using the app, self-hosting, the REST API, the MCP server, publishing, and how to write extensions.
 
-The docs list at `/docs` has ten pages, in this order: Using Aquamarine, REST API, MCP server, Publishing, Install, Self-hosting, Writing extensions, Extension components, Extension API and Sharing extensions. The last four are `docs/extensions/guide.md`, `components.md`, `api.md` and `community/CONTRIBUTING.md`, rendered by the server. The REST API page lists every route with a description. An unknown docs address gives a 404.
+The docs list at `/docs` has ten pages, in this order: Using Aquamarine, REST API, MCP server, Publishing, Install, Self-hosting, Writing extensions, Extension components, Extension API and Sharing extensions. The last four are `docs/extensions/guide.md`, `components.md`, `api.md` and `community/CONTRIBUTING.md`, rendered by the server. The REST API page lists every route with a description. A table wider than the page scrolls sideways instead of cutting off its cells. Below 720 px the docs list and the page's headings are two closed pickers above the page, "Docs · <current page>" and "On this page", so a page opens on its title; Enter or Space on a picker opens it. An unknown docs address gives a 404: in a browser, the docs layout with its nav and "No docs page at this address", with a link to the overview; for a `.md` address or a request that asks for JSON, `{"error":"not found"}`.
 
 ## The simple case
 
@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening `/` or `/docs`. Nothing is asked of the visitor. The header has "Docs", a theme picker and "Sign in" or "Open app". The home page's last section, "Host it yourself", lists the license (GPL-3.0-or-later), what it runs on (Docker and Postgres), the sign-in methods (GitHub, email code or passkey), the apps and the providers it connects to. The footer links Docs, API, MCP and Publishing.
+Opening `/` or `/docs`. Nothing is asked of the visitor. The header has "Docs", a theme picker and "Sign in" or "Open app". The home page's last section, "Host it yourself", lists the license (GPL-3.0-or-later), what it runs on (Docker and Postgres), the sign-in methods (GitHub, email code or passkey), the apps and the providers it connects to. The footer's Docs column links Using Aquamarine, Overview, REST API, MCP server and Extensions.
 
 ### Ending at once
 
@@ -112,7 +112,7 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 
 - **Docs pages differ from the app.** The REST and MCP pages tell the reader to make a token "in the app under Settings → Sign-in and devices → Apps and tokens" and to "give it only the scopes the client needs", but the device token form offers no scope choice ([API tokens](api-tokens.md)).
 - **The demo's parser is a copy.** It can drift from the app's title parser; it treats every `#word` as a tag.
-- **Unknown docs page** shows a 404.
+- **Unknown docs page** shows a 404 in the docs layout, with a link to the overview.
 - **Missing client build** on the server makes app and published pages answer 503; the home page is separate.
 - **Theme preview** with a wrong id: not confirmed.
 

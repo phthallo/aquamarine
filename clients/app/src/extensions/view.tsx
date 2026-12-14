@@ -2,7 +2,7 @@
 // sandboxed frame whose forms and buttons come back as the view's actions.
 // As with widgets, nothing that loads a remote resource survives the
 // cleaning.
-import { createEffect, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import DOMPurify from "dompurify";
 import { ChefHat, Users, BookOpen, Heart, Star, Box, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
@@ -78,6 +78,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const entry = () => (store(), host()?.viewEntry(props.extensionId, props.viewId) || null);
   let generation = 0;
   let shown = 0;
+  let shownPath: string | null = null;
   let body: HTMLDivElement | undefined;
   let slot: HTMLDivElement | undefined;
   const size = useTileSize(() => body);
@@ -91,16 +92,30 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const path = props.path;
     if (!h || !entry()) return;
     const current = () => n > shown && (n === generation || path === props.path);
+    if (path !== shownPath) {
+      const kept = h.keptRender(props.extensionId, props.viewId, path);
+      if (kept != null) setHtml(kept);
+    }
     h.renderView(props.extensionId, props.viewId, path, size()).then(
       (markup) => fillHostParts(prepareHtml(sanitizeView(markup), props.store), props.store, props.extensionId),
     ).then(
-      (markup) => { if (current()) { shown = n; setHtml(markup); setError(null); } },
+      (markup) => {
+        if (!current()) return;
+        shown = n;
+        shownPath = path;
+        setHtml(markup);
+        setError(null);
+        h.keepRender(props.extensionId, props.viewId, path, markup);
+      },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }
   // Renders when the extension starts, when its records change and when its
   // pane changes size class, not on every sync.
-  createEffect(on([() => !!entry(), () => store().extensionRecordsVersion, size, () => props.path], load));
+  // Memos, as `on` reruns whenever an accessor's sources change, and these read store().
+  const started = createMemo(() => !!entry());
+  const recordsVersion = createMemo(() => store().extensionRecordsVersion);
+  createEffect(on([started, recordsVersion, size, () => props.path], load));
 
   let frame: Frame | null = null;
   let link: ReturnType<typeof connectFrame> | null = null;
@@ -132,6 +147,18 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           el.dataset.refKind = entry()?.name || "Record";
         },
         ask: (ref, label) => props.store.ai.askAbout(`record:${props.extensionId}/${ref}`, label, entry()?.name),
+        // The app's right-click menu, opened on the frame as the record it now stands for.
+        menu: (ref, label, x, y) => {
+          if (!frame) return;
+          const el = frame.el;
+          el.dataset.ref = `record:${props.extensionId}/${ref}`;
+          el.dataset.refLabel = label;
+          el.dataset.refKind = entry()?.name || "Record";
+          const box = el.getBoundingClientRect();
+          const clientX = Math.min(Math.max(box.left + x, box.left), box.right);
+          const clientY = Math.min(Math.max(box.top + y, box.top), box.bottom);
+          el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
+        },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
       });
     }
@@ -156,10 +183,12 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (!h || busy()) return false;
     setBusy(true);
     try {
+      const version = props.store.extensionRecordsVersion;
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
       if (next.toast) toast(next.toast);
       if (next.path !== props.path) props.nav.go(viewRoute(props.extensionId, props.viewId, next.path));
-      else load();
+      // An action that wrote records has started the next render already.
+      else if (version === props.store.extensionRecordsVersion) load();
       return true;
     } catch (e) {
       setError((e as Error).message);

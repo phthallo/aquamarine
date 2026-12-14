@@ -98,7 +98,7 @@ describe("settings", () => {
     expect(store.preferences.focus_minutes).toBe(240);
     expect(focus.value).toBe("240");
 
-    const tuesday = [...el.querySelectorAll(".checks label")].find((l) => l.textContent === "Tue")!.querySelector("input")!;
+    const tuesday = el.querySelector<HTMLInputElement>(".checks input[aria-label='Tuesday']")!;
     change(tuesday, { checked: true });
     expect(store.preferences.work_days).toEqual(["monday", "tuesday"]);
 
