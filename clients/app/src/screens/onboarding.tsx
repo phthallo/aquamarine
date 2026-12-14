@@ -123,7 +123,13 @@ export function Onboarding(props: { store: Store }) {
   const [step, setStep] = createSignal<Step>("welcome");
   const [uses, setUses] = createSignal<Use[]>([]);
   const workdayFrom = (prefs: Record<string, unknown>) => Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, prefs[f.key]]));
-  const [workday, setWorkday] = createSignal<Record<string, unknown>>(workdayFrom(from?.preferences ?? props.store.preferences));
+  // A new workspace starts in this device's time zone, even when its hours
+  // come from the last workspace: that zone may have been set elsewhere.
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const [workday, setWorkday] = createSignal<Record<string, unknown>>({
+    ...workdayFrom(from ? from.preferences : props.store.preferences),
+    ...(deviceZone ? { timezone: deviceZone } : {})
+  });
   // The hours brought from the last workspace show as their choice, when one matches.
   const [hours, setHours] = createSignal<Hours | null>(from ? matchingHours(workday()) : null);
   const [moreHours, setMoreHours] = createSignal(false);
@@ -198,7 +204,7 @@ export function Onboarding(props: { store: Store }) {
         applyUses(state.answers.uses as Use[]);
       }
       const resumed = state.step !== "workday" && (STEPS as string[]).includes(state.step);
-      if (from && (resumed || state.answers?.hours)) setWorkday(workdayFrom(props.store.preferences));
+      if (resumed || state.answers?.hours) setWorkday(workdayFrom(props.store.preferences));
       if (state.member && !state.member.done) {
         setAnswers({ ...NO_ANSWERS, ...state.member.answers });
         setFollowUps(state.member.follow_ups);
@@ -462,6 +468,10 @@ export function Onboarding(props: { store: Store }) {
     if (workdaySave && !(await workdaySave)) {
       setFinishing(false);
       return;
+    }
+    // Skipped before the hours were saved: the time zone still follows this device.
+    if (!from && !workdaySave && workday().timezone !== props.store.pref("timezone")) {
+      void attempt(() => props.store.updatePreferences({ timezone: workday().timezone }));
     }
     if (asked && askCrashReports) void attempt(() => props.store.setDiagnosticsConsent(crashReports() ? "granted" : "declined"));
     location.hash = "#/today";

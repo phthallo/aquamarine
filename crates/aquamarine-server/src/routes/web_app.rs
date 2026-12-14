@@ -48,6 +48,9 @@ static RELAY_HASH: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+/// The session key of the workspace whose web app this browser opened last.
+pub(crate) const LAST_WORKSPACE: &str = "last_workspace";
+
 pub(crate) fn dist() -> PathBuf {
     std::env::var("AQUAMARINE_WEB_DIST")
         .unwrap_or_else(|_| "clients/app/dist".into())
@@ -97,6 +100,10 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
                 return Ok(redirect("/accounts"));
             }
         };
+        // A bare /app opens this one next (home.rs `start`).
+        if b.get(LAST_WORKSPACE) != Some(account.to_string().as_str()) {
+            b.set(LAST_WORKSPACE, account.to_string());
+        }
         let Ok(page) = std::fs::read_to_string(dist().join("index.html")) else {
             let mut response = (
                 StatusCode::SERVICE_UNAVAILABLE,
