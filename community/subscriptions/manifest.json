@@ -55,5 +55,8 @@
   ],
   "links": [
     { "collection": "subscriptions", "fields": ["shared_with"], "title": "name" }
+  ],
+  "references": [
+    { "icon": "star", "collection": "subscriptions", "title": "name", "view": "subscriptions" }
   ]
 }

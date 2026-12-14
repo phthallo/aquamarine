@@ -1348,15 +1348,20 @@ export class ExtensionHost extends EventTarget {
   // References -----------------------------------------------------------------
 
   // What running extensions let notes refer to, in the order they started.
+  // A reference without a prefix names links only, so it is left out.
   references(): ReferenceEntry[] {
+    return this.allReferences().filter((r) => r.prefix);
+  }
+
+  private allReferences(): ReferenceEntry[] {
     return [...this.running.values()].flatMap((ext) => ext.manifest.references.map((r) => ({ ...r, extensionId: ext.manifest.id, extensionName: ext.manifest.name })));
   }
 
   // The claim a reference link belongs to: the one whose prefix starts its
   // label, else the extension's first.
   referenceFor(extensionId: string, label: string): ReferenceEntry | null {
-    const claims = this.references().filter((r) => r.extensionId === extensionId);
-    return claims.find((r) => label.startsWith(r.prefix)) || claims[0] || null;
+    const claims = this.allReferences().filter((r) => r.extensionId === extensionId);
+    return claims.find((r) => r.prefix && label.startsWith(r.prefix)) || claims[0] || null;
   }
 
   // Records whose text matches `query`, for the picker. The host reads them

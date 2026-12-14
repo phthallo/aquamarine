@@ -10,6 +10,7 @@ import { Store } from "../../src/store";
 import { fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
+import { linkPill } from "../../src/links";
 import type { CalendarEvent, Task } from "../../src/types";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
@@ -40,6 +41,7 @@ async function subscriptions(preferences: Record<string, unknown> = {}) {
   return {
     server,
     store,
+    host,
     records,
     data: (id: string) => records().find((r: any) => r.id === id)!.data,
     events: () => server.state.events as CalendarEvent[],
@@ -83,6 +85,13 @@ describe("subscriptions extension", () => {
     const before = JSON.stringify([s.records(), s.events(), s.server.state.tasks]);
     await s.list();
     expect(JSON.stringify([s.records(), s.events(), s.server.state.tasks])).toBe(before);
+  });
+
+  it("names a subscription where a task links it, and no trigger typed in a note picks one", async () => {
+    const s = await subscriptions();
+    const id = s.add({ name: "Netflix", amount: 16.99, currency: "AUD", cycle: "monthly", next_renewal: "2030-01-20" });
+    expect(await linkPill(s.store, `subscriptions/${id}`)).toEqual({ text: "Netflix", icon: "star" });
+    expect(s.host.references().map((r) => r.extensionId)).not.toContain("subscriptions");
   });
 
   it("keeps one event each past the 200 events a calendar list returns", async () => {
