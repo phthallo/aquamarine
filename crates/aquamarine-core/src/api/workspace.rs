@@ -58,6 +58,10 @@ pub struct Account {
     pub onboarded: bool,
     /// The signed-in user's role here: "owner", "admin" or "member".
     pub role: String,
+    /// The signed-in user joined after the workspace's onboarding and has
+    /// not yet finished or skipped their own steps (model and questions).
+    #[serde(default)]
+    pub setup_pending: bool,
     /// Every preference with its value or default. Some (layouts, theme
     /// tokens) are the clients' own shapes, so they stay JSON.
     pub preferences: Map<String, Value>,

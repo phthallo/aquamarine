@@ -209,7 +209,7 @@ export function fakeServer(options = {}) {
   };
   const me = {
     user: { id: "u1", name: "Ada", ai_enabled: false },
-    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, role: options.role || "owner", preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
+    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, role: options.role || "owner", setup_pending: !!options.setupPending, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: /** @type {{ id: string, name: string, onboarded?: boolean }[]} */ ([{ id: "a1", name: "Personal", onboarded: options.onboarded ?? true }]),
     tag_colors: options.tagColors || {},
     cursor: state.cursor
@@ -329,7 +329,9 @@ export function fakeServer(options = {}) {
       }
       if (body.step === "first") {
         state.member = { ...EMPTY_MEMBER, done: true };
-        if (body.skip) { me.account.onboarded = true; return json(onboarding()); }
+        me.account.setup_pending = false;
+        // Like the server: a finished workspace makes nothing more.
+        if (body.skip || me.account.onboarded !== false) { me.account.onboarded = true; return json(onboarding()); }
         for (const name of body.projects || []) state.projects.push({ id: `pr${state.projects.length + 1}`, name, color: "gray", keyword: null, archived_at: null, position: state.projects.length });
         if (body.starter) state.pages.push({ id: "seed", title: "Start here", icon: null, updated_at: "2026-11-01T10:00:00Z" });
         me.account.onboarded = true;
