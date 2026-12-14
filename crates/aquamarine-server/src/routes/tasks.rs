@@ -758,6 +758,7 @@ pub(crate) async fn create_task(
     title: &str,
     duration_minutes: i64,
     page_id: Option<Uuid>,
+    project_id: Option<Uuid>,
 ) -> Result<Uuid, ApiError> {
     let ws = Ws {
         account_id: account.id,
@@ -775,6 +776,7 @@ pub(crate) async fn create_task(
     task.f.title = Some(title.into());
     task.f.duration_minutes = Some(duration_minutes);
     task.f.page_id = page_id;
+    task.f.project_id = project_id;
     Ok(insert(conn, changes, &ws, task, None).await?.id)
 }
 

@@ -6,7 +6,7 @@ The "Connections" list, on the "Integrations" tab of Settings, connects the work
 
 Connection actions go straight to the server and are not queued. A connection belongs to the workspace and is shared by its members. Only the owner and admins can connect, change, sync and disconnect; a plain member sees the whole tab greyed out under "Only the workspace owner and admins can change these."
 
-The Calendar screen also lists the calendar providers with "Sync now" once connected, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync.
+The Calendar screen also lists the calendar providers with "Sync now" once connected, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync. During onboarding, the last question offers a Todoist row with "Connect" when the server has Todoist credentials and the member is an owner or admin ([profile and onboarding](../start/profile-and-onboarding.md)).
 
 Provider summaries: Slack, "React to a message to send it to your inbox. Post today's plan to a channel."; Google Calendar, "Events show in your calendar. Scheduled tasks become events."; Todoist, "Tasks and projects sync both ways."
 

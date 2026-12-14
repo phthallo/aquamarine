@@ -1435,7 +1435,13 @@ export class Store extends EventTarget {
     forgetLinkIndex(this);
   }
 
+  // The workspace a switch in this session came from, with its preferences,
+  // which leaving clears. Setting up the new one offers the way back.
+  switchedFrom: { id: string; name: string; preferences: Record<string, unknown> } | null = null;
+
   async switchWorkspace(id: string) {
+    const from = this.accountId;
+    if (from && from !== id) this.switchedFrom = { id: from, name: this.workspaceName, preferences: this.preferences };
     await this.leave("switch");
     this.chooseWorkspace(id);
   }

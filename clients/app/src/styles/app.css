@@ -39,8 +39,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .gate:has(> .gate-band) .card { display: flex; flex-direction: column; padding: 32px; }
   .gate:has(> .gate-band) .card > .onboarding { display: contents; }
   .gate:has(> .gate-band) .card > button { align-self: flex-start; }
-  .gate:has(> .gate-band) :is(.setup-steps + *, .setup-steps + .sr-only + *) { margin-top: auto; }
-  .gate:has(> .gate-band) :is(.card, .card > .onboarding) > :last-child:not(.gate-foot) { margin-bottom: auto; }
+  .gate:has(> .gate-band) .setup-steps + *,
+  .gate:has(> .gate-band) :is(.card, .card > .onboarding) > :first-child:not(.setup-steps, .onboarding) { margin-top: auto; }
+  .gate:has(> .gate-band) :is(.card:not(:has(> .gate-foot)), .card:not(:has(> .gate-foot)) > .onboarding) > :last-child { margin-bottom: auto; }
   .gate:has(> .gate-band) .gate-foot { margin-top: auto; }
 }
 /* Leaving or going back, apart from the step's own action. */
@@ -864,15 +865,18 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree .star { color: var(--warn); font-size: var(--text-sm); }
 
 
-/* Content pages. The header spans the pane on every screen, so the title and
-   actions stay put when switching screens; --page-max caps only the content. */
+/* Content pages. --page-max caps the header and the content alike, so the
+   header's actions end where the content does; a full-bleed screen (.wide)
+   sets it to none. */
 :root { --reading-max: 712px; }
 .page { --page-max: var(--reading-max); padding: 32px 24px 96px; }
-:where(.page > :not(header)) { max-width: var(--page-max); }
+:where(.page > *) { max-width: var(--page-max); }
 /* An extension view draws its header inside its frame, which gets this
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
-:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(header, .ext-empty)) { max-width: var(--reading-max); }
+:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(.ext-empty)) { max-width: var(--reading-max); }
+/* An empty state spans the pane, so its header does too. */
+.ext-html:has(> .ext-empty) > header { max-width: none; }
 .ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
@@ -1109,7 +1113,18 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .empty-state-text > p:not(.empty-state-title) { margin-top: 2px; color: var(--ink-2); font-size: var(--text-base); }
 .empty-state-text > :last-child:not(p) { margin-top: 10px; }
 .zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: var(--text-base); color: var(--ink-2); }
-.zone-notice > span:first-child { flex: 1; min-width: 0; }
+.zone-notice > .zn-long { flex: 1; min-width: 0; }
+.zone-notice .zn-short, .zone-notice .zn-x { display: none; }
+@container (width < 560px) {
+  .zone-notice { flex-wrap: nowrap; gap: 4px; padding: 0; border: 0; font-size: var(--text-sm); color: var(--ink-3); }
+  .zone-notice > .zn-long, .zone-notice .zn-keep-text { display: none; }
+  .zone-notice > .zn-short { display: inline; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .zone-notice > .tl-actions { flex: none; gap: 0; }
+  .zone-notice .zn-use { border: 0; background: none; padding-inline: 6px; color: var(--accent-text); font-size: var(--text-sm); }
+  .zone-notice .zn-keep { padding-inline: 6px; }
+  .zone-notice .zn-x { display: block; width: 14px; height: 14px; }
+}
+@media (pointer: coarse) { @container (width < 560px) { .zone-notice :is(.zn-use, .zn-keep) { min-height: 44px; } .zone-notice .zn-keep { min-width: 44px; } } }
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
 .tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
 /* Only the Now card uses the accent on Today. */
