@@ -197,15 +197,18 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     const cached = found.get(t.id);
     if (cached && cached.key === key && (!held || held.isConnected) && cached.els.every((e) => e.isConnected)) return held?.isConnected ? [held, ...cached.els.filter((e) => e !== held)] : cached.els;
     const content = document.querySelector(".content") || document.body;
+    // A record's row in the sidebar is never a target: a card there sits
+    // far from the change, so without one in the page it waits by the pill.
+    const onPage = (selector: string) => [...document.querySelectorAll(selector)].find((e) => outsideAi(e) && !e.closest(".side"));
     const out: Element[] = [];
     if (held?.isConnected) out.push(held);
     else if (t.anchor) {
-      const el = [...document.querySelectorAll(t.anchor)].find(outsideAi);
+      const el = onPage(t.anchor);
       if (el) out.push(el);
     }
     for (const selector of t.also || []) {
       if (out.length >= MAX_WIRES) break;
-      const el = [...document.querySelectorAll(selector)].find(outsideAi);
+      const el = onPage(selector);
       if (el && !out.includes(el)) out.push(el);
     }
     outer: for (const run of t.runs) for (const action of run.actions) {
@@ -593,6 +596,8 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
   return (
     <>
       <Show when={props.open}>
+        {/* Dims the page, which the box covers the top of. */}
+        <div class="ai-command-scrim" aria-hidden="true" />
         <section class="ai-command ai-convo" data-ai-ui role="dialog" aria-label="Ask AI" onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
           <AskField placeholder={ai().runs.length ? "Reply" : ai().thread.label ? `Ask about ${ai().thread.label}` : "Ask, or describe a change"} busy={ai().busy} send={send} onEscape={props.onClose} ref={(el) => { input = el; queueMicrotask(() => el.focus()); }} />
           <Show when={ai().runs.length || ai().busy || ai().error}>
