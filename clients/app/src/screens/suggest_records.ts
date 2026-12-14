@@ -2,6 +2,7 @@ import type { Store } from "../store";
 import type { AiSuggestion } from "../types";
 import { hostFor, type ReferenceEntry } from "../extensions/host";
 import { coreRef } from "../links";
+import { restoredFields } from "../task_restore";
 
 // The records an accepted note suggestion made, read back and changed in
 // the suggestion's own field names: title, due_on, scheduled_at, starts_at,
@@ -138,6 +139,22 @@ export async function removeMade(store: Store, made: Made) {
     const claim = peopleClaim(store);
     if (claim) await hostFor(store)!.deleteReference(claim, made.id);
   }
+}
+
+// Removes a task Auto made, as removeMade does, only while it is as Auto
+// made it: on this device, open, without notes or subtasks, in no project,
+// and with the title and dates of `written`. Returns what makes it again;
+// null when the task was left alone.
+export async function takeBack(store: Store, made: Made, written: Fields | null): Promise<(() => Promise<Made>) | null> {
+  if (made.type !== "task" || !written) return null;
+  const task = store.tasks.get(store.serverId(made.id));
+  const now = currentFields(store, made);
+  const untouched = !!task && !!now && task.status !== "done" && !task.completed_at && !task.notes?.trim() && !task.project_id && !task.parent_id
+    &&!task.subtasks_total && !store.subtasks.get(task.id)?.length
+    && Object.keys(now).every((k) => now[k] === (written[k] ?? ""));
+  if (!untouched) return null;
+  await removeMade(store, made);
+  return async () => ({ type: "task", id: (await store.createTask({ ...restoredFields(task!), status: task!.status })).id });
 }
 
 // A task or event made from a suggestion, kept so a later edit of its

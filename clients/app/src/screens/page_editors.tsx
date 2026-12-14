@@ -3,6 +3,7 @@ import { Portal } from "solid-js/web";
 import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
+import { Transaction } from "@codemirror/state";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
@@ -141,6 +142,14 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         return true;
       });
       if (at != null) view.dispatch(markPulse(view.state.tr.insertText(text, at, at + size)));
+    },
+    relink(markdown, link) {
+      if (!view || link.kind !== "reference") return;
+      const tr = view.state.tr;
+      view.state.doc.descendants((node, pos) => {
+        if (node.type === schema.nodes.reference && node.attrs.raw === markdown) tr.setNodeMarkup(pos, undefined, { ...node.attrs, raw: link.markdown, href: link.href });
+      });
+      if (tr.docChanged) view.dispatch(tr.setMeta("addToHistory", false));
     },
     text: (from, to) => {
       try { return view!.state.doc.textBetween(from, to, undefined, "￼"); } catch { return ""; }
@@ -705,6 +714,10 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     unlink(markdown, text) {
       const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
       if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: text } });
+    },
+    relink(markdown, link) {
+      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: link.markdown }, annotations: Transaction.addToHistory.of(false) });
     },
     text: (from, to) => view?.state.sliceDoc(from, to) ?? "",
     caret: () => view?.state.selection.main.head ?? null,

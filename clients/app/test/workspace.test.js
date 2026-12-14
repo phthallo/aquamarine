@@ -312,6 +312,19 @@ describe("workspace", () => {
     expect(tabChanges()).toBe(2);
   });
 
+  it("names a new note's tab after its title once the server has the note, and as the title changes", async () => {
+    const { store, ws } = await setup();
+    const made = store.createPage("Release plan", "");
+    ws.setTabRoute(`page/${made.id}`);
+    await store.flush();
+    expect(store.pages.has(made.id)).toBe(false);
+    await wait(0);
+    expect(ws.el.querySelector(".tab .label").textContent).toBe("Release plan");
+    await store.updatePage(store.serverId(made.id), { title: "Release plan v2" });
+    await wait(0);
+    expect(ws.el.querySelector(".tab .label").textContent).toBe("Release plan v2");
+  });
+
   it("opens projects and filtered lists as task lists and routines as routine widgets", async () => {
     const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
