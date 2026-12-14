@@ -361,7 +361,10 @@ describe("a day in words before its daily-note link", () => {
     const view = createView(document.createElement("div"), createState(parsed.doc, { placeholder: "" }), {
       placeholder: "", renderRaw: (s) => s, onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: (link) => opened.push(link)
     });
-    onTestFinished(() => { view.destroy(); });
+    // jsdom has no elementFromPoint, and ProseMirror's own mousedown calls it on the plain click.
+    const doc = document as unknown as { elementFromPoint?: () => Element | null };
+    doc.elementFromPoint = () => null;
+    onTestFinished(() => { view.destroy(); delete doc.elementFromPoint; });
     const press = (keys: MouseEventInit) => view.dom.querySelector(".date-words")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ...keys }));
     press({});
     expect(opened).toEqual([]);
