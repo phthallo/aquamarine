@@ -74,8 +74,8 @@ server refuses the same writes to a plain collection.
 | `notes.get(id)` | `read:notes` | Note with body | One page, loading its body when the app has not yet. |
 | `notes.search(query)` | `read:notes` | Note[] | Pages whose title or synced body contains the query. |
 | `notes.mentioning(recordId)` | `read:notes` | Note[] without bodies | Notes that refer to one of the extension's records through a prefix it claims, newest first. To only show them, use `ui.mentions`, which needs no scope. |
-| `notes.create({ title, body })` | `write:notes` | Note | Makes a page on the server. |
-| `notes.update(id, { title, body, tag_names })` | `write:notes` | Note | Changes a page on the server. |
+| `notes.create({ title, body, parent_id })` | `write:notes` | Note | Makes a page on the server, inside the folder `parent_id` when given. Any `parent_id` that isn't an active folder is refused with "That isn't a folder." |
+| `notes.update(id, { title, body, tag_names, parent_id })` | `write:notes` | Note | Changes a page on the server. `parent_id` moves it into that folder, refused as in `notes.create` when it isn't one, or to the top level when null. |
 
 ### `aquamarine.tasks`
 
@@ -182,7 +182,7 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | `aquamarine.ui.tabs` | `[{ label, go, count }], current, { label }` | A row of tabs that go to paths of the view, for splitting one record's page into sections; the tab whose `go` equals `current` is marked as the one shown. |
 | `aquamarine.ui.image` | `handle, { alt, round, size }` | An image from `files.put`, which the app opens and draws; `round` crops it to a small circle, for a portrait. `size`, in pixels, makes the app keep a thumbnail that small instead of the whole image: use it in lists. Shows nothing when the handle is empty or the image cannot be opened. |
 | `aquamarine.ui.imageInput` | `name, { label }` | A form field for choosing a photo. The app shrinks it to at most 1024 pixels a side and sends it as a JPEG `data:` URL, ready for `files.put`; nothing is sent when no photo was chosen. |
-| `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required }` | A form field for choosing a page by title; it sends the page's id. The extension sees only the page it is given. |
+| `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required, kind }` | A form field for choosing a page by title; it sends the page's id. With `kind: "folder"` it offers only folders, and starts empty when `pageId` is no longer an active folder. The extension sees only the page it is given. |
 | `aquamarine.ui.tagPicker` | `name, tags, { placeholder }` | A form field for tags, suggesting the workspace's own; it sends `name[]`, a list. |
 | `aquamarine.ui.tag` | `name, { link }` | A workspace tag chip in the tag's colour, which opens that tag's page, as a tag on a note does. `link: false` draws the chip alone, for inside a row that is itself a button. |
 | `aquamarine.ui.recordPicker` | `name, refs, { placeholder }` | A form field for linking notes, tasks, calendar events, projects, routines and the records of any running extension that lets notes refer to them (its manifest's `references`). The app suggests and names them; the extension only gets `name[]`, a list of `"<extension>/<record id>"`, where a note, task, event, project or routine is `"aquamarine/note-<id>"`, `"aquamarine/task-<id>"`, `"aquamarine/event-<id>"`, `"aquamarine/project-<id>"` or `"aquamarine/routine-<id>"`. |

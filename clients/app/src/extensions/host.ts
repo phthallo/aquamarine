@@ -179,6 +179,13 @@ const pick = (value: unknown, keys: string[], what: string) => {
   return Object.fromEntries(keys.filter((k) => k in source).map((k) => [k, source[k]]));
 };
 const withoutBody = ({ body: _body, ...page }: Page) => page;
+// The server files a page under any page; an extension may file only under
+// an active folder.
+const folderId = (store: Store, value: unknown) => {
+  const folder = typeof value === "string" ? store.pages.get(value) : undefined;
+  if (folder?.kind !== "folder" || folder.archived_at) throw new Error("That isn't a folder.");
+  return folder.id;
+};
 
 export interface ProposedRecord { extension: string; collection: string; values: Record<string, unknown> }
 
@@ -1352,14 +1359,17 @@ const HANDLERS: Record<string, Handler> = {
   "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
   async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
-    const a = pick(attrs, ["title", "body"], "note");
-    const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "");
+    const a = pick(attrs, ["title", "body", "parent_id"], "note");
+    const parent = a.parent_id == null ? null : folderId(this.store, a.parent_id);
+    const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "", parent);
     this.store.pages.set(page.id, page);
     this.store.changed();
     return page;
   },
   async "notes.update"(ext, [pageId, attrs]) {
-    const page = await ext.api.updatePage(id(pageId), pick(attrs, ["title", "body", "tag_names"], "changes"));
+    const a = pick(attrs, ["title", "body", "tag_names", "parent_id"], "changes");
+    if (a.parent_id != null) a.parent_id = folderId(this.store, a.parent_id);
+    const page = await ext.api.updatePage(id(pageId), a);
     this.store.pages.set(page.id, page);
     this.store.changed();
     return page;

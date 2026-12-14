@@ -144,8 +144,9 @@ function localDateTime(value) {
 
 const optionLabel = (prop, value) => (prop["x-labels"] && prop["x-labels"][value]) || String(value);
 
-export function notePicker(name, value, { placeholder = "Find a page", required = false } = {}) {
-  return html`<input type="text" class="ext-picker" data-picker="note" name="${name}" value="${value || ""}" placeholder="${placeholder}"${raw(attr("required", required))}>`;
+export function notePicker(name, value, { placeholder, required = false, kind } = {}) {
+  const folder = kind === "folder";
+  return html`<input type="text" class="ext-picker" data-picker="${folder ? "folder" : "note"}" name="${name}" value="${value || ""}" placeholder="${placeholder || (folder ? "Find a folder" : "Find a page")}"${raw(attr("required", required))}>`;
 }
 
 export function tagPicker(name, values, { placeholder = "Add a tag" } = {}) {

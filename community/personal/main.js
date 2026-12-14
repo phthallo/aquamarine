@@ -1,7 +1,8 @@
 // Personal: an index over the notes tagged "personal", grouped by their
 // frontmatter `category` into themes, years and projects, under the first
-// paragraph of the note titled "memory". Paths: "" (the index) and
-// "relationships" (the old relationships, to copy into People by hand).
+// paragraph of the note titled "memory". Paths: "" (the index),
+// "relationships" (the old relationships, to copy into People by hand) and
+// "settings" (the folder for new pages).
 const TAG = "personal";
 const SECTIONS = [["theme", "Themes"], ["year", "Years"], ["project", "Projects"]];
 const MEMORY = "memory";
@@ -190,6 +191,73 @@ function relationshipsPage(relationships) {
     html`<p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}`;
 }
 
+// Folder for new pages ---------------------------------------------------------
+
+// The host's refusal of a parent that is deleted, archived or not a folder.
+const NOT_A_FOLDER = "That isn't a folder.";
+
+function notAFolder(e) {
+  return String(e?.message || e).includes(NOT_A_FOLDER);
+}
+
+// `settings.set` replaces every setting, so each write starts from the saved ones.
+async function saveSettings(changes) {
+  return aquamarine.settings.set({ ...(await aquamarine.settings.get()), ...changes });
+}
+
+// "ok", "removed" when it was deleted or archived, or "unknown" offline.
+async function folderState(id) {
+  try {
+    const page = await aquamarine.notes.get(id);
+    return page.kind === "folder" && !page.archived_at ? "ok" : "removed";
+  } catch (e) {
+    return /not found/i.test(String(e?.message || e)) ? "removed" : "unknown";
+  }
+}
+
+function settingsPage(folder, state) {
+  const removed = state === "removed";
+  const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
+  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Personal settings</h1></header>` +
+    html`<form class="ext-form" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
+    html`<small>Pages you or the daily update create go here. Existing pages stay where they are.</small>${problem}</label>` +
+    html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
+}
+
+function topLevelPages(notes) {
+  return notes.filter((n) => tagged(n) && !n.parent_id).map((n) => n.id);
+}
+
+// The pages the last run made: every top-level note tagged personal that was
+// not there before it. The workflow status does not name a run's notes yet.
+function madeByRun(notes, seen) {
+  const before = new Set(seen);
+  return topLevelPages(notes).filter((id) => !before.has(id));
+}
+
+let filing = null;
+
+// Moves the pages a finished run made into the folder for new pages, once a
+// run. It runs on this device, so it moves end-to-end encrypted notes too.
+// `seen` holds the top-level pages from before the run, kept current while
+// no run is under way.
+function fileNewPages(notes, status) {
+  if (filing || status === undefined) return filing;
+  filing = (async () => {
+    const saved = await aquamarine.settings.get();
+    const run = status?.last_run;
+    if (!saved.folder || status?.due || run?.status === "running" || status?.waiting > 0) return;
+    const top = topLevelPages(notes);
+    if (run && saved.filed !== run.at && Array.isArray(saved.seen)) {
+      for (const id of madeByRun(notes, saved.seen)) await aquamarine.notes.update(id, { parent_id: saved.folder });
+      await saveSettings({ filed: run.at, seen: topLevelPages(await aquamarine.notes.list()) });
+    } else if (!Array.isArray(saved.seen) || top.length !== saved.seen.length || top.some((id) => !saved.seen.includes(id))) {
+      await saveSettings({ filed: run?.at ?? null, seen: top });
+    }
+  })().catch(() => {}).finally(() => { filing = null; });
+  return filing;
+}
+
 // Conversion -----------------------------------------------------------------
 
 async function oldRecords() {
@@ -271,6 +339,10 @@ aquamarine.views.register({
   icon: "book",
   async render({ path, size }) {
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
+    if (path === "settings") {
+      const { folder } = await aquamarine.settings.get();
+      return settingsPage(folder || "", folder ? await folderState(folder) : "ok");
+    }
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
     const [notes, old, status] = await Promise.all([
@@ -278,14 +350,29 @@ aquamarine.views.register({
       oldRecords().catch(() => none),
       aquamarine.workflows.status(WORKFLOW).catch(() => undefined)
     ]);
+    fileNewPages(notes, status);
     await readParagraphs([memoryNote(notes), ...(size === "compact" ? [] : notes.filter(isPage))]);
     return indexPage(notes, old, size, status);
   },
   async action(name, data) {
+    // A removed folder means no folder: the page goes at the top level.
     if (name === "new_page") {
-      const note = await aquamarine.notes.create({ title: "Untitled", body: `${frontmatter("theme")}\n` });
+      const page = { title: "Untitled", body: `${frontmatter("theme")}\n` };
+      const { folder } = await aquamarine.settings.get();
+      const note = await aquamarine.notes.create(folder ? { ...page, parent_id: folder } : page).catch((e) => {
+        if (folder && notAFolder(e)) return aquamarine.notes.create(page);
+        throw e;
+      });
       aquamarine.workspace.open(`page/${note.id}`);
       return;
+    }
+    if (name === "folder_settings") return { go: "settings" };
+    if (name === "save_settings") {
+      const folder = typeof data.folder === "string" && data.folder ? data.folder : null;
+      if (folder && (await folderState(folder)) !== "ok") throw new Error(NOT_A_FOLDER);
+      // Pages already at the top level stay there.
+      await saveSettings({ folder, seen: topLevelPages(await aquamarine.notes.list()) });
+      return { go: "", toast: "Saved" };
     }
     if (name === "write_memory") {
       const note = await aquamarine.notes.create({ title: MEMORY, body: "" });

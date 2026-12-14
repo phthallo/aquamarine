@@ -63,6 +63,13 @@ export function suggestions(store: Store, kind: string, text: string, exclude: s
       .slice(0, SUGGESTIONS)
       .map((p) => ({ value: p.id, label: p.title || "Untitled" }));
   }
+  if (kind === "folder") {
+    return [...store.pages.values()]
+      .filter((p) => p.kind === "folder" && !p.archived_at && (!needle || (p.title || "").toLowerCase().includes(needle)))
+      .sort((a, b) => (a.title || "").localeCompare(b.title || "", undefined, { sensitivity: "base" }))
+      .slice(0, SUGGESTIONS)
+      .map((p) => ({ value: p.id, label: p.title || "Untitled" }));
+  }
   if (kind === "tags") {
     return knownTags(store).then((names) => names
       .filter((t) => !exclude.includes(t) && (!needle || t.toLowerCase().includes(needle)))
@@ -141,6 +148,12 @@ export function prepareHtml(html: string, store: Store | null) {
   root.querySelectorAll<HTMLInputElement>("input[data-picker=note]").forEach((input) => {
     input.removeAttribute("data-label");
     if (store && PAGE_ID.test(input.value)) input.dataset.label = store.pages.get(input.value)?.title || "Untitled";
+  });
+  // A folder that is gone or archived leaves the box empty.
+  root.querySelectorAll<HTMLInputElement>("input[data-picker=folder]").forEach((input) => {
+    input.removeAttribute("data-label");
+    const folder = store?.pages.get(input.value);
+    if (folder?.kind === "folder" && !folder.archived_at) input.dataset.label = folder.title || "Untitled";
   });
   const colors = store?.tagColors ?? {};
   root.querySelectorAll<HTMLElement>("[data-tag]").forEach((chip) => {
