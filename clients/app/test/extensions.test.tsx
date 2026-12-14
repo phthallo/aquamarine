@@ -676,6 +676,25 @@ describe("the aquamarine object", () => {
     await expect(call("workspace.view")).rejects.toMatchObject({ scope: "read:workspace" });
   });
 
+  it("files a note only under an active folder", async () => {
+    const { call, server, store } = await running("", ["read:notes", "write:notes"]);
+    const page = (id: string, title: string, kind: string, archived_at: string | null = null) => ({ id, title, kind, body: "", archived_at, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    const [life, old, note] = [uuid(31), uuid(32), uuid(33)];
+    server.state.pages.push(page(life, "Life", "folder"), page(old, "Old", "folder", "2026-11-02T10:00:00Z"), page(note, "Note", "page"));
+    await store.refresh();
+    const writes = () => server.state.requests.filter((r: any) => r.path.startsWith("/pages") && r.method !== "GET").length;
+
+    // The server would file a note under another note, or an archived folder.
+    for (const parent of [old, note, uuid(34), "Life"]) {
+      await expect(call("notes.create", { title: "Health", parent_id: parent })).rejects.toThrow("That isn't a folder.");
+      await expect(call("notes.update", note, { parent_id: parent })).rejects.toThrow("That isn't a folder.");
+    }
+    expect(writes()).toBe(0);
+    expect(((await call("notes.create", { title: "Health", parent_id: life })) as { parent_id: string }).parent_id).toBe(life);
+    await call("notes.update", note, { parent_id: life });
+    expect(server.state.pages.find((p: any) => p.id === note).parent_id).toBe(life);
+  });
+
   it("tells only extensions with read:workspace which page is open", async () => {
     const code = `
       aquamarine.events.on("view", (v) => aquamarine.settings.set({ saw: v.route }));
@@ -1651,6 +1670,56 @@ describe("extension tabs", () => {
     const sealed = JSON.parse(await cc.decrypt(pagesKey, post.ciphertext, cc.recordAad("a1", CORE, "pages", post.id, 1)));
     expect(sealed).toEqual({ title: "Untitled", body: "---\ntags: [personal]\ncategory: theme\n---\n\n" });
     expect(opened).toEqual([`page/${post.id}`]);
+  });
+
+  it("files new Personal pages and the pages a finished daily update made into the chosen folder, on this device where notes are encrypted", async () => {
+    const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
+    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] } });
+    await encryptPages(server, store, "Diary text");
+    const life = uuid(41);
+    server.state.pages.push({ id: life, title: "Life", kind: "folder", body: "", archived_at: null, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    host.open = () => {};
+    const render = async (path = "") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", path)); return el; };
+    const create = async (title: string) => (await host.call("personal", "notes.create", [{ title, body: "---\ntags: [personal]\ncategory: theme\n---\n" }]) as { id: string }).id;
+    const writes = () => server.state.requests.filter((r: any) => (r.method === "POST" && r.path === "/pages") || r.method === "PATCH");
+    const old = await create("Health");
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    const workflow = server.state.workflows[0];
+    Object.assign(workflow, { due: false, last_run: null });
+
+    expect((await render("settings")).querySelector("input[data-picker=folder]")!.getAttribute("value")).toBe("");
+    await host.viewAction("personal", "personal", "save_settings", { folder: life }, "settings");
+    await render();
+    let from = writes().length;
+    await host.viewAction("personal", "personal", "new_page", {}, "");
+    expect(writes().slice(from).map((r: any) => [r.body.parent_id, typeof r.body.ciphertext, r.body.title])).toEqual([[life, "string", undefined]]);
+
+    // A note made while the run is under way moves once it is done; one from before stays.
+    Object.assign(workflow, { last_run: { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 } });
+    await render();
+    const made = await create("Sleep");
+    from = writes().length;
+    await render();
+    await settle();
+    expect(writes().slice(from)).toEqual([]);
+    Object.assign(workflow, { last_run: { ...workflow.last_run, status: "done" } });
+    await render();
+    await vi.waitFor(() => expect(writes().slice(from).map((r: any) => [r.path, r.body])).toEqual([[`/pages/${made}`, { parent_id: life }]]));
+    await render();
+    await settle();
+    expect(writes().slice(from)).toHaveLength(1);
+    expect(server.state.pages.find((p: any) => p.id === old).parent_id).toBeNull();
+
+    // An archived folder means no folder.
+    server.state.pages.find((p: any) => p.id === life).archived_at = "2026-11-05T10:00:00Z";
+    await store.refresh();
+    const settings = await render("settings");
+    expect(settings.querySelector("[role=alert]")!.textContent).toBe("The folder was removed. Pick another.");
+    expect(settings.querySelector("input[data-picker=folder]")!.getAttribute("value")).toBe("");
+    from = writes().length;
+    await host.viewAction("personal", "personal", "new_page", {}, "");
+    expect(writes().slice(from).map((r: any) => r.body.parent_id)).toEqual([undefined]);
   });
 
   it("moves Personal's old pages and briefing into notes with unresolved refs kept as plain source lines, keeps a record whose delete failed without copying it twice, and lists relationships to copy by hand", async () => {

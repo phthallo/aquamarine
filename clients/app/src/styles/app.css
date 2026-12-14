@@ -2951,6 +2951,7 @@ body.tray-under-ai .ai-pill-ask { bottom: 104px; }
 .ext-more { position: relative; display: none; }
 .ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
 .ext-more > summary::-webkit-details-marker { display: none; }
+.ext-more > summary::marker { content: ""; }
 .ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .ext-more-items > button:focus-visible { background: var(--state-hover); }

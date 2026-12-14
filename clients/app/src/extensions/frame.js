@@ -271,7 +271,8 @@ function combo(input, suggest, choose) {
   return list;
 }
 
-function notePicker(input, suggest) {
+// `kind`: "note" offers notes, "folder" offers folders.
+function notePicker(input, suggest, kind) {
   var doc = input.ownerDocument;
   var hidden = doc.createElement("input");
   hidden.type = "hidden";
@@ -287,7 +288,7 @@ function notePicker(input, suggest) {
   if (input.required) visible.setAttribute("aria-required", "true");
   var wrap = doc.createElement("div");
   wrap.className = "ext-combo";
-  var list = combo(visible, (text) => suggest("note", text, []), (o) => { hidden.value = o.value; visible.value = o.label; });
+  var list = combo(visible, (text) => suggest(kind, text, []), (o) => { hidden.value = o.value; visible.value = o.label; });
   // Typing over a chosen page clears it until another is picked.
   visible.addEventListener("input", () => { hidden.value = ""; });
   if (input.required) {
@@ -295,7 +296,7 @@ function notePicker(input, suggest) {
       if (hidden.value) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      visible.setCustomValidity("Pick a page");
+      visible.setCustomValidity(kind === "folder" ? "Pick a folder" : "Pick a page");
       visible.reportValidity();
     }, { capture: true });
     visible.addEventListener("input", () => visible.setCustomValidity(""));
@@ -447,7 +448,7 @@ function recordPicker(input, suggest) {
 function enhancePickers(root, suggest) {
   root.querySelectorAll("input[data-picker]").forEach((input) => {
     if (!input.name) return;
-    if (input.dataset.picker === "note") notePicker(input, suggest);
+    if (input.dataset.picker === "note" || input.dataset.picker === "folder") notePicker(input, suggest, input.dataset.picker);
     else if (input.dataset.picker === "tags") tagPicker(input, suggest);
     else if (input.dataset.picker === "records") recordPicker(input, suggest);
   });

@@ -696,7 +696,8 @@ export function fakeServer(options = {}) {
       const known = repeat(state.pages, body);
       if (known) return json(known.ciphertext ? { ...known, body: null } : known);
       const sealed = body.ciphertext ? { ciphertext: body.ciphertext, key_version: body.key_version, title: null, body: null } : {};
-      const page = { id: body.id || `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed };
+      const tags = typeof body.tag_names === "string" ? { tags: body.tag_names.split(",").filter(Boolean) } : {};
+      const page = { id: body.id || `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed, ...tags };
       state.pages.push(page);
       return json(page, 201);
     }

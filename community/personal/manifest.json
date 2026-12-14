@@ -1,7 +1,7 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "minAppVersion": "0.1.0",
   "description": "Personal pages are ordinary notes tagged personal, with frontmatter category theme (a part of life, such as health), year or project. Saving to Personal means writing or appending to such a note with the note tools, creating it with tags: [personal] and its category when none exists.",
   "author": "Aquamarine",
