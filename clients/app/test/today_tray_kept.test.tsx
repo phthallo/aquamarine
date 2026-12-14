@@ -629,3 +629,19 @@ describe("today's tray entry that the AI filed", () => {
     store.stop();
   });
 });
+
+describe("today's tray entries written as a list item", () => {
+  it.each([
+    ["an open task", "- [ ] buy printer ink", "buy printer ink"],
+    ["a done task", "* [x] call Sam", "call Sam"],
+    ["a bullet", "+ milk", "milk"],
+    ["words with a dash inside", "lunch - by the river", "lunch - by the river"]
+  ])("shows %s without its Markdown marker", async (_name, said, shown) => {
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: `## Journal\n\n**09:00** ${said}\n`, updated_at: "2026-11-03T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    expect((await screen.findByRole("button", { name: shown })).textContent).toBe(shown);
+    store.stop();
+  });
+});
