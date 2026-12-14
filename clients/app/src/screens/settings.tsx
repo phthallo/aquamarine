@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Show, Switch, Match, onCleanup, onMount } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import { useTileSize } from "~/ui/responsive";
@@ -74,18 +74,28 @@ const setTab = (name: SettingsTab) => {
   setSub(null);
 };
 const subLabel = () => SUBPAGES[tab()]?.find((s) => s.id === sub())?.label;
+// In the main view the address follows the section and subpage shown, so
+// it can be linked to, reloaded and gone back to. The shell then shows the
+// new address in place (settingsScreen's `show`).
+function followRoute(from: Element | null | undefined) {
+  if (!from?.closest(".main-leaf")) return;
+  const path = `/settings/${settingsTabSlug(tab())}${sub() ? `/${sub()}` : ""}`;
+  if (location.hash !== `#${path}`) location.hash = path;
+}
 // Focus goes to the way back when a subpage opens, and to the row that
 // opened it when it closes. Several Settings panes share the open subpage,
 // so each looks only inside the pane `from` is in.
 function openSub(id: string, from: Element) {
   const pane = from.closest(".page.settings");
   setSub(id);
+  followRoute(pane);
   focusOnceShown(() => pane?.querySelector<HTMLElement>(".settings-crumb, .settings-back") ?? undefined);
 }
 function closeSub(from: Element) {
   const pane = from.closest(".page.settings");
   const id = sub();
   setSub(null);
+  followRoute(pane);
   focusOnceShown(() => pane?.querySelector<HTMLElement>(`[data-subpage="${id}"]`) ?? undefined);
 }
 
@@ -401,10 +411,10 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
   function pick(e: MouseEvent, name: SettingsTab) {
     setTab(name);
     returnTo = name;
-    if (inMain()) return;
-    e.preventDefault();
     focusBack = true;
     setOpen(true);
+    if (inMain()) return;
+    e.preventDefault();
   }
   function back(e: MouseEvent) {
     if (sub()) {
@@ -425,6 +435,12 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     e.preventDefault();
     leave();
   }
+  // A new section or subpage opens at its top, not at the last one's scroll.
+  createEffect(on([tab, sub], () => {
+    for (let el = head?.parentElement; el; el = el.parentElement) {
+      if (el.scrollTop > 0) { el.scrollTop = 0; return; }
+    }
+  }, { defer: true }));
   const sectionKey = (e: KeyboardEvent) => escapeKey(e, () => backLink?.click());
   const panelKey = (e: KeyboardEvent) => {
     const panel = e.currentTarget as Element;
@@ -437,6 +453,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     else if (e.key === "ArrowUp" || e.key === "ArrowLeft") setTab(SETTINGS_TABS[(i + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length]);
     else return;
     e.preventDefault();
+    followRoute(e.currentTarget as HTMLElement);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }
   return (
@@ -458,7 +475,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                 <For each={group.tabs}>{(name) => (
                   <button
                     type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
-                    aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
+                    aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={(e) => { setTab(name); followRoute(e.currentTarget); }}
                     ref={(el) => createEffect(() => {
                       // At narrow widths the tabs scroll sideways; keep the chosen one in view.
                       if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
@@ -609,5 +626,12 @@ export function settingsScreen(store: Store, initial?: string): Screen {
     if (SUBPAGES[match]?.some((s) => s.id === page)) setSub(page!);
   }
   const focus = match === "Extensions" && rest ? decodeURIComponent(rest) : undefined;
-  return mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
+  const screen = mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
+  // An address this screen set itself (followRoute) is already shown; any
+  // other, such as Back, rebuilds the screen for it.
+  const show = (route: string) => {
+    const [, slug, page] = route.split("?")[0].split("/");
+    return !route.includes("?") && settingsTabSlug(tab()) === slug?.toLowerCase() && (sub() ?? undefined) === page?.toLowerCase();
+  };
+  return { ...screen, show };
 }
