@@ -329,8 +329,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261214120000_create_instance_stats.sql"),
     ),
     (
-        "20261214120000",
-        include_str!("../migrations/20261214120000_add_setup_to_memberships.sql"),
+        "20261214180000",
+        include_str!("../migrations/20261214180000_add_setup_to_memberships.sql"),
     ),
 ];
 

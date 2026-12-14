@@ -191,7 +191,7 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
   sweep deletes leftover files in production, and nothing revokes a grant
   later)
 - [x] GET /api/v1/onboarding (Rust only: `member`, the asking member's own
-  answers from `memberships.setup`, migration `20261214120000`)
+  answers from `memberships.setup`, migration `20261214180000`)
 - [x] PATCH and PUT /api/v1/onboarding (Rust only: `member`; finishing takes
   `tasks` and `skip`, and writes the member's answers to the "memory" note
   or their `ai_about_me`)
