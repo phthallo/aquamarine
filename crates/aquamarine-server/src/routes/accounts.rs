@@ -440,6 +440,12 @@ async fn destroy_profile(
         &params.text("pending"),
     )
     .await?;
+    // The app that asked for the code sends its token, so a code without
+    // one is not "for another device" here.
+    let redeemed = match redeemed {
+        super::sessions::Redeemed::Elsewhere => super::sessions::Redeemed::Expired,
+        other => other,
+    };
     if let Err(message) = redeemed.identity() {
         // A wrong guess counts against the code.
         tx.commit().await?;

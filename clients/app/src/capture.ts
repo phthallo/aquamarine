@@ -21,7 +21,7 @@ export interface SweepFound extends SweepItem { added: string | null }
 
 // An entry the AI would file, held while filing is set to Suggest; `filed`
 // once filed from the sweep, until undone.
-export interface FileFound { key: string; block: FilingBlock; entry: FiledEntry; filed: Filed | null }
+export interface FileFound { key: string; block: FilingBlock; entry: FiledEntry; filed: Filed | null; day: string | null }
 
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
 export const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
@@ -77,6 +77,12 @@ const KEPT_MAX = 200;
 const REMOVED_MAX = 500;
 interface Kept { id: string; text: string; sent: string; day: string | null; failed: string }
 interface KeptList { captures: Kept[]; removed: string[]; plain: boolean }
+// Where the entries held while filing is set to Suggest are kept, sealed
+// under this id while notes are encrypted. Only today's are kept.
+const TO_FILE = "capture_to_file";
+const TO_FILE_ID = "capture-to-file";
+const TO_FILE_MAX = 100;
+type ToFileList = { items: FileFound[]; removed: string[] };
 
 // Runs `work` while no other tab of this browser writes `key`.
 // Says why `unfile` took nothing back: Recipes isn't running, or the block
@@ -177,6 +183,7 @@ export class CaptureChat {
     this.found = [];
     this.foundDay = null;
     this.toFile = [];
+    this.toFileGone.clear();
     this.filingCounted.clear();
     this.sweeping = null;
     this.sweptTo = null;
@@ -225,6 +232,9 @@ export class CaptureChat {
   private held = new Map<string, Upload[]>();
   // Ids on the kept list as last read or written.
   private onDisk = new Set<string>();
+  // Held entries this session dismissed, or filed and then undid.
+  private toFileGone = new Set<string>();
+  private toFileSaving: Promise<unknown> = Promise.resolve();
   private keepId(message: CaptureMessage) { return this.keepIds.get(message.id) ?? message.id; }
   private unkeep(message: CaptureMessage) {
     this.removed.add(this.keepId(message));
@@ -308,6 +318,69 @@ export class CaptureChat {
   }
   private channel: BroadcastChannel | null = null;
   private channelKey: string | null = null;
+
+  private async readToFile(key: string): Promise<ToFileList> {
+    const text = await this.store.readKept(key);
+    type Saved = Partial<ToFileList> & { sealed?: { ciphertext: string; key_version: number } };
+    const saved = text ? JSON.parse(text) as Saved : null;
+    if (!saved?.sealed) return { items: saved?.items ?? [], removed: saved?.removed ?? [] };
+    const keys = keysFor(this.store);
+    await keys.ready();
+    const at = new Date().toISOString();
+    const [row] = await keys.openAll([{ id: TO_FILE_ID, extension_id: CORE, collection: "pages", created_at: at, updated_at: at, ...saved.sealed }]);
+    if (!row.data) throw new Error("The entries to file couldn't be opened.");
+    return { items: (row.data.items as FileFound[] | undefined) ?? [], removed: (row.data.removed as string[] | undefined) ?? [] };
+  }
+
+  // Held entries from today's journal; with the day not known yet, all of them.
+  private ofToday(items: FileFound[]) {
+    const today = this.store.today?.date;
+    return today ? items.filter((f) => f.day === today) : items;
+  }
+
+  // Reads back the entries held for filing before the app last closed.
+  async restoreToFile() {
+    const generation = this.store.generation;
+    const key = this.store.keptKey(TO_FILE);
+    if (key == null) return;
+    let list: ToFileList;
+    try {
+      list = await this.readToFile(key);
+    } catch {
+      return;
+    }
+    if (this.store.stale(generation)) return;
+    const skip = new Set([...list.removed, ...this.toFileGone, ...this.toFile.map((f) => f.key)]);
+    const back = this.ofToday(list.items).filter((f) => !skip.has(f.key));
+    if (!back.length) return;
+    this.toFile = [...back, ...this.toFile];
+    this.store.changed();
+  }
+
+  // Keeps the held entries on this device, sealed while notes are encrypted,
+  // merged under a lock with another tab's. A list that can't be read is
+  // left as it is.
+  private keepToFile() {
+    const store = this.store;
+    const generation = store.generation;
+    const key = store.keptKey(TO_FILE);
+    if (key == null) return;
+    this.toFileSaving = this.toFileSaving.then(() => underLock(key, async () => {
+      const stored = await this.readToFile(key);
+      const sealed = await notesSealed(store).catch(() => true);
+      if (store.stale(generation)) return;
+      const removed = new Set([...stored.removed, ...this.toFileGone]);
+      const mine = new Set(this.toFile.map((f) => f.key));
+      const items = this.ofToday([...stored.items.filter((f) => !removed.has(f.key) && !mine.has(f.key)), ...this.toFile]).slice(-TO_FILE_MAX);
+      const list: ToFileList = { items, removed: [...removed].slice(-REMOVED_MAX) };
+      let text: string | null = null;
+      if (items.length || list.removed.length) {
+        text = sealed ? JSON.stringify({ sealed: await keysFor(store).seal(CORE, "pages", TO_FILE_ID, list) }) : JSON.stringify(list);
+      }
+      if (store.stale(generation)) return;
+      await store.writeKept(key, text);
+    })).catch(() => {});
+  }
 
   private async readKept(key: string): Promise<KeptList> {
     const text = await this.store.readKept(key);
@@ -541,6 +614,7 @@ export class CaptureChat {
       countSuggestion(this.store, "file", true);
       recordDecision(this.store, item.entry.dailyId, "file", "accepted", { key, text: item.entry.text.slice(0, 500) });
       this.store.changed();
+      this.keepToFile();
     } finally {
       this.adding.delete(key);
     }
@@ -557,7 +631,9 @@ export class CaptureChat {
     countSuggestion(this.store, "file", false);
     recordDecision(this.store, item.entry.dailyId, "file", item.filed ? "undone" : "dismissed", { key, text: item.entry.text.slice(0, 500) });
     this.toFile = this.toFile.filter((f) => f.key !== key);
+    this.toFileGone.add(key);
     this.store.changed();
+    this.keepToFile();
   }
 
   private putFound(key: string, patch: Partial<SweepFound>) {
@@ -798,7 +874,7 @@ export class CaptureChat {
       const body = await this.body(page.id);
       current();
       if (body == null) throw new Error("The daily note couldn't be opened.");
-      const entry = journalEntry(message.sent, message.text, body);
+      const entry = journalEntry(message.sent, message.text, body, this.store.timezone);
       // The write is queued before updatePage first waits; marked written
       // at once, so abandonWrites never keeps a message already in the note.
       const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry) });
@@ -900,8 +976,9 @@ export class CaptureChat {
     for (const { block, target, entry } of filings) {
       const key = `file|${entry.dailyId}|${entry.anchor}`;
       if (suggest) {
-        if (!this.toFile.some((f) => f.key === key && f.entry.dailyId === entry.dailyId)) this.toFile = [...this.toFile, { key, block, entry, filed: null }];
+        if (!this.toFile.some((f) => f.key === key && f.entry.dailyId === entry.dailyId)) this.toFile = [...this.toFile, { key, block, entry, filed: null, day: target?.day ?? store.today?.date ?? null }];
         store.changed();
+        this.keepToFile();
         continue;
       }
       if (!target || target.filed || (block.kind !== "project" && !target.written)) continue;

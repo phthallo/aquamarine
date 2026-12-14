@@ -672,7 +672,7 @@ describe("page", () => {
       expect(f).not.toBeNull();
       return f!;
     }, { timeout: 5000 });
-    expect(q(form, "input").value).toBe("Ask Bob about it");
+    expect(q<HTMLTextAreaElement>(form, "#task-title").value).toBe("Ask Bob about it");
     form.requestSubmit();
     const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && (r.path === "/calendar_events" || r.path === "/tasks")) as { body: { title: string } }[];
     await vi.waitFor(() => expect(created().map((r) => r.body.title)).toEqual(["Ask Bob about it", "Ask Bob about it"]));
