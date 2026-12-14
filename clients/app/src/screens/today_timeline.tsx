@@ -271,11 +271,12 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const left = scheduled.filter((t) => t.status !== "done").length + unscheduled.filter((t) => t.due_on === today()).length;
     return { done, total: done + left };
   });
-  // Done rows and rows already over fold into one line. A task finished
-  // early can sort after Now, so done rows fold wherever they are; a task or
-  // event still running stays in view.
+  // Rows whose time has passed fold into one line: tasks and events once they
+  // end, done rows at once. A done row with no completed_at sits at its
+  // scheduled time, which can still be ahead, so it waits for that time.
+  // `now` ticks once a minute, so a task just finished is not compared to it.
   const split = createMemo(() => {
-    const over = (r: Row) => r.kind === "done" || ((r.kind === "task" || r.kind === "event") && rowEnd(r) <= now());
+    const over = (r: Row) => (r.kind === "done" && (!!r.task.completed_at || r.at <= now())) || ((r.kind === "task" || r.kind === "event") && rowEnd(r) <= now());
     const rows = timeline().rows;
     return { earlier: rows.filter(over), rest: rows.filter((r) => !over(r)) };
   });

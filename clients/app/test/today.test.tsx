@@ -163,6 +163,25 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  it("folds only past rows into Earlier, keeping a task ticked before its time at that time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 9, 45));
+    const { screen } = await mount({
+      tasks: [
+        { id: "t1", title: "Book the dentist", status: "done", scheduled_at: new Date(2026, 10, 3, 23, 5).toISOString(), completed_at: null, tags: [] },
+        { id: "t2", title: "Water the plants", status: "done", completed_at: new Date(2026, 10, 3, 8, 30).toISOString(), tags: [] }
+      ]
+    });
+
+    const rows = [...screen.el.querySelectorAll(".tl > li")];
+    const earlier = rows.findIndex((li) => li.classList.contains("tl-earlier"));
+    const ticked = rows.findIndex((li) => li.classList.contains("done") && li.textContent?.includes("Book the dentist"));
+    expect(rows[earlier]?.querySelector("time")?.textContent).toMatch(/^(08:30|8:30\s?AM)$/i);
+    expect(ticked).toBeGreaterThan(earlier);
+    expect(rows[ticked]!.querySelector("time")?.textContent).toMatch(/^(23:05|11:05\s?PM)$/i);
+    screen.dispose!();
+  });
+
   it("lists tasks that fit no free time and puts one on the timeline from its menu", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
