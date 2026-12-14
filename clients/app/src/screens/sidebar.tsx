@@ -30,6 +30,12 @@ export interface NavItem {
 const WIDTH_DEFAULT = 220;
 // The header (workspace button and three tools) needs this much to stay whole.
 const WIDTH_MIN = 200;
+// On a touch screen the Notes heading's four 44px buttons need this much,
+// whatever width another device saved.
+const TOUCH_WIDTH = 256;
+const touch = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+const widthMin = () => (touch() ? TOUCH_WIDTH : WIDTH_MIN);
+const widthDefault = () => (touch() ? TOUCH_WIDTH : WIDTH_DEFAULT);
 const WIDTH_MAX = 480;
 // Dragged narrower than this, the sidebar becomes a column of icons.
 const COLLAPSE_BELOW = 140;
@@ -253,7 +259,7 @@ export function sidebarWidth(store: Store) {
   const [dragged, setDragged] = createSignal<number | null>(null);
   const full = () => {
     const px = Number(saved(live()).width);
-    return px >= WIDTH_MIN && px <= WIDTH_MAX ? px : WIDTH_DEFAULT;
+    return px >= WIDTH_MIN && px <= WIDTH_MAX ? Math.max(px, widthMin()) : widthDefault();
   };
   const collapsed = () => {
     const px = dragged();
@@ -262,11 +268,11 @@ export function sidebarWidth(store: Store) {
   const width = () => (collapsed() ? RAIL_WIDTH : dragged() ?? full());
   const set = (px: number, done: boolean) => {
     const rail = px < COLLAPSE_BELOW;
-    const next = rail ? RAIL_WIDTH : Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, px)));
+    const next = rail ? RAIL_WIDTH : Math.round(Math.min(WIDTH_MAX, Math.max(widthMin(), px)));
     if (!done) return setDragged(next);
     setDragged(null);
     if (rail) return save(store, { collapsed: true });
-    save(store, { width: next === WIDTH_DEFAULT ? undefined : next, collapsed: undefined });
+    save(store, { width: next === widthDefault() ? undefined : next, collapsed: undefined });
   };
   return { width, collapsed, set };
 }
@@ -304,14 +310,14 @@ export function SidebarResizer(props: { width: number; set(px: number, save: boo
       aria-valuemax={WIDTH_MAX}
       tabIndex={0}
       onPointerDown={down}
-      onDblClick={() => props.set(WIDTH_DEFAULT, true)}
+      onDblClick={() => props.set(widthDefault(), true)}
       onKeyDown={(e) => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
         const right = e.key === "ArrowRight";
         // One step past the narrowest width collapses to the rail, and one step out of the rail opens it.
-        if (!right && props.width <= WIDTH_MIN) return props.set(RAIL_WIDTH, true);
-        if (right && props.width === RAIL_WIDTH) return props.set(WIDTH_MIN, true);
+        if (!right && props.width <= widthMin()) return props.set(RAIL_WIDTH, true);
+        if (right && props.width === RAIL_WIDTH) return props.set(widthMin(), true);
         props.set(props.width + (right ? 16 : -16), true);
       }}
     />
