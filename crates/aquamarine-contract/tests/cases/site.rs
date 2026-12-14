@@ -28,6 +28,7 @@ pub const CASES: &[Case] = &[
 /// Each docs page: its path, `<title>` text and `h1`.
 const DOCS: &[(&str, &str, &str)] = &[
     ("/docs", "Docs", "Docs"),
+    ("/docs/using", "Using Aquamarine", "Using Aquamarine"),
     ("/docs/api", "REST API", "REST API"),
     ("/docs/mcp", "MCP server", "MCP server"),
     ("/docs/publishing", "Publishing", "Publishing"),
