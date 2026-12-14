@@ -566,11 +566,18 @@ fn date_context(m: &Match) -> bool {
         )
     });
     static LABEL_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:[-*+]\s+)?$"));
+    // "sat 19 dec", "sun, dec 21", "sat 19/12", "sat 2026-12-19".
+    static DATE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(
+            r"(?i)^,?[\t ]+(?:\d{{1,2}}(?:st|nd|rd|th)?[\t ]+(?:of[\t ]+)?(?:{MONTH_NAMES})\b|(?:{MONTH_NAMES})\.?[\t ]+\d{{1,2}}\b|\d{{1,2}}[/.]\d{{1,2}}\b|\d{{4}}-\d{{2}}-\d{{2}}\b)"
+        ))
+    });
     let rest = m.after();
     let abbreviation = rest
         .strip_prefix('.')
         .is_some_and(|r| r.chars().next().is_none_or(char::is_whitespace));
     TIME_AFTER.is_match(rest)
+        || DATE_AFTER.is_match(rest)
         || abbreviation
         || (rest.starts_with(':') && LABEL_HEAD.is_match(m.before()))
 }
@@ -641,6 +648,7 @@ pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -
     // 3pm", "tomorrow at 15:00", "3pm on Friday", "Friday, 3pm".
     static JOIN: LazyLock<Regex> =
         LazyLock::new(|| re(r"(?i)^[\t ]*(?:,[\t ]*)?(?:at[\t ]+|on[\t ]+|@[\t ]*)?$"));
+    static DAY_DATE_GAP: LazyLock<Regex> = LazyLock::new(|| re(r"^\.?[\t ]*(?:,[\t ]*)?$"));
     let mut joined: Vec<DatePhrase> = Vec::with_capacity(found.len());
     for phrase in found {
         match joined.last_mut() {
@@ -654,9 +662,9 @@ pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -
                 last.day = last.day.or(phrase.day);
                 last.typo = last.typo || phrase.typo;
             }
-            // "Saturday 19 Dec", "Sat, 19 Dec": one day.
+            // "Saturday 19 Dec", "Sat, 19 Dec", "Thu. 18 Dec": one day.
             Some(last)
-                if JOIN.is_match(&text[last.to..phrase.from])
+                if DAY_DATE_GAP.is_match(&text[last.to..phrase.from])
                     && weekday_then_date(last, &phrase) =>
             {
                 last.weekday_differs =
@@ -1014,8 +1022,22 @@ mod tests {
             ("Fri 19 Dec", "Fri 19 Dec", true),
             ("Friday 19 Dec", "Friday 19 Dec", true),
             ("fridy 19 Dec", "fridy 19 Dec", true),
+            // Short forms, with a comma or a full stop, any case.
+            ("Sat, 19 Dec", "Sat, 19 Dec", false),
+            ("sat 19/12", "sat 19/12", false),
+            ("SAT 19 DEC", "SAT 19 DEC", false),
+            ("Sat. 19 Dec", "Sat. 19 Dec", false),
+            ("Sun 19 Dec", "Sun 19 Dec", true),
+            ("sun, dec 19", "sun, dec 19", true),
+            ("Thu. 19 Dec", "Thu. 19 Dec", true),
+            ("Thurs 19 Dec", "Thurs 19 Dec", true),
+            ("Tues, 19 Dec", "Tues, 19 Dec", true),
+            ("Mon 19th of December", "Mon 19th of December", true),
+            ("wed 2026-12-19", "wed 2026-12-19", true),
+            ("Satruday 19 Dec", "Satruday 19 Dec", false),
+            ("saterday, 19 dec", "saterday, 19 dec", false),
         ] {
-            let found = phrases(text, TUESDAY, None);
+            let found = phrases(text, TUESDAY, Some(DateOrder::DayMonth));
             assert_eq!(found.len(), 1, "{text}: {found:?}");
             let p = &found[0];
             assert_eq!(&text[p.from..p.to], phrase, "{text}");
@@ -1032,5 +1054,18 @@ mod tests {
         );
         // Two days apart stay two.
         assert_eq!(read("Saturday and 19 Dec").len(), 2);
+        // "sat" and "sun" as words, with no date after them, are not days.
+        for text in [
+            "sat 19 people down",
+            "the sun 19 times",
+            "sat on it, 19 Dec",
+        ] {
+            assert!(
+                phrases(text, TUESDAY, None)
+                    .iter()
+                    .all(|p| p.day != Some(DayKind::Weekday)),
+                "{text}"
+            );
+        }
     }
 }
