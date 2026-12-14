@@ -299,6 +299,16 @@ async fn update(
     if let Some(description) = description.filter(|d| d != "") {
         declaration["description"] = description;
     }
+    // The manifest's mention prefixes and the title field of each, which
+    // Search matches records by. Kept when a write leaves them out.
+    let references = match params.get("references") {
+        None => stored("references"),
+        Some(list @ Value::Array(_)) => Some(list.clone()),
+        Some(_) => None,
+    };
+    if let Some(references) = references.filter(|r| r.as_array().is_some_and(|r| !r.is_empty())) {
+        declaration["references"] = references;
+    }
     let errors = validate(
         &mut tx,
         ctx.account.id,

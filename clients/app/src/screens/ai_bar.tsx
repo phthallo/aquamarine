@@ -247,8 +247,9 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
 // buttons right after it. A new task's title and date edit in place. The
 // arguments open beneath it when asked for. Under a group head the name is
 // enough; alone, the row needs the verb too. `detail` tells apart rows with
-// the same name; `icons` fits the buttons into a narrow card.
-function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean }) {
+// the same name; `icons` fits the buttons into a narrow card;
+// `headSaysDone` leaves out "Added" when the group head already says it.
+function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean; headSaysDone?: boolean }) {
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
@@ -271,7 +272,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       }
       state={
         <>
-          <Show when={STATUS[action().status]}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
+          <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
           <Show when={!editable() && !props.icons && Object.keys(action().arguments || {}).length}>
             <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
@@ -369,7 +370,7 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
       </Show>
       <Show when={open() || props.group.actions.length === 1}>
         <ul class="ai-items">
-          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} />}</For>
+          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()} />}</For>
         </ul>
       </Show>
     </div>

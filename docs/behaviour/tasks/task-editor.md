@@ -46,7 +46,7 @@ Pressing "Save" with a blank title, or only spaces, does nothing except put the 
 
 ### Becoming extended
 
-The first change to any field makes the dialog dirty. Typing in the title also starts the parse: 300 ms after the last keystroke the title is sent to the server, and fields the user has not touched are filled from the answer ([title parsing](title-parsing.md)). An existing task's title is not parsed again unless it was edited. The title field then shows "Saved as “<title>”" under it if the saved title will differ from what was typed. While the title is empty it shows the hint "Try “call mum tomorrow 5pm @ home #family”".
+The first change to any field makes the dialog dirty. Typing in the title also starts the parse: 300 ms after the last keystroke the title is sent to the server, and fields the user has not touched are filled from the answer ([title parsing](title-parsing.md)). An existing task's title is not parsed again unless it was edited. When it is, fields the task already holds are not changed: the new value is offered as a chip under the title with "Use", and fields that were empty fill and show as chips with ×. The title field then shows "Saved as “<title>”" under it if the saved title will differ from what was typed. While the title is empty it shows the hint "Try “call mum tomorrow 5pm @ home #family”".
 
 ### While extended
 
@@ -54,12 +54,12 @@ The fields, in order:
 
 | Field | Control | Notes |
 |---|---|---|
-| Title | Text, placeholder "Add title" | Up to 300 characters. Required. |
+| Title | Text that wraps and grows, placeholder "Add title" | Up to 300 characters, on one line: Enter saves and a pasted line break becomes a space. Required. On an existing task, a check box before it marks the task done. |
 | Notes | Text area, placeholder "Notes" | Grows with its text. |
 | Scheduled | A date as text ("No time" while unset) that opens the browser's date picker, then a typed time and a "Clear" button once a date is set | The task's planned start. Picking a day schedules the task at 09:00 until a time is typed; times are typed as in the event sheet ([calendar events](../calendar/calendar-events.md)). Clearing it unschedules the task. |
 | Duration | Drop-down | "No duration", 15 min, 30 min, 45 min, 1 hr, 1 hr 30 min, 2 hr, 3 hr, 4 hr; a task's own length is added to the list when it is none of these. |
 | Due | A date as text ("No date" while unset) that opens the browser's date picker, with a "Clear" button once set | The task's due date. |
-| Priority | Drop-down | "No priority", "Low", "Medium", "High". |
+| Priority | Drop-down on a row of its own | "No priority", "Low priority", "Medium priority", "High priority". |
 | Project | Drop-down | "No project" and each active project ([projects](projects.md)). |
 
 These fields show only once they hold a value or are picked from the "Add" row under the fields:
@@ -69,8 +69,7 @@ These fields show only once they hold a value or are picked from the "Add" row u
 | Subtasks | List and "Subtask" field | [Subtasks](subtasks.md). |
 | Tags | Text with suggestions | Placeholder "Tags"; comma separated. |
 | Repeat | Drop-down | "Does not repeat", "Every day", "Every weekday", "Every week", "Every month", "Every year", "Custom…" (which shows the repeat form); with a rule, a "Count from completion" check box ([recurrence](recurrence.md)). |
-| Note | Note picker | Links a note; the "New" choice makes a note with the task's title. |
-| Links | Record picker, label "Linked" | Links to other records; "Linked from" lists records that link here. |
+| Links | Note picker, label "Linked note", then a record picker, label "Linked" | One "Links" item in the Add row shows both. The note picker links a note, and its "New" choice makes a note with the task's title. The record picker links other records; "Linked from" lists records that link here. |
 | Location | Text with suggestions | Placeholder "Location". |
 | Category | Text with suggestions | Placeholder "Category". |
 
@@ -96,11 +95,11 @@ While this runs the footer reads "Saving". The task is changed on this device at
 
 The server fills in what the user did not: a task with a scheduled time is "planned", one without is unscheduled (status `inbox`), and a done task stays done ([unscheduled tasks](inbox.md)). The tag field is saved as a list of names.
 
-The controls for an existing task act at once and close the dialog; they do not save the other fields. "Done" or "Reopen" and "Focus" are icon buttons beside "Save". The rest are in the "More actions" menu:
+The controls for an existing task act at once and close the dialog. "Done" or "Reopen" is the round check box before the title, as on task rows; it saves the other fields first when any changed. The others do not save the other fields. "Focus" is an icon button beside "Save". The rest are in the "More actions" menu:
 
 | Control | Shown when | Effect |
 |---|---|---|
-| "Done" or "Reopen" | Always ("Reopen" for a finished task) | [Complete, pause and reopen](complete-pause-and-reopen.md) |
+| "Done" or "Reopen" | Always ("Reopen" for a finished task) | Saves changed fields, then [complete, pause and reopen](complete-pause-and-reopen.md) |
 | "Focus" | Task is not done and the server has it | Starts a focus session on the task and opens Focus ([focus sessions](../focus/focus-sessions.md)) |
 | "Pause" or "Resume" | Task is not done | [Complete, pause and reopen](complete-pause-and-reopen.md) |
 | "Unschedule" | Task is not done and has a scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
@@ -179,6 +178,6 @@ After any of these the user is back on the screen they were on, with the task as
 ## Open questions and verification
 
 - **Switching workspace with the dialog open** is not confirmed.
-- Kept tests: `clients/app/test/task_editor.test.tsx` "makes the page picked with New only when the task saves"; "edits an existing task with its subtasks"; "shows and saves Scheduled on the workspace's clock, not the device's"; "fills fields from the parsed title and saves the cleaned title with the placement". `clients/app/test/store.test.js` "creates, edits and deletes tasks, keeping subtasks out of the list". Contract cases `tasks/create`, `tasks/update` and `tasks/change-feed`. No kept test covers Ctrl+Enter, the blank-title case, "Unschedule" or the "Focus" button.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "makes the page picked with New only when the task saves"; "edits an existing task with its subtasks" (including Done saving the edit first); "renaming an existing task with a date in the title keeps its due date and offers the new one"; "shows and saves Scheduled on the workspace's clock, not the device's"; "fills fields from the parsed title and saves the cleaned title with the placement". `clients/app/test/store.test.js` "creates, edits and deletes tasks, keeping subtasks out of the list". Contract cases `tasks/create`, `tasks/update` and `tasks/change-feed`. No kept test covers Ctrl+Enter, the blank-title case, "Unschedule" or the "Focus" button.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

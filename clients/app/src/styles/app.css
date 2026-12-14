@@ -2020,6 +2020,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ai-item[data-status="applied"]:is(:hover, :focus-within) .ai-decide { visibility: visible; }
 @media (hover: none) { .ai-item[data-status="applied"] .ai-decide { visibility: visible; } }
 .ai-item .ai-args { flex-basis: 100%; }
+/* The tray column is narrow: a title wraps to a second line before it's cut. */
+.tray-reply .ai-item .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .ai-more { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
 .ai-more[aria-expanded="true"] { color: var(--ink); background: var(--state-hover); }
 @media (hover: hover) and (pointer: fine) { .ai-more:hover { color: var(--ink); background: var(--state-hover); } }
@@ -2519,10 +2521,20 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 .task-editor .te-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 12px; margin: -4px; padding: 4px; }
 .task-editor .te-main, .task-editor .te-props { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .task-editor .pick ul { position: fixed; right: auto; z-index: var(--z-popover); margin: 0; }
-.task-editor .field.title { margin: 0 32px 0 0; }
+.task-editor .te-title { display: flex; align-items: flex-start; gap: 8px; }
+.task-editor .te-title .check-btn { flex: none; margin-top: 14px; }
+.task-editor .field.title { flex: 1; min-width: 0; margin: 0 32px 0 0; }
+.task-editor .field.title textarea { display: block; width: 100%; min-height: 44px; padding: 4px 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font: inherit; font-size: var(--text-3xl); line-height: 1.25; color: var(--ink); resize: none; overflow: hidden; overflow-wrap: anywhere; }
+.task-editor .field.title textarea:focus { outline: none; border-bottom-color: var(--accent); }
+/* What a rename read from the title: filled fields with ×, offers with Use. */
+.task-editor .te-read { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 32px 0 8px; }
+.task-editor .te-read .chip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; }
+.task-editor .te-read .chip.offer { border: 1px dashed var(--line-strong); background: none; }
+.task-editor .te-read button { min-width: 24px; min-height: 24px; display: inline-grid; place-items: center; border: 0; background: none; color: var(--ink-3); cursor: pointer; }
+.task-editor .te-read .offer button { color: var(--accent-text); font: inherit; font-size: var(--text-sm); }
+.task-editor .priority select:is([data-level="2"], [data-level="3"]) { color: var(--warn); }
 /* The margin clears the desktop dialog's close button, which the full-screen sheet has in its header. */
 .task-editor[data-fullscreen] .field.title { margin-right: 0; }
-.task-editor .field.title input { padding: 4px 8px; }
 .task-editor .save-as { padding-left: 8px; }
 .task-editor :is(.notes, .subtasks-field) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .task-editor .notes textarea { min-height: 52px; padding: 6px 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--text-md); line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
@@ -2545,14 +2557,7 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 .task-editor .subtask-add input { flex: 1; min-width: 0; padding: 4px 0; border: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); }
 .task-editor .subtask-add input:focus { outline: none; }
 .task-editor .subtask-add:focus-within { color: var(--accent-text); }
-.task-editor .flag { position: relative; flex: none; }
-.task-editor .flag svg { position: absolute; left: 11px; top: 50%; translate: 0 -50%; width: 16px; height: 16px; color: var(--ink-3); pointer-events: none; }
-.task-editor .flag select { padding-left: 34px; padding-right: 24px; }
-.task-editor .flag select option { color: var(--ink); }
-.task-editor .flag[data-level="0"] select { width: 38px; padding-right: 0; color: transparent; background-image: none; }
-.task-editor .flag[data-level="1"] svg { color: var(--ink-2); }
-.task-editor .flag:is([data-level="2"], [data-level="3"]) :is(svg, select) { color: var(--warn); }
-.task-editor .flag[data-level="3"] svg { fill: currentColor; }
+.task-editor .priority select option { color: var(--ink); }
 :is(.task-editor, .event-editor) .te-add { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 6px 0 0 39px; }
 :is(.task-editor, .event-editor) .te-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
 :is(.task-editor, .event-editor) .te-add button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
