@@ -294,11 +294,11 @@ describe("the plan label", () => {
   };
 
   it("names what would be done on the caret's line, and what is not known as a field to add", () => {
-    expect(plan("Grace Hopper on Friday 3pm. ")).toBe("link Grace Hopper · event · Fri · 15:00");
+    expect(plan("Grace Hopper on Friday 3pm. ")).toBe("link Grace Hopper · event · Fri 6 · 15:00");
     expect(plan("Dinner tomorrow. ")).toBe("event · tomorrow · add time");
     expect(plan("Lunch at 9:30. ")).toBe("event · add day · 09:30");
     expect(plan("- [ ] buy milk", true)).toBe("task · add due date");
-    expect(plan("- [ ] buy milk Friday. ", true)).toBe("task · due Fri");
+    expect(plan("- [ ] buy milk Friday. ", true)).toBe("task · due Fri 6");
     expect(plan("nothing here")).toBeNull();
   });
 
@@ -309,15 +309,15 @@ describe("the plan label", () => {
       const r = tracked().update({ blocks, caret: at - 1, changed: false });
       return r.plan && planText(r.plan);
     };
-    expect(plan("call the landlord on friday. ")).toBe("task · due Fri");
-    expect(plan("I need to renew the lease on friday. ")).toBe("task · due Fri");
-    expect(plan("The landlord comes on friday. ")).toBe("event · Fri · add time");
-    expect(plan("Dentist on friday. ")).toBe("event · Fri · add time");
+    expect(plan("call the landlord on friday. ")).toBe("task · due Fri 6");
+    expect(plan("I need to renew the lease on friday. ")).toBe("task · due Fri 6");
+    expect(plan("The landlord comes on friday. ")).toBe("event · Fri 6 · add time");
+    expect(plan("Dentist on friday. ")).toBe("event · Fri 6 · add time");
     // A plan on a day without words of an errand is a task, less sure.
-    expect(last(["before the move i need to:", "landlord on friday. "], true)).toBe("task · due Fri");
+    expect(last(["before the move i need to:", "landlord on friday. "], true)).toBe("task · due Fri 6");
     // Something done or asked about is not a plan.
     expect(plan("Called the landlord on friday. ")).toBeNull();
     expect(plan("Can we call the landlord on friday? ")).toBeNull();
-    expect(last(["before the move i need to:", "pay the landlord on friday. "], true)).toBe("task · due Fri");
+    expect(last(["before the move i need to:", "pay the landlord on friday. "], true)).toBe("task · due Fri 6");
   });
 });

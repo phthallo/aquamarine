@@ -488,7 +488,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
 /* A long project name is cut to the card; the chip's title has it whole. */
 .vcard .vmeta .chip.proj { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.vcard .late { color: var(--ink); font-weight: 600; }
+.vcard .late, .vcol > h2 .late { color: var(--ink); font-weight: 600; }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
 .vcard.compact .check-btn { width: 14px; height: 14px; font-size: calc(var(--text-2xs) - 2px); margin-top: 3px; }
 .vcard.compact .vtitle { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
@@ -528,6 +528,13 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .addable .vcard { cursor: pointer; }
 .vcal-day .vcard { cursor: pointer; }
 .vmatrix { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* Columns and Matrix boxes scroll on their own, so the whole board fits the
+   pane: every column, and all four boxes, are seen at once. */
+.vboard > .vcol { max-height: calc(100cqh - 200px); }
+.vnav + .vboard > .vcol { max-height: calc(100cqh - 245px); }
+.vmatrix > .vcol { max-height: calc((100cqh - 210px) / 2); min-height: 160px; }
+:is(.vboard, .vmatrix) > .vcol .vcards { overflow-y: auto; min-height: 40px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+:is(.vboard, .vmatrix) > .vcol .vcards > .vcard { flex: none; }
 .vmatrix .vcol:first-child { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 .vmatrix .vcol:nth-child(2) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .vnav { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
@@ -541,6 +548,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* Tile sizes come from observeTile in src/ui/responsive.ts. */
 :is([data-tile="compact"], [data-tile="medium"]) {
   .vmatrix { grid-template-columns: 1fr; }
+  .vmatrix > .vcol { max-height: none; }
   .vcal-day { min-height: 64px; }
   /* Columns scroll sideways, sized from the pane or card (cqw), not the window. */
   .vboard { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 46cqw; min-height: 0; padding-bottom: 6px; }

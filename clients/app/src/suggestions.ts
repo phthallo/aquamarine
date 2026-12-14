@@ -1,6 +1,6 @@
 import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
-import { fmtDayMonth, isoDate } from "./format";
+import { fmtDay, isoDate } from "./format";
 import { typoName } from "./fuzzy";
 import { sentenceBounds } from "./suggest_card";
 
@@ -641,7 +641,7 @@ export class SuggestionTracker {
       else if (ref.kind === "tag") items.push({ parts: [`tag #${ref.name}`], key });
       else {
         dated = true;
-        const day = ref.date ? dayLabel(ref.date, today) : { add: "day" };
+        const day = ref.date ? fmtDay(ref.date, today) : { add: "day" };
         const time = ref.time ? timeLabel(ref.time, this.clock.timeFormat?.() ?? "24h") : null;
         if (taskAt(blocks, place, block, s.from, s.to, !!ref.time) >= TASK_AT) items.push({ parts: time ? ["task · ", day, ` · ${time}`] : ["task · due ", day], key, kind: "task" });
         else items.push({ parts: ["event · ", day, " · ", time ?? { add: "time" }], key, kind: "event" });
@@ -661,17 +661,6 @@ function joinParts(item: PlanItem): PlanItem {
     else out.push(part);
   }
   return { ...item, parts: out };
-}
-
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-// "today", "tomorrow", a weekday within the week ahead, else the date.
-export function dayLabel(ymd: string, today: string) {
-  if (ymd === today) return "today";
-  if (ymd === addDays(today, 1)) return "tomorrow";
-  const [y, m, d] = ymd.split("-").map(Number);
-  const date = new Date(y, m - 1, d);
-  return ymd > today && ymd <= addDays(today, 6) ? DAYS[date.getDay()] : fmtDayMonth(date);
 }
 
 export function timeLabel(hhmm: string, format: string) {

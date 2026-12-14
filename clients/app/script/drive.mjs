@@ -173,6 +173,7 @@ async function drive(args) {
       .or(page.getByRole("link", { name, exact: true }))
       .or(page.getByRole("tab", { name, exact: true }))
       .or(page.getByRole("menuitem", { name, exact: true }))
+      .or(page.getByRole("menuitemradio", { name, exact: true }))
       .or(page.getByRole("checkbox", { name, exact: true }))
       .or(page.getByRole("switch", { name, exact: true }))
       .or(page.getByRole("treeitem", { name, exact: true }))

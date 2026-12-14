@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup } from "@solidjs/testing-library";
 import {
-  VIEW_IDS, TaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, dayLabel, type ViewOptions
+  VIEW_IDS, TaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, type ViewOptions
 } from "../src/views/task_views";
 import type { Task } from "../src/types";
 
@@ -46,6 +46,13 @@ describe("buckets", () => {
     expect(skylineBucket(task({ due_on: "2026-11-09" }), today, "monday")).toBe(2);
   });
 
+  // In December this month holds the rest of the year, so column 3 holds next year.
+  it.each([
+    ["2026-12-28", 2], ["2027-01-05", 3], ["2027-11-30", 3], ["2028-01-01", 4]
+  ])("puts %s in skyline column %i on 14 December", (due_on, column) => {
+    expect(skylineBucket(task({ due_on }), "2026-12-14")).toBe(column);
+  });
+
   it("sizes work by duration", () => {
     expect([5, 15, 16, 60, 61, 120, 121, undefined].map((m) => workloadBucket(task(m === undefined ? {} : { duration_minutes: m })))).toEqual([0, 0, 1, 2, 3, 3, 4, 5]);
   });
@@ -61,12 +68,6 @@ describe("buckets", () => {
     expect(endOfWeek("2026-11-03", "sunday")).toBe("2026-11-07");
     expect(endOfWeek("2026-11-08", "monday")).toBe("2026-11-08");
   });
-
-  it("names nearby days", () => {
-    expect(dayLabel("2026-11-04", today)).toBe("Tomorrow");
-    expect(dayLabel("2026-11-20", today)).toBe("20 Nov");
-    expect(dayLabel("2027-01-02", today)).toBe("2 Jan 2027");
-  });
 });
 
 describe("moves", () => {
@@ -75,7 +76,8 @@ describe("moves", () => {
     const moved = moveToDay(task({ scheduled_at: "2026-11-05T09:30:00" }), "2026-11-10");
     expect(new Date(moved.scheduled_at!).getHours()).toBe(9);
     expect(new Date(moved.scheduled_at!).getDate()).toBe(10);
-    expect(moved.due_on).toBeNull();
+    // Planning a task for another day leaves its deadline alone.
+    expect(moveToDay(task({ scheduled_at: "2026-11-05T09:30:00", due_on: "2026-11-06" }), "2026-11-10")).not.toHaveProperty("due_on");
   });
 
   it("reads and keeps clock times in the workspace timezone", () => {
@@ -95,7 +97,7 @@ describe("moves", () => {
 
   it("shows when a task is planned apart from when it is due", () => {
     const days = (t: Task) => [...renderTaskView("kanban", [t], { today, timezone: "UTC" }).querySelectorAll(".vday")].map((el) => el.textContent);
-    expect(days(task({ due_on: "2026-11-08", scheduled_at: "2026-11-03T18:00:00Z" }))).toEqual(["Today 18:00", "due 8 Nov"]);
+    expect(days(task({ due_on: "2026-11-08", scheduled_at: "2026-11-03T18:00:00Z" }))).toEqual(["Today 18:00", "due Sun 8"]);
     expect(days(task({ due_on: "2026-11-04", scheduled_at: "2026-11-04T09:00:00Z" }))).toEqual(["Tomorrow 09:00"]);
     expect(days(task({ due_on: "2026-11-04" }))).toEqual(["due tomorrow"]);
   });
@@ -155,7 +157,7 @@ describe("rendering", () => {
       const node = renderTaskView(view, tasks, { today, projects });
       const titles = [...node.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
       expect(titles, view).not.toContain("Subtask");
-      const shown = { list: 6, kanban: 5, stream: 6, grid: 5, skyline: 5, workload: 5, matrix: 5, calendar: 3, planner: 2 }[view];
+      const shown = { list: 6, kanban: 5, stream: 6, grid: 5, skyline: 5, workload: 5, matrix: 5, calendar: 3, planner: 3 }[view];
       expect(titles.length, view).toBe(shown);
     }
   });
@@ -172,6 +174,29 @@ describe("rendering", () => {
     expect([...stream.querySelectorAll(".vcol")[1].querySelectorAll(".vtitle")].map((n) => n.textContent)).toEqual(["Due today", "Scheduled", "Next month!", "Someday"]);
     const matrix = renderTaskView("matrix", tasks, { today, projects });
     expect([...matrix.querySelectorAll(".vcol > h2")].map((n) => n.textContent)).toEqual(["Urgent and important1", "Important1", "Urgent2", "Neither1"]);
+  });
+
+  it("puts open tasks from before the week shown in an Overdue column, with their dates", () => {
+    const planner = renderTaskView("planner", tasks, { today, projects, timezone: "UTC" });
+    const first = planner.querySelector(".vcol")!;
+    expect(first.querySelector("h2")!.textContent).toBe("Overdue1");
+    expect([...first.querySelectorAll(".vday")].map((n) => n.textContent)).toEqual(["due Sun 1"]);
+    // A week with nothing late has no Overdue column.
+    const later = renderTaskView("planner", tasks.slice(1), { today, projects });
+    expect(later.querySelector(".vcol > h2")!.textContent).not.toContain("Overdue");
+    // Skyline's Today keeps the date only on late cards.
+    const skyline = renderTaskView("skyline", tasks, { today, projects, timezone: "UTC" });
+    expect([...skyline.querySelector(".vcol")!.querySelectorAll(".vday")].map((n) => n.textContent)).toEqual(["due Sun 1"]);
+  });
+
+  it("renders a long board column 50 cards at a time", () => {
+    const many = Array.from({ length: 120 }, (_, i) => task({ id: `n${i}`, title: `Task ${i}`, position: i }));
+    const board = renderTaskView("kanban", many, { today });
+    const backlog = () => board.querySelectorAll(".vcol")[0];
+    expect(backlog().querySelectorAll(".vcard")).toHaveLength(50);
+    q(backlog() as HTMLElement, ".vmore").click();
+    expect(backlog().querySelectorAll(".vcard")).toHaveLength(100);
+    expect(q(backlog() as HTMLElement, ".vmore").textContent).toBe("Show 20 more");
   });
 
   it("links a task to the journal entry it came from, without opening the task", () => {

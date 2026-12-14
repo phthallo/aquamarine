@@ -98,16 +98,26 @@ export function fmtDayMonth(d: Date, format = dateFormat) {
   }
 }
 
-// "2026-11-01" -> "1 Nov"; today and tomorrow are named. `todayYmd` is the
-// workspace's date from the server, which can differ from the machine's.
-export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+// The one label for a task's day: "Today", "Tomorrow", "Yesterday", the
+// weekday and date within six days ("Wed 16"), then "Sat 12 Dec", with the
+// year when it isn't this year. `todayYmd` is the workspace's date from the
+// server, which can differ from the machine's.
+export function dayLabel(ymd: string, todayYmd: string = isoDate(new Date()), format = dateFormat) {
   const [y, m, d] = ymd.split("-").map(Number);
   const [ty, tm, td] = todayYmd.split("-").map(Number);
-  const days = Math.round((new Date(y, m - 1, d).getTime() - new Date(ty, tm - 1, td).getTime()) / 86400000);
-  if (days === 0) return "today";
-  if (days === 1) return "tomorrow";
-  if (days === -1) return "yesterday";
-  return fmtDayMonth(new Date(y, m - 1, d), format);
+  const date = new Date(y, m - 1, d);
+  const days = Math.round((date.getTime() - new Date(ty, tm - 1, td).getTime()) / 86400000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  if (days === -1) return "Yesterday";
+  if (Math.abs(days) <= 6) return `${DAYS[date.getDay()]} ${d}`;
+  return y === ty ? fmtDate(date, format) : fmtFullDate(date, format);
+}
+
+// dayLabel for the middle of a phrase: "due today", "due Wed 16".
+export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+  const label = dayLabel(ymd, todayYmd, format);
+  return /^(Today|Tomorrow|Yesterday)$/.test(label) ? label.toLowerCase() : label;
 }
 
 // When a note's content last changed; a page from before edited_at existed

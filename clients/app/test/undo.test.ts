@@ -160,4 +160,36 @@ describe("undo list", () => {
       vi.useRealTimers();
     }
   });
+
+  it("closes a note with a button without running its action", () => {
+    let ran = false;
+    let done = 0;
+    note("Moved Plan", "", { label: "Undo", run: () => { ran = true; } }, { onDone: () => { done += 1; } });
+    document.querySelector<HTMLButtonElement>('#note button[aria-label="Dismiss"]')!.click();
+    expect(document.getElementById("note")!.hidden).toBe(true);
+    expect(ran).toBe(false);
+    expect(done).toBe(1);
+  });
+
+  it("keeps a note that stays until it is hidden, and its hide leaves a later note up", () => {
+    vi.useFakeTimers();
+    try {
+      const hide = note("Send crash reports?", "", { label: "Open settings", run: () => {} }, { stay: true });
+      vi.advanceTimersByTime(60000);
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersByTime(60000);
+      expect(document.getElementById("note")!.hidden).toBe(false);
+
+      note("Saved");
+      hide();
+      expect(shown()).toBe("Saved");
+      expect(document.getElementById("note")!.hidden).toBe(false);
+
+      const hideNext = note("Send crash reports?", "", { label: "Open settings", run: () => {} }, { stay: true });
+      hideNext();
+      expect(document.getElementById("note")!.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

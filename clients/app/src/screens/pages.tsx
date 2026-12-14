@@ -86,6 +86,9 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
+// Fetched while the browser is idle, so the first note opened does not wait
+// for it. A failure here is left for the open itself to report.
+if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
 
 // The note's text stays readable when the editor can't load.
 function EditorFailed(props: { error: unknown; body: string }) {

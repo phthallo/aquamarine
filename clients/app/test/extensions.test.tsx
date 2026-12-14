@@ -19,7 +19,7 @@ import { person, identityKey, identityIndex, grant, encryptPages } from "./accou
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { sanitizeView, viewRoute } from "../src/extensions/view";
+import { extensionViewScreen, sanitizeView, viewRoute } from "../src/extensions/view";
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
 import type { Nav } from "../src/screens/shell";
@@ -2315,6 +2315,29 @@ describe("extension tabs", () => {
     expect(el.querySelector("a")!.getAttribute("data-url")).toBe("https://ok");
     expect(el.querySelector("img, script")).toBeNull();
     expect(el.querySelector("[data-go]")!.hasAttribute("data-other")).toBe(false);
+  });
+
+  it("reads a tab's records again only when they change", async () => {
+    const { host, server, store } = await community("recipes");
+    await host.viewAction("recipes", "recipes", "save", { ...BANANA_BREAD }, "new");
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const reads = () => server.state.requests.filter((r: any) => r.method === "GET" && r.path === "/extensions/recipes/records/recipes").length;
+    const wait = async () => { for (let i = 0; i < 5; i++) await settle(); };
+
+    const screen = extensionViewScreen(store, nav, viewRoute("recipes", "recipes"));
+    document.body.append(screen.el);
+    await wait();
+    expect(screen.el.textContent).not.toContain("Loading");
+    const before = reads();
+    store.changed();
+    await wait();
+    expect(reads()).toBe(before);
+    store.apply({ type: "ExtensionRecord", record_id: uuid(1), record: null } as any);
+    store.changed();
+    await wait();
+    expect(reads()).toBeGreaterThan(before);
+    screen.dispose?.();
+    screen.el.remove();
   });
 });
 

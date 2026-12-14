@@ -2,7 +2,7 @@
 // sandboxed frame whose forms and buttons come back as the view's actions.
 // As with widgets, nothing that loads a remote resource survives the
 // cleaning.
-import { createEffect, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import DOMPurify from "dompurify";
 import { ChefHat, Users, BookOpen, Heart, Star, Box, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
@@ -100,7 +100,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   }
   // Renders when the extension starts, when its records change and when its
   // pane changes size class, not on every sync.
-  createEffect(on([() => !!entry(), () => store().extensionRecordsVersion, size, () => props.path], load));
+  // Memos, as `on` reruns whenever an accessor's sources change, and these read store().
+  const started = createMemo(() => !!entry());
+  const recordsVersion = createMemo(() => store().extensionRecordsVersion);
+  createEffect(on([started, recordsVersion, size, () => props.path], load));
 
   let frame: Frame | null = null;
   let link: ReturnType<typeof connectFrame> | null = null;
@@ -132,6 +135,18 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           el.dataset.refKind = entry()?.name || "Record";
         },
         ask: (ref, label) => props.store.ai.askAbout(`record:${props.extensionId}/${ref}`, label, entry()?.name),
+        // The app's right-click menu, opened on the frame as the record it now stands for.
+        menu: (ref, label, x, y) => {
+          if (!frame) return;
+          const el = frame.el;
+          el.dataset.ref = `record:${props.extensionId}/${ref}`;
+          el.dataset.refLabel = label;
+          el.dataset.refKind = entry()?.name || "Record";
+          const box = el.getBoundingClientRect();
+          const clientX = Math.min(Math.max(box.left + x, box.left), box.right);
+          const clientY = Math.min(Math.max(box.top + y, box.top), box.bottom);
+          el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
+        },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
       });
     }
