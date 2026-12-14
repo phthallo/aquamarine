@@ -439,7 +439,7 @@ function WeekWidget(props: WidgetProps) {
   return (
     <WidgetBody>
     <OpenButton head={props.head} label="Open calendar" onOpen={() => props.nav.open("calendar")} />
-    <div class="this-week" classList={{ compact: compact() }}>
+    <div class="this-week fill-rows" classList={{ compact: compact() }}>
       <For each={dates()}>{(ymd) => (
         <section class="wday" classList={{ today: ymd === today(), free: empty(ymd) }}>
           <button
@@ -476,10 +476,10 @@ function WeekWidget(props: WidgetProps) {
             ))(entry)}</For>
           </ul>
           </Show>
+          <Show when={ymd === today() && loaded() && dates().every(empty)}><WidgetEmpty text="Nothing planned this week" /></Show>
         </section>
       )}</For>
     </div>
-    <Show when={loaded() && dates().every(empty)}><WidgetEmpty text="Nothing planned this week" /></Show>
     </WidgetBody>
   );
 }
@@ -567,8 +567,8 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   );
   const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   return (
-    <div class="simple-tasks" classList={{ grouped: props.grouped }}>
-      <Show when={rows().length} fallback={<WidgetEmpty text="No open tasks" />}>
+    <Show when={rows().length} fallback={<WidgetEmpty text="No open tasks" />}>
+      <div class="simple-tasks" classList={{ grouped: props.grouped }}>
         <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={label(r.day)} />}</For>}>
           <For each={groups()}>{(g) => (
             <section>
@@ -577,8 +577,8 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
             </section>
           )}</For>
         </Show>
-      </Show>
-    </div>
+      </div>
+    </Show>
   );
 }
 
@@ -768,7 +768,7 @@ function CountsWidget(props: WidgetProps) {
   );
   return (
     <WidgetBody>
-      <div class="counts">
+      <div class="counts fill-rows">
         <Count n={store().inbox.length} label="Unscheduled" route="tasks/list" filter={{ status: "inbox" }} />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
         <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
