@@ -5,6 +5,7 @@
 // token in the OS keychain, the account and collection keys in this process).
 #[cfg(target_os = "android")]
 mod android_folder;
+mod crash;
 mod device_key;
 mod keys;
 #[cfg(desktop)]
@@ -132,6 +133,7 @@ pub fn run() {
             #[cfg(mobile)]
             let instance = Instance { first: true, _lock: None };
             app.manage(instance);
+            crash::init(app.handle());
             workspace_folders::init(app.handle());
             device_key::init(app.handle());
             keys::init(app.handle());
@@ -164,6 +166,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_workspace_folder,
             first_instance,
+            crash::crash_pending,
             workspace_folders::create_workspace_folder,
             workspace_folders::keep_workspace_folder,
             workspace_folders::forget_workspace_folder,

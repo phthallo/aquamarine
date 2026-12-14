@@ -12,7 +12,7 @@ import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
 import type { CalendarEvent, Task } from "../../src/types";
 
-vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));

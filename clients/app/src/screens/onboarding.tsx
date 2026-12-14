@@ -17,6 +17,7 @@ import { fileName } from "../vault";
 import { PRESETS, activeScheme, isStyle, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
 import { PresetButton } from "./settings/theme";
 import { HOURS, USES, clock, hoursPreset, starterContent, suggestedProjects, type Hours, type Use } from "../onboarding_plan";
+import { CRASH_HINT, CRASH_QUESTION } from "../crash_queue";
 
 // First run of a new workspace: what it is for and the usual hours, the
 // look, then projects and sample content. Beside each step is the app as
@@ -89,6 +90,10 @@ export function Onboarding(props: { store: Store }) {
   // Suggestions follow the first answers until the step they fill is edited.
   let projectsEdited = false;
   const [starter, setStarter] = createSignal(true);
+  // Asked once per person: someone making a second workspace has answered.
+  // Off unless they turn it on.
+  const askCrashReports = props.store.diagnosticsConsent == null;
+  const [crashReports, setCrashReports] = createSignal(false);
   const [saveError, setSaveError] = createSignal("");
   const [finishing, setFinishing] = createSignal(false);
   const [loadError, setLoadError] = createSignal("");
@@ -190,18 +195,21 @@ export function Onboarding(props: { store: Store }) {
   // Lands on Today. A failed finish leaves the person on the last step. The
   // answers go again in case their background save failed, since the server
   // picks the sample content from them.
-  async function finish(names: string[], withStarter: boolean) {
+  // `asked`: the person saw the crash report switch. Skipping leaves the
+  // question unanswered, so it is asked later in a notice.
+  async function finish(names: string[], withStarter: boolean, asked: boolean) {
     setFinishing(true);
     if (workdaySave && !(await workdaySave)) {
       setFinishing(false);
       return;
     }
+    if (asked && askCrashReports) void attempt(() => props.store.setDiagnosticsConsent(crashReports() ? "granted" : "declined"));
     location.hash = "#/today";
     if (!(await attempt(() => props.store.onboardingStep("first", { projects: names, starter: withStarter, answers: answers() })))) setFinishing(false);
   }
 
-  const openToday = () => finish(projectNames(), starter());
-  const skip = () => finish([], false);
+  const openToday = () => finish(projectNames(), starter(), true);
+  const skip = () => finish([], false, false);
 
   let heading: HTMLHeadingElement | undefined;
   createEffect(on(step, () => queueMicrotask(() => heading?.focus()), { defer: true }));
@@ -334,6 +342,15 @@ export function Onboarding(props: { store: Store }) {
                 <SwitchControl><SwitchThumb /></SwitchControl>
                 <SwitchLabel>Add sample tasks and notes</SwitchLabel>
               </Toggle>
+              <Show when={askCrashReports}>
+                <div class="stack tight">
+                  <Toggle class="onb-starter" checked={crashReports()} onChange={setCrashReports}>
+                    <SwitchControl><SwitchThumb /></SwitchControl>
+                    <SwitchLabel>{CRASH_QUESTION}</SwitchLabel>
+                  </Toggle>
+                  <p class="muted">{CRASH_HINT}</p>
+                </div>
+              </Show>
               {actions(
                 <Button size="lg" onClick={openToday} disabled={finishing()}>
                   <Show when={finishing()}><span class="spinner" aria-hidden="true" /></Show>

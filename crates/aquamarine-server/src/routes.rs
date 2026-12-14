@@ -1,5 +1,7 @@
 use aquamarine_core::api::AccountRef;
-use aquamarine_core::api::workspace::{Account, Me, PendingInvitation, User};
+use aquamarine_core::api::workspace::{
+    Account, DIAGNOSTICS_CONSENT_VERSION, Me, PendingInvitation, User,
+};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -13,6 +15,7 @@ use crate::preferences::{self, Shape};
 use crate::{ApiError, AppState};
 
 pub mod accounts;
+pub mod admin;
 pub mod ai;
 pub mod attachments;
 pub mod calendar;
@@ -21,6 +24,7 @@ pub mod captures;
 pub(crate) mod client_ids;
 pub mod community;
 pub mod connections;
+pub mod diagnostics;
 pub mod docs;
 pub mod download;
 pub mod export;
@@ -178,6 +182,9 @@ pub async fn update_me(
         }
         preferences::write(&mut after.preferences, "extensions", Value::Object(map));
     }
+    if let Some(consent) = params.get("diagnostics_consent") {
+        set_diagnostics_consent(&mut tx, &ctx, consent).await?;
+    }
     let mut changes = Changes::new(account);
     onboarding::save(&mut tx, &mut changes, account, &before, &after, true).await?;
     let events = changes.save(&mut tx).await?;
@@ -185,6 +192,37 @@ pub async fn update_me(
     tx.commit().await?;
     events.send(&state.pool);
     Ok(Json(body))
+}
+
+/// Stores the person's answer to the crash report question with the time
+/// and the wording version. Only the app's own session may answer: a token
+/// with `write:settings` must not turn reports on for its owner.
+async fn set_diagnostics_consent(
+    conn: &mut PgConnection,
+    ctx: &Ctx<MeController>,
+    consent: &Value,
+) -> Result<(), ApiError> {
+    if !ctx.session.app() {
+        return Err(ApiError::forbidden(
+            "only the app itself can change whether crash reports are sent",
+        ));
+    }
+    let Some(consent @ ("granted" | "declined")) = consent.as_str() else {
+        return Err(crate::params::invalid(&[
+            "Diagnostics consent must be granted or declined".to_string(),
+        ]));
+    };
+    sqlx::query(
+        "UPDATE users SET diagnostics_consent = $2, diagnostics_consent_at = $3, \
+         diagnostics_consent_version = $4 WHERE id = $1",
+    )
+    .bind(ctx.user.id)
+    .bind(consent)
+    .bind(crate::time::now())
+    .bind(DIAGNOSTICS_CONSENT_VERSION)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// `MeController#payload`, with the account's preferences as saved.
@@ -243,6 +281,12 @@ async fn me_payload(
             tag_colors.insert(row.try_get("name")?, Value::String(row.try_get("color")?));
         }
     }
+    let diagnostics_consent: Option<String> =
+        sqlx::query_scalar("SELECT diagnostics_consent FROM users WHERE id = $1")
+            .bind(ctx.user.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    let operator = ctx.session.app() && crate::auth::operator(&ctx.email_address);
     let role = role(conn, ctx.user.id, ctx.account.id)
         .await?
         .and_then(|r| usize::try_from(r).ok())
@@ -254,6 +298,8 @@ async fn me_payload(
             name: ctx.user.name,
             email_address: ctx.email_address,
             ai_enabled: ctx.user.ai_enabled,
+            diagnostics_consent,
+            operator,
         },
         account: Account {
             id: ctx.account.id.to_string(),

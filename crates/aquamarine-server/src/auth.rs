@@ -217,6 +217,27 @@ fn look_alike(c: char) -> char {
 }
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
+/// Whether `email` runs this server: listed, comma-separated, in
+/// `AQUAMARINE_OPERATOR_EMAILS`. Every stored identity email was proven
+/// by a sign-in code or GitHub's verified primary address, and none is
+/// ever changed afterwards, so the address can stand for the person.
+pub(crate) fn operator(email: &str) -> bool {
+    operator_in(
+        std::env::var("AQUAMARINE_OPERATOR_EMAILS").ok().as_deref(),
+        email,
+    )
+}
+
+fn operator_in(list: Option<&str>, email: &str) -> bool {
+    let email = email.trim();
+    !email.is_empty()
+        && list.is_some_and(|list| {
+            list.split(',')
+                .map(str::trim)
+                .any(|entry| entry.eq_ignore_ascii_case(email))
+        })
+}
+
 /// What a scoped token needs for one verb of a controller (`ApiScope::RULES`).
 pub enum Rule {
     /// Every one of these scopes.
@@ -567,6 +588,14 @@ impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
         if matches!(parts.method, Method::POST | Method::PUT | Method::PATCH) {
             refuse_plain_copy::<C>(&state.pool, &session, account.id).await?;
         }
+
+        crate::activity::record(
+            &state.pool,
+            &session,
+            user.id,
+            crate::activity::platform(parts),
+        )
+        .await;
 
         let zone = time::zone_of(&account.preferences);
         Ok(Self {
@@ -1150,6 +1179,18 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operators_are_matched_by_whole_address_ignoring_case() {
+        let list = Some(" Owner@Example.com ,ops@example.org,");
+        assert!(operator_in(list, "owner@example.com"));
+        assert!(operator_in(list, "OPS@example.org"));
+        assert!(!operator_in(list, "wner@example.com"));
+        assert!(!operator_in(list, "owner@example.com.evil"));
+        assert!(!operator_in(list, ""));
+        assert!(!operator_in(Some(""), ""));
+        assert!(!operator_in(None, "owner@example.com"));
+    }
 
     #[test]
     fn token_names_are_cleaned_and_cannot_pass_for_a_workflow() {

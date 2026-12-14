@@ -88,7 +88,16 @@ export function recordRequestFailure(method: string, url: string, status: number
   push({ kind: "request", at: new Date(), method, path: cleanPath(url), status, requestId: requestId && /^[\w.:-]{1,128}$/.test(requestId) ? requestId : null, ms: Math.round(ms) });
 }
 
+// Also given each recorded error as it was thrown: crash_report.ts keeps a
+// scrubbed report of it when the person agreed to send them.
+const errorListeners = new Set<(error: unknown) => void>();
+export function onError(fn: (error: unknown) => void): () => void {
+  errorListeners.add(fn);
+  return () => errorListeners.delete(fn);
+}
+
 export function recordError(error: unknown) {
+  for (const fn of errorListeners) fn(error);
   const e = error instanceof Error ? error : null;
   const message = cleanText(String(e ? e.message || e.name : error)).slice(0, MESSAGE_CHARS);
   // Frames only: Chrome starts them with "at ", Firefox and Safari write "fn@url".

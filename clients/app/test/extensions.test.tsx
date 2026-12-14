@@ -36,7 +36,7 @@ import { Extensions, watchAutoEnable } from "../src/screens/settings/extensions"
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__ }));
+vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__, clientKind: () => "web" }));
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));

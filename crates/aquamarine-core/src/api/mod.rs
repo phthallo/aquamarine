@@ -6,6 +6,7 @@
 //! - Timestamps and dates stay the strings the server sends.
 //! - Fields this module does not know are ignored on read.
 pub mod ai;
+pub mod crash;
 pub mod focus;
 pub mod keys;
 pub mod notifications;
