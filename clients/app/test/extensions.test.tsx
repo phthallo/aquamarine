@@ -191,6 +191,37 @@ describe("install, enable, disable, uninstall", () => {
     expect(store.read("ext:a1:word-count")).toBeNull();
   });
 
+  it("turns an extension on when Settings installs it, asking first only when it wants access", async () => {
+    const { host, store } = await workspace();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    const install = (name: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.textContent?.startsWith(name))!.querySelector<HTMLButtonElement>("button")!;
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text);
+    try {
+      await vi.waitFor(() => expect(install("Word count")?.textContent).toBe("Install"));
+      install("Word count").click();
+      await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Install Word count?"));
+      expect(document.querySelector(".confirm")?.textContent).toContain("It asks to: read notes");
+      expect(host.states()).toEqual([]);
+      dialogButton("Cancel")!.click();
+      await vi.waitFor(() => expect(document.querySelector(".confirm")).toBeNull());
+      expect(host.states()).toEqual([]);
+
+      install("Word count").click();
+      await vi.waitFor(() => expect(dialogButton("Install")).toBeTruthy());
+      dialogButton("Install")!.click();
+      await vi.waitFor(() => expect(host.states().find((s) => s.id === "word-count")).toMatchObject({ enabled: true }));
+
+      install("Recipes").click();
+      await vi.waitFor(() => expect(host.states().find((s) => s.id === "recipes")).toMatchObject({ enabled: true }));
+      expect(document.querySelector(".confirm")).toBeNull();
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
   it("lets a plain member neither install, enable nor uninstall an extension in Settings", async () => {
     const { host, store } = await workspace(undefined, { role: "member" });
     await host.install((await host.index())[0]);

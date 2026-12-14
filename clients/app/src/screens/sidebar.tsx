@@ -1,6 +1,6 @@
 import { createSignal, For, Show, onCleanup, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Puzzle, type LucideProps } from "lucide-solid";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Plus, Puzzle, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import type { Store } from "../store";
 import { useStore } from "../solid";
@@ -225,12 +225,21 @@ export function SidebarNav(props: {
     );
   };
   const rows = (item: NavItem) => <Show when={props.editing} fallback={row(item)}>{editRow(item)}</Show>;
+  // Only managers can install, so members get no entry that leads nowhere.
+  const canAdd = () => store().manager && !props.editing;
   return (
     <>
       <nav classList={{ editing: props.editing }}><For each={builtinRows()}>{rows}</For></nav>
-      <Show when={extensionRows().length}>
+      <Show when={extensionRows().length || canAdd()}>
         <div class="tree-head" id="side-extensions">Extensions</div>
-        <nav classList={{ editing: props.editing }} aria-labelledby="side-extensions"><For each={extensionRows()}>{rows}</For></nav>
+        <nav classList={{ editing: props.editing }} aria-labelledby="side-extensions">
+          <For each={extensionRows()}>{rows}</For>
+          <Show when={canAdd()}>
+            <a class="nav-add" href="#/settings/extensions" title={props.collapsed ? "Add extensions" : undefined}>
+              <Glyph of={Plus} /><span class="label">Add extensions</span>
+            </a>
+          </Show>
+        </nav>
       </Show>
     </>
   );
