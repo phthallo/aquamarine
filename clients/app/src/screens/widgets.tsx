@@ -13,7 +13,7 @@ import { dayOf, wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
 import { filterTasks } from "../views/task_filters";
-import { ArrowUpRight, List as ListIcon, SlidersHorizontal } from "lucide-solid";
+import { ArrowUpRight, CalendarCheck, List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
 import { WeekCard } from "./week_card";
 import { eventEditor } from "./calendar";
@@ -349,7 +349,9 @@ function CalendarWidget(props: WidgetProps) {
         <div class="cal-head">
           <span class="cal-title">{fmtMonth(first())} {first().getFullYear()}</span>
           <Stepper unit="month" onStep={(d) => setMonth(shiftMonth(month(), d))}>
-            <Button size="sm" variant="ghost" onClick={() => setMonth(today().slice(0, 7))}>Today</Button>
+            <Button size="sm" variant="ghost" class="cal-today" onClick={() => setMonth(today().slice(0, 7))}>
+              <CalendarCheck size={14} aria-hidden="true" /><span>Today</span>
+            </Button>
           </Stepper>
         </div>
         <div class="cal-grid">

@@ -9,6 +9,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { schema, wikiLabel, wikiTarget } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
+import { dateWords } from "./date_words";
 import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, type CellAt } from "./tables";
 import { pastedFiles } from "./paste";
 import { pulses } from "./pulse";
@@ -17,6 +18,7 @@ import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile, namesImage } from "../markdown";
+import { notePathTitle } from "../note_links";
 import { calloutType } from "../callout";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
@@ -583,6 +585,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
     plugins: [
       ...(options.plugins ?? []),
       urlLabels(),
+      dateWords(),
       footnotes(),
       columnWidths(),
       blockHandles(),
@@ -678,6 +681,17 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       return false;
     },
     handleDOMEvents: {
+      // A day in words shown as its link opens on the press: the caret
+      // landing in the words would show the link again before the click.
+      mousedown(_v, event) {
+        if (!(event.ctrlKey || event.metaKey) || event.button !== 0) return false;
+        // Not data-wiki: a span with it would be read back as a link node.
+        const words = (event.target as HTMLElement).closest?.<HTMLElement>(".date-words[data-day]");
+        if (!words) return false;
+        event.preventDefault();
+        options.onOpen({ wiki: words.dataset.day! });
+        return true;
+      },
       contextmenu(v, event) {
         if (!options.onTableMenu || !(event.target as HTMLElement).closest?.("td, th")) return false;
         const hit = v.posAtCoords({ left: event.clientX, top: event.clientY });
@@ -697,7 +711,11 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       // A file such as ![[photo.png]] is not stored, and is not a note to make.
       if (el.dataset.wiki != null) { if (el.dataset.embed == null || !namesFile(el.dataset.wiki)) options.onOpen({ wiki: el.dataset.wiki }); }
       else if (el.dataset.ref != null) options.onOpen({ href: `aquamarine:${el.dataset.ref}`, text: el.dataset.label || "" });
-      else options.onOpen({ href: el.getAttribute("href") || "", text: el.textContent || "" });
+      else {
+        const href = el.getAttribute("href") || "";
+        const note = notePathTitle(href);
+        options.onOpen(note ? { wiki: note } : { href, text: el.textContent || "" });
+      }
       return true;
     },
     dispatchTransaction(tr) {

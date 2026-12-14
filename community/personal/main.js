@@ -47,6 +47,39 @@ function frontmatterEnd(body) {
   return m ? m[0].length : 0;
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+// A day in words right before a link, as the app's note_links.ts reads it.
+const DAY_MONTH = new RegExp(`(?<![\\p{L}\\p{N}])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}(?:,?\\s+(\\d{4}))?\\s*$`, "iu");
+const MONTH_DAY = new RegExp(`(?<![\\p{L}\\p{N}])${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\s*$`, "iu");
+
+// The day a daily note's title names, or null.
+function titleDay(title) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(title.trim());
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
+}
+
+// Links as their words: the alias, else a daily note's day as "21 Nov"
+// (with the year when it isn't this year's), else the title. A bare link
+// to a daily note right after its day in words adds nothing.
+function linkWords(text) {
+  return text.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, title, alias, at, all) => {
+    if (alias?.trim()) return alias.trim();
+    const day = titleDay(title.replace(/\\$/, ""));
+    if (!day) return title;
+    const before = all.slice(0, at);
+    const same = (m, date, month, year) => m && +date === day.getDate() && MONTHS.indexOf(month.slice(0, 3).toLowerCase()) === day.getMonth() && (!year || +year === day.getFullYear());
+    const dm = DAY_MONTH.exec(before);
+    const md = MONTH_DAY.exec(before);
+    if (same(dm, dm?.[1], dm?.[2], dm?.[3]) || same(md, md?.[2], md?.[1], md?.[3])) return "\0";
+    const options = { day: "numeric", month: "short" };
+    if (day.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+    return day.toLocaleDateString(undefined, options);
+  }).replace(/\s*\0/g, "");
+}
+
 // The first block of text after the frontmatter and any heading, without
 // Markdown, link syntax or tags.
 function firstParagraph(body) {
@@ -56,10 +89,8 @@ function firstParagraph(body) {
     .split(/\r?\n[ \t]*\r?\n/);
   for (const block of blocks) {
     const lines = block.split(/\r?\n/).filter((l) => l.trim() && !/^\s*#{1,6}(\s|$)/.test(l) && !/^\s*([-*_])(\s*\1){2,}\s*$/.test(l));
-    const text = lines.join(" ")
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-      .replace(/!?\[\[([^\]|#]*)(#[^\]|]*)?\|([^\]]+)\]\]/g, "$3")
-      .replace(/!?\[\[([^\]|#]+)(#[^\]|]*)?\]\]/g, "$1")
+    // Code spans keep their links as typed.
+    const text = lines.join(" ").split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : linkWords(part))).join("")
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/gm, "")
       .replace(/(^|\s)#[\w/-]+/g, "$1")

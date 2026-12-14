@@ -41,6 +41,8 @@ pub const CASES: &[Case] = &[
     case("ai/run-against-a-local-model", run_against_local_model),
     case("ai/streamed-reply", streamed_reply),
     case("ai/publish-is-proposed", publish_is_proposed),
+    case("ai/day-links-in-note-writes", day_links_in_note_writes),
+    case("ai/fixed-step-keeps-day-links", fixed_step_keeps_day_links),
     case("ai/answer-blocks", answer_blocks),
     case("ai/capture-tasks-link-their-entry", capture_links_entry),
     case(
@@ -3314,6 +3316,86 @@ fn publish_is_proposed(env: &Env) -> Outcome {
         ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
             .same("/status", json!("applied"))?;
         ws.get(&publication)?.same("/live", json!(true))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A fixed step's text is its owner's own, so a day link in it is saved as
+/// they typed it.
+fn fixed_step_keeps_day_links(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    let page = ws.create("/pages", json!({ "title": "Home" }))?;
+    let text = "Moved on 21 November [[2026-11-21]].";
+    let made = ws.post(
+        "/workflows",
+        json!({ "name": "Log", "instructions": null, "tool": "notes_append", "tool_arguments": { "id": page, "text": text } }),
+    )?;
+    made.status(201)?;
+    let id = aquamarine_contract::id_of(&made.body)?;
+    ws.post(&format!("/workflows/{id}/run"), json!({}))?
+        .status(201)?;
+    let ran = step_run(&ws, &id, 1)?;
+    if ran["actions"][0]["arguments"] != json!({ "id": page, "text": text }) {
+        return Err(format!("the step's run: {ran}"));
+    }
+    Ok(())
+}
+
+/// A model that writes a day in words and then its daily-note link has
+/// them saved as one link, "[[2026-11-30|30 November]]". A whole body sent
+/// back keeps the lines the note already had as they were.
+fn day_links_in_note_writes(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let mine = "Moved on 21 November [[2026-11-21]].";
+        let page = ws.create("/pages", json!({ "title": "Home", "body": mine }))?;
+        let update = json!({ "id": page, "body": format!("{mine}\nUnpacked on 30 November [[2026-11-30]].") }).to_string();
+        let append =
+            json!({ "id": page, "text": "Painted on 2 December [[2026-12-02]]." }).to_string();
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_update", "type": "function", "function": { "name": "notes_update", "arguments": update } },
+                { "id": "call_append", "type": "function", "function": { "name": "notes_append", "arguments": append } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Proposed." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3949,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3949/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "note the move" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/actions/0/tool", json!("notes_update"))?;
+        done.same(
+            "/actions/0/arguments/body",
+            json!(format!("{mine}\nUnpacked on [[2026-11-30|30 November]].")),
+        )?;
+        done.same("/actions/1/tool", json!("notes_append"))?;
+        done.same(
+            "/actions/1/arguments/text",
+            json!("Painted on [[2026-12-02|2 December]]."),
+        )
     })();
     stop.store(true, Ordering::Relaxed);
     if let Some(model) = model {
@@ -7071,7 +7153,7 @@ fn workflow_daily_note(env: &Env) -> Outcome {
     use std::sync::{Arc, Mutex};
 
     const ANSWERS: &[&str] = &[
-        r#"{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_append","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"today\",\"text\":\"- Rain\"}"}},{"id":"call_soon","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"soon\",\"text\":\"- Sun\"}"}}]}}]}"#,
+        r#"{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_append","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"today\",\"text\":\"- Rain since 21 November [[2026-11-21]]\"}"}},{"id":"call_soon","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"soon\",\"text\":\"- Sun\"}"}}]}}]}"#,
         r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Proposed a line."}}]}"#,
     ];
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -7100,7 +7182,8 @@ fn workflow_daily_note(env: &Env) -> Outcome {
         done.same("/actions/0/status", json!("proposed"))?;
         done.same(
             "/actions/0/arguments",
-            json!({ "date": today, "text": "- Rain" }),
+            // A workflow's model writes its day link as one link too.
+            json!({ "date": today, "text": "- Rain since [[2026-11-21|21 November]]" }),
         )?;
         done.same("/actions/1", Value::Null)?;
         let told = requests
@@ -7117,7 +7200,9 @@ fn workflow_daily_note(env: &Env) -> Outcome {
         ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
             .same("/status", json!("applied"))?;
         let daily = page_titled(&ws, &today)?;
-        if daily.as_ref().map(|page| &page["body"]) != Some(&json!("- Rain\n")) {
+        if daily.as_ref().map(|page| &page["body"])
+            != Some(&json!("- Rain since [[2026-11-21|21 November]]\n"))
+        {
             return Err(format!("the daily note: {daily:?}"));
         }
 
