@@ -38,7 +38,7 @@ import { projectEditor } from "./projects";
 import { tagRoute } from "./tag";
 import { TagMenu } from "./tag_menu";
 import { RecordMenu, menuAt, menuTarget, type MenuAt } from "./record_menu";
-import { focusHeading, forgetFocus, watchFocus } from "../focus_return";
+import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -368,7 +368,7 @@ export function Shell(props: { store: Store }) {
       setRoute(next);
       ws.setRoute(next);
       ws.main.scrollTop = 0;
-      if (hadFocus) focusHeading(ws.main);
+      if (hadFocus) focusScreen(ws.main);
       return;
     }
     screen?.dispose?.();
@@ -377,7 +377,7 @@ export function Shell(props: { store: Store }) {
     screen = build(next, ws.activeTab);
     ws.main.replaceChildren(screen.el);
     ws.main.scrollTop = 0;
-    if (hadFocus) focusHeading(ws.main);
+    if (hadFocus) focusScreen(ws.main);
   }
 
   function keydown(e: KeyboardEvent) {

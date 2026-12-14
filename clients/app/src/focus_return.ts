@@ -13,31 +13,36 @@ const NAMED = ["check-btn", "open-task", "tl-title", "tl-now-title", "tl-pick", 
 // the pointer hands focus back to a hidden stand-in for its trigger.
 const OVERLAY = "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-popper-positioner], #note, [aria-hidden=true]";
 
-export interface Spot { el: Element; main: Element | null; key: string; control: string | number | null; after: string[]; before: string[] }
+// `around` is the element's ancestors, nearest first: the nearest one still
+// on the page after a change holds the new rows, so a task shown in two
+// panes gets focus back in the pane it had it in.
+// `heading`: the spot is a screen whose heading is to take focus.
+export interface Spot { el: Element; around: Element[]; key: string; control: string | number | null; after: string[]; before: string[]; heading?: boolean }
 
 // Lists mark a task row with data-task-id, the timeline with data-ref.
 function keyOf(row: Element) {
   const task = row.getAttribute("data-task-id");
   return row.getAttribute("data-focus-key") || (task ? `task:${task}` : row.getAttribute("data-ref") || "");
 }
-function rowFor(key: string) {
+function rowFor(key: string, scope: ParentNode) {
   const task = key.startsWith("task:") ? `, [data-task-id="${key.slice(5)}"]` : "";
-  return document.querySelector<HTMLElement>(`[data-focus-key="${key}"], [data-ref="${key}"]${task}`);
+  return scope.querySelector<HTMLElement>(`[data-focus-key="${key}"], [data-ref="${key}"]${task}`);
 }
 const rowsIn = (root: ParentNode) => [...root.querySelectorAll(ROW)].filter((r) => !r.parentElement?.closest(ROW));
 const lost = () => !document.activeElement || document.activeElement === document.body;
 
 export function spotOf(el: Element): Spot {
-  const main = el.closest("main");
+  const around: Element[] = [];
+  for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) around.push(at);
   const row = el.closest(ROW);
-  if (!row) return { el, main, key: "", control: null, after: [], before: [] };
+  if (!row) return { el, around, key: "", control: null, after: [], before: [] };
   const outer = rowsIn(row.closest("main, [role=dialog]") ?? document);
   const at = outer.findIndex((r) => r.contains(row));
   const top = at >= 0 ? outer[at] : row;
   const named = el === top ? null : NAMED.find((c) => el.classList.contains(c));
   const control = el === top ? null : named ? `.${named}` : [...top.querySelectorAll(CONTROLS)].indexOf(el);
   const keys = outer.map(keyOf);
-  return { el, main, key: keyOf(top), control, after: at >= 0 ? keys.slice(at + 1) : [], before: at >= 0 ? keys.slice(0, at).reverse() : [] };
+  return { el, around, key: keyOf(top), control, after: at >= 0 ? keys.slice(at + 1) : [], before: at >= 0 ? keys.slice(0, at).reverse() : [] };
 }
 
 function focusIn(row: HTMLElement, control: Spot["control"]) {
@@ -51,23 +56,26 @@ function focusIn(row: HTMLElement, control: Spot["control"]) {
 }
 
 // The element itself while it is still shown, else the same control in its
-// record's new row, else the row after it, else the row before.
-// Nothing behind an open modal dialog, which hides the rest of the page.
+// record's new row, else the row after it, else the row before, else the
+// screen's heading.
 function returnTo(spot: Spot) {
+  if (spot.heading) return focusHeading(spot.el);
   if (spot.el.isConnected && spot.el instanceof HTMLElement && reachable(spot.el)) {
     spot.el.focus();
     if (document.activeElement === spot.el) return true;
   }
+  const scope = spot.around.find((a) => a.isConnected) ?? document;
   for (const key of [spot.key, ...spot.after, ...spot.before]) {
-    const row = key ? rowFor(key) : null;
+    const row = key ? rowFor(key, scope) : null;
     // A row beside it takes the same named control, else its first one.
     const control = key === spot.key || typeof spot.control !== "number" ? spot.control : 0;
     if (row && reachable(row) && focusIn(row, control)) return true;
   }
-  const main = spot.el.isConnected ? spot.el.closest("main") : spot.main;
-  if (main?.isConnected && reachable(main)) focusHeading(main);
+  const main = spot.around.find((a) => a.isConnected && a.matches("main"));
+  if (main && reachable(main)) focusHeading(main);
   return !lost();
 }
+// Nothing behind an open modal menu or dialog, which hides the rest of the page.
 const reachable = (el: Element) => !el.closest("[aria-hidden=true], [inert]");
 
 let last: Spot | null = null;
@@ -77,14 +85,20 @@ export function forgetFocus() {
   last = null;
 }
 
-// Focus on the screen's heading when the change of screen took it from a
-// control on the old one, such as Start focus on Today.
-export function focusHeading(root: Element) {
-  if (!lost()) return;
+function focusHeading(root: Element) {
+  if (!lost()) return false;
   const heading = root.querySelector<HTMLElement>("h1");
-  if (!heading) return;
+  if (!heading) return false;
   if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
+  return document.activeElement === heading;
+}
+
+// Focus on the screen's heading when the change of screen took it from a
+// control on the old one, such as Start focus on Today. A screen that is
+// still loading has no heading yet; the watcher puts focus on it once drawn.
+export function focusScreen(root: Element) {
+  last = focusHeading(root) ? null : { el: root, around: [], key: "", control: null, after: [], before: [], heading: true };
 }
 
 // Watches for focus dropping to the page after a change to it and puts it
@@ -115,11 +129,13 @@ export function watchFocus() {
   const changed = () => {
     if (!last || !lost()) return;
     const el = last.el;
-    if (!away && el.isConnected && !el.matches(":disabled") && (el.checkVisibility?.() ?? true)) { last = null; return; }
+    if (!last.heading && !away && el.isConnected && !el.matches(":disabled") && (el.checkVisibility?.() ?? true)) { last = null; return; }
     returnTo(last);
   };
+  // A modal menu or dialog hides the rest of the page until it has closed,
+  // so the spot can only take focus once aria-hidden or inert goes.
   const watcher = new MutationObserver(changed);
-  watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled", "class", "style"] });
+  watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled", "class", "style", "aria-hidden", "inert"] });
   document.addEventListener("focusin", focused);
   document.addEventListener("pointerdown", press, true);
   window.addEventListener("blur", left);

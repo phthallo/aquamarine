@@ -2,7 +2,11 @@
    sidebar, Obsidian-style, with the content column centred like a Notion
    page. */
 
-html, body { height: 100%; overflow: hidden; }
+/* clip, not hidden: when the root computes overflow: hidden, Kobalte's
+   scrollIntoViewport never returns for a menu trigger inside a scrolling box
+   such as .main, so opening that menu from the keyboard hangs the page.
+   !important beats the inline overflow: hidden its scroll lock puts on html. */
+html, body { height: 100%; overflow: clip !important; }
 body { user-select: none; -webkit-user-select: none; }
 input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-user-select: text; }
 
