@@ -504,4 +504,18 @@ describe("event editor", () => {
     await vi.waitFor(() => expect(request(server, "PATCH", "/calendar_events/e1")).toBeDefined());
     expect(request(server, "PATCH", "/calendar_events/e1").body).toEqual({ tags: ["work"], record_refs: [] });
   });
+
+  it("starts focus from the sheet for the minutes left in the day at 23:54, as the Now row does", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 23, 54));
+    try {
+      const { server, store, dialog } = await open({ id: "t1" }, { tasks: [{ id: "t1", title: "Write the report", status: "planned", duration_minutes: 30, tags: [] }] });
+      button(dialog, "Focus").click();
+      await vi.waitFor(() => expect(store.runningFocus).not.toBeNull());
+      await store.flush();
+      expect(server.state.focusSessions[0].planned_minutes).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

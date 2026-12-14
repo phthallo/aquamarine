@@ -28,7 +28,7 @@ import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
-import { buildTimeline, endOfWeek, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
+import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -294,11 +294,9 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   const rest = () => [...split().rest, ...pending()].sort((a, b) => a.at - b.at);
 
   const skip = (id: string) => { props.later.skip(id); if (picked() === id) setPicked(null); };
-  // Focus started from the Now row runs to the row's end, unless that has
-  // passed (a scheduled task that is late), where it takes its usual length.
-  async function focus(row: { task: Task; at: number; minutes: number }) {
-    const left = Math.ceil((row.at + row.minutes * 60_000 - Date.now()) / 60_000);
-    if (await attempt(() => props.store.startFocus(row.task.id, left > 0 ? left : undefined))) props.nav.go("focus");
+  // startFocus runs it to the Now row's end, as from every entry point.
+  async function focus(row: { task: Task }) {
+    if (await attempt(() => props.store.startFocus(row.task.id))) props.nav.go("focus");
   }
   const tf = () => store().timeFormat;
   const left = () => timeline().left;
@@ -397,7 +395,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
 }
 
 const defaultMinutes = (s: Store) => Number(s.pref("default_task_minutes")) || 30;
-const minutesOf = (t: Task, s: Store) => t.duration_minutes || defaultMinutes(s);
+const minutesOf = (t: Task, s: Store) => lengthOf(t, defaultMinutes(s));
 function rowEnd(r: Row) {
   if (r.kind === "event") return Date.parse(r.event.ends_at || r.event.starts_at || "") || r.at;
   if (r.kind === "task") return r.at + r.minutes * 60_000;
