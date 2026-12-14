@@ -7,8 +7,8 @@ import { useStore } from "../solid";
 import { render } from "../markdown";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
-import { acceptVerb, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
-import { BulkStatus, marks, showChange } from "./ai_inline";
+import { allVerb, countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
+import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
@@ -305,12 +305,6 @@ function repeatedNames(names: string[]) {
   return twice;
 }
 
-// The word on a card's accept-all button: "Add all" when every change adds.
-function allVerb(actions: AiAction[]) {
-  const verbs = new Set(actions.map(acceptVerb));
-  return `${verbs.size === 1 ? [...verbs][0] : "Accept"} all`;
-}
-
 // A run's changes as one card: "Add 3 tasks" with Add all and Dismiss all,
 // then one line per change. Accepted ones fold into "6 added · Undo 6".
 function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean }) {
@@ -324,19 +318,26 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
   const undoable = () => applied().filter((a) => a.undoable);
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;
   const done = () => (!proposed().length && applied().length === actions().length ? doneLabel(props.group.label) : null);
-  // Where the screen already shows every waiting change in place, if it
-  // does; the group then folds to one line, since the rows are right there.
-  const [shownIn, setShownIn] = createSignal<string | null>(null);
+  // Whether the screen shows every waiting change in place, and on which
+  // side of the group: the group is then one link to those rows instead of
+  // a second copy of them and their buttons.
+  const [inPlace, setInPlace] = createSignal<"above" | "below" | null>(null);
+  let groupEl: HTMLDivElement | undefined;
+  const measure = (waiting: AiAction[]) => {
+    const content = document.querySelector(".content");
+    const rows = content && waiting.length ? waiting.map((a) => content.querySelector(`[data-ai-action="${a.id}"]`)) : [];
+    if (!rows.length || rows.some((r) => !r)) return setInPlace(null);
+    const row = rows[0]!.getBoundingClientRect(), own = groupEl?.getBoundingClientRect();
+    setInPlace(own && row.top + row.height / 2 < own.top + own.height / 2 ? "above" : "below");
+  };
   createEffect(on([props.route, proposed], ([, waiting]) => {
-    const frame = requestAnimationFrame(() => {
-      const content = document.querySelector(".content");
-      const all = !!content && waiting.length > 0 && waiting.every((a) => content.querySelector(`[data-ai-action="${a.id}"]`));
-      setShownIn(all ? content!.querySelector("h1")?.textContent?.trim() || "this screen" : null);
-    });
-    onCleanup(() => cancelAnimationFrame(frame));
+    let frame = requestAnimationFrame(() => measure(waiting));
+    const again = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => measure(waiting)); };
+    document.addEventListener("scroll", again, true);
+    onCleanup(() => { cancelAnimationFrame(frame); document.removeEventListener("scroll", again, true); });
   }));
   const [chosen, setChosen] = createSignal<boolean | null>(null);
-  const open = () => chosen() ?? (props.group.actions.length <= 3 && !shownIn());
+  const open = () => chosen() ?? props.group.actions.length <= 3;
   const setOpen = (next: boolean) => setChosen(next);
   const visible = () => actions().filter((a) => a.status !== "applied" || open());
   const saving: Saving = new Set();
@@ -345,12 +346,19 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
     props.store.ai.bulk(props.group.key, list(), verb);
   };
   return (
-    <div class="ai-group" data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
-      <Show when={props.group.actions.length > 1}>
+    <div class="ai-group" ref={groupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
+      <Show when={inPlace()}>{(where) => (
+        <div class="ai-group-head">
+          <button type="button" class="link ai-link ai-to-rows" onClick={() => revealOnScreen(proposed()[0])}>
+            {countLabel(proposed())} {where() === "above" ? "above ↑" : "below ↓"}
+          </button>
+          <Show when={applied().length}><span class="ai-applied">· {applied().length} {pastOfAll(applied())}</span></Show>
+        </div>
+      )}</Show>
+      <Show when={!inPlace() && props.group.actions.length > 1}>
         <div class="ai-group-head">
           <button type="button" class="toggle" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
             <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{done() ?? props.group.label}</span>
-            <Show when={shownIn()}>{(where) => <span class="where">· shown in {where()}</span>}</Show>
           </button>
           <Show when={applied().length}>
             <span class="ai-applied">
@@ -369,7 +377,7 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
           </Show>
         </div>
       </Show>
-      <Show when={open() || props.group.actions.length === 1}>
+      <Show when={!inPlace() && (open() || props.group.actions.length === 1)}>
         <ul class="ai-items">
           <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()} />}</For>
         </ul>

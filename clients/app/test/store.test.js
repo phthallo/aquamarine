@@ -3,6 +3,7 @@ import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { notesLinking } from "../src/note_rename";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
+import searchDates from "../../../crates/aquamarine-core/src/dates/search_cases.json";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -1331,6 +1332,34 @@ describe("outbox", () => {
     for (const q of ["garden", " GARDEN "]) {
       expect(store.localSearch(q).tasks.map((t) => t.id)).toEqual(["t4", "t3", "t2", "t1"]);
     }
+  });
+
+  // The table the server's parser is tested with (dates/search_cases.json),
+  // through this device's search, with the date format each row names.
+  it.each(searchDates.cases.map((c) => [c.query, c.order ?? null, c.titles]))("finds the daily notes the search %j names, as the server does (date format %s)", async (query, order, titles) => {
+    const preferences = order ? { date_format: order } : {};
+    const pages = searchDates.titles.map((title, i) => ({ id: `n${i}`, kind: "page", title, body: "", updated_at: "2026-11-01T10:00:00Z" }));
+    const { store } = make({ pages, preferences }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    // Titles that hold the text match as text as well.
+    const daily = searchDates.titles.filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t));
+    const asText = daily.filter((t) => t.includes(query.trim().toLowerCase()));
+    const found = store.localSearch(query).pages.map((p) => p.title).filter((t) => daily.includes(t));
+    expect(found.sort()).toEqual([...new Set([...titles, ...asText])].sort());
+    store.stop();
+  });
+
+  it("ranks the daily notes a search names as titles that start with it, above a title that holds it", async () => {
+    const page = (id, title, body, updated_at) => ({ id, kind: "page", title, body, updated_at });
+    const { store } = make({ pages: [
+      page("n1", "Gifts for December", "", "2026-12-10T10:00:00Z"),
+      page("n2", "2026-12-03", "", "2026-12-03T10:00:00Z"),
+      page("n3", "December", "", "2026-11-01T10:00:00Z"),
+      page("n4", "2026-11-03", "", "2026-12-12T10:00:00Z")
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    expect(store.localSearch("december").pages.map((p) => p.id)).toEqual(["n3", "n2", "n1"]);
+    store.stop();
   });
 
   it("files a daily note made on this device under a folder, never a note titled like the folder", async () => {

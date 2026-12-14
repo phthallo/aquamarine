@@ -2,17 +2,24 @@
 //! preferences, then the first projects and optional starter content, which
 //! mark the workspace onboarded. `at` records the step the person is on and
 //! `answers` the first step's answers, which the client pre-fills from.
-use aquamarine_core::api::workspace::{Onboarding, OnboardingAnswers};
+//! `member` holds the asking member's answers to the questions step
+//! (`memberships.setup`) until they finish, when the answers go to the
+//! "memory" note or their "About me".
+use aquamarine_core::api::workspace::{
+    DraftTask, Fact, FactValue, FollowUp, MemberAnswers, MemberSetup, Onboarding, OnboardingAnswers,
+};
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::accounts::account_errors;
-use super::{pages, projects, routines, tasks};
+use super::ai::agent;
+use super::ai::settings::ABOUT_ME_LIMIT;
+use super::{pages, projects, routines, sealed, tasks};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -38,10 +45,36 @@ const WORKDAY: &[&str] = &[
     "week_start",
 ];
 const LOOK: &[&str] = &["theme", "font", "theme_tokens", "theme_style"];
-const STEPS: &[&str] = &["workday", "look", "first"];
+const STEPS: &[&str] = &["workday", "model", "about", "look", "first"];
 /// The first step's choices, in the order the client lists them.
 const USES: &[&str] = &["work", "study", "personal", "writing"];
 const HOURS: &[&str] = &["weekdays", "early", "evenings", "every_day"];
+
+/// The questions step's questions, in order, with the heading each one's
+/// answers go under in the "memory" note.
+pub(crate) const QUESTIONS: [(&str, &str); 4] = [
+    ("working_on", "Working on"),
+    ("days", "Most days"),
+    ("dropping", "Losing track of"),
+    ("people", "People"),
+];
+pub(crate) const ANSWER_MAX: usize = 2_000;
+pub(crate) const FOLLOW_UP_MAX: usize = 200;
+const FACT_TEXT_MAX: usize = 200;
+pub(crate) const FACTS_MAX: usize = 40;
+pub(crate) const FACT_KINDS: [&str; 4] = ["note", "project", "weekly", "person"];
+pub(crate) const WEEKDAYS: [&str; 7] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
+pub(crate) const TASKS_MAX: usize = 5;
+const TASK_TITLE_MAX: usize = 200;
+const TASK_MINUTES: std::ops::RangeInclusive<i64> = 1..=480;
 
 /// The account columns onboarding and `PATCH /me` change, and the
 /// preferences of `user`'s membership.
@@ -140,10 +173,498 @@ fn write_answers(stored: &mut Value, given: &Value) -> Result<(), ApiError> {
     Ok(())
 }
 
+fn too_long(text: &str, max: usize) -> bool {
+    text.chars().count() > max
+}
+
+fn note_error(errors: &mut Vec<String>, error: &str) {
+    if !errors.iter().any(|e| e == error) {
+        errors.push(error.to_string());
+    }
+}
+
+pub(crate) fn answer_mut<'a>(
+    answers: &'a mut MemberAnswers,
+    question: &str,
+) -> Option<&'a mut Option<String>> {
+    match question {
+        "working_on" => Some(&mut answers.working_on),
+        "days" => Some(&mut answers.days),
+        "dropping" => Some(&mut answers.dropping),
+        "people" => Some(&mut answers.people),
+        _ => None,
+    }
+}
+
+fn answer<'a>(answers: &'a MemberAnswers, question: &str) -> Option<&'a str> {
+    match question {
+        "working_on" => answers.working_on.as_deref(),
+        "days" => answers.days.as_deref(),
+        "dropping" => answers.dropping.as_deref(),
+        "people" => answers.people.as_deref(),
+        _ => None,
+    }
+}
+
+/// Text that is blank is kept as none.
+fn present(text: &str) -> Option<String> {
+    (!params::blank(text)).then(|| text.to_string())
+}
+
+/// Writes the answers `given` names into `answers`: a question left out
+/// keeps its saved answer, null or blank clears it.
+pub(crate) fn read_member_answers(
+    given: &Value,
+    answers: &mut MemberAnswers,
+    errors: &mut Vec<String>,
+) {
+    let Value::Object(given) = given else {
+        return note_error(errors, "Member answers is invalid");
+    };
+    for (question, value) in given {
+        let Some(slot) = answer_mut(answers, question) else {
+            note_error(errors, "Member answers is invalid");
+            continue;
+        };
+        match value {
+            Value::Null => *slot = None,
+            Value::String(text) if too_long(text, ANSWER_MAX) => note_error(
+                errors,
+                &format!("Member answer is too long (maximum is {ANSWER_MAX} characters)"),
+            ),
+            Value::String(text) => *slot = present(text),
+            _ => note_error(errors, "Member answers is invalid"),
+        }
+    }
+}
+
+/// Writes the follow-ups `given` names, keyed by question: null removes
+/// one, a question left out keeps its saved follow-up.
+pub(crate) fn read_follow_ups(
+    given: &Value,
+    follow_ups: &mut std::collections::BTreeMap<String, FollowUp>,
+    errors: &mut Vec<String>,
+) {
+    let Value::Object(given) = given else {
+        return note_error(errors, "Member follow-ups is invalid");
+    };
+    for (question, value) in given {
+        if !QUESTIONS.iter().any(|(q, _)| q == question) {
+            note_error(errors, "Member follow-ups is invalid");
+            continue;
+        }
+        if value.is_null() {
+            follow_ups.remove(question);
+            continue;
+        }
+        let asked = value.get("question").and_then(Value::as_str).unwrap_or("");
+        let answer = match value.get("answer") {
+            None | Some(Value::Null) => Some(None),
+            Some(Value::String(text)) => Some(present(text)),
+            Some(_) => None,
+        };
+        let Some(answer) = answer.filter(|_| !params::blank(asked)) else {
+            note_error(errors, "Member follow-ups is invalid");
+            continue;
+        };
+        if too_long(asked, FOLLOW_UP_MAX) {
+            note_error(
+                errors,
+                &format!(
+                    "Member follow-up question is too long (maximum is {FOLLOW_UP_MAX} characters)"
+                ),
+            );
+            continue;
+        }
+        if answer.as_deref().is_some_and(|a| too_long(a, ANSWER_MAX)) {
+            note_error(
+                errors,
+                &format!(
+                    "Member follow-up answer is too long (maximum is {ANSWER_MAX} characters)"
+                ),
+            );
+            continue;
+        }
+        follow_ups.insert(
+            question.clone(),
+            FollowUp {
+                question: asked.to_string(),
+                answer,
+            },
+        );
+    }
+}
+
+/// A list of facts as sent, refusing more than `FACTS_MAX` or any that
+/// [`fact`] refuses.
+pub(crate) fn read_facts(given: &Value, errors: &mut Vec<String>) -> Vec<Fact> {
+    let Value::Array(items) = given else {
+        note_error(errors, "Member facts is invalid");
+        return Vec::new();
+    };
+    if items.len() > FACTS_MAX {
+        note_error(
+            errors,
+            &format!("Member facts are too many (maximum is {FACTS_MAX})"),
+        );
+        return Vec::new();
+    }
+    let mut facts = Vec::new();
+    for item in items {
+        match fact(item) {
+            Ok(fact) => facts.push(fact),
+            Err(error) => note_error(errors, &error),
+        }
+    }
+    facts
+}
+
+/// A trimmed, non-blank string of at most `max` characters.
+fn short(value: Option<&Value>, max: usize) -> Option<String> {
+    let text = params::strip(value?.as_str()?);
+    (!text.is_empty() && !too_long(text, max)).then(|| text.to_string())
+}
+
+/// An optional field of a fact's value: absent, null or blank is none,
+/// anything else must pass `check`.
+fn optional(value: Option<&Value>, check: impl Fn(&str) -> bool) -> Result<Option<String>, ()> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if params::blank(text) => Ok(None),
+        Some(Value::String(text)) if check(params::strip(text)) => {
+            Ok(Some(params::strip(text).to_string()))
+        }
+        Some(_) => Err(()),
+    }
+}
+
+fn month(text: &str) -> bool {
+    chrono::NaiveDate::parse_from_str(&format!("{text}-01"), "%Y-%m-%d").is_ok() && text.len() == 7
+}
+
+fn clock(text: &str) -> bool {
+    chrono::NaiveTime::parse_from_str(text, "%H:%M").is_ok() && text.len() == 5
+}
+
+/// One fact checked against the contract's shapes. The model's facts go
+/// through this too, and are dropped when it refuses them.
+pub(crate) fn fact(raw: &Value) -> Result<Fact, String> {
+    let invalid = || "Member fact is invalid".to_string();
+    let question = raw
+        .get("question")
+        .and_then(Value::as_str)
+        .filter(|q| QUESTIONS.iter().any(|(k, _)| k == q))
+        .ok_or_else(invalid)?;
+    let text = raw
+        .get("text")
+        .and_then(Value::as_str)
+        .map(params::strip)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(invalid)?;
+    if too_long(text, FACT_TEXT_MAX) {
+        return Err(format!(
+            "Member fact text is too long (maximum is {FACT_TEXT_MAX} characters)"
+        ));
+    }
+    let kind = raw
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|k| FACT_KINDS.contains(k))
+        .ok_or_else(invalid)?;
+    let given = raw.get("value").filter(|v| !v.is_null());
+    let field = |key: &str| given.and_then(|v| v.get(key));
+    let value = match kind {
+        "note" if given.is_none() => None,
+        "note" => return Err(invalid()),
+        "project" => Some(FactValue {
+            name: Some(short(field("name"), FACT_TEXT_MAX).ok_or_else(invalid)?),
+            ends: optional(field("ends"), month).map_err(|_| invalid())?,
+            ..FactValue::default()
+        }),
+        "weekly" => {
+            let mut days: Vec<String> = Vec::new();
+            for day in field("days")
+                .and_then(Value::as_array)
+                .ok_or_else(invalid)?
+            {
+                let day = day
+                    .as_str()
+                    .filter(|d| WEEKDAYS.contains(d))
+                    .ok_or_else(invalid)?;
+                if !days.iter().any(|d| d == day) {
+                    days.push(day.to_string());
+                }
+            }
+            if days.is_empty() {
+                return Err(invalid());
+            }
+            Some(FactValue {
+                label: Some(short(field("label"), FACT_TEXT_MAX).ok_or_else(invalid)?),
+                days: Some(days),
+                start: optional(field("start"), clock).map_err(|_| invalid())?,
+                end: optional(field("end"), clock).map_err(|_| invalid())?,
+                ..FactValue::default()
+            })
+        }
+        _ => Some(FactValue {
+            name: Some(short(field("name"), FACT_TEXT_MAX).ok_or_else(invalid)?),
+            role: optional(field("role"), |r| !too_long(r, FACT_TEXT_MAX))
+                .map_err(|_| invalid())?,
+            ..FactValue::default()
+        }),
+    };
+    Ok(Fact {
+        question: question.to_string(),
+        text: text.to_string(),
+        kind: kind.to_string(),
+        value,
+    })
+}
+
+/// Writes what `params[:member]` names into `setup`; a key left out keeps
+/// its saved value. Refuses a value outside the limits.
+fn write_member(setup: &mut MemberSetup, given: &Value) -> Result<(), ApiError> {
+    let Value::Object(given) = given else {
+        return Err(params::invalid(&["Member is invalid".into()]));
+    };
+    let mut errors = Vec::new();
+    let mut next = setup.clone();
+    if let Some(at) = given.get("at") {
+        match at.as_u64().filter(|at| *at < QUESTIONS.len() as u64) {
+            Some(at) => next.at = at as u8,
+            None => note_error(&mut errors, "Member at must be from 0 to 3"),
+        }
+    }
+    if let Some(answers) = given.get("answers") {
+        read_member_answers(answers, &mut next.answers, &mut errors);
+    }
+    if let Some(follow_ups) = given.get("follow_ups") {
+        read_follow_ups(follow_ups, &mut next.follow_ups, &mut errors);
+    }
+    if let Some(facts) = given.get("facts") {
+        next.facts = read_facts(facts, &mut errors);
+    }
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    *setup = next;
+    Ok(())
+}
+
+/// The finish request's `tasks`, each naming one of `projects` or none.
+fn first_tasks(params: &Params, projects: &[String]) -> Result<Vec<DraftTask>, ApiError> {
+    let items = match params.get("tasks") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(items)) if items.len() <= TASKS_MAX => items,
+        Some(Value::Array(_)) => {
+            return Err(params::invalid(&[format!(
+                "Tasks are too many (maximum is {TASKS_MAX})"
+            )]));
+        }
+        Some(_) => return Err(params::invalid(&["Tasks is invalid".into()])),
+    };
+    let mut errors = Vec::new();
+    let mut tasks = Vec::new();
+    for item in items {
+        match task(item, projects) {
+            Ok(task) => tasks.push(task),
+            Err(error) => note_error(&mut errors, &error),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    Ok(tasks)
+}
+
+/// One first task checked: a title of at most 200 characters, 1 to 480
+/// minutes, and `project` one of `projects` or null.
+pub(crate) fn task(raw: &Value, projects: &[String]) -> Result<DraftTask, String> {
+    let title = raw
+        .get("title")
+        .and_then(Value::as_str)
+        .map(params::strip)
+        .filter(|t| !t.is_empty())
+        .ok_or("Task title can't be blank")?;
+    if too_long(title, TASK_TITLE_MAX) {
+        return Err(format!(
+            "Task title is too long (maximum is {TASK_TITLE_MAX} characters)"
+        ));
+    }
+    let minutes = raw
+        .get("minutes")
+        .and_then(Value::as_i64)
+        .filter(|m| TASK_MINUTES.contains(m))
+        .ok_or("Task minutes must be from 1 to 480")?;
+    let project = match raw.get("project") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(name)) => {
+            let name = params::strip(name);
+            Some(
+                projects
+                    .iter()
+                    .find(|p| *p == name)
+                    .cloned()
+                    .ok_or("Task project is not one of the projects")?,
+            )
+        }
+        Some(_) => return Err("Task project is not one of the projects".into()),
+    };
+    Ok(DraftTask {
+        title: title.to_string(),
+        minutes: minutes as u16,
+        project,
+    })
+}
+
+/// The member's answers as the "memory" note or "About me" keeps them: a
+/// heading per question, then its facts one per line, or the answer as
+/// typed and the follow-up's answer when it has no facts. None when the
+/// member answered nothing.
+fn remembered(setup: &MemberSetup) -> Option<String> {
+    let mut sections = Vec::new();
+    for (question, heading) in QUESTIONS {
+        let facts: Vec<String> = setup
+            .facts
+            .iter()
+            .filter(|f| f.question == question)
+            .map(|f| f.text.clone())
+            .collect();
+        let lines = if facts.is_empty() {
+            let follow_up = setup
+                .follow_ups
+                .get(question)
+                .and_then(|f| f.answer.as_deref());
+            [answer(&setup.answers, question), follow_up]
+                .into_iter()
+                .flatten()
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty())
+                .collect()
+        } else {
+            facts
+        };
+        if !lines.is_empty() {
+            sections.push(format!("## {heading}\n\n{}", lines.join("\n")));
+        }
+    }
+    (!sections.is_empty()).then(|| sections.join("\n\n"))
+}
+
+/// Writes the member's answers where the assistant reads them: the
+/// "memory" note when they are the workspace's only member and its notes
+/// are not end-to-end encrypted, else the end of their own "About me", cut
+/// to its limit.
+async fn remember(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ctx: &Ctx<OnboardingsController>,
+    setup: &MemberSetup,
+) -> Result<(), ApiError> {
+    let Some(text) = remembered(setup) else {
+        return Ok(());
+    };
+    let account = ctx.account.id;
+    // The server cannot write or find a note in end-to-end encrypted pages.
+    let notes_sealed = sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some();
+    if !notes_sealed && agent::alone(conn, account).await? {
+        let keys = pages::ring(conn, ctx).await?;
+        let (id, body) = match agent::memory_note(conn, account).await? {
+            Some((id, body)) if !params::blank(&body) => {
+                (Some(id), format!("{}\n\n{text}\n", body.trim_end()))
+            }
+            Some((id, _)) => (Some(id), format!("{text}\n")),
+            None => (None, format!("{text}\n")),
+        };
+        let mut attrs = Map::new();
+        attrs.insert("body".into(), json!(body));
+        if id.is_none() {
+            attrs.insert("title".into(), json!("memory"));
+        }
+        let id = id.map(|id| id.to_string());
+        pages::save_page(
+            conn,
+            account,
+            changes,
+            keys.as_ref(),
+            id.as_deref(),
+            &Params(attrs),
+        )
+        .await?;
+        return Ok(());
+    }
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1 FOR UPDATE")
+            .bind(ctx.user.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    let saved = saved.unwrap_or_default();
+    let joined = if params::blank(&saved) {
+        text
+    } else {
+        format!("{}\n\n{text}", saved.trim_end())
+    };
+    let about_me: String = joined.chars().take(ABOUT_ME_LIMIT).collect();
+    sqlx::query("UPDATE users SET ai_about_me = $2, updated_at = $3 WHERE id = $1")
+        .bind(ctx.user.id)
+        .bind(about_me.trim_end())
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+async fn load_setup(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<MemberSetup, ApiError> {
+    let stored: Value = sqlx::query_scalar(
+        "SELECT setup FROM memberships WHERE account_id = $1 AND user_id = $2 FOR UPDATE",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(serde_json::from_value(stored).unwrap_or_default())
+}
+
+/// What `memberships.setup` keeps: everything until the member finishes,
+/// then only `{"done": true}`.
+fn stored_setup(setup: &MemberSetup) -> Value {
+    if setup.done {
+        json!({ "done": true })
+    } else {
+        serde_json::to_value(setup).expect("setup serializes")
+    }
+}
+
+async fn save_setup(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    setup: &MemberSetup,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE memberships SET setup = $3, updated_at = $4 \
+         WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(stored_setup(setup))
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 async fn payload(
     conn: &mut PgConnection,
     account: Uuid,
     state: &Stored,
+    setup: &MemberSetup,
 ) -> Result<Onboarding, ApiError> {
     let prefs = preferences::all(&state.preferences);
     let preferences: Map<String, Value> = WORKDAY
@@ -172,6 +693,7 @@ async fn payload(
         preferences,
         projects,
         answers: answers(&state.onboarding_answers),
+        member: setup.clone(),
     })
 }
 
@@ -182,7 +704,8 @@ async fn show(
 ) -> Result<Json<Onboarding>, ApiError> {
     let mut tx = app.pool.begin().await?;
     let state = load(&mut tx, ctx.account.id, ctx.user.id).await?;
-    let body = payload(&mut tx, ctx.account.id, &state).await?;
+    let setup = load_setup(&mut tx, ctx.account.id, ctx.user.id).await?;
+    let body = payload(&mut tx, ctx.account.id, &state, &setup).await?;
     tx.commit().await?;
     Ok(Json(body))
 }
@@ -205,9 +728,16 @@ async fn update(
     if let Some(given) = params.get("answers") {
         write_answers(&mut state.onboarding_answers, given)?;
     }
+    let setup_before = load_setup(&mut tx, account, ctx.user.id).await?;
+    let mut setup = setup_before.clone();
+    // Once finished, the answers stay removed.
+    if let Some(given) = params.get("member").filter(|_| !setup.done) {
+        write_member(&mut setup, given)?;
+    }
     // `account.update!` always validates; `save! if changed?` only when
     // something changed.
     let mut validate = false;
+    let mut saved = false;
     match params.get("step").and_then(Value::as_str) {
         Some("workday") => {
             let prefs = preference_params(&params);
@@ -236,33 +766,77 @@ async fn update(
             }
             validate = true;
         }
-        Some("first") if state.onboarded_at.is_none() => {
-            for (i, name) in project_names(&params).iter().enumerate() {
-                projects::create_named(&mut tx, &mut changes, account, name, i as i32).await?;
-            }
-            state.onboarded_at = Some(time::now());
-            save(&mut tx, &mut changes, account, &before, &state, true).await?;
-            if params.get("starter").is_some_and(preferences::boolean) {
+        Some("first") => {
+            // Skipping finishes with nothing made, whatever else was sent.
+            let skip = params.get("skip").is_some_and(preferences::boolean);
+            if state.onboarded_at.is_none() {
+                let names = if skip {
+                    Vec::new()
+                } else {
+                    project_names(&params)
+                };
+                let first = if skip {
+                    Vec::new()
+                } else {
+                    first_tasks(&params, &names)?
+                };
+                let mut made = Vec::new();
+                for (i, name) in names.iter().enumerate() {
+                    let id = projects::create_named(&mut tx, &mut changes, account, name, i as i32)
+                        .await?;
+                    made.push((name, id));
+                }
                 let seeded = auth::Account {
                     id: account,
                     name: state.name.clone(),
                     preferences: state.preferences.clone(),
                     onboarded_at: state.onboarded_at,
                 };
-                let uses = answers(&state.onboarding_answers).uses;
-                starter_content(&mut tx, &mut changes, &seeded, &uses).await?;
+                for task in &first {
+                    let project = made
+                        .iter()
+                        .find(|(name, _)| Some(*name) == task.project.as_ref())
+                        .map(|(_, id)| *id);
+                    let minutes = i64::from(task.minutes);
+                    tasks::create_task(
+                        &mut tx,
+                        &mut changes,
+                        &seeded,
+                        &task.title,
+                        minutes,
+                        None,
+                        project,
+                    )
+                    .await?;
+                }
+                state.onboarded_at = Some(time::now());
+                save(&mut tx, &mut changes, account, &before, &state, true).await?;
+                saved = true;
+                if !skip && params.get("starter").is_some_and(preferences::boolean) {
+                    let uses = answers(&state.onboarding_answers).uses;
+                    starter_content(&mut tx, &mut changes, &seeded, &uses).await?;
+                }
             }
-            let events = changes.save(&mut tx).await?;
-            let body = payload(&mut tx, account, &state).await?;
-            tx.commit().await?;
-            events.send(&app.pool);
-            return Ok(Json(body));
+            if !setup.done {
+                if !skip {
+                    remember(&mut tx, &mut changes, &ctx, &setup).await?;
+                }
+                setup = MemberSetup {
+                    done: true,
+                    ..MemberSetup::default()
+                };
+            }
         }
         _ => {}
     }
-    save(&mut tx, &mut changes, account, &before, &state, validate).await?;
+    if !saved {
+        save(&mut tx, &mut changes, account, &before, &state, validate).await?;
+    }
+    if setup != setup_before {
+        save_setup(&mut tx, account, ctx.user.id, &setup).await?;
+    }
     let events = changes.save(&mut tx).await?;
-    let body = payload(&mut tx, account, &state).await?;
+    let body = payload(&mut tx, account, &state, &setup).await?;
     tx.commit().await?;
     events.send(&app.pool);
     Ok(Json(body))
@@ -369,8 +943,7 @@ pub(super) async fn save(
     Ok(())
 }
 
-/// What the starter content holds besides "Start here". The client's
-/// `starterContent` in onboarding_plan.ts describes the same choice.
+/// What the starter content holds besides "Start here".
 struct Starter {
     work: bool,
     focus: bool,
@@ -436,13 +1009,40 @@ async fn starter_content(
         .await?;
     }
     if starter.work {
-        tasks::create_task(conn, changes, account, "Plan tomorrow", 10, Some(page)).await?;
+        tasks::create_task(
+            conn,
+            changes,
+            account,
+            "Plan tomorrow",
+            10,
+            Some(page),
+            None,
+        )
+        .await?;
     }
     if starter.focus {
-        tasks::create_task(conn, changes, account, "Try a focus session", 25, None).await?;
+        tasks::create_task(
+            conn,
+            changes,
+            account,
+            "Try a focus session",
+            25,
+            None,
+            None,
+        )
+        .await?;
     }
     if starter.study {
-        tasks::create_task(conn, changes, account, "Plan a study session", 25, None).await?;
+        tasks::create_task(
+            conn,
+            changes,
+            account,
+            "Plan a study session",
+            25,
+            None,
+            None,
+        )
+        .await?;
     }
     if !starter.morning {
         return Ok(());

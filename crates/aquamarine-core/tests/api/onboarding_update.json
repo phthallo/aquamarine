@@ -13,6 +13,34 @@
         "study"
       ],
       "hours": "evenings"
+    },
+    "member": {
+      "at": 1,
+      "answers": {
+        "working_on": "Thesis on tide models, due May"
+      },
+      "follow_ups": {
+        "working_on": {
+          "question": "Which month is it due?",
+          "answer": "May 2027"
+        }
+      },
+      "facts": [
+        {
+          "question": "working_on",
+          "text": "Thesis on tide models, due May 2027",
+          "kind": "project",
+          "value": {
+            "name": "Thesis",
+            "ends": "2027-05"
+          }
+        },
+        {
+          "question": "working_on",
+          "text": "Writes in the mornings",
+          "kind": "note"
+        }
+      ]
     }
   },
   "response": {
@@ -44,6 +72,38 @@
         "study"
       ],
       "hours": "evenings"
+    },
+    "member": {
+      "at": 1,
+      "answers": {
+        "working_on": "Thesis on tide models, due May",
+        "days": null,
+        "dropping": null,
+        "people": null
+      },
+      "follow_ups": {
+        "working_on": {
+          "question": "Which month is it due?",
+          "answer": "May 2027"
+        }
+      },
+      "facts": [
+        {
+          "question": "working_on",
+          "text": "Thesis on tide models, due May 2027",
+          "kind": "project",
+          "value": {
+            "name": "Thesis",
+            "ends": "2027-05"
+          }
+        },
+        {
+          "question": "working_on",
+          "text": "Writes in the mornings",
+          "kind": "note"
+        }
+      ],
+      "done": false
     }
   }
 }

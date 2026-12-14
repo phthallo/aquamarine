@@ -1,9 +1,14 @@
-import { createEffect, createMemo, on, Switch, Match } from "solid-js";
+import { createEffect, createMemo, lazy, on, Suspense, Switch, Match } from "solid-js";
 import { useStore } from "./solid";
 import type { Store } from "./store";
 import { Setup, SignIn, Profile, Workspaces } from "./screens/gate";
-import { Onboarding, WorkspaceFolder } from "./screens/onboarding";
 import { Shell, closedOnRoute } from "./screens/shell";
+
+// Only a new workspace needs these, so they stay out of the startup bundle
+// (script/bundle-size.mjs).
+const Onboarding = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.Onboarding })));
+const WorkspaceFolder = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.WorkspaceFolder })));
+const Loading = () => <main class="app-loading" aria-busy="true" aria-label="Loading" />;
 import { applyTheme, LOOK_KEYS } from "./theme";
 import { setFrameLook } from "./extensions/frame_host";
 import { inTauri, navigateTo } from "./platform";
@@ -83,8 +88,8 @@ export function App(props: { store: Store }) {
       <Match when={screen() === "signin"}><SignIn store={props.store} /></Match>
       <Match when={screen() === "profile"}><Profile store={props.store} /></Match>
       <Match when={screen() === "workspaces"}><Workspaces store={props.store} /></Match>
-      <Match when={screen() === "folder"}><WorkspaceFolder store={props.store} /></Match>
-      <Match when={screen() === "onboarding"}><Onboarding store={props.store} /></Match>
+      <Match when={screen() === "folder"}><Suspense fallback={<Loading />}><WorkspaceFolder store={props.store} /></Suspense></Match>
+      <Match when={screen() === "onboarding"}><Suspense fallback={<Loading />}><Onboarding store={props.store} /></Suspense></Match>
       <Match when={screen() === "shell"}><Shell store={props.store} /></Match>
     </Switch>
   );

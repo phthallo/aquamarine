@@ -153,7 +153,7 @@
           "scope": [
             "read:workspace"
           ],
-          "description": "Onboarding state: whether it is done, the current step, the workday and look preferences, and project names."
+          "description": "Onboarding state: whether it is done, the current step, the workday and look preferences, project names, and `member`, the asking member's own answers: `at` (0 to 3), `answers` (`working_on`, `days`, `dropping`, `people`), `follow_ups` by question, `facts` and `done`."
         },
         {
           "verbs": [
@@ -164,7 +164,28 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Saves one onboarding step. `step` is `workday`, `look` or `first`. `first` takes `projects` (up to five names) and `starter`, and marks the workspace onboarded. `at` records the step the person is on."
+          "description": "Saves one onboarding step. `step` is `workday`, `look` or `first`. `first` takes `projects` (up to five names), `starter` and `tasks` (up to five, each `{title, minutes, project}` with a title of at most 200 characters, 1 to 480 minutes and one of the sent projects or null), and marks the workspace onboarded. It also writes the member's answers to the note titled \"memory\" (one member) or to their About me (more than one), then keeps only `{\"done\": true}` of them. `skip: true` finishes with nothing created and clears the answers. `at` records the step the person is on: `workday`, `model`, `about`, `look` or `first`. `member` saves any of `at`, `answers` (each at most 2,000 characters), `follow_ups` (a question of at most 200 characters and an answer of at most 2,000) and `facts` (at most 40); a value past these limits answers 422."
+        }
+      ]
+    },
+    {
+      "title": "Onboarding with AI",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/onboarding/follow_up",
+          "scope": "full",
+          "description": "Takes `question` (`working_on`, `days`, `dropping` or `people`), `answers`, `follow_ups` and optional `titles` (at most 200), and asks the member's model for one follow-up question to that answer and short facts. Answers `{follow_up, facts}`: `follow_up` is null when that question already has one; facts that fail the limits of `PATCH /onboarding` are left out. Nothing is stored. Answers 403 with AI off, 422 without a provider, 429 past 40 model requests an hour, and 502 naming the model when it fails."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/onboarding/draft_tasks",
+          "scope": "full",
+          "description": "Takes `answers`, `follow_ups`, `facts`, `projects` (at most 20 names) and optional `titles`, and asks the member's model for first tasks. Answers `{tasks}`, at most five `{title, minutes, project}`; a project not among those sent becomes null and a task outside the limits is left out. Nothing is stored. Answers 403 with AI off, 422 without a provider, 429 past 40 model requests an hour, and 502 naming the model when it fails."
         }
       ]
     },

@@ -222,7 +222,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const end = v.coordsAtPos(sel.to);
     const width = menuEl?.offsetWidth || 360;
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, (start.left + end.left) / 2 - width / 2));
-    const top = start.top > 52 ? start.top - 44 : end.bottom + 8;
+    // Above the selection when it fits under the note's header (its title
+    // and toolbar) and the top of what scrolls, else below it.
+    const header = v.dom.closest(".doc")?.querySelector(":scope > .toolbar")?.getBoundingClientRect().bottom ?? 0;
+    const pane = scrollParent(v.dom)?.getBoundingClientRect().top ?? 0;
+    const top = start.top - 44 >= Math.max(header, pane, 8) ? start.top - 44 : end.bottom + 8;
     setMenu({ top, left });
     setTick((n) => n + 1);
   }

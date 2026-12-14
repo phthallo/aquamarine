@@ -196,10 +196,14 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
   );
 }
 
-// Open top-level tasks with no time and no pause, due on `date` or undated.
-// With `undated` false, only the ones due on `date`.
-function unscheduledTasks(s: Store, date: string, undated = true) {
-  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on === date : undated));
+// Free time on Today also offers tasks due this soon, the earliest first.
+const DUE_AHEAD_DAYS = 3;
+
+// Open top-level tasks with no time and no pause, due from `date` to
+// `ahead` days after it, or undated. With `undated` false, only dated ones.
+function unscheduledTasks(s: Store, date: string, undated = true, ahead = 0) {
+  const last = ahead ? addDays(date, ahead) : date;
+  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
 }
 
 function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined }) {
@@ -227,7 +231,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
       if (onToday(t.scheduled_at)) scheduled.push(t);
       else if (t.status === "done" && onToday(t.completed_at)) doneToday.push(t);
     }
-    return { scheduled, doneToday, unscheduled: unscheduledTasks(s, today()) };
+    return { scheduled, doneToday, unscheduled: unscheduledTasks(s, today(), true, DUE_AHEAD_DAYS) };
   });
   // The stale task being asked about stays out of the free time until answered.
   const asking = createMemo(() => questions([], sorted().unscheduled, now(), props.dismissed).map((q) => q.task.id));
@@ -421,10 +425,16 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
         <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
-          <small>{r().event.feed?.name ?? "event"}</small></li>
+          <small>{r().event.feed?.name ?? eventLength(r().event)}</small></li>
       )}</Match>
     </Switch>
   );
+}
+
+// "1 h", or nothing for an event without a length.
+function eventLength(e: CalendarEvent) {
+  const minutes = e.starts_at && e.ends_at ? Math.round((Date.parse(e.ends_at) - Date.parse(e.starts_at)) / 60_000) : 0;
+  return minutes > 0 ? fmtMinutes(minutes) : null;
 }
 
 // A task with no time, with a menu that puts it on the timeline: a free

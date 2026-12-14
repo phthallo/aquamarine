@@ -39,6 +39,8 @@ import { workspaceCurrency } from "../currency";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
+const KEPT_RENDERS = 30;
+const renderKey = (extensionId: string, viewId: string, path: string) => `${extensionId}\n${viewId}\n${path}`;
 const SETTINGS_LIMIT = 64 * 1024;
 const CALL_TIMEOUT = 5000;
 // A command may read every note; a render must not hold a pane that long.
@@ -161,6 +163,7 @@ const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.met
 // Methods that send text to a store the server keeps in the clear. Deletes
 // carry no text; records check their own collection on the server.
 const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && !m.name.endsWith(".delete")).map((m) => m.name));
+const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
 
 const str = (value: unknown, what: string) => {
   if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
@@ -901,6 +904,8 @@ export class ExtensionHost extends EventTarget {
     ext.sandbox.terminate();
     for (const p of ext.pending.values()) { clearTimeout(p.timer); p.reject(new Error("the extension was stopped")); }
     this.running.delete(id);
+    // Disabling, updating, removing and an account switch all stop it.
+    for (const key of this.renders.keys()) if (key.startsWith(`${id}\n`)) this.renders.delete(key);
     this.changed();
   }
 
@@ -1007,12 +1012,24 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(extensionId);
     if (!ext) throw new Error(NOT_RUNNING);
     if (!ext.commands.has(command)) throw new Error("The extension was updated and no longer has that command");
-    ext.commandsRunning++;
+    this.started(ext);
     try {
       await this.ask(ext, { t: "command", command }, COMMAND_TIMEOUT);
     } finally {
-      ext.commandsRunning--;
+      this.finished(ext);
     }
+  }
+
+  // Tabs render again when the last running command or action ends, once
+  // for all the records it wrote.
+  private started(ext: Running) {
+    ext.commandsRunning++;
+    this.store.holdRecords();
+  }
+
+  private finished(ext: Running) {
+    ext.commandsRunning--;
+    if (this.store.releaseRecords()) this.changed();
   }
 
   // The widget's HTML for what the active tab shows. `view` goes along only
@@ -1053,14 +1070,47 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(extensionId);
     if (!ext) throw new Error(NOT_RUNNING);
     if (!ext.views.has(viewId)) throw new Error(NO_VIEW_LEFT);
-    ext.commandsRunning++;
+    this.started(ext);
     try {
       const result = await this.ask(ext, { t: "action", view: viewId, name, data, ctx: { path } }, COMMAND_TIMEOUT) as ViewResult | null;
       const go = result && typeof result.go === "string" ? result.go : path;
       return { path: VIEW_PATH.test(go) ? go : path, toast: viewToast(result?.toast) };
     } finally {
-      ext.commandsRunning--;
+      this.finished(ext);
     }
+  }
+
+  // The last render of each tab address, in memory only, so a tab opened
+  // again shows it at once while the new render loads. Newest last.
+  private renders = new Map<string, { version: string; html: string }>();
+
+  keptRender(extensionId: string, viewId: string, path: string): string | null {
+    const ext = this.running.get(extensionId);
+    const key = renderKey(extensionId, viewId, path);
+    const kept = this.renders.get(key);
+    if (!kept) return null;
+    this.renders.delete(key);
+    if (!ext || kept.version !== ext.manifest.version || !this.keepsRenders(ext)) return null;
+    this.renders.set(key, kept);
+    return kept.html;
+  }
+
+  keepRender(extensionId: string, viewId: string, path: string, html: string) {
+    const ext = this.running.get(extensionId);
+    if (!ext || !this.keepsRenders(ext)) return;
+    const key = renderKey(extensionId, viewId, path);
+    this.renders.delete(key);
+    this.renders.set(key, { version: ext.manifest.version, html });
+    if (this.renders.size > KEPT_RENDERS) this.renders.delete(this.renders.keys().next().value!);
+  }
+
+  // Never one that may show end-to-end encrypted records or notes, nor one
+  // from before this device knows which collections are encrypted.
+  private keepsRenders(ext: Running) {
+    const keys = keysFor(this.store);
+    if (!keys.loaded) return false;
+    if (Object.keys(ext.manifest.collections).some((name) => keys.encrypted(ext.manifest.id, name))) return false;
+    return !(ext.manifest.scopes.includes("read:notes") && keys.encrypted(CORE, "pages"));
   }
 
   // References -----------------------------------------------------------------
@@ -1232,7 +1282,9 @@ export class ExtensionHost extends EventTarget {
     const scope = METHOD_SCOPES[method];
     if (scope && !running.manifest.scopes.includes(scope)) throw new ScopeError(running.manifest.name, scope);
     if (PLAIN_WRITES.has(method) && running.manifest.scopes.includes("read:notes")) await this.refusePlainCopy(method);
-    return HANDLERS[method].call(this, running, args);
+    const result = await HANDLERS[method].call(this, running, args);
+    if (RECORD_WRITES.has(method)) this.store.recordsWritten();
+    return result;
   }
 
   // Mirrors the server: while notes are end-to-end encrypted, an extension

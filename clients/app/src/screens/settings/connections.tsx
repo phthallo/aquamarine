@@ -65,22 +65,40 @@ export function CalendarSources(props: { store: Store; onSynced?: () => void; on
   );
 }
 
-export function Connections(props: { store: Store }) {
-  const { providers, error, load, replace } = useProviders(props.store);
-
-  // OAuth runs in the system browser; the list is re-read each time the
-  // window gets focus again after a connect, since the first return may
-  // come before the person has finished there.
+// OAuth runs in the system browser; the list is re-read each time the
+// window gets focus again after a connect, since the first return may
+// come before the person has finished there.
+function useConnect(store: Store, load: () => unknown) {
   let listening = false;
   onCleanup(() => window.removeEventListener("focus", load));
-  async function connect(p: Provider) {
+  return async (p: Provider) => {
     await attempt(async () => {
-      const { url } = await props.store.api.connect(p.provider);
+      const { url } = await store.api.connect(p.provider);
       await openExternal(url);
       if (!listening) window.addEventListener("focus", load);
       listening = true;
     });
-  }
+  };
+}
+
+// One provider's row with Connect, or nothing when this server has no
+// credentials for it. Syncing and disconnecting stay in Settings.
+export function ProviderConnect(props: { store: Store; provider: string }) {
+  const { providers, load } = useProviders(props.store);
+  const connect = useConnect(props.store, load);
+  const p = () => providers()?.find((x) => x.provider === props.provider && (x.configured || x.connection));
+  return (
+    <Show when={p()}>{(p) => (
+      <Row label={p().name} hint={p().connection ? status(p()) : p().summary}>
+        <Show when={p().connection} fallback={<Button size="sm" variant="outline" onClick={() => connect(p())}>Connect</Button>}>{(c) => <ConnectionChip status={c().status} />}</Show>
+      </Row>
+    )}</Show>
+  );
+}
+
+export function Connections(props: { store: Store }) {
+  const { providers, error, load, replace } = useProviders(props.store);
+  const connect = useConnect(props.store, load);
   async function disconnect(p: Provider) {
     if (!(await confirm(`Disconnect ${p.name}?`, { body: "Synced items stay.", action: "Disconnect", danger: true }))) return;
     if (await attempt(() => props.store.api.disconnect(p.provider))) replace({ ...p, connection: null });

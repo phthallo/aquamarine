@@ -47,7 +47,7 @@ export interface Timeline {
 const minutesOf = (t: Task, fallback: number) => t.duration_minutes || fallback;
 const startOf = (t: Task) => Date.parse(t.scheduled_at || "");
 
-// Due today first, then higher priority, then the one waiting longest.
+// Due soonest first, then higher priority, then the one waiting longest.
 function byUrgency(a: Task, b: Task) {
   const due = (t: Task) => t.due_on || "9999";
   const made = (t: Task) => t.created_at || "9999";

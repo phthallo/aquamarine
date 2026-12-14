@@ -126,7 +126,10 @@ describe("AI", () => {
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent).toContain("Renamed it.");
 
-    fireEvent.click([...bar.querySelectorAll(".ai-item button")].find((b) => b.textContent === "Change task")!);
+    // The list shows the rename on the task's row, so the bar links to it rather than repeating its buttons.
+    await vi.waitFor(() => expect(bar.querySelector(".ai-to-rows")?.textContent).toBe("1 task below ↓"));
+    expect(bar.querySelector(".ai-item")).toBeNull();
+    fireEvent.click([...document.querySelectorAll('.content [data-ai-action="x1"] button')].find((b) => b.textContent === "Change task")!);
     // The bar lists the change again a frame after the card stops showing it as waiting.
     await vi.waitFor(() => expect(bar.querySelector(".ai-item .state")?.textContent).toBe("Changed"));
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");

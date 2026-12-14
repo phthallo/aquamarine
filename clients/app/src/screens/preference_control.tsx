@@ -16,6 +16,8 @@ export interface PreferenceField {
   type: string;
   hint?: string;
   options?: Option[];
+  // "checks" only: one-letter toggles in a row, each named in full for screen readers.
+  letters?: boolean;
   min?: number;
   max?: number;
   unit?: string;
@@ -68,15 +70,16 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
         />
       </Match>
       <Match when={props.field.type === "checks"}>
-        <div class="checks" id={props.id} role={role()} aria-labelledby={labelledBy()}>
+        <div class="checks" classList={{ letters: !!props.field.letters }} id={props.id} role={role()} aria-labelledby={labelledBy()}>
           <For each={props.field.options}>{([value, label]) => (
-            <label>
+            <label title={props.field.letters ? label : undefined}>
               <input
                 type="checkbox"
+                aria-label={props.field.letters ? value[0].toUpperCase() + value.slice(1) : undefined}
                 checked={chosen().includes(value)}
                 onChange={(e) => set(e.currentTarget.checked ? [...chosen(), value] : chosen().filter((v) => v !== value))}
               />
-              {label}
+              {props.field.letters ? <span aria-hidden="true">{label[0]}</span> : label}
             </label>
           )}</For>
         </div>

@@ -111,7 +111,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 
 The "Time zone" control is a button that opens a list with a search field. The user types part of a city or region name, or an offset such as "sydney", "new york" or "gmt+10", and the list narrows. Up and Down move through the list and Enter picks the highlighted zone. Zones that Chromium lists by an old name (for example Asia/Calcutta) also match their current name ("Kolkata").
 
-**"Appearance" tab.** Four rows, then the theme presets, then three subpage rows.
+**"Appearance" tab.** Four rows, then the theme presets, then three subpage rows. On a phone (a touch screen at most 720 px wide) "Panels" and "Widgets" are hidden.
 
 | Label | Control | Choices | Default | What it changes |
 |---|---|---|---|---|
@@ -128,7 +128,7 @@ Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no
 |---|---|---|---|---|
 | Hours: Start | Time | any time | 09:00 | The start of the working day: where the calendar's day view scrolls to, and where the planner starts placing tasks. |
 | Hours: End | Time | any time | 17:00 | The end of the day for the planner, and the time the daily summary email is sent after (see below). |
-| Days | Boxes "Mon" to "Sun" | any set | Monday to Friday | The days that count as work days in the week report. |
+| Days | Seven one-letter toggles in a row, M to S, each named "Monday" to "Sunday" | any set | Monday to Friday | The days that count as work days in the week report. |
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
 | Email: Today's summary at the end of the workday | Switch | on or off | off | Each member's own choice. |

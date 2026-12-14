@@ -78,14 +78,16 @@ async fn accept_invitation(
     .await?
     .ok_or_else(ApiError::not_found)?;
     add_member(&mut tx, account, user.id, MEMBER).await?;
-    let name: String = sqlx::query_scalar("SELECT name FROM accounts WHERE id = $1")
-        .bind(account)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (name, onboarded): (String, bool) =
+        sqlx::query_as("SELECT name, onboarded_at IS NOT NULL FROM accounts WHERE id = $1")
+            .bind(account)
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
     Ok(Json(AccountRef {
         id: account.to_string(),
         name,
+        onboarded,
     })
     .into_response())
 }
@@ -289,6 +291,7 @@ pub(crate) async fn create_account(
     Ok(Ok(AccountRef {
         id: id.to_string(),
         name: name.into(),
+        onboarded: false,
     }))
 }
 

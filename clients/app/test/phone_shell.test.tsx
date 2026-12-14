@@ -16,7 +16,7 @@ async function mount(options = {}) {
   const root = document.createElement("div");
   document.body.append(root);
   const dispose = render(() => <Shell store={store} />, root);
-  return { store, root, dispose };
+  return { server, store, root, dispose };
 }
 
 describe("the phone shell", () => {
@@ -102,6 +102,21 @@ describe("the phone shell", () => {
       return el!;
     });
     expect(sheet.querySelector("button.notif")!.textContent).toContain("Weekly review is waiting");
+    dispose();
+  });
+
+  it("marks a workspace nobody has finished onboarding in as not set up in the workspace sheet", async () => {
+    screen(390, 844, "coarse");
+    const { server, store, root, dispose } = await mount();
+    server.me.accounts.push({ id: "a2", name: "Side project", onboarded: false });
+    await store.refresh();
+    root.querySelector<HTMLElement>("button.workspace")!.click();
+    const names = await vi.waitFor(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>("[role=dialog] .workspace-list .name")];
+      expect(rows).toHaveLength(2);
+      return rows;
+    });
+    expect(names.map((n) => n.querySelector(".hint")?.textContent ?? null)).toEqual([null, "Not set up"]);
     dispose();
   });
 });

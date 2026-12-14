@@ -62,6 +62,23 @@ describe("saving on close", () => {
     expect(keptOutbox(kept)).toEqual([expect.objectContaining({ kind: "page.update", id, sealed: expect.any(Object) })]);
   });
 
+  it("resolves saveNow while edits keep starting new sealed saves", async () => {
+    const { store } = await sealedWorkspace();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // Each save ends by starting the next, as edits typed without a pause do.
+      const internals = store as unknown as { _saving: Promise<void> };
+      const nextSave = (): Promise<void> => new Promise((done) => setTimeout(() => { internals._saving = nextSave(); done(); }, 10));
+      internals._saving = nextSave();
+      let resolved = false;
+      void store.saveNow().then(() => { resolved = true; });
+      for (let i = 0; i < 100 && !resolved; i++) await vi.advanceTimersByTimeAsync(10);
+      expect(resolved).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("asks the browser to hold the page only while a sealed save is running", async () => {
     const { store, id } = await sealedWorkspace();
     stop = await saveOnClose(store);

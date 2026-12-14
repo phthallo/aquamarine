@@ -9,8 +9,7 @@ import {
   bugReportUrl, CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, staleClient, versionLine,
   type Failure, type ServerVersion
 } from "../../diagnostics";
-import { Row } from "./row";
-import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
+import { Row, SwitchRow } from "./row";
 import {
   clearWaiting, CRASH_HINT, CRASH_QUESTION, crashReports, deleteWaiting, onCrashReports, type CrashReport
 } from "../../crash_queue";
@@ -157,11 +156,7 @@ function CrashReports(props: { store: Store }) {
   }
   return (
     <>
-      <Row label={CRASH_QUESTION} hint={CRASH_HINT}>
-        <Switch checked={store().diagnosticsConsent === "granted"} onChange={toggle}>
-          <SwitchControl size="sm" label={CRASH_QUESTION}><SwitchThumb /></SwitchControl>
-        </Switch>
-      </Row>
+      <SwitchRow label={CRASH_QUESTION} hint={CRASH_HINT} checked={store().diagnosticsConsent === "granted"} onChange={toggle} />
       <Show when={kept().waiting.length}>
         <Row label="Waiting to send" hint="Sent the next time the app starts." />
         <ol class="failure-log">

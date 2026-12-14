@@ -18,7 +18,7 @@ export type SuggestionRef =
   // People.
   | { kind: "record"; extensionId: string; recordId: string; name: string; prefix: string; saved?: string | undefined; collection: string; person: boolean }
   | { kind: "tag"; name: string }
-  | { kind: "date"; date: string | null; time: string | null; end?: string };
+  | { kind: "date"; date: string | null; time: string | null; end?: string; weekdayDiffers?: boolean };
 
 export type SuggestionKind = SuggestionRef["kind"];
 
@@ -270,7 +270,7 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
     const [start, end] = sentenceBounds(text, p.from, p.to);
     // "called the landlord fri", "should i call fri?": not a plan to make.
     const sure = unsure(plainLine(text.slice(start, end + 1)).toLowerCase().replace(/['’]/g, "")) ? Math.min(dateConfidence(p), SHOW_AT - 0.1) : dateConfidence(p);
-    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time, ...(p.end ? { end: p.end } : {}) }], confidence: sure });
+    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time, ...(p.end ? { end: p.end } : {}), ...(p.weekday_differs ? { weekdayDiffers: true } : {}) }], confidence: sure });
   }
   return found.sort((a, b) => a.from - b.from);
 }

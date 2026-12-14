@@ -3,7 +3,7 @@ import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDay, isoDate } from "../format";
-import { dateOrder, type DateOrder } from "../date_phrases";
+import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -67,6 +67,8 @@ export interface SuggestSource {
   // The keys of the note's suggestions dismissed on any device.
   dismissed: () => Set<string>;
   open: (ref: SuggestionRef) => void;
+  // Settings › Models and tools, from "AI didn't answer".
+  settings?: () => void;
   request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;
   // The model's answers kept on the device; null in an encrypted workspace.
   answers: () => AnswerStore | null;
@@ -330,6 +332,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       else if (ref.kind === "record") page.open({ href: referenceHref(ref.extensionId, ref.recordId), text: referenceLabel(ref.prefix, ref.name) });
       else if (ref.kind === "tag") nav.go(`tag/${encodeURIComponent(ref.name)}`);
     },
+    settings: () => nav.go("settings/models-and-tools"),
     request: (body) => store.api.aiSuggestions(body),
     values: {
       spec: () => readValuesSpec(properties(page.note?.().body ?? "").values),
@@ -619,6 +622,15 @@ function complete(s: AiSuggestion, src: SuggestSource) {
   if (s.kind === "person") return !!f.name && !!src.person && !peopleNamed(src.known().records, f.name).length && !src.known().records.some((r) => entryId(r) === s.same_as?.id);
   if (s.kind === "link") return !!f.title && !!src.note(f.title);
   return !!f.title;
+}
+
+// The weekday as written in `text` when it is not the weekday of `day`, the
+// date the phrase was read as ("Friday" in "on Friday 19 Dec", a Saturday).
+// Null once the card's date is changed away from that day.
+export function writtenWeekday(text: string, day: string, order: DateOrder) {
+  if (!day) return null;
+  const p = datePhrases(text, isoDate(new Date()), order).find((p) => p.weekday_differs && p.date === day);
+  return p ? text.slice(p.from, p.to).match(/[A-Za-z]+/g)?.find((w) => !/^(?:on|next|nxt|this|by|due|before|b4|until|till)$/i.test(w)) ?? null : null;
 }
 
 const fieldName = (f: string) => f.replace("_at", "").replace("_on", "").replace("_", " ");
@@ -1072,7 +1084,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
     const lines: Line[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
-    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}) });
+    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}), ...(status.status === "failed" && s.settings ? { action: "Settings" } : {}) });
     // An Auto line goes once its paragraph is written in again: the record
     // was kept.
     autos = autos.filter((a) => {
@@ -1469,7 +1481,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       setOpen({ key, ...placeAt(anchor) });
       actions().find((a) => a.batch || a.card)?.run();
     },
-    onLine: (key) => void undo(key),
+    onLine: (key) => (key === "status" ? source()?.settings?.() : void undo(key)),
     // The plan item of a task or event opens the grouped card of its
     // lead-in, else its own card, with the day or time ready to fill when
     // the item lacks one.
@@ -1579,7 +1591,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (s.kind === "date") {
       const when = s.refs[0] as DateRef;
       const today = isoDate(new Date());
-      const head = [when.date ? fmtDay(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null].filter(Boolean).join(" ");
+      const head = [when.date ? fmtDay(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null, when.weekdayDiffers ? "(not the weekday written)" : null].filter(Boolean).join(" ");
       const day = when.date ?? (when.time ? src.anchor() ?? today : null);
       const block = blockAt(s.from);
       frameRecords = null;
@@ -1971,6 +1983,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const cardView = (c: Accessor<Card>) => {
     const fmt = () => source()?.timeFormat() ?? "24h";
     const noteTitle = () => source()?.self()[0] ?? null;
+    const wrote = () => writtenWeekday(c().text, c().when.slice(0, 10), source()?.dateOrder() ?? null);
     const focus = (el: HTMLElement) => queueMicrotask(() => el.focus());
     const add = (): CardAction => ({ label: c().kind === "event" ? "Add event" : "Add task", run: () => addCard(c()), disabled: !canAdd(c()) });
     const link = (): CardAction | null => {
@@ -1994,8 +2007,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         )}</Show>
         <div class="sg-chips">
           <Show when={c().editing} fallback={
-            <SuggestChip icon={CalendarDays} blank={!c().when} label={c().when ? `Change ${c().kind === "event" ? "time" : "due date"}` : undefined} onClick={() => patchCard({ editing: true })}>
+            <SuggestChip icon={CalendarDays} blank={!c().when} label={c().when ? `Change ${c().kind === "event" ? "time" : "due date"}${wrote() ? `, ${whenText(c().when, fmt())}, you wrote ${wrote()}` : ""}` : undefined} onClick={() => patchCard({ editing: true })}>
               {c().when ? whenText(c().when, fmt()) : c().kind === "event" ? "Add time" : "Add due date"}
+              <Show when={wrote()}>{(w) => <span class="sg-chip-aside">· you wrote {w()}</span>}</Show>
             </SuggestChip>
           }>
             <input class="sg-chip-input" type={c().kind === "event" || c().when.includes("T") ? "datetime-local" : "date"} aria-label={c().kind === "event" ? "When" : "Due"} value={c().kind === "event" && c().when && !c().when.includes("T") ? `${c().when}T09:00` : c().when} onChange={(e) => patchCard({ when: e.currentTarget.value })} ref={focus} />

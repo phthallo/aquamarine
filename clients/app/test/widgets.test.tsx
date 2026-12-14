@@ -135,6 +135,26 @@ describe("week widgets", () => {
     done();
   });
 
+  it("heads the week report with the week shown, once, and says what fills an empty one", async () => {
+    const report = {
+      week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: true,
+      focus_minutes: 0, flow_sessions: 0, tasks_done: 0, flow_efficiency: 0, unended_sessions: 0, routines_finished: 0, peak_day: null,
+      by_day: [], by_project: [], routine_runs: []
+    };
+    const { container, done } = await mountWidget("week-report", { report });
+    await wait();
+    const nav = () => container.querySelector(".week-nav")!.textContent;
+    expect(nav()).toBe("This week");
+    expect(container.querySelector(".empty")!.textContent).toBe("Nothing recorded. Finished tasks and focus sessions show here.");
+    container.querySelector<HTMLButtonElement>("[aria-label='Previous week']")!.click();
+    await wait();
+    expect(nav()).toBe("Week of 2 Nov");
+    container.querySelector<HTMLButtonElement>("[title='Back to this week']")!.click();
+    await wait();
+    expect(nav()).toBe("This week");
+    done();
+  });
+
   it("fetches the week report again for a sync, not for every other store change", async () => {
     const report = {
       week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: true,

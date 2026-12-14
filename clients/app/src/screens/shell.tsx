@@ -9,13 +9,14 @@ import { AiBar } from "./ai_bar";
 import { DayTray } from "./today_tray";
 import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
 import { createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
-import { mergeContext } from "../ai_session";
-import { ProposalBar } from "./ai_inline";
+import { hasContent, mergeContext } from "../ai_session";
+import { ProposalBar, ReviewBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Logo } from "~/ui/logo";
+import { TOUCH_PHONE } from "~/ui/responsive";
 import { fmtRelative, isoDate } from "../format";
 import { attempt, note, redoLast, undoLast } from "../notify";
 import { pageScreen } from "./pages";
@@ -25,7 +26,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, CalendarRange, ChartColumn, Keyboard, LayoutTemplate } from "lucide-solid";
+import { Bug, CalendarRange, ChartColumn, Ellipsis, Keyboard, LayoutTemplate } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -46,7 +47,7 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
-import { BOTTOM_ROUTES, BottomNav, MoreButton, trackHeight } from "./bottom_nav";
+import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 import { nextTask } from "../next_task";
 
@@ -272,7 +273,7 @@ export function Shell(props: { store: Store }) {
 
   const goNow = (path: string) => { location.hash = `#/${path}`; };
   const opener = clickOpener({
-    enabled: () => doubleClickOpensTab(s.preferences),
+    enabled: () => doubleClickOpensTab(s.preferences) && !window.matchMedia?.(TOUCH_PHONE).matches,
     delay: () => doubleClickMs(s.preferences),
     // Through the tab, not the hash: a click that flushes this open may
     // switch tabs before the hashchange arrives.
@@ -717,6 +718,8 @@ export function Shell(props: { store: Store }) {
     return ai.working ? { text: "", label: "AI working" } : { text: String(n), label: `${n} AI ${n === 1 ? "change" : "changes"} pending` };
   };
   let side: HTMLElement | undefined;
+  let moreButton: HTMLButtonElement | undefined;
+  let afterMore: (() => void) | undefined;
   let app: HTMLDivElement | undefined;
   let workspaceButton: HTMLButtonElement | undefined;
   // Escape returns focus to the workspace name; a click elsewhere keeps it there.
@@ -729,6 +732,7 @@ export function Shell(props: { store: Store }) {
           <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
             <span class="name">
               {a.name}
+              <Show when={a.onboarded === false}><span class="hint">Not set up</span></Show>
               <Show when={store().vault?.available}>
                 <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
                   {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}
@@ -752,11 +756,6 @@ export function Shell(props: { store: Store }) {
       </div>
     </>
   );
-  createEffect(() => {
-    if (!chatOpen() || !narrow()) return;
-    const tray = app?.querySelector<HTMLElement>(":scope > .today-tray");
-    if (tray) onCleanup(trackHeight(tray, "--tray-h"));
-  });
 
   return (
     <div class="app" ref={app} classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
@@ -768,7 +767,7 @@ export function Shell(props: { store: Store }) {
           <Show when={store().unreadCount}><span class="badge" aria-hidden="true">{unreadBadge()}</span></Show>
         </IconButton>
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
-        <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} />
+        <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} ref={(el) => (moreButton = el)} />
       </header>
       {/* The narrow banner below says it there; each row's notice is not a live region. */}
       <Show when={!narrow()}>
@@ -875,7 +874,7 @@ export function Shell(props: { store: Store }) {
         </Show>
         {/* Cards close; the changes they proposed still wait on the screens. */}
         <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-          <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposals} nav={nav} /></div>
+          <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposalsOutside(store().ai.threads.filter(hasContent))} nav={nav} /></div>
         </Show>
         <Show when={aiActivity()} fallback={
           <Show when={store().aiEnabled && aiLayout() === "docked" && !aiOpen()}>
@@ -891,11 +890,25 @@ export function Shell(props: { store: Store }) {
       </footer>
       </Show>
       <Show when={narrow()}>
+        <Show when={store().aiEnabled && !chatOpen()}><ReviewBar store={s} nav={nav} openAi={openAi} /></Show>
         <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
-        <DialogContent class="more-sheet" sheet={false}>
+        {/* A menu opened from the sheet opens once the sheet has given focus back. */}
+        <DialogContent class="more-sheet" sheet={false} onCloseAutoFocus={() => { const run = afterMore; afterMore = undefined; run?.(); }}>
           <DialogTitle>More</DialogTitle>
+          <Show when={noteMore()}>{(note) => (
+            <section class="more-note" aria-label="This note">
+              {note().mode}
+              <Show when={note().openOptions}>{(open) => (
+                <button type="button" class="more-row" onClick={() => {
+                  const anchor = moreButton?.getBoundingClientRect();
+                  if (anchor) afterMore = () => open()(anchor);
+                  setMoreOpen(false);
+                }}><Ellipsis size={18} aria-hidden="true" /><span class="label">Note options</span></button>
+              )}</Show>
+            </section>
+          )}</Show>
           <nav class="more-list" aria-label="More" onClick={(e) => { if ((e.target as Element).closest("a")) setMoreOpen(false); }}>
             <Show when={store().aiEnabled}>
               <button type="button" class="more-row" onClick={() => { setMoreOpen(false); openAi(); }}>

@@ -90,13 +90,15 @@ interface Ctx {
   // How many finished tasks the list's Done group shows; "Show older" adds a page.
   doneShown: number;
   showOlderDone: () => void;
-  // How many rows a list group renders; the rest come a page at a time.
-  rowsShown: (group: string) => number;
-  showMoreRows: (group: string) => void;
+  // How many rows a list group or board column renders; the rest come a page at a time.
+  rowsShown: (group: string, page?: number) => number;
+  showMoreRows: (group: string, page?: number) => void;
 }
 
 const DONE_PAGE = 20;
 const ROW_PAGE = 200;
+// Board columns scroll on their own, so they render less at a time.
+const COLUMN_PAGE = 50;
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
 const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -133,8 +135,8 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       setDoneOpen,
       doneShown: doneShown(),
       showOlderDone: () => setDoneShown((n) => n + DONE_PAGE),
-      rowsShown: (name) => rowsShown()[name] ?? ROW_PAGE,
-      showMoreRows: (name) => setRowsShown((all) => ({ ...all, [name]: (all[name] ?? ROW_PAGE) + ROW_PAGE }))
+      rowsShown: (name, page = ROW_PAGE) => rowsShown()[name] ?? page,
+      showMoreRows: (name, page = ROW_PAGE) => setRowsShown((all) => ({ ...all, [name]: (all[name] ?? page) + page }))
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
@@ -182,8 +184,11 @@ function kanban(tasks: Task[], ctx: Ctx) {
   // status decides the Done column: a finished task is always there, and a
   // reopened one that was left there goes back to the first column.
   const at = (t: Task) => (isDone(t) ? 3 : (t.board_column ?? 0) === 3 ? 0 : t.board_column ?? 0);
+  // Backlog is ordered by day, so what is due soon comes first; dragging
+  // still orders the cards of one day, and those with none.
   return board(COLUMNS.map((name, n) => {
-    const cards = byPosition(tasks.filter((t) => at(t) === n));
+    const here = tasks.filter((t) => at(t) === n);
+    const cards = n === 0 ? sortByDay(here, ctx.tz) : byPosition(here);
     const fold = n === 3 ? { open: ctx.doneOpen, set: ctx.setDoneOpen } : undefined;
     return column(name, cards, ctx, () => ({ board_column: n }), undefined, undefined, { fold, ordered: true });
   }));
@@ -206,27 +211,35 @@ function grid(tasks: Task[], ctx: Ctx) {
 function planner(tasks: Task[], ctx: Ctx) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(ctx.anchor, i));
   const range = `${dayLabel(days[0], ctx.today)} to ${dayLabel(days[6], ctx.today)}`;
+  // Open tasks from before today and before the week shown would be in no
+  // column. Their column takes no drops, so a task keeps its day.
+  const before = days[0] < ctx.today ? days[0] : ctx.today;
+  const overdue = sortByDay(tasks.filter((t) => { const d = taskDay(t, ctx.tz); return notDone(t) && d != null && d < before; }), ctx.tz);
+  const late = overdue.length ? [column(<span class="late">Overdue</span>, overdue, ctx, null, {}, null, { key: "overdue" })] : [];
   return (
     <>
       {nav(ctx, "week", range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7))}
-      {board(days.map((day) => {
+      {board([...late, ...days.map((day) => {
         const cards = sortByDay(tasks.filter((t) => taskDay(t, ctx.tz) === day), ctx.tz);
         const head = <span class={day === ctx.today ? "today" : ""}>{DAYS[parseYmd(day).getDay()]} <b>{parseYmd(day).getDate()}</b></span>;
-        return column(head, cards, ctx, (t) => moveToDay(t, day, ctx.tz), { showDay: false });
-      }), "days")}
+        return column(head, cards, ctx, (t) => moveToDay(t, day, ctx.tz), { groupDay: day }, undefined, { key: day });
+      })], "days")}
     </>
   );
 }
 
 function skyline(tasks: Task[], ctx: Ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
-  const names = ["Today", "This week", "This month", "This year", "Someday"];
-  // Where a task made in each column starts: today, tomorrow, after this
-  // week, next month (unless that is next year), and no date.
+  // In December "This month" holds the rest of the year, so the fourth
+  // column holds next year instead.
   const december = parseYmd(ctx.today).getMonth() === 11;
-  const days = [ctx.today, addDays(ctx.today, 1), addDays(endOfWeek(ctx.today, ctx.weekStart), 1), december ? null : nextMonth(ctx.today), null];
+  const names = ["Today", "This week", "This month", december ? "Next year" : "This year", "Someday"];
+  // Where a task made in each column starts: today, tomorrow, after this
+  // week, next month (or 1 January in December), and no date.
+  const days = [ctx.today, addDays(ctx.today, 1), addDays(endOfWeek(ctx.today, ctx.weekStart), 1), nextMonth(ctx.today), null];
+  // Today's cards leave today out, so only late ones show a date.
   return board(names.map((name, i) =>
-    column(name, open.filter((t) => skylineBucket(t, ctx.today, ctx.weekStart, ctx.tz) === i), ctx, null, { showDay: i > 0 }, () => (days[i] ? { due_on: days[i] } : {}))));
+    column(name, open.filter((t) => skylineBucket(t, ctx.today, ctx.weekStart, ctx.tz) === i), ctx, null, i === 0 ? { groupDay: ctx.today } : {}, () => (days[i] ? { due_on: days[i] } : {}))));
 }
 
 function stream(tasks: Task[], ctx: Ctx) {
@@ -249,7 +262,7 @@ function workload(tasks: Task[], ctx: Ctx) {
     const total = cards.reduce((sum, t) => sum + (t.duration_minutes || 0), 0);
     const head = <span>{size}<Show when={total}><small>{minutes(total)}</small></Show></span>;
     const sized = WORKLOAD[i] && (WORKLOAD[i][1] === Infinity ? 240 : WORKLOAD[i][1]);
-    return column(head, cards, ctx, null, {}, () => (sized ? { duration_minutes: sized } : {}));
+    return column(head, cards, ctx, null, {}, () => (sized ? { duration_minutes: sized } : {}), { key: size });
   }));
 }
 
@@ -317,14 +330,17 @@ type PatchFor = (task: Task) => Patch;
 interface Fold { open: boolean; set: (open: boolean) => void }
 // `ordered`: the cards are in position order, so a drop between two cards
 // puts the task there.
-interface ColumnOptions { fold?: Fold | undefined; ordered?: boolean }
+// `key` names the column's paging, for a head that is not plain text.
+interface ColumnOptions { fold?: Fold | undefined; ordered?: boolean; key?: string }
 
 // `patch` moves a dropped task into the column; `add` gives the fields a
 // task made here starts with. A column that takes drops takes new tasks
 // the same way unless told otherwise.
-function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task)), { fold, ordered }: ColumnOptions = {}) {
+function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task)), { fold, ordered, key }: ColumnOptions = {}) {
   const addable = Boolean(ctx.onAdd && add);
   const name = typeof head === "string" ? <span>{head}</span> : head;
+  const page = `column:${key ?? (typeof head === "string" ? head : "")}`;
+  const shown = ctx.rowsShown(page, COLUMN_PAGE);
   return (
     <section class={fold && !fold.open ? "vcol folded" : "vcol"} {...(patch ? dropZone(ctx, patch, ordered ? cards : undefined) : {})}>
       <h2>
@@ -335,7 +351,10 @@ function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | nu
       </h2>
       <Show when={!fold || fold.open}>
         <div class={addable ? "vcards addable" : "vcards"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
-          <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+          <For each={cards.slice(0, shown)} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+          <Show when={cards.length > shown}>
+            <MoreRows count={Math.min(COLUMN_PAGE, cards.length - shown)} onMore={() => ctx.showMoreRows(page, COLUMN_PAGE)} />
+          </Show>
         </div>
       </Show>
     </section>
@@ -523,14 +542,16 @@ export function isImportant(task: Task) {
   return (task.priority || 0) >= 2;
 }
 
-// 0 today or overdue, 1 this week, 2 this month, 3 this year, 4 later or no date.
+// 0 today or overdue, 1 this week, 2 this month, 3 this year (next year in
+// December, when this month holds the rest of the year), 4 later or no date.
 export function skylineBucket(task: Task, today: string, weekStart = "monday", tz?: string) {
   const day = taskDay(task, tz);
   if (day == null) return 4;
   if (day <= today) return 0;
   if (day <= endOfWeek(today, weekStart)) return 1;
   if (day.slice(0, 7) === today.slice(0, 7)) return 2;
-  if (day.slice(0, 4) === today.slice(0, 4)) return 3;
+  const year = Number(today.slice(0, 4)) + (today.slice(5, 7) === "12" ? 1 : 0);
+  if (day.slice(0, 4) === String(year)) return 3;
   return 4;
 }
 
@@ -541,12 +562,14 @@ export function workloadBucket(task: Task) {
   return WORKLOAD.findIndex(([, max]) => m <= max);
 }
 
-// Moves a task to a day, keeping its clock time when it is scheduled.
+// Moves a task to a day, keeping its clock time when it is scheduled. A
+// scheduled task keeps its due date: planning it for another day is not a
+// new deadline.
 export function moveToDay(task: Task, day: string, tz?: string): Patch {
   if (task.scheduled_at) {
     const at = new Date(task.scheduled_at);
     const { hour, minute } = wallClock(at, tz);
-    return { scheduled_at: instant(day, hour, minute, tz).toISOString(), due_on: task.due_on ? day : null };
+    return { scheduled_at: instant(day, hour, minute, tz).toISOString() };
   }
   return { due_on: day };
 }

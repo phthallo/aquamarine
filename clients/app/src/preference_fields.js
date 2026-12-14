@@ -40,7 +40,7 @@ export const PREFERENCE_GROUPS = [
     fields: [
       { key: "work_start", label: "Start", type: "time" },
       { key: "work_end", label: "End", type: "time" },
-      { key: "work_days", label: "Days", type: "checks", options: WEEKDAYS },
+      { key: "work_days", label: "Days", type: "checks", options: WEEKDAYS, letters: true },
       { key: "timezone", label: "Timezone", type: "timezone" },
       { key: "time_format", label: "Clock", type: "segment", options: [["24h", "24-hour"], ["12h", "12-hour"]] },
       { key: "date_format", label: "Dates", type: "select", options: [["day_month", "4 Nov 2026"], ["month_day", "Nov 4 2026"], ["dmy", "04/11/2026"], ["mdy", "11/04/2026"], ["iso", "2026-11-04"]] },
