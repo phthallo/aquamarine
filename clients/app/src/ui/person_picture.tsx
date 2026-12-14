@@ -99,7 +99,7 @@ export function PersonPicture(props: PersonPictureProps) {
         <span>{props.name.trim()}<small>{props.workspace}</small></span>
       </div>
 
-      <Show when={projects().length} fallback={<div class="pp-blank" />}>
+      <Show when={projects().length}>
         <Show when={dated().length}>
           <div class="pp-ruler" style={{ "grid-template-columns": `repeat(${months()}, minmax(0, 1fr))` }}>
             <For each={Array.from({ length: months() }, (_, i) => i)}>{(i) => (

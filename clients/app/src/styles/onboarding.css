@@ -7,7 +7,8 @@
   .gate.with-picture { display: block; overflow-y: auto; }
   .gate.with-picture .gate-main { display: block; overflow: visible; }
   .gate.with-picture .card { width: 100%; }
-  .gate.with-picture > .gate-band { height: auto; padding: 0 16px 24px; overflow: visible; }
+  .gate.with-picture > .gate-band { height: auto; padding: 0 16px 8px; overflow: visible; }
+  .gate.with-picture > .gate-foot { padding: 8px 28px calc(24px + env(safe-area-inset-bottom)); }
   .gate.with-picture > .gate-band > .gate-art { display: none; }
   .gate.with-picture .gate-actions { bottom: 0; }
 }
@@ -43,7 +44,6 @@
 .pp-me.ghost b { background: transparent; border: 1.5px dashed var(--line-strong); }
 .pp-me span { min-width: 0; overflow-wrap: anywhere; }
 .pp-me small { display: block; color: var(--ink-3); font-weight: 400; font-size: var(--text-xs); line-height: 1.2; }
-.pp-blank { height: 22px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); }
 .pp-ruler { display: grid; gap: 5px 0; font-size: var(--text-xs); color: var(--ink-3); }
 .pp-month { border-left: 1px solid var(--line); padding-left: 4px; overflow: hidden; white-space: nowrap; }
 .pp-chips { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }

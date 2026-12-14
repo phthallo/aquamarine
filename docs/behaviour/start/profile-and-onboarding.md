@@ -88,7 +88,7 @@ On profile a blank name (only spaces) shows "Enter your name." and sends nothing
 | Uses ticked | The suggested projects and the sample content follow them. | Changing uses changes the suggested projects until the project list is edited. |
 | Desktop app | Onboarding comes after the workspace folder. | No effect. |
 | Web app | No client profile screen (the server's "Your name" page comes before the web app); the same onboarding screen. | No effect. |
-| Narrow window | The picture shows under the step. | No effect. |
+| Narrow window | The picture shows under the step's action, with Back, Skip setup and Sign out (or Back to the previous workspace) under the picture. | No effect. |
 | Switched to from another workspace in this session | The short setup: no stage row, "Welcome" with that workspace's hours (unless this one has saved its own), then "Projects". "Back to <workspace>" shows while the user still belongs to it. | No effect. |
 | Reduced motion | What an answer adds shows in the picture without moving. | No effect. |
 

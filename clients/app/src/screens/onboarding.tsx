@@ -60,7 +60,13 @@ export function WorkspaceFolder(props: { store: Store }) {
   }
 
   return (
-    <Gate picture={<PersonPicture name={store().me?.user.name || ""} workspace={name()} />}>
+    <Gate picture={<PersonPicture name={store().me?.user.name || ""} workspace={name()} />} foot={() => (
+      <Show when={previous()} fallback={<GateFoot store={props.store} />}>{(from) => (
+        <div class="gate-foot">
+          <Button variant="ghost" size="sm" onClick={() => attempt(() => props.store.switchWorkspace(from().id))}>Back to {from().name}</Button>
+        </div>
+      )}</Show>
+    )}>
       <Show when={!previous()}><SetupSteps at={1} /></Show>
       <h1>Workspace folder</h1>
       <div class="brand">{name()}</div>
@@ -77,11 +83,6 @@ export function WorkspaceFolder(props: { store: Store }) {
           <span class="muted">If you skip, your notes are kept only on the Aquamarine server at {store().server}, with no copy as files on this phone. You can choose a folder later in Settings.</span>
         </Show>
       </div>
-      <Show when={previous()} fallback={<GateFoot store={props.store} />}>{(from) => (
-        <div class="gate-foot">
-          <Button variant="ghost" size="sm" onClick={() => attempt(() => props.store.switchWorkspace(from().id))}>Back to {from().name}</Button>
-        </div>
-      )}</Show>
     </Gate>
   );
 }
@@ -517,8 +518,22 @@ export function Onboarding(props: { store: Store }) {
     />
   );
 
+  const foot = () => (
+    <div class="gate-foot">
+      <Show when={step() === "about" || back()}><Button variant="ghost" size="sm" onClick={goBack} disabled={finishing() || connecting() || thinking()}>Back</Button></Show>
+      <div class="row">
+        <Show when={step() !== "first"}>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={skip} disabled={finishing() || connecting()}>Skip setup and go to Today</Button>
+        </Show>
+        <Show when={previous()} fallback={<Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>}>{(from) => (
+          <Button variant="ghost" size="sm" onClick={() => attempt(() => props.store.switchWorkspace(from().id))}>Back to {from().name}</Button>
+        )}</Show>
+      </div>
+    </div>
+  );
+
   return (
-    <Gate wide picture={picture}>
+    <Gate wide picture={picture} foot={foot}>
       <div class="onboarding">
         <Show when={!short}><SetupSteps at={2} /></Show>
         <Show when={step() === "about"}>
@@ -700,17 +715,6 @@ export function Onboarding(props: { store: Store }) {
             </div>
           </Match>
         </Switch>
-        <div class="gate-foot">
-          <Show when={step() === "about" || back()}><Button variant="ghost" size="sm" onClick={goBack} disabled={finishing() || connecting() || thinking()}>Back</Button></Show>
-          <div class="row">
-            <Show when={step() !== "first"}>
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={skip} disabled={finishing() || connecting()}>Skip setup and go to Today</Button>
-            </Show>
-            <Show when={previous()} fallback={<Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>}>{(from) => (
-              <Button variant="ghost" size="sm" onClick={() => attempt(() => props.store.switchWorkspace(from().id))}>Back to {from().name}</Button>
-            )}</Show>
-          </div>
-        </div>
       </div>
     </Gate>
   );
