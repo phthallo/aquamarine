@@ -3,6 +3,7 @@ import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
 import { fileEntry, unfile } from "../src/filing";
+import { CaptureChat } from "../src/capture";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import { File as NodeFile } from "node:buffer";
@@ -327,6 +328,19 @@ describe("capture chat filing", () => {
     expect(store.captureChat.messages[0].filed ?? null).toBeNull();
     expect(store.captureChat.toFile).toHaveLength(held);
     expect(runContext(ai).file_autonomy).toBe(autonomy);
+    store.stop();
+  });
+
+  it("keeps an entry held for filing through a reload, and not once it's dismissed", async () => {
+    localStorage.clear();
+    const { store } = await chat([filing("note", "f1")], [], { pages: [FOLDER] });
+    saveAutonomy(store, "file", "suggest");
+    await store.captureChat.send("the dragon steals the crown");
+    await store.flush();
+    const reload = async () => { const next = new CaptureChat(store); await next.restoreToFile(); return next.toFile.map((f) => f.block.title); };
+    await vi.waitFor(async () => expect(await reload()).toEqual(["Dragon heist"]));
+    await store.captureChat.dismissFiling(store.captureChat.toFile[0]!.key);
+    await vi.waitFor(async () => expect(await reload()).toEqual([]));
     store.stop();
   });
 

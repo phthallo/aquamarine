@@ -202,7 +202,7 @@ describe("task editor", () => {
 
   it("adds a reminder from the Add row and removes it again", async () => {
     const tasks = [{ id: "t1", title: "Call", status: "planned", position: 1, tags: [], scheduled_at: "2026-11-20T04:15:00.000Z" }];
-    const { server, dialog } = await open({ id: "t1" }, { tasks });
+    const { server, dialog } = await open({ id: "t1" }, { tasks, preferences: { timezone: "Australia/Sydney" } });
     button(dialog, "Reminder").click();
     type(q<HTMLSelectElement>(dialog, "#task-reminder"), "15");
     expect(q<HTMLSelectElement>(dialog, "#task-reminder").selectedOptions[0].textContent).toBe("At 15:00 on Fri 20 Nov · 15 min before");

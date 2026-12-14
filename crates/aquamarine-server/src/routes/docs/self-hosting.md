@@ -107,6 +107,8 @@ sudo systemctl reload caddy
 
 With another proxy, forward the domain to `http://127.0.0.1:8080` and pass the `Host`, `X-Forwarded-For` and `X-Forwarded-Proto` headers. Caddy passes them without extra config.
 
+Keep the proxy's access log short, and never log request bodies. A crash report's log line carries the sender's IP and time, which the server itself never stores.
+
 Check: `curl -fsS https://notes.example.com/up` succeeds. Caddy can take a minute to get the certificate, so try again for a minute before calling it a failure. `journalctl -u caddy` shows why it failed.
 
 ### 5. Check the version
@@ -124,6 +126,16 @@ The person opens `https://notes.example.com` and signs in with the method from s
 ## Integrations
 
 Slack, Google Calendar and Todoist each need an OAuth app with redirect URI `https://<host>/integrations/<provider>/callback`. Add its client ID and secret to `aquamarine.env` with the names in [`.env.example`](https://github.com/phthallo/aquamarine/blob/main/.env.example), then run `docker compose up -d`. A provider without credentials shows as not set up.
+
+## Server stats
+
+To see sign-ups, active people and crash reports for the server, add the person's sign-in email to `aquamarine.env`, comma-separated for more than one, then run `docker compose up -d`:
+
+```sh
+AQUAMARINE_OPERATOR_EMAILS=you@example.org
+```
+
+Check: after the app is reloaded, Settings › About shows a "Server stats" row. Crash reports arrive only from people who turned them on.
 
 ## Updating
 
