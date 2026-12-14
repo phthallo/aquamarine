@@ -199,11 +199,20 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
 
   // The dialog lists what the update changes, so choosing Update also grants
   // the scopes it adds.
-  async function update(state: ExtensionState, entry: IndexEntry) {
+  // With `quiet`, an update that changes no access, tools or workflows goes
+  // ahead without the dialog.
+  async function update(state: ExtensionState, entry: IndexEntry, quiet = false) {
     let next: Manifest | undefined;
-    if (!await attempt(async () => { next = await host()!.preview(entry); }) || !await reviewUpdate(host()!, state, next!)) return;
+    if (!await attempt(async () => { next = await host()!.preview(entry); })) return;
+    const same = quiet && !Object.values(manifestChanges(state.manifest, next!, host()!.choiceOf(state.id))).some((list) => list.length);
+    if (!same && !await reviewUpdate(host()!, state, next!)) return;
     if (!await attempt(() => host()!.install(entry, next))) return;
     if (host()!.missingScopes(entry.id).length) await attempt(() => host()!.grantScopes(entry.id));
+  }
+
+  const updates = () => states().flatMap((state) => { const entry = updateFor(state.id); return entry ? [[state, entry] as const] : []; });
+  async function updateAll() {
+    for (const [state, entry] of updates()) await update(state, entry, true);
   }
 
   async function replace(state: ExtensionState, entry: IndexEntry) {
@@ -246,7 +255,10 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   return (
     <>
       <div class="group" id="extensions">
-        <h2>Installed</h2>
+        <div class="group-head">
+          <h2>Installed</h2>
+          <Show when={updates().length > 1}><Button size="sm" variant="outline" onClick={updateAll}>Update all</Button></Show>
+        </div>
         <Show when={!store().manager}><div class="muted">{MANAGERS_ONLY}</div></Show>
         <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
           <Row
@@ -257,9 +269,9 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
             detail={access(state)}
           >
             <div class="row">
-              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
+              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" variant="outline" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
-              <Show when={state.enabled && host()!.canReconnect(state.id)}><Button size="sm" variant={updateFor(state.id) ? "outline" : "default"} onClick={() => attempt(() => host()!.reconnect(state.id))}>Reconnect</Button></Show>
+              <Show when={state.enabled && host()!.canReconnect(state.id)}><Button size="sm" onClick={() => attempt(() => host()!.reconnect(state.id))}>Reconnect</Button></Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
               <Show when={state.enabled && state.manifest.scopeChoices}>{(choices) => (
                 <Button size="sm" variant="outline" disabled={!store().manager} title={store().manager ? choices().question : MANAGERS_ONLY}
