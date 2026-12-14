@@ -218,23 +218,51 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
             )
         })
         .collect();
-    let outline = if doc.outline.is_empty() {
-        String::new()
+    let outline_links: String = doc
+        .outline
+        .iter()
+        .map(|(id, text)| format!("\n          <a href=\"#{}\">{}</a>", esc(id), esc(text)))
+        .collect();
+    let (outline, phone_outline) = if doc.outline.is_empty() {
+        (String::new(), String::new())
     } else {
-        let links: String = doc
-            .outline
-            .iter()
-            .map(|(id, text)| format!("\n          <a href=\"#{}\">{}</a>", esc(id), esc(text)))
-            .collect();
-        format!(
-            r#"
+        (
+            format!(
+                r#"
     <nav class="docs-outline" aria-label="On this page">
-        <p>On this page</p>{links}
+        <p>On this page</p>{outline_links}
       </nav>"#
+            ),
+            format!(
+                r#"
+      <details class="docs-pick">
+        <summary>On this page</summary>
+        <nav aria-label="On this page">{outline_links}
+        </nav>
+      </details>"#
+            ),
         )
     };
+    // Phones show the nav and the outline as two closed pickers above the
+    // page, so the page opens on its title; wider windows show the columns.
+    let current = match page {
+        None => "Overview",
+        Some(slug) => PAGES
+            .iter()
+            .find(|p| p.slug == slug)
+            .map_or(title, |p| p.title),
+    };
+    let current = esc(current);
     let body = format!(
         r#"<div class="docs">
+    <div class="docs-phone">
+      <details class="docs-pick">
+        <summary>Docs · {current}</summary>
+        <nav aria-label="Docs">
+          <a{overview} href="/docs">Overview</a>{links}
+        </nav>
+      </details>{phone_outline}
+    </div>
     <nav class="docs-nav" aria-label="Docs">
       <a{overview} href="/docs">Overview</a>{links}
     </nav>
