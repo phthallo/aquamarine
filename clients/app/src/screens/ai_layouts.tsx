@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
-import { Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
+import { ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
@@ -8,6 +8,7 @@ import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, mergeContext, pastOfAll } from "../ai_session";
 import { useStore } from "../solid";
+import { signalPer } from "../signal_per";
 import { fitText } from "../lib/fit_text";
 import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, REF_KEYS, RunError, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
@@ -488,6 +489,12 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   let input!: HTMLTextAreaElement;
   let section!: HTMLElement;
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  // Folded to its head while another screen is open, so it doesn't cover
+  // that screen's controls. It opens again back on its own screen, or when
+  // it takes focus.
+  const home = t.route || props.route();
+  const [opened, setOpened] = signalPer(props.route, false);
+  const folded = () => props.route() !== home && !opened();
   onCleanup(props.forget);
   // Earlier messages show as edges stacked behind the card, newest nearest.
   const stacked = () => (store(), t.runs.slice(0, -1).reverse().slice(0, STACK_SHOWN));
@@ -520,8 +527,8 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   const unsent = () => { store(); const host = sealed(); return host && !(host.endpoint && captureAiAgreed(props.store, host.endpoint)) ? host : null; };
   const [asking, setAsking] = createSignal(false);
   return (
-    <section class="ai-card ai-convo" data-ai-ui aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
-      onFocusIn={() => props.store.ai.focus(t.id)}
+    <section class="ai-card ai-convo" data-ai-ui data-folded={folded() || undefined} aria-label={`AI: ${title()}`} tabIndex={-1} ref={(el) => { section = el; props.ref(el); }}
+      onFocusIn={() => { setOpened(true); props.store.ai.focus(t.id); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.close(); } }}>
       <Show when={stacked().length && !historyOpen()}>
         <div class="ai-card-stack">
@@ -532,7 +539,10 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       </Show>
       <header class="ai-card-head" onPointerDown={grab} onDblClick={props.unpin} title="Drag to move. Double-click to put it back beside what it is about.">
         {/* Only what the card is about; its prompts already show below and behind it. */}
-        <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} · ${t.label}` : t.label)}</span>
+        <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} · ${t.label}` : t.label || (folded() ? title() : ""))}</span>
+        <Show when={folded()}>
+          <IconButton class="x" label="Show the conversation" onClick={() => setOpened(true)}><ChevronUp size={14} /></IconButton>
+        </Show>
         {/* The app has no tooltip component; this one shows on hover and on keyboard focus. */}
         <Show when={t.others?.length ? t.others : undefined}>{(others) => (
           <span class="ai-others" tabIndex={0} data-tip={others().join("\n")} aria-label={`${others().length} more: ${others().join(", ")}`}>+{others().length} more</span>
