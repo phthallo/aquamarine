@@ -1,15 +1,15 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { NodeSelection, TextSelection, type EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
-import { createState, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
+import { createState, createView, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
 import { slashHint } from "../src/editor/slash";
 import { cellAt } from "../src/editor/tables";
 import { PULSE_MS } from "../src/editor/pulse";
 import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
-import type { Node } from "prosemirror-model";
+import { DOMParser as PMDOMParser, DOMSerializer, type Node } from "prosemirror-model";
 import { calloutType } from "../src/callout";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
@@ -174,6 +174,44 @@ describe("rich editor Markdown", () => {
     expect(out).toBe("[!note] **tip** and [[Page]]\n");
   });
 
+  it.each([
+    ["bare, as a date", "[[2026-11-30]]", "2026-11-30", "30 Nov"],
+    ["bare, from another year", "[[2025-11-30]]", "2025-11-30", "30 Nov 2025"],
+    ["with a heading", "[[2026-11-30#09:05]]", "2026-11-30", "30 Nov#09:05"],
+    ["aliased", "[[2026-11-30|the move]]", "2026-11-30", "the move"],
+    ["aliased with a table cell's escaped bar", "[[2026-11-30\\|the move]]", "2026-11-30", "the move"],
+    ["to another note", "[[Packing#Bags]]", "Packing", "Packing#Bags"]
+  ])("labels a link typed %s and writes it back as typed", (_, link, target, label) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 12));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const source = `Moved on 30 November ${link} here and [Kit](Lists/Packing%20list.md)\n`;
+    const parsed = fromMarkdown(source);
+    let node: Node | null = null;
+    parsed.doc.descendants((n) => { if (n.type === schema.nodes.wikilink) node = n; });
+    expect(schema.nodes.wikilink.spec.toDOM!(node!)).toEqual(["span", { class: "wikilink", "data-wiki": target, "data-raw": link }, label]);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(source);
+    expect(format(source, "Moved", "bold")).toBe(`**Moved** on 30 November ${link} here and [Kit](Lists/Packing%20list.md)\n`);
+  });
+
+  it("keeps a table cell's aliased link escaped when the table is rewritten", () => {
+    const source = "| Day | What |\n|---|---|\n| [[2026-11-21\\|21 November]] | moved |\n";
+    const parsed = fromMarkdown(source);
+    let node: Node | null = null;
+    parsed.doc.descendants((n) => { if (n.type === schema.nodes.wikilink) node = n; });
+    // The cell is read with its bar unescaped; writing the cell escapes it again.
+    expect(schema.nodes.wikilink.spec.toDOM!(node!)).toEqual(["span", { class: "wikilink", "data-wiki": "2026-11-21", "data-raw": "[[2026-11-21|21 November]]" }, "21 November"]);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(source);
+    expect(format(source, "moved", "bold")).toContain("| [[2026-11-21\\|21 November]] | **moved** |");
+  });
+
+  it("keeps a copied link's alias", () => {
+    const { doc } = fromMarkdown("See [[Packing|the list]]\n");
+    const html = new XMLSerializer().serializeToString(DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document }));
+    const pasted = PMDOMParser.fromSchema(schema).parse(new DOMParser().parseFromString(html, "text/html").body);
+    expect(toMarkdown(pasted, fromMarkdown(""))).toBe("See [[Packing|the list]]\n");
+  });
+
   it("keeps a record reference as one unit written back as it was", () => {
     const source = "met [@Anna \\[A\\]](aquamarine:people/r1) today\n";
     const { doc } = fromMarkdown(source);
@@ -287,6 +325,56 @@ function viewAt(source: string, caret: string) {
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
   return { view, parsed };
 }
+
+describe("a day in words before its daily-note link", () => {
+  // What a reader of the editor sees, without what is hidden.
+  const shown = (view: EditorView) => {
+    const dom = view.dom.cloneNode(true) as HTMLElement;
+    dom.querySelectorAll(".merged-away").forEach((el) => el.remove());
+    return { text: dom.textContent, words: [...dom.querySelectorAll(".date-words")].map((el) => el.textContent) };
+  };
+
+  // (source, what shows, the words shown as the link)
+  it.each([
+    ["Moved on 21 November [[2026-11-21]].", "Moved on 21 November.", ["21 November"]],
+    ["Moved on November 21, 2026 [[2026-11-21]].", "Moved on November 21, 2026.", ["November 21, 2026"]],
+    ["Moved on 21 November [[2026-11-21]]", "Moved on 21 November", ["21 November"]]
+  ])("shows %j once, as the reader does", (source, text, words) => {
+    const { view, parsed } = viewAt(source, "Moved");
+    expect(shown(view)).toEqual({ text, words });
+    expect(toMarkdown(view.state.doc, parsed)).toBe(source);
+  });
+
+  it.each([
+    ["a different day", "Moved on 20 November [[2026-11-21]]."],
+    ["an aliased link", "Moved on 21 November [[2026-11-21|then]]."],
+    ["words in code", "Moved on `21 November` [[2026-11-21]]."]
+  ])("leaves %s as it is", (_, source) => {
+    const { view } = viewAt(source, "Moved");
+    expect(shown(view).words).toEqual([]);
+    expect(view.dom.querySelector(".merged-away")).toBeNull();
+  });
+
+  it("opens the day's note on a Ctrl- or Cmd-click on the words, and not on a plain click", () => {
+    const opened: unknown[] = [];
+    const parsed = fromMarkdown("Moved on 21 November [[2026-11-21]].");
+    const view = createView(document.createElement("div"), createState(parsed.doc, { placeholder: "" }), {
+      placeholder: "", renderRaw: (s) => s, onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: (link) => opened.push(link)
+    });
+    onTestFinished(() => { view.destroy(); });
+    const press = (keys: MouseEventInit) => view.dom.querySelector(".date-words")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ...keys }));
+    press({});
+    expect(opened).toEqual([]);
+    press({ ctrlKey: true });
+    press({ metaKey: true });
+    expect(opened).toEqual([{ wiki: "2026-11-21" }, { wiki: "2026-11-21" }]);
+  });
+
+  it("shows both while the caret is in the words, so it never steps over a hidden link", () => {
+    const { view } = viewAt("Moved on 21 November [[2026-11-21]].", "Nov");
+    expect(view.dom.querySelector(".date-words, .merged-away")).toBeNull();
+  });
+});
 
 describe("rich editor feedback", () => {
   afterEach(() => { vi.useRealTimers(); });

@@ -120,6 +120,13 @@ export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date()), form
   return /^(Today|Tomorrow|Yesterday)$/.test(label) ? label.toLowerCase() : label;
 }
 
+// A day in running text, such as a link to a daily note: "14 Dec", with the
+// year when it isn't this year's. The numeric formats always carry it.
+export function fmtDayLabel(d: Date, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+  const day = fmtDayMonth(d, format);
+  return numeric(format) || d.getFullYear() === Number(todayYmd.slice(0, 4)) ? day : `${day} ${d.getFullYear()}`;
+}
+
 // When a note's content last changed; a page from before edited_at existed
 // has only updated_at.
 export const editedAt = (page: { edited_at?: string; updated_at?: string }) => page.edited_at ?? page.updated_at;

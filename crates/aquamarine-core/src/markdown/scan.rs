@@ -51,7 +51,12 @@ pub(crate) fn wikilink_at(text: &str) -> Option<RawWikiLink> {
     if i == title_start {
         return None;
     }
-    let title = title_start..i;
+    // In a table cell the alias's bar is escaped: `[[Title\|alias]]`.
+    let title = if b.get(i) == Some(&b'|') && b[i - 1] == b'\\' && i - 1 > title_start {
+        title_start..i - 1
+    } else {
+        title_start..i
+    };
     if b.get(i) == Some(&b'#') {
         i += 1;
         while i < b.len() && !matches!(b[i], b']' | b'|') {

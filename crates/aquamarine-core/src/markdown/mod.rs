@@ -16,6 +16,7 @@
 //! - A highlight is `==text==` on one line, outside code.
 
 mod columns;
+mod date_links;
 mod html;
 pub mod publish;
 pub(crate) mod scan;
@@ -25,6 +26,7 @@ use std::ops::Range;
 use comrak::nodes::{NodeValue, Sourcepos};
 use comrak::{Arena, Options, parse_document};
 
+pub use date_links::{merge_date_words, merge_date_words_except};
 pub use html::{LinkView, RenderOptions, render_html};
 
 /// Where a note's code, comments and wikilinks are. Ranges are byte offsets

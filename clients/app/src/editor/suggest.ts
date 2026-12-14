@@ -4,6 +4,7 @@ import type { Node } from "prosemirror-model";
 import { Prec, StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
+import { mergeDateWords } from "../note_links";
 import { MASK, dateSpans, isTodo, partText, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
 import { ghostElement, ghostKey, NO_VALUES, noteTotalsElement, placeValues, totalElement, totalId, valueElement, valueId, type Ghost, type PlacedTotal, type PlacedValue, type ValueFrame, type ValueHooks } from "./line_values";
 
@@ -177,6 +178,12 @@ export function richBlocks(doc: Node): Block[] {
       const mark = child.marks.find((m) => m.type === schema.marks.link);
       if (child.type === schema.nodes.reference) linked.push({ at: text.length, size: child.nodeSize, text: String(child.attrs.label), href: String(child.attrs.href) });
       else if (child.isText && mark) linked.push({ at: text.length, size: child.nodeSize, text: child.text!, href: String(mark.attrs.href) });
+      else if (child.type === schema.nodes.wikilink) {
+        // The day in words before a bare daily-note link is the link's.
+        const title = /^\[\[(\d{4}-\d{2}-\d{2})\]\]$/.exec(String(child.attrs.raw))?.[1];
+        const merged = title ? mergeDateWords(text, title) : null;
+        if (merged) text = merged.before + MASK.repeat(text.length - merged.before.length);
+      }
       text += hidden ? MASK.repeat(child.nodeSize) : child.text!;
     });
     const task = (parent?.type === schema.nodes.list_item && parent.attrs.checked === false && parent.firstChild === node) || isTodo(text);

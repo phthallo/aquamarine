@@ -3,6 +3,7 @@ import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { askAbout } from "../src/note_comments";
+import { setDateFormat } from "../src/format";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
@@ -183,9 +184,23 @@ describe("page", () => {
     expect(server.state.requests.filter((r: { method: string }) => r.method === "PATCH")).toEqual([]);
   });
 
+  it("shows a link to a daily note in the workspace's date format", async () => {
+    onTestFinished(() => setDateFormat("day_month"));
+    const server = fakeServer({ pages: [{ id: "p1", title: "Home", body: "Moved in [[2026-11-21]]\n", updated_at: "2026-11-01T10:00:00Z" }], preferences: { date_format: "mdy" } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await showMode(screen, "Edit");
+    expect(q(screen.el, ".rich .wikilink").textContent).toBe("11/21/2026");
+    await showMode(screen, "Read");
+    expect(q(screen.el, "a.wikilink").textContent).toBe("11/21/2026");
+    screen.dispose!();
+  });
+
   it("renders links and backlinks in read mode and opens a missing page as new", async () => {
     const pages = [
-      { id: "p1", title: "Trip", body: "# Plan\n\nSee [[Packing]], [[Nowhere]] and [[Node.js]]\n\n## Days", links: ["Packing", "Nowhere", "Node.js"], updated_at: "2026-11-01T00:00:00Z" },
+      { id: "p1", title: "Trip", body: "# Plan\n\nSee [[Packing]], [[Nowhere]] and [[Node.js]]\n\nPack [the bags](Packing.md)\n\n## Days", links: ["Packing", "Nowhere", "Node.js"], updated_at: "2026-11-01T00:00:00Z" },
       { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], updated_at: "2026-11-01T00:00:00Z" }
     ];
     const { el, screen } = await open(pages, "p1");
@@ -193,6 +208,10 @@ describe("page", () => {
     expect([...el.querySelectorAll(".page-outline a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
     expect([...el.querySelectorAll(".backlinks a")].map((a) => a.textContent)).toEqual(["Packing"]);
     q<HTMLAnchorElement>(el, 'a.wikilink[data-wiki="Packing"]').click();
+    expect(nav.page).toHaveBeenCalledWith("p2");
+    // Obsidian's form with wikilinks turned off.
+    vi.mocked(nav.page).mockClear();
+    [...el.querySelectorAll<HTMLAnchorElement>("a.wikilink")].find((a) => a.textContent === "the bags")!.click();
     expect(nav.page).toHaveBeenCalledWith("p2");
     q<HTMLAnchorElement>(el, 'a.wikilink.missing[data-wiki="Nowhere"]').click();
     expect(nav.newPage).toHaveBeenCalledWith("Nowhere");
