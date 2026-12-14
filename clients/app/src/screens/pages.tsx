@@ -167,6 +167,7 @@ interface PageHandle {
   shortcut(e: KeyboardEvent): boolean;
   flush(): void;
   commands(): Command[];
+  focusBody(): boolean;
 }
 
 // Viewer and editor for one page. Edits save a moment after typing stops,
@@ -541,6 +542,12 @@ function PageEditor(props: PageViewProps) {
   props.register?.({
     flush,
     commands,
+    focusBody() {
+      if (mode() === "read") return false;
+      focusPending = true;
+      focusWhenReady();
+      return true;
+    },
     shortcut(e) {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.shiftKey && e.key === "Enter") {
@@ -1097,5 +1104,5 @@ export function pageScreen(store: Store, nav: Nav, id: string | null, initialTit
   if (id) noteOpened(store, "page", id);
   let handle: PageHandle | undefined;
   const screen = mountScreen(() => <PageView store={store} nav={nav} id={id} initialTitle={initialTitle} parentId={parentId} register={(h) => (handle = h)} />, "doc");
-  return { ...screen, shortcut: (e) => handle?.shortcut(e) ?? false, commands: () => handle?.commands() ?? [] };
+  return { ...screen, shortcut: (e) => handle?.shortcut(e) ?? false, commands: () => handle?.commands() ?? [], focus: () => handle?.focusBody() ?? false };
 }

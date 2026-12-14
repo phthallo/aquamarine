@@ -37,6 +37,7 @@ function stable(value: unknown): string {
 // line on the edge instead.
 const SMALL = 100;
 const SAVE_DELAY = 400;
+const CLOSED_KEPT = 10;
 
 type Zone = Side | "center";
 
@@ -62,6 +63,9 @@ export interface Workspace {
   tabs(): { label: string; active: boolean }[];
   activateTab(i: number): void;
   closeTab(i: number): void;
+  // Opens the tab closed last again; false when none was closed.
+  reopenTab(): boolean;
+  splitRight(): Promise<void>;
   newTab(): void;
   // The widgets the tab strip's picker offers, and adding one as a pane on
   // the right, shown at once on a narrow screen.
@@ -349,10 +353,29 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     onTabChange();
   }
 
+  // The last few tabs closed, newest last, for Reopen closed tab. Not saved.
+  const closed: Tab[] = [];
   function closeTab(i: number) {
+    const tab = layout.tabs[i];
+    if (tab) {
+      closed.push(JSON.parse(JSON.stringify(tab)) as Tab);
+      if (closed.length > CLOSED_KEPT) closed.shift();
+    }
     closeTabIn(layout, i);
     changed();
     onTabChange();
+  }
+  function reopenTab() {
+    const tab = closed.pop();
+    if (!tab) return false;
+    tools.openTab(tab.route, tab.filter ? { filter: tab.filter } : {});
+    return true;
+  }
+  // The active tab moved into a pane of its own on the right, as dropping
+  // it on the main view's right edge does.
+  async function splitRight() {
+    const node = leaves(layout).find((n) => n.type === "main");
+    if (node) await place({ type: "tab", index: layout.active }, { node, side: "right" });
   }
 
   // A click on a tray tile rebuilds the strip before the event reaches the
@@ -701,6 +724,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     tabs: () => (tick(), layout.tabs.map((tab, i) => ({ label: tabName(tab), active: i === layout.active }))),
     activateTab: activate,
     closeTab,
+    reopenTab,
+    splitRight,
     newTab: () => tools.openTab(store.pref("start_page") || "today"),
     widgetKinds: () => [...WIDGETS, ...extensionDefs()].map((def) => ({ kind: def.kind, name: def.name })),
     async addWidget(kind) {
@@ -754,6 +779,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       if (store.accountId !== account) {
         // Another workspace: its saved layout and active tab open once it loads.
         account = store.accountId;
+        closed.length = 0;
         synced = false;
         dirty = false;
         restore = true;
@@ -805,6 +831,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       if (e.key === "Escape" && full()) { e.preventDefault(); setFull(null); return true; }
       if (!desktopKeys()) return false;
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); reopenTab(); return true; }
       if (mod && e.key === "t") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }
       if (mod && e.key === "w") { e.preventDefault(); closeTab(layout.active); return true; }
       if (mod && e.key === "Tab") { e.preventDefault(); activate((layout.active + (e.shiftKey ? -1 : 1) + layout.tabs.length) % layout.tabs.length); return true; }

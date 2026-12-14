@@ -2008,6 +2008,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .settings-title { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); margin: 0 0 16px; }
 .settings .settings-title + .group, .settings-subpage > :first-child, .settings-subpage > :first-child > .group:first-child { margin-top: 0; }
 .settings .row.add { border: 0; min-height: 0; padding: 8px 0 0; justify-content: flex-start; }
+/* A borderless button alone on a row: its text lines up with the labels above. */
+.settings .row > .edge:only-child { margin-left: calc(-1 * var(--btn-pad-sm)); }
+.settings .workflow-examples .row { justify-content: flex-start; gap: 8px; }
 .settings .row.empty { color: var(--ink-3); font-size: var(--text-base); }
 .settings .row .more { padding: 0 6px; }
 /* Several yes/no choices on one settings line. */
@@ -2235,6 +2238,8 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 .ai-picked { outline: 2px solid var(--accent) !important; outline-offset: 1px; }
 .ai-card-head .away { display: none; padding: 0; text-decoration: none; color: var(--accent-text); }
 .ai-card[data-away] .ai-card-head .away { display: inline; }
+.ai-card[data-folded] > :not(.ai-card-head) { display: none; }
+.ai-card[data-folded] .ai-card-head { border-bottom: 0; }
 .ai-card-head .x { width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font-size: var(--text-lg); line-height: 1; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-card-head .x:hover { background: var(--state-hover); color: var(--ink); } }
 .ai-card-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 10px; }

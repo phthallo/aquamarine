@@ -51,6 +51,7 @@ The drop position inside the strip is chosen by the pointer against the middle o
 - **Drop on the tab's own place** changes nothing.
 - **Open** adds the tab at the end and makes it active. An exception: opening a tab with a filter, when an open tab has the same route and the same filter keys, retargets that tab to the new filter and makes it active instead of adding another. So clicking through days or tags changes one tab. Two filters with different keys (for example a date range and a tag) are different tabs.
 - **Close** removes the tab. If the closed tab was before the active one, the active tab keeps its tab. If it was the active one, the tab now in its place becomes active, or the last tab when it was the last. Closing the only tab replaces it with Today.
+- **Reopen** (Ctrl+Shift+T on desktop, or "Reopen closed tab" in the [command palette](command-palette.md)) opens the tab closed last at the end, with its route and filter, and makes it active. The last 10 closed tabs are kept for this window only, and not saved.
 
 The saved layout is written after 400 ms with no further change.
 

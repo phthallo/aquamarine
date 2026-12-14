@@ -96,7 +96,7 @@ export type PaletteNav = Pick<Nav, "go" | "page" | "task" | "routine" | "open">;
 
 // Keyboard-first search over the app's actions and the records it can open.
 // The last row hands the query to the full search screen.
-export function Palette(props: { store: Store; nav: Nav; commands: () => PaletteItem[]; onClose: () => void }) {
+export function Palette(props: { store: Store; nav: Nav; commands: () => PaletteItem[]; onClose: (picked?: boolean) => void }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
       <DialogContent variant="launcher" class="palette">
@@ -108,7 +108,7 @@ export function Palette(props: { store: Store; nav: Nav; commands: () => Palette
 }
 
 // The palette's field and results, which the launcher window shows without the dialog.
-export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: () => PaletteItem[]; onClose: () => void }) {
+export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: () => PaletteItem[]; onClose: (picked?: boolean) => void }) {
   const s = props.store;
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
@@ -171,7 +171,7 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
   function pick(idx: number) {
     const item = items()[idx];
     if (!item) return;
-    props.onClose();
+    props.onClose(true);
     item.run();
   }
   function move(to: number) {
