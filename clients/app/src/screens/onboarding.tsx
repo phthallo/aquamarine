@@ -125,7 +125,8 @@ export function Onboarding(props: { store: Store }) {
   // Joined a workspace someone else set up: only their own steps, and
   // nothing written to the workspace's onboarding.
   const joining = props.store.needsMemberSetup;
-  const steps: Step[] = joining ? ["model", "about"] : STEPS;
+  // A joining member's "first" step holds only the model's drafted tasks.
+  const steps: Step[] = joining ? ["model", "about", "first"] : STEPS;
   const [step, setStep] = createSignal<Step>(steps[0]);
   const [uses, setUses] = createSignal<Use[]>([]);
   const workdayFrom = (prefs: Record<string, unknown>) => Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, prefs[f.key]]));
@@ -179,6 +180,7 @@ export function Onboarding(props: { store: Store }) {
   const [modelDown, setModelDown] = createSignal("");
   const [drafts, setDrafts] = createSignal<DraftTask[]>([]);
   const [added, setAdded] = createSignal<number[]>([]);
+  const [drafting, setDrafting] = createSignal(false);
   let drafted = false;
   // What the picture has drawn, so going back does not draw it again.
   const seen = new Set<string>();
@@ -390,7 +392,7 @@ export function Onboarding(props: { store: Store }) {
       showQuestion(qAt() + 1, false);
     } else {
       void saveMember();
-      return joining ? finish({ member: member() }, false) : go(next("about"));
+      return joining && !withModel() ? finish({ member: member() }, false) : go(next("about"));
     }
     void saveMember();
   }
@@ -446,13 +448,16 @@ export function Onboarding(props: { store: Store }) {
 
   // The projects follow the answers until edited. With a model, it drafts
   // first tasks once, from the answers and these projects.
+  // A joining member makes no projects in a workspace someone else set up.
   function openProjects() {
-    if (!projectsEdited) setProjects(suggested());
+    if (!projectsEdited && !joining) setProjects(suggested());
     if (drafted || !withModel()) return;
     drafted = true;
-    api().onboardingDraftTasks({ answers: answers(), follow_ups: followUps(), facts: facts(), projects: projectNames() })
+    setDrafting(true);
+    api().onboardingDraftTasks({ answers: answers(), follow_ups: followUps(), facts: facts(), projects: joining ? [] : projectNames() })
       .then((reply) => setDrafts(reply.tasks))
-      .catch(() => setModelDown(`${model()!.name} could not be reached. Setup continues with your answers.`));
+      .catch(() => setModelDown(`${model()!.name} could not be reached. Setup continues with your answers.`))
+      .finally(() => setDrafting(false));
   }
 
   const toggleDraft = (i: number) => setAdded(added().includes(i) ? added().filter((j) => j !== i) : [...added(), i]);
@@ -486,9 +491,10 @@ export function Onboarding(props: { store: Store }) {
   }
 
   function openToday() {
-    const names = projectNames();
+    const names = joining ? [] : projectNames();
     const tasks = [...added()].sort((a, b) => a - b).map((i) => drafts()[i])
       .map((t) => ({ ...t, project: t.project && names.includes(t.project) ? t.project : null }));
+    if (joining) return void finish({ ...(tasks.length ? { tasks } : {}), member: member() }, false);
     finish({ projects: names, starter: starter(), ...(tasks.length ? { tasks } : {}), member: member() }, true);
   }
   function skip() {
@@ -534,7 +540,7 @@ export function Onboarding(props: { store: Store }) {
     model: "Connect your model",
     about: asking() ?? question().text,
     look: "Appearance",
-    first: "Projects"
+    first: joining ? "First tasks" : "Projects"
   })[step()];
 
   const timeFormat = () => workday().time_format;
@@ -685,6 +691,9 @@ export function Onboarding(props: { store: Store }) {
               <Show when={withModel() && qAt() === 0 && !asking() && providerHost(model()!)}>
                 <p class="muted">Answers are sent to {providerHost(model()!)} to write follow-ups.</p>
               </Show>
+              <Show when={joining && withModel() && qAt() === QUESTIONS.length - 1 && !asking() && providerHost(model()!)}>
+                <p class="muted">Next sends your answers to {providerHost(model()!)} to draft first tasks.</p>
+              </Show>
               <Show when={qAt() === QUESTIONS.length - 1 && !asking()}>
                 <Show when={bringing()} fallback={
                   <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={open(setBringing)}>Bring a calendar, Todoist or notes</Button></div>
@@ -728,27 +737,32 @@ export function Onboarding(props: { store: Store }) {
           </Match>
           <Match when={step() === "first"}>
             <div class="stack">
-              <fieldset class="onb-question">
-                <legend class="sr-only">Projects</legend>
-                <div class="stack tight" ref={projectList}>
-                  <Index each={projects()}>{(name, i) => (
-                    <div class="onb-project">
-                      <TextField class="field" value={name()} onChange={(value) => editProjects(projects().map((p, j) => (j === i ? value : p)))}>
-                        <TextFieldInput type="text" maxlength={80} aria-label={`Project ${i + 1}`} />
-                      </TextField>
-                      <IconButton label={`Remove ${name().trim() || `project ${i + 1}`}`} onClick={() => editProjects(projects().filter((_, j) => j !== i))}>
-                        <X size={16} aria-hidden="true" />
-                      </IconButton>
-                    </div>
-                  )}</Index>
-                  <Show when={projects().length < MAX_PROJECTS}>
-                    <div><Button variant="outline" size="sm" onClick={addProject}>Add project</Button></div>
-                  </Show>
-                </div>
-              </fieldset>
+              <Show when={!joining}>
+                <fieldset class="onb-question">
+                  <legend class="sr-only">Projects</legend>
+                  <div class="stack tight" ref={projectList}>
+                    <Index each={projects()}>{(name, i) => (
+                      <div class="onb-project">
+                        <TextField class="field" value={name()} onChange={(value) => editProjects(projects().map((p, j) => (j === i ? value : p)))}>
+                          <TextFieldInput type="text" maxlength={80} aria-label={`Project ${i + 1}`} />
+                        </TextField>
+                        <IconButton label={`Remove ${name().trim() || `project ${i + 1}`}`} onClick={() => editProjects(projects().filter((_, j) => j !== i))}>
+                          <X size={16} aria-hidden="true" />
+                        </IconButton>
+                      </div>
+                    )}</Index>
+                    <Show when={projects().length < MAX_PROJECTS}>
+                      <div><Button variant="outline" size="sm" onClick={addProject}>Add project</Button></div>
+                    </Show>
+                  </div>
+                </fieldset>
+              </Show>
+              <Show when={joining && drafting()}><p class="muted" role="status">Drafting tasks from your answers…</p></Show>
+              <Show when={joining && !drafting() && !drafts().length && !modelDown()}><p class="muted">No tasks were drafted from your answers.</p></Show>
               <Show when={drafts().length}>
                 <div class="stack tight">
                   <h2 class="label">Drafted first tasks</h2>
+                  <Show when={joining}><p class="muted">Tasks you add go in the workspace's task list, where its other members see them too.</p></Show>
                   <For each={drafts()}>{(t, i) => (
                     <div class="onb-draft" classList={{ added: added().includes(i()) }}>
                       <span>{t.title}<small>{[t.project, `${t.minutes} min`].filter(Boolean).join(", ")}</small></span>
@@ -757,17 +771,19 @@ export function Onboarding(props: { store: Store }) {
                   )}</For>
                 </div>
               </Show>
-              <Toggle class="onb-starter" checked={starter()} onChange={setStarter}>
-                <SwitchControl><SwitchThumb /></SwitchControl>
-                <SwitchLabel>Add sample tasks and notes</SwitchLabel>
-              </Toggle>
+              <Show when={!joining}>
+                <Toggle class="onb-starter" checked={starter()} onChange={setStarter}>
+                  <SwitchControl><SwitchThumb /></SwitchControl>
+                  <SwitchLabel>Add sample tasks and notes</SwitchLabel>
+                </Toggle>
+              </Show>
               <Show when={offerPersonal()}>
                 <Toggle class="onb-starter" checked={!!personal()?.enabled} onChange={(on) => void togglePersonal(on)}>
                   <SwitchControl><SwitchThumb /></SwitchControl>
                   <SwitchLabel>Personal tab</SwitchLabel>
                 </Toggle>
               </Show>
-              <Show when={askCrashReports}>
+              <Show when={askCrashReports && !joining}>
                 <Toggle class="onb-starter" checked={crashReports()} onChange={setCrashReports}>
                   <SwitchControl><SwitchThumb /></SwitchControl>
                   <SwitchLabel>{CRASH_QUESTION}</SwitchLabel>

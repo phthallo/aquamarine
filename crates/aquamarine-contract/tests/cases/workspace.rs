@@ -670,9 +670,39 @@ fn onboarding_joining_member(env: &Env) -> Outcome {
     )?
     .ok()?;
     as_ana("GET", "/me", None)?.same("/account/setup_pending", json!(true))?;
-    let done = as_ana("PATCH", "/onboarding", Some(json!({ "step": "first" })))?;
+    // Their drafted first tasks are made, never in a project: none is made
+    // for them, so a task naming one is refused.
+    as_ana(
+        "PATCH",
+        "/onboarding",
+        Some(json!({ "step": "first", "projects": ["Grant"],
+            "tasks": [{ "title": "Read the call", "minutes": 30, "project": "Grant" }] })),
+    )?
+    .refused(422, "Task project is not one of the projects")?;
+    let finish = json!({ "step": "first", "starter": true, "projects": ["Grant"],
+        "tasks": [{ "title": "Read the call", "minutes": 30, "project": null }] });
+    let done = as_ana("PATCH", "/onboarding", Some(finish.clone()))?;
     done.same("/member/done", json!(true))?;
     done.same("/step", json!("look"))?;
+    // Finishing again makes nothing more.
+    as_ana("PATCH", "/onboarding", Some(finish))?.ok()?;
+    let made: Vec<(Value, Value, Value)> = ws
+        .get("/tasks")?
+        .body
+        .as_array()
+        .ok_or("tasks is not a list")?
+        .iter()
+        .map(|t| {
+            (
+                t["title"].clone(),
+                t["duration_minutes"].clone(),
+                t["project_id"].clone(),
+            )
+        })
+        .collect();
+    if made != vec![(json!("Read the call"), json!(30), Value::Null)] {
+        return Err(format!("a joining member's first tasks: {made:?}"));
+    }
     let me = as_ana("GET", "/me", None)?;
     me.same("/account/setup_pending", json!(false))?;
     me.same("/accounts/1/setup_pending", Value::Null)?;
