@@ -690,8 +690,9 @@ pub(crate) async fn accounts_of(
     user: &str,
 ) -> Result<Vec<AccountRef>, ApiError> {
     let user = Uuid::parse_str(user).map_err(|_| ApiError::not_found())?;
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT a.id, a.name FROM accounts a JOIN memberships m ON m.account_id = a.id \
+    let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT a.id, a.name, a.onboarded_at IS NOT NULL AS onboarded FROM accounts a \
+         JOIN memberships m ON m.account_id = a.id \
          WHERE m.user_id = $1 ORDER BY a.created_at",
     )
     .bind(user)
@@ -699,9 +700,10 @@ pub(crate) async fn accounts_of(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name)| AccountRef {
+        .map(|(id, name, onboarded)| AccountRef {
             id: id.to_string(),
             name,
+            onboarded,
         })
         .collect())
 }

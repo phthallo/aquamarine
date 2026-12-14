@@ -730,6 +730,7 @@ export function Shell(props: { store: Store }) {
           <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
             <span class="name">
               {a.name}
+              <Show when={a.onboarded === false}><span class="hint">Not set up</span></Show>
               <Show when={store().vault?.available}>
                 <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
                   {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}

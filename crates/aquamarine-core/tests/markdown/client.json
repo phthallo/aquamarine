@@ -164,14 +164,14 @@
   },
   {
     "name": "wikilink in table",
-    "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">Pub page</a></td>\n<td><a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\\\">x</a></td>\n</tr>\n</tbody></table>\n",
+    "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><a href=\"#\" class=\"wikilink\" data-wiki=\"Pub page\">Pub page</a></td>\n<td><a href=\"#\" class=\"wikilink\" data-wiki=\"Secret plan\">x</a></td>\n</tr>\n</tbody></table>\n",
     "linkTargets": [
       "pub page",
-      "secret plan\\"
+      "secret plan"
     ],
     "links": [
       "Pub page",
-      "Secret plan\\"
+      "Secret plan"
     ],
     "properties": {}
   },

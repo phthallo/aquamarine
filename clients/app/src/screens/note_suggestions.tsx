@@ -3,7 +3,7 @@ import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDay, isoDate } from "../format";
-import { dateOrder, type DateOrder } from "../date_phrases";
+import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -619,6 +619,15 @@ function complete(s: AiSuggestion, src: SuggestSource) {
   if (s.kind === "person") return !!f.name && !!src.person && !peopleNamed(src.known().records, f.name).length && !src.known().records.some((r) => entryId(r) === s.same_as?.id);
   if (s.kind === "link") return !!f.title && !!src.note(f.title);
   return !!f.title;
+}
+
+// The weekday as written in `text` when it is not the weekday of `day`, the
+// date the phrase was read as ("Friday" in "on Friday 19 Dec", a Saturday).
+// Null once the card's date is changed away from that day.
+export function writtenWeekday(text: string, day: string, order: DateOrder) {
+  if (!day) return null;
+  const p = datePhrases(text, isoDate(new Date()), order).find((p) => p.weekday_differs && p.date === day);
+  return p ? text.slice(p.from, p.to).match(/[A-Za-z]+/g)?.find((w) => !/^(?:on|next|nxt|this|by|due|before|b4|until|till)$/i.test(w)) ?? null : null;
 }
 
 const fieldName = (f: string) => f.replace("_at", "").replace("_on", "").replace("_", " ");
@@ -1971,6 +1980,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const cardView = (c: Accessor<Card>) => {
     const fmt = () => source()?.timeFormat() ?? "24h";
     const noteTitle = () => source()?.self()[0] ?? null;
+    const wrote = () => writtenWeekday(c().text, c().when.slice(0, 10), source()?.dateOrder() ?? null);
     const focus = (el: HTMLElement) => queueMicrotask(() => el.focus());
     const add = (): CardAction => ({ label: c().kind === "event" ? "Add event" : "Add task", run: () => addCard(c()), disabled: !canAdd(c()) });
     const link = (): CardAction | null => {
@@ -1994,8 +2004,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         )}</Show>
         <div class="sg-chips">
           <Show when={c().editing} fallback={
-            <SuggestChip icon={CalendarDays} blank={!c().when} label={c().when ? `Change ${c().kind === "event" ? "time" : "due date"}` : undefined} onClick={() => patchCard({ editing: true })}>
+            <SuggestChip icon={CalendarDays} blank={!c().when} label={c().when ? `Change ${c().kind === "event" ? "time" : "due date"}${wrote() ? `, ${whenText(c().when, fmt())}, you wrote ${wrote()}` : ""}` : undefined} onClick={() => patchCard({ editing: true })}>
               {c().when ? whenText(c().when, fmt()) : c().kind === "event" ? "Add time" : "Add due date"}
+              <Show when={wrote()}>{(w) => <span class="sg-chip-aside">· you wrote {w()}</span>}</Show>
             </SuggestChip>
           }>
             <input class="sg-chip-input" type={c().kind === "event" || c().when.includes("T") ? "datetime-local" : "date"} aria-label={c().kind === "event" ? "When" : "Due"} value={c().kind === "event" && c().when && !c().when.includes("T") ? `${c().when}T09:00` : c().when} onChange={(e) => patchCard({ when: e.currentTarget.value })} ref={focus} />

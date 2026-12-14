@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
@@ -28,6 +28,29 @@ describe("markdown", () => {
     const html = render("See [[Other Page|that one]] and [[Gone]].", { exists: (t) => t === "Other Page" });
     expect(html).toContain('class="wikilink" data-wiki="Other Page">that one</a>');
     expect(html).toContain('class="wikilink missing" data-wiki="Gone">Gone</a>');
+  });
+
+  describe("links to notes", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 11, 14, 12)); });
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ["bare, as a date", "Moved in [[2026-11-21]] at last.", 'Moved in <a href="#" class="wikilink" data-wiki="2026-11-21">21 Nov</a> at last.'],
+      ["bare, from another year", "Moved in [[2025-11-21]].", 'Moved in <a href="#" class="wikilink" data-wiki="2025-11-21">21 Nov 2025</a>.'],
+      ["at the end of a sentence", "Still full of boxes [[2026-12-08]].", 'Still full of boxes <a href="#" class="wikilink" data-wiki="2026-12-08">8 Dec</a>.'],
+      ["aliased", "On [[2026-11-21|the day we moved]].", 'On <a href="#" class="wikilink" data-wiki="2026-11-21">the day we moved</a>.'],
+      ["after the same day in words", "A hostel on 21 November [[2026-11-21]] and", 'A hostel on <a href="#" class="wikilink" data-wiki="2026-11-21">21 November</a> and'],
+      ["after the same day, month first, with its year", "On Nov 21st, 2026 [[2026-11-21]].", 'On <a href="#" class="wikilink" data-wiki="2026-11-21">Nov 21st, 2026</a>.'],
+      ["after a different day in words", "From 20 November [[2026-11-21]] on.", 'From 20 November <a href="#" class="wikilink" data-wiki="2026-11-21">21 Nov</a> on.'],
+      ["after the same day of another year", "On 21 November 2025 [[2026-11-21]].", 'On 21 November 2025 <a href="#" class="wikilink" data-wiki="2026-11-21">21 Nov</a>.'],
+      ["inside code", "Type `21 November [[2026-11-21]]` to link.", "Type <code>21 November [[2026-11-21]]</code> to link."],
+      ["aliased in a table cell", "| Day |\n|---|\n| [[2026-11-21\\|21 November]] |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 November</a></td>'],
+      ["bare in a table cell", "| Day |\n|---|\n| [[2026-11-21]] |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 Nov</a></td>'],
+      ["as a Markdown link to the note's file", "See [the list](../Lists/Packing%20list.md).", 'See <a href="#" class="wikilink" data-wiki="Packing list">the list</a>.'],
+      ["as a Markdown link in a table cell", "| Day |\n|---|\n| [21 November](Daily%20notes/2026-11-21.md) |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 November</a></td>']
+    ])("shows a link typed %s", (_, source, html) => {
+      expect(render(source, { exists: () => true })).toContain(html);
+    });
   });
 
   it("labels a link written as its own address with the file or page name", () => {

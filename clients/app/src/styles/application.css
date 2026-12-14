@@ -624,8 +624,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .prose ol { list-style: decimal; padding-left: 22px; margin: 0 0 12px; }
 .prose li.todo { list-style: none; margin-left: -22px; }
 .prose blockquote { border-left: 3px solid var(--line-strong); margin: 0 0 12px; padding-left: 12px; color: var(--ink-2); }
-.prose a.wikilink { background: var(--accent-soft); padding: 0 3px; border-radius: var(--radius-sm); }
-.prose a.wikilink.missing { background: var(--surface-2); color: var(--ink-2); }
+.prose a.wikilink { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 2px; }
+.prose a.wikilink.missing { color: var(--ink-3); text-decoration-style: dashed; text-decoration-color: currentColor; }
 .prose code { background: var(--surface); padding: 1px 4px; border-radius: var(--radius-sm); }
 .prose pre { background: var(--surface); padding: 12px; border-radius: var(--radius); overflow-x: auto; margin: 0 0 12px; }
 .prose pre code { background: none; padding: 0; }

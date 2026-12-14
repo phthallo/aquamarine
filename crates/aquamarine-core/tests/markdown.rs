@@ -200,7 +200,7 @@ fn renders_the_parity_fixture() {
 
 #[test]
 fn wikilinks_carry_their_parts() {
-    let source = "x [[Trip to Lisbon#Day 1|the trip]] ![[ Packing list ]] [[A|]]";
+    let source = "x [[Trip to Lisbon#Day 1|the trip]] ![[ Packing list ]] [[A|]] [[Day\\|then]]";
     let doc = parse(source);
     let links: Vec<_> = doc
         .wikilinks()
@@ -233,6 +233,8 @@ fn wikilinks_carry_their_parts() {
                 "Packing list"
             ),
             ("[[A|]]", false, "A", Some(""), "A"),
+            // A table cell's escaped bar.
+            ("[[Day\\|then]]", false, "Day", Some("then"), "then"),
         ]
     );
 }

@@ -411,7 +411,7 @@ export interface Answer {
 export interface Account {
   id: string;
   name: string;
-  // Only on the workspace `me` describes; false until onboarding finished.
+  // False until someone finished the workspace's onboarding.
   onboarded?: boolean;
   // Only on the workspace `me` describes: the signed-in user's role there.
   role?: Member["role"];

@@ -232,7 +232,8 @@ async fn me_payload(
     prefs: &Value,
 ) -> Result<Me, ApiError> {
     let accounts = sqlx::query(
-        "SELECT a.id, a.name FROM accounts a JOIN memberships m ON m.account_id = a.id \
+        "SELECT a.id, a.name, a.onboarded_at IS NOT NULL AS onboarded FROM accounts a \
+         JOIN memberships m ON m.account_id = a.id \
          WHERE m.user_id = $1 ORDER BY m.created_at, a.id",
     )
     .bind(ctx.user.id)
@@ -243,6 +244,7 @@ async fn me_payload(
         Ok(AccountRef {
             id: row.try_get::<uuid::Uuid, _>("id")?.to_string(),
             name: row.try_get("name")?,
+            onboarded: row.try_get("onboarded")?,
         })
     })
     .collect::<Result<Vec<_>, sqlx::Error>>()?;

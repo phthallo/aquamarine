@@ -295,7 +295,7 @@ fn wait_for<T>(
 
 const PORT: u16 = 3975;
 const TURNS: &[&str] = &[
-    r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"today\",\"text\":\"MARK-APPEND\"}"}},{"id":"c2","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"MARK-HELD\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"today\",\"text\":\"MARK-APPEND on 21 November [[2026-11-21]]\"}"}},{"id":"c2","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"MARK-HELD\"}"}}]},"finish_reason":"tool_calls"}]}"#,
     r#"{"choices":[{"message":{"role":"assistant","content":"Done on the runner."},"finish_reason":"stop"}]}"#,
 ];
 
@@ -549,7 +549,10 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
     }
     let (_, note) = opened("page", &format!("parent_id = '{folder}'"))?;
     let today = super::today().to_string();
-    if note["title"] != json!(today) || note["body"] != json!("MARK-APPEND\n") {
+    // The model's day in words and its link are written as one link.
+    if note["title"] != json!(today)
+        || note["body"] != json!("MARK-APPEND on [[2026-11-21|21 November]]\n")
+    {
         return Err(format!("today's note is {note}"));
     }
     Ok(())

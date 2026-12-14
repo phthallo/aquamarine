@@ -124,7 +124,7 @@ pub(super) async fn about_me(conn: &mut PgConnection, user: Uuid) -> Result<Stri
 
 pub(super) const DEFAULT_INSTRUCTIONS: &str = include_str!("default_instructions.txt");
 const INSTRUCTIONS_LIMIT: usize = 10_000;
-const ABOUT_ME_LIMIT: usize = 2_000;
+pub(crate) const ABOUT_ME_LIMIT: usize = 2_000;
 
 async fn show(
     ctx: Ctx<SettingsController>,

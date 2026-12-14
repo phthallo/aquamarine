@@ -1936,6 +1936,11 @@ async fn handle(
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
         return Ok(result(&call.id, message, true));
     }
+    // Every model's tool call, on the server or sent by a device or runner,
+    // passes here. A workflow's fixed step does not: its text is the
+    // owner's own.
+    let stored = stored_body(conn, run.account_id, tool, &args).await?;
+    merge_date_links(tool, &mut args, stored.as_deref());
     let on_device = match tools.check_device(tool, &args) {
         toolbox::device::Check::Refused(message) => return Ok(result(&call.id, message, true)),
         toolbox::device::Check::Sealed => true,
@@ -2254,6 +2259,70 @@ pub(super) fn keep_day(
         }
     }
     Ok(())
+}
+
+/// Which argument holds the Markdown a note tool writes, and whether it
+/// can hold lines the note already has.
+fn note_text_key(tool: &toolbox::Tool) -> Option<(&'static str, bool)> {
+    if tool.server.is_some() || tool.extension.is_some() {
+        return None;
+    }
+    match tool.name.as_str() {
+        "notes_create" => Some(("body", false)),
+        "notes_append" => Some(("text", false)),
+        "notes_update" => Some(("body", true)),
+        "notes_replace_section" => Some(("text", true)),
+        _ => None,
+    }
+}
+
+/// Writes "on 21 November [[2026-11-21]]" from the model as one link,
+/// "on [[2026-11-21|21 November]]", in the Markdown a note tool adds.
+/// `stored` is the note's plain body, for a tool that sends lines back:
+/// those lines are the person's and stay as they are. Without it (an
+/// encrypted or missing note) such a tool's text is left alone.
+fn merge_date_links(tool: &toolbox::Tool, args: &mut Map<String, Value>, stored: Option<&str>) {
+    let Some((key, resends)) = note_text_key(tool) else {
+        return;
+    };
+    let Some(Value::String(text)) = args.get_mut(key) else {
+        return;
+    };
+    *text = if resends {
+        let Some(stored) = stored else {
+            return;
+        };
+        let kept: std::collections::HashSet<&str> = stored.lines().collect();
+        aquamarine_core::markdown::merge_date_words_except(text, |line| kept.contains(line))
+    } else {
+        aquamarine_core::markdown::merge_date_words(text)
+    };
+}
+
+/// The plain body of the note a tool that sends lines back names, if the
+/// server holds one.
+async fn stored_body(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+) -> Result<Option<String>, sqlx::Error> {
+    if !note_text_key(tool).is_some_and(|(_, resends)| resends) {
+        return Ok(None);
+    }
+    let Some(id) = args
+        .get("id")
+        .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok())
+    else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(
+        "SELECT body FROM pages WHERE account_id = $1 AND id = $2 AND ciphertext IS NULL",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
 }
 
 /// Saves a change as proposed for the run `by` (its id, user and workspace)
@@ -2638,7 +2707,7 @@ pub(super) fn cut_memory(text: &str) -> Option<String> {
 /// Whether `account` has one member. Pages record no author, so a
 /// workspace with more than one has no memory note: any of them could
 /// write it.
-pub(super) async fn alone(conn: &mut PgConnection, account: Uuid) -> Result<bool, sqlx::Error> {
+pub(crate) async fn alone(conn: &mut PgConnection, account: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) = 1 FROM memberships WHERE account_id = $1")
         .bind(account)
         .fetch_one(&mut *conn)
@@ -2659,15 +2728,26 @@ async fn memory(
     if let Some(sent) = sent {
         return Ok(cut_memory(sent));
     }
-    let body: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT body FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+    let note = memory_note(conn, account).await?;
+    Ok(note.and_then(|(_, body)| cut_memory(&body)))
+}
+
+/// The id and body of the active note titled "memory", the newest when
+/// there are several. A sealed note has no readable title, so it is never
+/// found here.
+pub(crate) async fn memory_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    let note: Option<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, body FROM pages WHERE account_id = $1 AND archived_at IS NULL \
          AND lower(btrim(title)) = 'memory' \
          ORDER BY updated_at DESC, id LIMIT 1",
     )
     .bind(account)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(body.flatten().as_deref().and_then(cut_memory))
+    Ok(note.map(|(id, body)| (id, body.unwrap_or_default())))
 }
 
 /// `user_text`: the prompt, the selection and the records in context.
@@ -2918,6 +2998,59 @@ async fn context_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_write_links_a_day_once_and_other_tools_are_left_alone() {
+        let tool = |name: &str| toolbox::Tool {
+            name: name.into(),
+            description: String::new(),
+            input_schema: json!({}),
+            write: true,
+            server: None,
+            remote_name: None,
+            extension: None,
+        };
+        let written = "On 21 November [[2026-11-21]].";
+        for (name, key, merged) in [
+            ("notes_append", "text", "On [[2026-11-21|21 November]]."),
+            ("notes_create", "body", "On [[2026-11-21|21 November]]."),
+            ("tasks_create", "title", written),
+        ] {
+            let mut args = Map::new();
+            args.insert(key.into(), json!(written));
+            merge_date_links(&tool(name), &mut args, None);
+            assert_eq!(args[key], json!(merged), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_note_sent_back_whole_keeps_the_persons_own_lines() {
+        let tool = |name: &str| toolbox::Tool {
+            name: name.into(),
+            description: String::new(),
+            input_schema: json!({}),
+            write: true,
+            server: None,
+            remote_name: None,
+            extension: None,
+        };
+        let mine = "Moved on 21 November [[2026-11-21]].";
+        let sent = format!("{mine}\nUnpacked on 30 November [[2026-11-30]].");
+        let merged = format!("{mine}\nUnpacked on [[2026-11-30|30 November]].");
+        for (name, key) in [("notes_update", "body"), ("notes_replace_section", "text")] {
+            // (stored body, what is saved)
+            for (stored, saved) in [
+                (Some(mine), merged.as_str()),
+                // An encrypted or missing note: nothing to tell the lines apart by.
+                (None, sent.as_str()),
+            ] {
+                let mut args = Map::new();
+                args.insert(key.into(), json!(sent));
+                merge_date_links(&tool(name), &mut args, stored);
+                assert_eq!(args[key], json!(saved), "{name} {stored:?}");
+            }
+        }
+    }
 
     #[test]
     fn an_unattended_run_is_never_light_or_capture_and_saves_only_when_told_to() {

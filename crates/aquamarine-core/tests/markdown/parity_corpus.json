@@ -6,6 +6,12 @@
     "lacks": ["<mark> b &amp;&amp; c </mark>"]
   },
   {
+    "name": "aliased wikilink in a table cell",
+    "source": "| Day | What |\n|---|---|\n| [[Moving day\\|21 November]] | moved |\n",
+    "has": ["class=\"wikilink\" data-wiki=\"Moving day\">21 November</a>", "<td>moved</td>"],
+    "lacks": ["\\", "Moving day</a>"]
+  },
+  {
     "name": "comments hidden",
     "source": "Kept %%hidden%% text\n\n%%\nblock\n%%\n\nafter <!-- gone -->",
     "has": ["Kept", "text", "after"],
