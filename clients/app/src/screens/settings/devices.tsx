@@ -182,7 +182,7 @@ export function Devices(props: { store: Store }) {
             </form>
           </Row>
         </AddForm>
-        <div class="row"><a class="hint" href={connectDocs()} onClick={openConnectDocs}>Connect an AI client</a></div>
+        <div class="row"><a class="text-sm" href={connectDocs()} onClick={openConnectDocs}>Connect an AI client</a></div>
         <Show when={extensions().length}>
           <details class="token-group">
             <summary>Extension tokens ({extensions().length})</summary>

@@ -65,7 +65,7 @@ export function Tags(props: { store: Store }) {
       <Show when={(tags()?.length ?? 0) > SEARCH_FROM}>
         <input type="search" class="tag-search" placeholder="Search tags" aria-label="Search tags" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
       </Show>
-      <SettingsList items={shown()} error={error()} retry={load} empty={query() ? "No tag matches" : "No tags yet. Type #name in a task or page to add one."} label="Tags">{(tag) => (
+      <SettingsList items={shown()} error={error()} retry={load} empty={query() ? "No tag matches" : "No tags yet. Type #name in a task or note to add one."} label="Tags">{(tag) => (
         <div class="tag-row">
           <button type="button" class="tag-open" aria-expanded={open() === tag.id} onClick={() => setOpen(open() === tag.id ? null : tag.id)}>
             <span class={`tag-dot c-${tag.color || "gray"}`} aria-hidden="true" />

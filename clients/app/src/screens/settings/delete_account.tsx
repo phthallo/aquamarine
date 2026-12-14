@@ -13,7 +13,7 @@ export function DeleteAccount(props: { store: Store }) {
   return (
     <div class="group">
       <div class="row">
-        <Button size="sm" variant="danger-quiet" onClick={() => deleteAccount(props.store)}>Delete my account</Button>
+        <Button size="sm" variant="danger-quiet" class="edge" onClick={() => deleteAccount(props.store)}>Delete my account</Button>
       </div>
     </div>
   );

@@ -308,7 +308,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
             </Row>
           )}</For>
         </Show>
-        <div class="row add"><Button size="sm" variant="ghost" onClick={() => refetch()}>Refresh</Button></div>
+        <div class="row add"><Button size="sm" variant="ghost" class="edge" onClick={() => refetch()}>Refresh</Button></div>
       </div>
     </>
   );
