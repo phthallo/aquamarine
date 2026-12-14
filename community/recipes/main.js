@@ -219,7 +219,7 @@ function listPage(recipes, everyone, size) {
   }).join("");
   const empty = everyone.length
     ? `<div class="ext-empty"><p>No recipe matches these filters.</p><button type="button" class="btn" data-action="clear">Show all recipes</button></div>`
-    : `<div class="ext-empty"><p>Write one in, or ask Claude or another MCP client to import a recipe from a web page.</p><button type="button" class="btn" data-go="new">Write a recipe</button></div>`;
+    : `<div class="ext-empty"><p>Write one in, or import one from a web page.</p><button type="button" class="btn" data-go="new">Add a recipe</button></div>`;
   const count = filterCount();
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
@@ -361,6 +361,10 @@ function editPage(record, draft) {
     `<button class="ext-sr" name="op" value="save" tabindex="-1" aria-hidden="true">Save</button>` +
     `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "New recipe"}</h1></header>` +
     (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
+    (record ? "" : `<section class="ext-form-section"><div class="ext-row">` +
+      `<label class="ext-field"><span>Import from a web page</span><input type="url" name="import_url" value="${escape(draft?.import_url || "")}" placeholder="https://" autocomplete="off"></label>` +
+      `<div class="recipe-import-go"><button class="btn" name="op" value="import">Import</button></div>` +
+    `</div></section>`) +
     `<section class="ext-form-section">` +
       `<div class="ext-photo-field">` +
         (photo && !draft?.remove_photo ? `<span class="recipe-thumb">${aquamarine.ui.image(photo)}</span>` : "") +
@@ -435,6 +439,63 @@ function compactUses(steps) {
 }
 
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
+
+// Words that say how an ingredient is cut or sized, never which one it is.
+const NOT_FOOD = new Set(["fresh", "large", "medium", "small", "chopped", "diced", "sliced", "minced", "ground", "whole", "dried", "unsalted", "salted", "softened", "melted", "room", "temperature", "about", "plus", "more", "for", "and", "the", "with", "into", "optional", "cold", "warm", "hot", "finely", "roughly", "thinly", "packed", "light", "dark", "extra", "virgin", "all-purpose", "purpose"]);
+
+// The words of a food a step would name it by, last word first: "flour"
+// before "all-purpose" in "all-purpose flour".
+function foodWords(food) {
+  return food.toLowerCase().replace(/\([^)]*\)/g, " ").split(/[^a-zà-ÿ-]+/)
+    .filter((w) => w.length > 2 && !NOT_FOOD.has(w)).reverse();
+}
+
+function mentions(text, word) {
+  const singular = word.replace(/(es|s)$/, "");
+  return new RegExp(`\\b(${word}|${singular}(e?s)?)\\b`).test(text);
+}
+
+// Each ingredient goes to the first step that names it; the ones no step
+// names go to the first step that has any, or else the first step, where the
+// person can move them.
+function assignIngredients(lines, instructions) {
+  const steps = instructions.map((instruction) => ({ instruction, ingredients: [] }));
+  if (!steps.length) steps.push({ instruction: "", ingredients: [] });
+  const texts = steps.map((s) => s.instruction.toLowerCase());
+  const left = [];
+  for (const line of lines) {
+    const ing = parseIngredient(line);
+    if (!ing) continue;
+    let at = -1;
+    for (const word of foodWords(ing.food)) {
+      at = texts.findIndex((t) => mentions(t, word));
+      if (at >= 0) break;
+    }
+    if (at >= 0) steps[at].ingredients.push(ing);
+    else left.push(ing);
+  }
+  const home = Math.max(0, steps.findIndex((s) => s.ingredients.length));
+  steps[home].ingredients.unshift(...left);
+  return steps.map((s) => (s.ingredients.length ? s : { instruction: s.instruction }));
+}
+
+// The edit form's draft for a recipe `web.recipe` read, to check before saving.
+function importedDraft(r) {
+  return {
+    name: r.name || "",
+    description: r.description || null,
+    servings: r.servings || null,
+    servings_unit: r.servings_unit || null,
+    prep_minutes: r.prep_minutes ?? null,
+    cook_minutes: r.cook_minutes ?? null,
+    source_url: r.source_url || null,
+    tags: [],
+    credits: [],
+    steps: assignIngredients(r.ingredients || [], r.steps || []),
+    photo_pending: null,
+    remove_photo: false
+  };
+}
 
 function formToDraft(f) {
   const num = (v) => (v === "" || v == null ? null : Number(v));
@@ -513,6 +574,19 @@ aquamarine.views.register({
       deleted.delete(record.id);
       await aquamarine.records.create(COLLECTION, record.data, { id: record.id, tags: record.tags || [] });
       return { go: record.id };
+    }
+    // Enter in the address field presses the hidden Save, so a form with an
+    // address and no name imports too.
+    const importUrl = String(data.import_url || "").trim();
+    if (name === "save" && (data.op === "import" || (importUrl && !String(data.recipe_name || "").trim()))) {
+      if (!importUrl) { problem = "Paste the address of a recipe page."; drafts.set(path, formToDraft(data)); return; }
+      try {
+        drafts.set(path, importedDraft(await aquamarine.web.recipe(importUrl)));
+      } catch (e) {
+        drafts.set(path, { ...formToDraft(data), import_url: importUrl });
+        problem = e.message || "That page could not be read.";
+      }
+      return;
     }
     if (name === "save") {
       const draft = formToDraft(data);

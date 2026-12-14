@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { askCrashQuestion } from "../src/crash_question";
-import type { Me } from "../src/types";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import type { Me, OnboardingUpdate } from "../src/types";
 
 // The parts of the store the question reads, changed the way a workspace
 // switch changes them: `me` is replaced, then a change event fires.
@@ -10,6 +12,8 @@ class FakeStore extends EventTarget {
   diagnosticsConsent: "granted" | "declined" | null = null;
   me: Me | null = { user: { id: "u1" }, account: { id: "a1", name: "Home", onboarded: true } } as Me;
   get needsOnboarding() { return this.me?.account?.onboarded === false; }
+  needsMemberSetup = false;
+  workspacePending = false;
   subscribe(fn: () => void) {
     this.addEventListener("change", fn);
     return () => this.removeEventListener("change", fn);
@@ -41,6 +45,25 @@ describe("crash question", () => {
 
     store.set({ me: { ...store.me!, account: { id: "a2", name: "Work", onboarded: true } } });
     expect(question()).not.toBeNull();
+  });
+
+  it("waits through a joining member's steps, then asks", async () => {
+    const server = fakeServer({ setupPending: true, role: "member" });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    askCrashQuestion(store, "Send crash reports to the developers");
+    expect(question()).toBeNull();
+
+    await store.refresh();
+    expect(store.needsMemberSetup).toBe(true);
+    expect(question()).toBeNull();
+
+    // What "Skip setup and go to Today" sends.
+    await store.onboardingStep("first", { skip: true } as OnboardingUpdate);
+    expect(question()).not.toBeNull();
+    // Answered, so the question lets go of the store: a store timer left
+    // running would otherwise reach the next test file's note.
+    document.querySelector<HTMLButtonElement>('#note button[aria-label="Dismiss"]')!.click();
+    store.stop();
   });
 
   it("is not shown while onboarding is open, and goes for good once answered elsewhere", () => {

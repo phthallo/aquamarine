@@ -363,6 +363,7 @@ fn bare(tools: Vec<Tool>, pool: &PgPool, user: Uuid) -> Toolbox {
         device: None,
         limited: None,
         caller: None,
+        links: None,
     }
 }
 
@@ -853,6 +854,7 @@ mod tests {
             device: None,
             limited: None,
             caller: None,
+            links: None,
         };
         let tool = |name: &str| {
             from_workspace(
@@ -912,6 +914,7 @@ mod tests {
             device: Some(sent),
             limited: None,
             caller: None,
+            links: None,
         };
         let tool = |name: &str| {
             from_workspace(

@@ -757,6 +757,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side .workspace .caret { flex: none; color: var(--ink-3); }
 
 .side nav { flex: none; padding: 4px 8px; }
+.side nav a.nav-add { color: var(--ink-3); }
 .side nav a.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .side nav a.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .side nav a, .side nav button.nav {
@@ -1162,6 +1163,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }
 .tray-log { display: flex; flex-direction: column; gap: 4px; }
 .tray-more { align-self: flex-start; }
+.tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
+.tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.tray-question-form { display: grid; gap: 6px; }
+.tray-question-form textarea { width: 100%; resize: vertical; font: inherit; }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry is one line until opened. Narrow, only the newest shows, as the
    tray under the timeline. */
@@ -1237,6 +1243,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .week button.block { border: 0; font-family: inherit; text-align: left; cursor: pointer; }
 .week .block.not-saved { outline: 1px dashed var(--danger); outline-offset: -1px; }
 .week .block.not-saved .t { color: var(--danger); }
+.week .block.not-sent { outline: 1px dashed currentColor; outline-offset: -1px; }
 .week .block.selecting { pointer-events: none; background: var(--accent-soft); outline: 1px solid var(--accent); z-index: var(--z-raised); }
 .week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: calc(var(--z-raised) + 1); pointer-events: none; }
 .week .now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
@@ -2679,7 +2686,8 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 #note {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  /* --note-lift (notify.ts) clears a bar or dialog along the bottom. */
+  bottom: calc(24px + var(--note-lift, 0px));
   transform: translateX(-50%);
   background: var(--ink);
   color: var(--bg);
@@ -2695,13 +2703,16 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 #note.error { background: var(--danger); color: var(--danger-ink); }
 #note.warning { background: var(--warn-bg); color: var(--warn); border: 1px solid currentColor; }
 #note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
-/* Phones: a strip along the top edge that pushes the app and full-screen
-   sheets down by its height (--note-h, from notify.ts), so it never covers
-   an input, the bottom bar, the keyboard or the toolbar docked above it. */
+/* Phones: a strip along the top edge that pushes the app, the first-run
+   steps and full-screen sheets down by its height (--note-h, from
+   notify.ts), so it never covers an input, the bottom bar, a step's
+   actions, the keyboard or the toolbar docked above it. A centred dialog
+   gives up that height at the top. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   #note { top: 0; bottom: auto; left: 0; right: 0; width: auto; max-width: none; transform: none; padding: calc(8px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); border-radius: 0; box-shadow: none; @starting-style { opacity: 0; transform: none; } }
   #note[hidden] { transform: none; }
-  .app { padding-top: var(--note-h, 0px); }
+  #app { box-sizing: border-box; padding-top: var(--note-h, 0px); }
+  :root [data-dialog]:not([data-fullscreen]) { max-height: calc(100dvh - 2 * var(--note-h, 0px)); }
   :root [data-fullscreen] { top: var(--note-h, 0px); height: calc(100dvh - var(--note-h, 0px)); max-height: calc(100dvh - var(--note-h, 0px)); }
 }
 
@@ -3013,6 +3024,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 }
 .ext-row > .recipe-instruction { flex: 4 1 260px; }
 .ext-row > .recipe-minutes { flex: 0 0 90px; }
+.ext-row > .recipe-import-go { align-self: flex-end; }
 .recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .recipe-uses legend { float: left; margin-right: 6px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); line-height: 26px; }
 .recipe-use { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 26px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
@@ -3236,6 +3248,12 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .tray-found-item { display: flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-sm); color: var(--ink-2); }
 .tray-found-item .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-journal { margin: 0; font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A page a capture run read: title over site, one quiet card. */
+.ai-link-card { display: grid; gap: 2px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
+.ai-link-card:hover { background: var(--surface); text-decoration: none; }
+.ai-link-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ai-link-card .title { font-size: var(--text-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-link-card .site { font-size: var(--text-xs); color: var(--ink-3); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   /* The command box's result line. --bnav-h is the bottom bar's height with
      its safe-area padding, 0 while it is hidden. */

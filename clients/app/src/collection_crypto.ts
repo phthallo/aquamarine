@@ -70,6 +70,28 @@ export async function hkdf(ikm: Uint8Array, salt: string | Uint8Array, info: str
   return new Uint8Array(await subtle().deriveBits({ name: "HKDF", hash: "SHA-256", salt: bytes(salt), info: bytes(info) }, base, KEY_BYTES * 8));
 }
 
+// A queued edit this device could not seal with its collection key is kept
+// sealed to the device's own key instead. Its HKDF info is its own, so the
+// desktop command that opens these cannot open a key wrapped to the device.
+// Must match `held_aad` and `HELD_INFO` in src-tauri/src/keys.
+const HELD_INFO = "aquamarine held edit v1";
+export const heldAad = (accountId: string, collection: string, id: string, devicePublicKey: string) =>
+  ["held", accountId, collection, id, devicePublicKey].join("|");
+
+export interface HeldSeal { ephemeral_public_key: string; ciphertext: string }
+
+export async function sealHeld(json: string, devicePublicKey: string, aad: string): Promise<HeldSeal> {
+  const ephemeral = await generateKeyPair();
+  const shared = await deriveWith(ephemeral.privateKey)(devicePublicKey);
+  const key = await hkdf(shared, decode(ephemeral.publicKey), `${HELD_INFO}|${devicePublicKey}`);
+  return { ephemeral_public_key: ephemeral.publicKey, ciphertext: await encrypt(key, json, aad) };
+}
+
+export async function openHeld(derive: Derive, devicePublicKey: string, held: HeldSeal, aad: string): Promise<string> {
+  const key = await hkdf(await derive(held.ephemeral_public_key), decode(held.ephemeral_public_key), `${HELD_INFO}|${devicePublicKey}`);
+  return decrypt(key, held.ciphertext, aad);
+}
+
 export const recordAad = (accountId: string, extensionId: string, collection: string, recordId: string, version: number) =>
   ["record", accountId, extensionId, collection, recordId, version].join("|");
 

@@ -117,7 +117,7 @@ export function CalendarFeeds(props: { store: Store; onChange?: () => void }) {
 
   return (
     <div class="calendar-feeds">
-      <h2>Calendar feeds</h2>
+      <h2 class="spaced">Calendar feeds</h2>
       <SettingsList items={shown()} error={error()} retry={load} empty="No calendar feeds" label="Calendar feeds">{(f) => (
         <Row
           label={

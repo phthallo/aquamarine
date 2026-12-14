@@ -24,6 +24,7 @@ import {
   type DraftTask, type Fact, type FollowUp, type Hours, type MemberAnswers, type Question, type SetupStep, type SetupUpdate, type Use
 } from "../onboarding_plan";
 import { CRASH_HINT, CRASH_QUESTION } from "../crash_queue";
+import { hostFor } from "../extensions/hosts";
 import "../styles/onboarding.css";
 
 // First run of a new workspace: what it is for and the usual hours, the
@@ -40,6 +41,7 @@ const STEPS: Step[] = ["welcome", "model", "about", "look", "first"];
 // The server's name for each step; the first one saves the workday.
 const SERVER_STEP: Record<Step, SetupStep> = { welcome: "workday", model: "model", about: "about", look: "look", first: "first" };
 const MAX_PROJECTS = 5;
+const PERSONAL = "personal";
 const MODEL_PLACEHOLDER = "claude-sonnet-5-5";
 const NO_ANSWERS: MemberAnswers = { working_on: null, days: null, dropping: null, people: null };
 
@@ -120,7 +122,11 @@ export function Onboarding(props: { store: Store }) {
   // Fixed when the step opens: a switch made later starts a new onboarding.
   const from = cameFrom(props.store);
   const previous = () => cameFrom(store());
-  const [step, setStep] = createSignal<Step>("welcome");
+  // Joined a workspace someone else set up: only their own steps, and
+  // nothing written to the workspace's onboarding.
+  const joining = props.store.needsMemberSetup;
+  const steps: Step[] = joining ? ["model", "about"] : STEPS;
+  const [step, setStep] = createSignal<Step>(steps[0]);
   const [uses, setUses] = createSignal<Use[]>([]);
   const workdayFrom = (prefs: Record<string, unknown>) => Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, prefs[f.key]]));
   // A new workspace starts in this device's time zone, even when its hours
@@ -197,14 +203,15 @@ export function Onboarding(props: { store: Store }) {
         setExisting(inUse);
         setModelChoice("connect");
       }
-      if (state.answers) {
+      if (state.answers && !joining) {
         // An extra workspace keeps the hours brought from the last one
         // until this one has its own.
         if (state.answers.hours) setHours(hoursPreset(state.answers.hours as Hours)?.id ?? null);
         applyUses(state.answers.uses as Use[]);
       }
-      const resumed = state.step !== "workday" && (STEPS as string[]).includes(state.step);
-      if (resumed || state.answers?.hours) setWorkday(workdayFrom(props.store.preferences));
+      // The step saved is the workspace's, not a joining member's.
+      const resumed = !joining && state.step !== "workday" && (STEPS as string[]).includes(state.step);
+      if (resumed || (!joining && state.answers?.hours)) setWorkday(workdayFrom(props.store.preferences));
       if (state.member && !state.member.done) {
         setAnswers({ ...NO_ANSWERS, ...state.member.answers });
         setFollowUps(state.member.follow_ups);
@@ -215,7 +222,7 @@ export function Onboarding(props: { store: Store }) {
         setStep(state.step as Step);
         if (state.step === "about") showQuestion(qAt(), false);
       }
-      if (state.step === "first") openProjects();
+      if (resumed && state.step === "first") openProjects();
       else if (!projectsEdited) setProjects(suggested());
     } catch (e) {
       setLoadError(errorText(e));
@@ -283,9 +290,9 @@ export function Onboarding(props: { store: Store }) {
     if (to === "about") showQuestion(qAt(), step() === "look" && !!followUps()[question().id]);
     if (to === "first") openProjects();
     setStep(to);
-    if (to !== "welcome") api().updateOnboarding(null, { at: SERVER_STEP[to] }).catch(() => {});
+    if (to !== "welcome" && !joining) api().updateOnboarding(null, { at: SERVER_STEP[to] }).catch(() => {});
   }
-  const next = (at: Step) => STEPS[STEPS.indexOf(at) + 1];
+  const next = (at: Step) => steps[steps.indexOf(at) + 1];
   // Store.onboardingStep's types in store.ts and types.ts predate the model
   // and question steps.
   const saveStep = (at: SetupStep, body: SetupUpdate) => props.store.onboardingStep(at as OnboardingStep, body as OnboardingUpdate);
@@ -383,7 +390,7 @@ export function Onboarding(props: { store: Store }) {
       showQuestion(qAt() + 1, false);
     } else {
       void saveMember();
-      return go(next("about"));
+      return joining ? finish({ member: member() }, false) : go(next("about"));
     }
     void saveMember();
   }
@@ -470,12 +477,12 @@ export function Onboarding(props: { store: Store }) {
       return;
     }
     // Skipped before the hours were saved: the time zone still follows this device.
-    if (!from && !workdaySave && workday().timezone !== props.store.pref("timezone")) {
+    if (!from && !joining && !workdaySave && workday().timezone !== props.store.pref("timezone")) {
       void attempt(() => props.store.updatePreferences({ timezone: workday().timezone }));
     }
     if (asked && askCrashReports) void attempt(() => props.store.setDiagnosticsConsent(crashReports() ? "granted" : "declined"));
     location.hash = "#/today";
-    if (!(await attempt(() => saveStep("first", { ...body, answers: workspaceAnswers() })))) setFinishing(false);
+    if (!(await attempt(() => saveStep("first", joining ? body : { ...body, answers: workspaceAnswers() })))) setFinishing(false);
   }
 
   function openToday() {
@@ -487,6 +494,26 @@ export function Onboarding(props: { store: Store }) {
   function skip() {
     void undoModel();
     finish({ skip: true }, false);
+  }
+
+  // The Personal tab reads the answers, so it is offered to a manager who
+  // gave one. Turning it on installs it if needed and asks as Settings does.
+  const host = hostFor(props.store);
+  const personal = () => (store(), host?.states().find((s) => s.id === PERSONAL));
+  const offerPersonal = () => !!host && store().manager && Object.values(answers()).some(Boolean);
+  async function togglePersonal(on: boolean) {
+    if (!host) return;
+    if (!on) return void attempt(() => host.disable(PERSONAL));
+    await attempt(async () => {
+      let manifest = host.installed.get(PERSONAL)?.manifest;
+      if (!manifest) {
+        const entry = (await host.index()).find((e) => e.id === PERSONAL);
+        if (!entry) throw new Error("The Personal extension is not in the extension index.");
+        manifest = await host.install(entry);
+      }
+      const { confirmEnable } = await import("./settings/extensions");
+      await confirmEnable(host, manifest);
+    });
   }
 
   let heading: HTMLHeadingElement | undefined;
@@ -511,7 +538,7 @@ export function Onboarding(props: { store: Store }) {
 
   const actions = (primary: JSX.Element) => <div class="row gate-actions">{primary}</div>;
 
-  const back = () => STEPS[STEPS.indexOf(step()) - 1];
+  const back = () => steps[steps.indexOf(step()) - 1];
   const goBack = () => (step() === "about" ? backFromQuestion() : go(back()!));
 
   // The person as the answers so far describe them.
@@ -642,6 +669,9 @@ export function Onboarding(props: { store: Store }) {
           <Match when={step() === "about"}>
             <div class="stack">
               <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
+              <Show when={joining && qAt() === 0 && !asking()}>
+                <p class="muted">Your answers go to About me in Settings, which only you see.</p>
+              </Show>
               <Show when={withModel() && qAt() === 0 && !asking() && providerHost(model()!)}>
                 <p class="muted">Answers are sent to {providerHost(model()!)} to write follow-ups.</p>
               </Show>
@@ -721,6 +751,12 @@ export function Onboarding(props: { store: Store }) {
                 <SwitchControl><SwitchThumb /></SwitchControl>
                 <SwitchLabel>Add sample tasks and notes</SwitchLabel>
               </Toggle>
+              <Show when={offerPersonal()}>
+                <Toggle class="onb-starter" checked={!!personal()?.enabled} onChange={(on) => void togglePersonal(on)}>
+                  <SwitchControl><SwitchThumb /></SwitchControl>
+                  <SwitchLabel>Personal tab</SwitchLabel>
+                </Toggle>
+              </Show>
               <Show when={askCrashReports}>
                 <div class="stack tight">
                   <Toggle class="onb-starter" checked={crashReports()} onChange={setCrashReports}>

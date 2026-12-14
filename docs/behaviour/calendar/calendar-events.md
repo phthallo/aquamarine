@@ -102,7 +102,7 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 | Event from an extension | Opens its record. | No effect. |
 | Repeating event | Occurrences show as blocks. Saving, dragging and deleting one ask whether the change applies to this event, this and following events, or all events. | No effect. |
 | Encrypted calendar, key on this device | Text sealed on save. | No effect. |
-| Encrypted calendar, no key | Existing events cannot be opened; new ones are refused. Not confirmed. | No effect. |
+| Encrypted calendar, no key | Existing events cannot be opened; new ones are queued, kept sealed to this device's key and shown as not saved yet until the key arrives. | No effect. |
 | Member (not owner) | Same. | No effect. |
 
 ## Cancel and interrupt
@@ -116,7 +116,7 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 | Window hidden or closed | Nothing to keep. | Sheet text is lost; a queued write is kept. |
 | Server unreachable | Events save locally and are queued; the title parse does not run. | Same. |
 | Signed out | Returns to sign-in. | Text is lost; queued writes are kept and sent after the same person signs in again. |
-| Key unavailable | Events cannot be sealed; the write is refused and the block reverts. | Same. |
+| Key unavailable | Events cannot be sealed; a new event is queued and waits for the key, an edit is refused and the block reverts. | Same. |
 | Changed elsewhere | The block changes under the sheet. | Last write wins. |
 | Deleted elsewhere | The block disappears. | Saving is refused; the block disappears. |
 | Input changes | No effect. | No effect. |
@@ -127,7 +127,7 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 
 **Encryption.** Sealed text for an encrypted calendar; Google events stay plain. An event whose text reached this device sealed since this device last opened the workspace is sealed on every later save, even when the server later names another source for it.
 
-**Offline and sync.** Create, update and delete are queued and shown at once; reads are layered with them.
+**Offline and sync.** Create, update and delete are queued and shown at once; reads are layered with them. A new event the server doesn't have yet, while the server can't be reached or the event waits for this device's key, has a dashed outline and "Not saved yet" after its time; its tooltip names the reason ("waiting for the connection" or "waiting for this device's key").
 
 **Other devices and members.** Others see the event within 30 seconds. Last write wins.
 
@@ -164,6 +164,6 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 ## Open questions and verification
 
 - Not confirmed: whether the server should refuse changes to connected-calendar events from the REST API, MCP and AI proposals. It does not today.
-- Kept tests: `clients/app/test/calendar.test.ts` "turns a click in a column into a quarter-hour slot"; "turns a drag in a column into the quarter hours it covers, in either direction"; "moves an event to the time, date and length a parsed title names". `clients/app/test/recurrence.test.ts` (occurrences across a clock change, one, following and all changes and deletes). `clients/app/test/calendar_screen.test.tsx` "moves an event dragged to another day, keeping its length, and leaves connected and extension events where they are"; "deletes one class by skipping its day, and Undo brings it back"; "names the moved class when every class is deleted"; "makes the moved class again with the classes on Undo"; "saves a change to one class as an event in its place"; "changes an event's end by dragging its bottom edge, to no less than 15 minutes, and offers no edge on a connected event"; "deletes an event without asking and makes it again on Undo". `clients/app/test/store.test.js` "shows the calendar while the server is down, from the last fetch and the tasks on this device"; "keeps calendar event writes made while the server is down and sends them once it is back". Contract cases `calendar/events-create`, `calendar/events-update-and-show`, `calendar/events-destroy`, `calendar/events-refused-writes` and `sealed/calendar-events-from-a-device`, `calendar/events-repeat` and `ai/repeating-event-delete-and-undo`. Rule unit tests (shared with the client through WebAssembly) are in `crates/aquamarine-core/src/recurrence.rs`; occurrence tests in the event's zone are in `crates/aquamarine-server/src/recurrence.rs`. No kept test covers the Google Calendar pull or push.
+- Kept tests: `clients/app/test/calendar.test.ts` "turns a click in a column into a quarter-hour slot"; "turns a drag in a column into the quarter hours it covers, in either direction"; "moves an event to the time, date and length a parsed title names". `clients/app/test/recurrence.test.ts` (occurrences across a clock change, one, following and all changes and deletes). `clients/app/test/calendar_screen.test.tsx` "moves an event dragged to another day, keeping its length, and leaves connected and extension events where they are"; "deletes one class by skipping its day, and Undo brings it back"; "names the moved class when every class is deleted"; "makes the moved class again with the classes on Undo"; "saves a change to one class as an event in its place"; "changes an event's end by dragging its bottom edge, to no less than 15 minutes, and offers no edge on a connected event"; "deletes an event without asking and makes it again on Undo"; "marks an event made while the server is down as not saved yet until it is sent". `clients/app/test/offline_keys.test.ts` "keeps a new event this device has no key for, through a restart, and sends it once the key arrives". `clients/app/test/store.test.js` "shows the calendar while the server is down, from the last fetch and the tasks on this device"; "keeps calendar event writes made while the server is down and sends them once it is back". Contract cases `calendar/events-create`, `calendar/events-update-and-show`, `calendar/events-destroy`, `calendar/events-refused-writes` and `sealed/calendar-events-from-a-device`, `calendar/events-repeat` and `ai/repeating-event-delete-and-undo`. Rule unit tests (shared with the client through WebAssembly) are in `crates/aquamarine-core/src/recurrence.rs`; occurrence tests in the event's zone are in `crates/aquamarine-server/src/recurrence.rs`. No kept test covers the Google Calendar pull or push.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

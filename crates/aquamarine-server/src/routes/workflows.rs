@@ -2780,6 +2780,8 @@ fn member_scopes(scopes: Option<&Value>, declaration: &Value) -> Result<Option<V
 /// one the manifest no longer declares is deleted. What the member may
 /// change stays: "Ask first", the time of day, whether it is paused and
 /// its scopes, which the member sets with `pause_extension` or `ensure`.
+/// New instructions take away the key copy and "save after read", which
+/// the member gave for the old ones.
 pub(crate) async fn redeclare(
     conn: &mut PgConnection,
     account: Uuid,
@@ -2831,9 +2833,14 @@ pub(crate) async fn redeclare(
             false,
         )
         .await?;
-        // A key copy was given for the instructions the member saw.
+        // A key copy, and "save after read", were given for the
+        // instructions the member saw.
         if after.instructions != before.instructions {
             workflow_keys::delete_of_workflow(conn, after.id).await?;
+            sqlx::query("UPDATE workflows SET save_after_read = false WHERE id = $1")
+                .bind(after.id)
+                .execute(&mut *conn)
+                .await?;
         }
         let watched = workflow_starts::watched(starts);
         if !watched.is_empty() && !workflow_starts::same_watches(starts, &before.starts) {
@@ -5292,7 +5299,9 @@ async fn notify_waiting(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
 
 /// Tells the member once per workspace, on the first run the server makes
 /// with a key copy because none of their devices took it, that it read
-/// their encrypted data there.
+/// their encrypted data there. Deleting their last copy in the workspace
+/// (`workflow_keys::destroy`) clears the stamp, so the next first run is
+/// told too.
 async fn notify_first_fallback(
     conn: &mut PgConnection,
     account: Uuid,

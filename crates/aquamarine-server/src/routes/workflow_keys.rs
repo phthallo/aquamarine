@@ -1374,6 +1374,18 @@ async fn destroy_once(
     let mine = (!manager).then_some(ctx.user.id);
     let workflow = locked_workflow(&mut tx, ctx.account.id, mine, id).await?;
     delete_of_workflow(&mut tx, workflow).await?;
+    // With the owner's last copy in the workspace gone, as when they turn
+    // the server fallback off, a copy given later is told about again on
+    // its first server run.
+    sqlx::query(
+        "UPDATE memberships m SET workflow_fallback_notified_at = NULL FROM workflows w \
+         WHERE w.id = $1 AND m.account_id = w.account_id AND m.user_id = w.user_id \
+         AND NOT EXISTS (SELECT 1 FROM workflow_keys k \
+         WHERE k.account_id = w.account_id AND k.user_id = w.user_id)",
+    )
+    .bind(workflow)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

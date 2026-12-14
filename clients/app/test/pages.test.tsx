@@ -380,31 +380,6 @@ describe("page", () => {
     expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
   });
 
-  it("keeps typed text that could not be saved when the note changes on another device", async () => {
-    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    await showMode(screen, "Source");
-    vi.spyOn(store, "writeBlocked").mockResolvedValue("This device doesn't have the key.");
-    typeSource(el, "Hi from here");
-    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
-    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Not saved"));
-
-    const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: "Hi from there", updated_at: "2026-11-03T12:00:00Z" };
-    server.state.pages = [theirs];
-    server.change("Page", theirs);
-    await store.sync();
-    await wait(20);
-    expect(store.pages.get("p1")!.body).toBe("Hi from there");
-    expect(source(el).state.doc.toString()).toBe("Hi from here");
-
-    // Once the save goes through, the other device's text is kept as well.
-    vi.mocked(store.writeBlocked).mockResolvedValue(null);
-    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
-    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Saved"));
-    await vi.waitFor(() => expect(store.pending).toBe(0));
-    expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
-    screen.dispose!();
-  });
-
   it("adds lines appended elsewhere to text typed meanwhile, keeps what is typed next, and makes no conflict copy", async () => {
     const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Lunch\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await showMode(screen, "Source");

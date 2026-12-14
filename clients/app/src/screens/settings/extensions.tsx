@@ -8,6 +8,7 @@ import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
+import { scroller } from "../../lib/glide";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
 import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
@@ -80,15 +81,32 @@ function chooseScopes(host: ExtensionHost, manifest: Manifest, title: string, ac
   });
 }
 
-// The prompt before enabling, listing the scopes the token gets. A
-// manifest with a scope question asks it first.
-export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
+// The prompt before an extension gets access, listing the scopes its token
+// gets. A manifest with a scope question asks it instead, and one that asks
+// for nothing goes ahead without a prompt. Resolves null when dismissed,
+// else the option picked, if any.
+async function approve(host: ExtensionHost, manifest: Manifest, title: string, action: string): Promise<{ choice?: string } | null> {
   if (manifest.scopeChoices) {
-    const choice = await chooseScopes(host, manifest, `Enable ${manifest.name}?`, "Enable");
-    if (choice) await attempt(() => host.enable(manifest.id, false, choice));
-    return;
+    const choice = await chooseScopes(host, manifest, title, action);
+    return choice ? { choice } : null;
   }
-  if (await confirm(`Enable ${manifest.name}?`, { body: asks(host, manifest.scopes), action: "Enable" })) await attempt(() => host.enable(manifest.id));
+  if (!manifest.scopes.length) return {};
+  return await confirm(title, { body: asks(host, manifest.scopes), action }) ? {} : null;
+}
+
+export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
+  const approved = await approve(host, manifest, `Enable ${manifest.name}?`, "Enable");
+  if (approved) await attempt(() => host.enable(manifest.id, false, approved.choice));
+}
+
+// Install turns the extension on, so the access prompt comes first.
+export async function installAndEnable(host: ExtensionHost, entry: IndexEntry) {
+  let manifest: Manifest | undefined;
+  if (!await attempt(async () => { manifest = await host.preview(entry); })) return;
+  const approved = await approve(host, manifest!, `Install ${manifest!.name}?`, "Install");
+  if (!approved) return;
+  if (!await attempt(() => host.install(entry, manifest))) return;
+  await attempt(() => host.enable(manifest!.id, false, approved.choice));
 }
 
 // A new answer mints a new token and limits its workflows to the new scopes.
@@ -160,7 +178,21 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
     if (!h) return [] as IndexEntry[];
     try { return await h.index(); } catch (e) { note((e as Error).message, "error"); return [] as IndexEntry[]; }
   });
-  const available = () => (index() || []).filter((entry) => !states().some((s) => s.id === entry.id));
+  const installed = (id: string) => states().some((s) => s.id === id);
+  // An entry installed while the section is open keeps its row, marked
+  // Installed, so the list under the pointer does not move.
+  const [kept, setKept] = createSignal<string[]>([]);
+  const available = () => (index() || []).filter((entry) => !installed(entry.id) || kept().includes(entry.id));
+  async function installFrom(entry: IndexEntry, button: HTMLElement) {
+    const row = button.closest(".row") ?? button;
+    const before = row.getBoundingClientRect().top;
+    setKept((ids) => [...ids, entry.id]);
+    await installAndEnable(host()!, entry);
+    // The new row in Installed pushes this one down; scroll it back under
+    // the pointer, since WebKitGTK has no scroll anchoring.
+    const moved = row.getBoundingClientRect().top - before;
+    if (moved) scroller(row).scrollTop += moved;
+  }
   const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
   let revealed = false;
 
@@ -270,7 +302,9 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
           <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
             <Row label={<>{entry.name}<Show when={host()?.indexIsOfficial}> <Verified /></Show></>} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
-              <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => attempt(() => host()!.install(entry))}>Install</Button>
+              <Show when={!installed(entry.id)} fallback={<span class="muted">Installed</span>}>
+                <Button size="sm" variant="outline" disabled={!store().manager} onClick={(e) => installFrom(entry, e.currentTarget)}>Install</Button>
+              </Show>
             </Row>
           )}</For>
         </Show>

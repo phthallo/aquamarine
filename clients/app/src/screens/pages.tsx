@@ -3,7 +3,7 @@ import type { AttachmentSource } from "./page_editors";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
-import { isNote, type Store } from "../store";
+import { isLocal, isNote, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
@@ -311,17 +311,17 @@ function PageEditor(props: PageViewProps) {
     const mine = ++run;
     checking = leaving ? null : { body: started };
     saving = (async () => {
-      // Refused later, the write would be undone and the typed text lost;
-      // refused here, it stays in the editor. Text typed before the keys
-      // failed to load is queued all the same: the store holds it in memory,
-      // never plain on this device, warns, and sends it sealed once they
-      // load. Left in the editor, it would go with the next navigation.
+      // Text this device cannot seal yet is queued all the same, never kept
+      // plain on this device: typed before the keys failed to load, the
+      // store holds it in memory, warns, and sends it sealed once they load;
+      // typed without this device's key, it is held sealed to the device key
+      // and sent once the key arrives. Left in the editor, it would go with
+      // the next navigation.
       const problem = leaving ? props.store.writeBlockedNow("pages") : await props.store.writeBlocked("pages");
       if (mine !== run) return;
       checking = null;
       setBlocked(problem ?? "");
-      if (problem && !waitingFor(problem)) { base ??= { body: started }; return false; }
-      setHeld(!!problem);
+      setHeld(!!problem && waitingFor(problem));
       if (moved()) return false;
       return attempt(async () => {
         const id = serverId();
@@ -683,7 +683,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption.</div>
       </Show>
-      <Show when={blocked() && !page()?.locked}>
+      <Show when={blocked() && !page()?.locked && !(serverId() && store().keyWait(serverId()!))}>
         <p class="form-error" role="alert">{blocked()}<Show when={!waitingForKeys()}> <a href="#/settings/encryption">Open settings</a></Show></p>
       </Show>
       <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
@@ -700,6 +700,23 @@ function PageEditor(props: PageViewProps) {
             <span>Not saved: {reason()}</span>
             <Button size="sm" variant="outline" onClick={async () => { flush(); await saving; void props.store.retryDraft(page()!.id); }}>Try again</Button>
             <Button size="sm" variant="ghost" onClick={() => { props.store.discardDraft(page()!.id); props.nav.go("pages"); }}>Discard</Button>
+          </div>
+        )}
+      </Show>
+      <Show when={page() && !store().draftError(page()!.id) && store().keyWait(page()!.id)}>
+        {(reason) => (
+          <div class="draft-notice" role="status">
+            <span>Not saved: {reason()}</span>
+            <Show
+              when={store().keyLost(page()!.id)}
+              fallback={<Button size="sm" variant="outline" onClick={() => props.nav.go("settings/encryption")}>Open settings</Button>}
+            >
+              <Button size="sm" variant="outline" onClick={() => {
+                const id = page()!.id;
+                props.store.discardKeyLost(id);
+                if (isLocal(id)) props.nav.go("pages");
+              }}>Discard edit</Button>
+            </Show>
           </div>
         )}
       </Show>

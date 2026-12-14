@@ -37,6 +37,11 @@ pub fn record_aad(account_id: &str, extension_id: &str, collection: &str, record
     format!("record|{account_id}|{extension_id}|{collection}|{record_id}|{version}")
 }
 
+// Must match `heldAad` in clients/app/src/collection_crypto.ts.
+pub fn held_aad(account_id: &str, collection: &str, id: &str, device_public_key: &str) -> String {
+    format!("held|{account_id}|{collection}|{id}|{device_public_key}")
+}
+
 pub fn key_token(account_id: &str, public_key: &str) -> String {
     format!("key-token|{account_id}|{public_key}")
 }

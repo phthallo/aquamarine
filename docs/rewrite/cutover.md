@@ -232,7 +232,18 @@ The owner does these by hand in the `aquamarine` app.
      `AQUAMARINE_COMMUNITY_DIR` and `AQUAMARINE_FILES_DIR`. Leave them unset
      in Coolify.
    - Keep the Rails-only variables for the rollback.
-6. Deploy, then run the checks in step 4.
+6. Keep a deploy from mixing two builds. A rolling update leaves the old
+   and new container behind the proxy together until Coolify's health check
+   passes, and the old one answers 404 for the new build's files.
+   - Set the health check start period to 5 seconds. With 60, both
+     containers took requests for a minute.
+   - Add a sticky cookie to the app's Traefik service in the container
+     labels, beside its `loadbalancer.server.port` line:
+     `traefik.http.services.<service>.loadbalancer.sticky.cookie=true` and
+     `traefik.http.services.<service>.loadbalancer.sticky.cookie.secure=true`.
+     A browser then gets its page and that page's files from the same
+     container.
+7. Deploy, then run the checks in step 4.
 
 ## 4. Checks after the switch
 

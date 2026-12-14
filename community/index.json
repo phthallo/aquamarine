@@ -10,9 +10,9 @@
   {
     "id": "recipes",
     "name": "Recipes",
-    "description": "A Recipes tab with photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe. MCP clients can import recipes from the web.",
+    "description": "A Recipes tab with photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe. Import a recipe from a web page's address, or have an MCP client import one.",
     "author": "Aquamarine",
-    "version": "1.8.0",
+    "version": "1.9.0",
     "url": "recipes/"
   },
   {
@@ -28,7 +28,7 @@
     "name": "Personal",
     "description": "Your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.0.11",
+    "version": "2.1.0",
     "url": "personal/"
   },
   {

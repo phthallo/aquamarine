@@ -1198,6 +1198,16 @@ fn wrap_grant(inner: &Inner, request: &workflow_key::Request, grant: workflow_ke
     })
 }
 
+// The JSON of an edit kept sealed to this device's key while the device
+// had no collection key to seal it with.
+#[tauri::command(async)]
+pub fn keys_open_held(app: AppHandle, account_id: String, collection: String, id: String, ephemeral_public_key: String, ciphertext: String) -> Result<String> {
+    let secret = device(&app)?;
+    let aad = messages::held_aad(&account_id, &collection, &id, &crypto::public_key_of(&secret));
+    let plain = crypto::open_held(&secret, &ephemeral_public_key, &ciphertext, &aad)?;
+    String::from_utf8(plain.to_vec()).map_err(Error::other)
+}
+
 // Drops every key held in memory, on sign-out.
 #[tauri::command(async)]
 pub fn keys_forget(state: State<Keys>) -> Result<()> {

@@ -172,6 +172,11 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
   }
 }
 
+// Opens an edit kept sealed to the device key; see sealHeld in collection_crypto.ts.
+export function openHeldOnDesktop(accountId: string, collection: string, id: string, held: cc.HeldSeal): Promise<string> {
+  return invoke("keys_open_held", { accountId, collection, id, ephemeralPublicKey: held.ephemeral_public_key, ciphertext: held.ciphertext });
+}
+
 export function desktopBackend(): KeyBackend {
   return {
     desktop: true,

@@ -1,10 +1,13 @@
 //! /admin and /diagnostics: server stats for the people who run the server,
 //! and crash reports from people who agreed to send them.
 use aquamarine_contract::{Body, Env, Outcome};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{Case, case};
+use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("diagnostics/admin-hidden-from-other-people", admin_hidden),
@@ -14,6 +17,18 @@ pub const CASES: &[Case] = &[
         reports_need_consent,
     ),
     case("diagnostics/crash-reports-are-scrubbed", reports_scrubbed),
+    case(
+        "diagnostics/crash-reports-have-no-user-columns",
+        no_user_columns,
+    ),
+    case(
+        "diagnostics/only-the-app-counts-as-activity",
+        only_app_activity,
+    ),
+    case(
+        "diagnostics/stats-job-keeps-one-row-a-day-and-prunes",
+        stats_job,
+    ),
 ];
 
 fn report(id: Uuid, error_name: &str, message: &str) -> Value {
@@ -153,6 +168,186 @@ fn reports_scrubbed(env: &Env) -> Outcome {
     }
     if !text.contains("is not a function") {
         return Err(format!("an engine error lost its message: {text}"));
+    }
+    Ok(())
+}
+
+// Nothing in a stored crash report can be joined back to a person: no
+// column names one, and no key points at another table.
+fn no_user_columns(env: &Env) -> Outcome {
+    let columns: Vec<String> = env.scalar(sqlx::query_scalar(
+        "SELECT coalesce(array_agg(column_name::text), '{}') FROM information_schema.columns \
+         WHERE table_schema = current_schema() AND table_name = 'crash_reports'",
+    ))?;
+    if !columns.iter().any(|c| c == "fingerprint") {
+        return Err(format!("crash_reports was not found: {columns:?}"));
+    }
+    let personal = [
+        "user",
+        "identity",
+        "account",
+        "workspace",
+        "email",
+        "session",
+        "token",
+        "address",
+        "ip",
+    ];
+    let named: Vec<&String> = columns
+        .iter()
+        .filter(|c| c.split('_').any(|word| personal.contains(&word)))
+        .collect();
+    if !named.is_empty() {
+        return Err(format!(
+            "crash_reports has a column that names a person: {named:?}"
+        ));
+    }
+    let keys: i64 = env.scalar(sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.table_constraints \
+         WHERE table_schema = current_schema() AND table_name = 'crash_reports' \
+         AND constraint_type = 'FOREIGN KEY'",
+    ))?;
+    if keys != 0 {
+        return Err(format!("crash_reports has {keys} foreign keys"));
+    }
+    Ok(())
+}
+
+fn activity_rows(env: &Env, user: Uuid) -> Result<i64, String> {
+    env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM activity_days WHERE user_id = $1").bind(user),
+    )
+}
+
+// Extensions, key tokens and scoped tokens call on their own, so their
+// requests never mark a person active; the app's own session does.
+fn only_app_activity(env: &Env) -> Outcome {
+    let extension = env.workspace()?;
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())[..36].to_string();
+    env.exec(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, scopes, extension_id, account_id, interactive, created_at, updated_at) VALUES ($1, $2, 'extension', 'People', $3, 'people', $4, true, now(), now())")
+            .bind(extension.identity_id)
+            .bind(aquamarine_contract::token_digest(&token))
+            .bind(vec!["read:tasks".to_string()])
+            .bind(extension.account_id),
+    )?;
+    env.call(
+        "GET",
+        "/tasks",
+        Some(&token),
+        Some(&extension.account()),
+        Body::None,
+    )?
+    .ok()?;
+
+    let keyed = env.workspace()?;
+    let secret = Uuid::new_v4().as_bytes().repeat(2);
+    let digest: String = Sha256::digest(&secret)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let id = env.insert(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, account_id, secret_digest, interactive, expires_at, created_at, updated_at) VALUES ($1, $2, 'device', $3, $4, true, now() + interval '30 days', now(), now()) RETURNING id")
+            .bind(keyed.identity_id)
+            .bind(Uuid::new_v4().simple().to_string())
+            .bind(keyed.account_id)
+            .bind(digest),
+    )?;
+    let token = format!("aqm_{id}.{}", URL_SAFE_NO_PAD.encode(&secret));
+    env.call(
+        "GET",
+        "/pages",
+        Some(&token),
+        Some(&keyed.account()),
+        Body::None,
+    )?
+    .ok()?;
+
+    let scoped = env.workspace()?;
+    let token = scoped.scoped(&["read:tasks"])?;
+    env.call(
+        "GET",
+        "/tasks",
+        Some(&token),
+        Some(&scoped.account()),
+        Body::None,
+    )?
+    .ok()?;
+
+    for (who, ws) in [
+        ("an extension", &extension),
+        ("a key token", &keyed),
+        ("a scoped token", &scoped),
+    ] {
+        let rows = activity_rows(env, ws.user_id)?;
+        if rows != 0 {
+            return Err(format!(
+                "a request from {who} marked the person active: {rows} rows"
+            ));
+        }
+    }
+    scoped.get("/tasks")?.ok()?;
+    let rows = activity_rows(env, scoped.user_id)?;
+    if rows != 1 {
+        return Err(format!(
+            "a request from the app wrote {rows} activity rows, not 1"
+        ));
+    }
+    Ok(())
+}
+
+// Running the nightly job twice leaves one row per day, and it deletes
+// activity older than 35 days and crash reports older than 90.
+fn stats_job(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for (days, platform) in [(36, "web"), (34, "web")] {
+        env.exec(
+            sqlx::query("INSERT INTO activity_days (user_id, day, platform) VALUES ($1, (now() AT TIME ZONE 'UTC')::date - $2, $3)")
+                .bind(ws.user_id)
+                .bind(days)
+                .bind(platform),
+        )?;
+    }
+    let (old, kept) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, days) in [(old, 91), (kept, 89)] {
+        env.exec(
+            sqlx::query("INSERT INTO crash_reports (id, fingerprint, error_name, screen, app_version, app_commit, platform, os, pages_sealed, received_hour) VALUES ($1, 'contract', 'TypeError', 'page', '0.1.0', 'abc1234', 'web', 'Linux', false, date_trunc('hour', now() AT TIME ZONE 'UTC') - make_interval(days => $2))")
+                .bind(id)
+                .bind(days),
+        )?;
+    }
+
+    run_job(env, "InstanceStatsJob", json!({}))?;
+    run_job(env, "InstanceStatsJob", json!({}))?;
+
+    let rows: i64 = env.scalar(sqlx::query_scalar(
+        "SELECT count(*) FROM instance_daily_stats WHERE day = (now() AT TIME ZONE 'UTC')::date",
+    ))?;
+    if rows != 1 {
+        return Err(format!("two runs left {rows} rows for today, not 1"));
+    }
+    let days: Vec<i32> = env.scalar(
+        sqlx::query_scalar(
+            "SELECT coalesce(array_agg((now() AT TIME ZONE 'UTC')::date - day ORDER BY day), '{}') \
+             FROM activity_days WHERE user_id = $1",
+        )
+        .bind(ws.user_id),
+    )?;
+    if days != [34] {
+        return Err(format!(
+            "activity left after pruning, in days ago: {days:?}, not [34]"
+        ));
+    }
+    let reports: Vec<Uuid> = env.scalar(
+        sqlx::query_scalar(
+            "SELECT coalesce(array_agg(id), '{}') FROM crash_reports WHERE id = ANY($1)",
+        )
+        .bind(vec![old, kept]),
+    )?;
+    if reports != [kept] {
+        return Err(format!(
+            "crash reports left after pruning: {reports:?}, not only the 89-day-old one"
+        ));
     }
     Ok(())
 }

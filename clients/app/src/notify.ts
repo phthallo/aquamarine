@@ -78,6 +78,11 @@ const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" 
 // Counts the notes shown, so a note's own hide function leaves a later one up.
 let noteCount = 0;
 let noteStays = false;
+// The element this module shows notes in. The timers and the document's
+// listeners act on it alone: tests that share one document load the module
+// more than once, and each copy keeps its own state.
+let noteBox: HTMLElement | null = null;
+let listening = false;
 
 // `action` adds a button, such as Undo, and a close button; the line then
 // stays up longer. Closing only hides the line: it does not run the action
@@ -85,7 +90,7 @@ let noteStays = false;
 // pressed or another note takes its place, and `onDone` runs when a button
 // is pressed. Returns a function that hides this note if it is still shown.
 export function note(text: string, kind = "", action?: { label: string; run: () => void }, opts: { stay?: boolean; onDone?: () => void; primary?: boolean } = {}) {
-  let el = document.getElementById("note");
+  let el = noteBox?.isConnected ? noteBox : null;
   if (!el) {
     el = document.createElement("div");
     el.id = "note";
@@ -101,9 +106,13 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(() => document.documentElement.style.setProperty("--note-h", `${Math.round(box.getBoundingClientRect().height)}px`)).observe(box);
     }
-    document.addEventListener("visibilitychange", () => startNoteTimer());
-    // A pointer resting on the note gets no pointerleave when the window goes.
-    window.addEventListener("blur", () => pauseNote(false));
+    noteBox = el;
+    if (!listening) {
+      listening = true;
+      document.addEventListener("visibilitychange", () => startNoteTimer());
+      // A pointer resting on the note gets no pointerleave when the window goes.
+      window.addEventListener("blur", () => pauseNote(false));
+    }
   }
   const shown = el;
   // New content gets no focusout or pointerleave for the old.
@@ -129,6 +138,7 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
   }
   shown.className = `note ${kind}`;
   shown.hidden = false;
+  placeNote();
   noteMs = action ? ACTION_MS : kind === "error" || kind === "warning" ? 6000 : 2500;
   noteStays = !!opts.stay;
   const count = ++noteCount;
@@ -144,9 +154,9 @@ let noteLeft = 0;
 let noteStarted = 0;
 function startNoteTimer(over = true) {
   clearTimeout(noteTimer);
-  const el = document.getElementById("note");
+  const el = noteBox;
   if (over) noteLeft = noteMs;
-  if (document.hidden || !el || el.hidden || paused || noteStays) return;
+  if (document.hidden || !el?.isConnected || el.hidden || paused || noteStays) return;
   noteStarted = Date.now();
   noteTimer = setTimeout(() => hideNote(el), noteLeft);
 }
@@ -155,6 +165,93 @@ function startNoteTimer(over = true) {
 function hideNote(el: HTMLElement) {
   el.hidden = true;
   pauseNote(false);
+}
+
+// On wide screens the note moves up off anything fixed or sticky under it,
+// such as Today's tray or a document's status line, off the first-run foot,
+// and off an open dialog. Phones show the note as a strip along the top
+// instead (app.css). Screens change under a note that stays, so it is placed
+// again on each change to the page while shown. Under a modal dialog the
+// page takes no pointer events, so elementsFromPoint finds only the dialog.
+const IN_FLOW_BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog]";
+const CONTROLS = "a[href], button, input, textarea, select, [contenteditable], [role=button], [tabindex]:not([tabindex='-1'])";
+const TALL_BAR = 200;
+const NOTE_GAP = 8;
+let watching: MutationObserver | null = null;
+let queued = false;
+
+// elementsFromPoint lists every element at the point, ancestors included,
+// so each is checked on its own.
+function isBar(el: Element, note: HTMLElement) {
+  if (note.contains(el) || el === document.body || el === document.documentElement) return false;
+  if (el.matches(IN_FLOW_BARS)) return true;
+  const position = getComputedStyle(el).position;
+  if (position !== "fixed" && position !== "sticky") return false;
+  // A layer over the whole window, such as a dialog's scrim, is not a bar.
+  const r = el.getBoundingClientRect();
+  return r.top > 0 || r.bottom < window.innerHeight;
+}
+
+function queuePlace() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(placeNote);
+}
+
+function placeNote() {
+  queued = false;
+  const el = noteBox?.isConnected ? noteBox : null;
+  if (!el || el.hidden) {
+    watching?.disconnect();
+    watching = null;
+    window.removeEventListener("resize", queuePlace);
+    return;
+  }
+  if (!watching && typeof MutationObserver === "function") {
+    const note = el;
+    watching = new MutationObserver((records) => { if (records.some((r) => !note.contains(r.target))) queuePlace(); });
+    watching.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+    window.addEventListener("resize", queuePlace);
+  }
+  if (typeof document.elementsFromPoint !== "function" || getComputedStyle(el).bottom === "auto") return;
+  const note = el.getBoundingClientRect();
+  // Measured where the note would be with no lift; the lift moves it up only.
+  const lifted = Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0;
+  const bottom = note.bottom + lifted;
+  const hits = new Set<Element>();
+  for (const x of [note.left + 2, (note.left + note.right) / 2, note.right - 2]) {
+    for (const y of [bottom - note.height, bottom - 1, bottom + NOTE_GAP - 1]) {
+      for (const hit of document.elementsFromPoint(x, y)) hits.add(hit);
+    }
+  }
+  const bars = [...hits].filter((hit) => isBar(hit, el));
+  // A short bar is cleared whole. A tall one, such as Today's side column or
+  // a long dialog, only of its controls, so the note does not end up at the
+  // top of it.
+  const across = (r: DOMRect) => r.width > 0 && r.height > 0 && r.left < note.right && r.right > note.left;
+  const blocks: DOMRect[] = [];
+  for (const bar of bars) {
+    const r = bar.getBoundingClientRect();
+    if (r.height <= TALL_BAR) blocks.push(r);
+    else for (const control of bar.querySelectorAll(CONTROLS)) {
+      const c = control.getBoundingClientRect();
+      if (across(c)) blocks.push(c);
+    }
+  }
+  // Never off the top of the window.
+  const most = Math.max(0, bottom - note.height - NOTE_GAP);
+  let lift = 0;
+  for (let moved = true; moved && lift < most;) {
+    moved = false;
+    for (const r of blocks) {
+      if (r.top < bottom - lift + NOTE_GAP && r.bottom > bottom - lift - note.height - NOTE_GAP) {
+        lift = bottom - r.top + NOTE_GAP;
+        moved = true;
+      }
+    }
+  }
+  lift = Math.round(Math.min(lift, most));
+  if (lift !== lifted) el.style.setProperty("--note-lift", `${lift}px`);
 }
 
 // The changes made outside the editor, newest last, for Undo and Redo. The
@@ -197,7 +294,7 @@ export function undoNote(text: string, undo: () => unknown, redo?: () => unknown
     if (noteChange !== change) return;
     noteChange = null;
     clearTimeout(noteTimer);
-    const el = document.getElementById("note");
+    const el = noteBox?.isConnected ? noteBox : null;
     if (el) hideNote(el);
   });
 }

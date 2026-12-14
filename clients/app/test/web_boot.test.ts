@@ -81,6 +81,36 @@ describe("web boot", () => {
     });
   });
 
+  // A reload during a deploy can get this page from the new server and its
+  // entry script from the old one, which answers 404.
+  it("says the app didn't load when its entry script fails, and reloads on its own once a minute at most", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    sessionStorage.clear();
+    const script = readFileSync(join(process.cwd(), "../../crates/aquamarine-server/src/routes/web_boot.js"), "utf8");
+    const load = () => {
+      document.querySelectorAll("[role=alert], script").forEach((el) => el.remove());
+      new Function(script.replace("__BOOT__", JSON.stringify({ server: "https://s", token: "t", account: "a1", person: "u1" })))();
+      const entry = document.createElement("script");
+      entry.type = "module";
+      document.body.appendChild(entry);
+      entry.dispatchEvent(new Event("error"));
+      return document.querySelector("[role=alert]")?.textContent;
+    };
+
+    expect(load()).toBe("Aquamarine didn't finish loading.Reload");
+    expect(sessionStorage.getItem("chunk_reloaded_at")).toBe("1000000");
+
+    vi.setSystemTime(1_010_000);
+    expect(load()).toBe("Aquamarine didn't finish loading.Reload");
+    expect(sessionStorage.getItem("chunk_reloaded_at")).toBe("1000000");
+
+    vi.setSystemTime(1_070_000);
+    load();
+    expect(sessionStorage.getItem("chunk_reloaded_at")).toBe("1070000");
+    document.querySelectorAll("[role=alert], script").forEach((el) => el.remove());
+  });
+
   it("shows each flash message in turn, once", () => {
     vi.useFakeTimers();
     window.aquamarineFlash = [{ kind: "alert", message: "Declined." }, { kind: "notice", message: "Connected." }];

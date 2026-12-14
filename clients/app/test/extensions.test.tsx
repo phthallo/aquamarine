@@ -33,6 +33,7 @@ import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
 import { Extensions } from "../src/screens/settings/extensions";
+import { TrayQuestions } from "../src/screens/tray_questions";
 import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
@@ -191,6 +192,37 @@ describe("install, enable, disable, uninstall", () => {
     expect(store.read("ext:a1:word-count")).toBeNull();
   });
 
+  it("turns an extension on when Settings installs it, asking first only when it wants access", async () => {
+    const { host, store } = await workspace();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    const install = (name: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.textContent?.startsWith(name))!.querySelector<HTMLButtonElement>("button")!;
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text);
+    try {
+      await vi.waitFor(() => expect(install("Word count")?.textContent).toBe("Install"));
+      install("Word count").click();
+      await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Install Word count?"));
+      expect(document.querySelector(".confirm")?.textContent).toContain("It asks to: read notes");
+      expect(host.states()).toEqual([]);
+      dialogButton("Cancel")!.click();
+      await vi.waitFor(() => expect(document.querySelector(".confirm")).toBeNull());
+      expect(host.states()).toEqual([]);
+
+      install("Word count").click();
+      await vi.waitFor(() => expect(dialogButton("Install")).toBeTruthy());
+      dialogButton("Install")!.click();
+      await vi.waitFor(() => expect(host.states().find((s) => s.id === "word-count")).toMatchObject({ enabled: true }));
+
+      install("Recipes").click();
+      await vi.waitFor(() => expect(host.states().find((s) => s.id === "recipes")).toMatchObject({ enabled: true }));
+      expect(document.querySelector(".confirm")).toBeNull();
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
   it("lets a plain member neither install, enable nor uninstall an extension in Settings", async () => {
     const { host, store } = await workspace(undefined, { role: "member" });
     await host.install((await host.index())[0]);
@@ -211,6 +243,37 @@ describe("install, enable, disable, uninstall", () => {
     } finally {
       dispose();
       el.remove();
+    }
+  });
+
+  it("keeps an extension installed from Available in its place, marked Installed, until the section closes", async () => {
+    const { host, store } = await workspace();
+    const mount = () => {
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <Extensions store={store} />, el);
+      return { el, close: () => { dispose(); el.remove(); } };
+    };
+    const group = (el: HTMLElement) => [...el.querySelectorAll(".group")].find((g) => g.querySelector("h2")?.textContent === "Available")!;
+    const available = (el: HTMLElement) => [...group(el).querySelectorAll(".row label")].map((l) => l.firstChild?.textContent);
+    const first = mount();
+    try {
+      const names = await vi.waitFor(() => { const n = available(first.el); if (!n.includes("Recipes")) throw new Error("not shown yet"); return n; });
+      const row = [...group(first.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Recipes")!;
+      [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Install")!.click();
+      await vi.waitFor(() => expect(host.states().map((s) => s.id)).toContain("recipes"));
+      await vi.waitFor(() => expect(row.textContent).toContain("Installed"));
+      expect(available(first.el)).toEqual(names);
+      expect(row.querySelector("button")).toBeNull();
+    } finally {
+      first.close();
+    }
+    const second = mount();
+    try {
+      await vi.waitFor(() => expect(available(second.el).length).toBeGreaterThan(0));
+      expect(available(second.el)).not.toContain("Recipes");
+    } finally {
+      second.close();
     }
   });
 
@@ -769,6 +832,95 @@ describe("the aquamarine object", () => {
     expect(again.states()).toEqual([]);
   });
 
+  describe("Personal's questions in Today's tray", () => {
+    const day = (d: number) => new Date(2026, 10, d, 9);
+    // A fresh launch of the app on the same device and workspace.
+    const launch = async (store: Store) => { const h = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }); await h.load(); return h; };
+    const asked = (store: Store, host: ExtensionHost) => host.trayRows(store.today!.date).map((r) => r.text);
+    async function personal(options: Record<string, unknown> = {}) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(day(3));
+      const made = await workspace(undefined, options);
+      await made.host.install((await made.host.index()).find((e) => e.id === "personal")!);
+      await made.host.enable("personal", false, "none");
+      return made;
+    }
+    afterEach(() => vi.useRealTimers());
+
+    it("asks one a day, and appends each answer to the memory note under its heading", async () => {
+      const { server, store } = await personal({ pages: [{ id: uuid(1), title: "memory", body: "I like tea.", updated_at: "2026-11-01T10:00:00Z" }] });
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <TrayQuestions store={store} />, el);
+      const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+      try {
+        await vi.waitFor(() => expect(el.querySelector(".tray-question p")?.textContent).toBe("Who are the people you see or talk to most?"));
+        button("Answer").click();
+        const box = await vi.waitFor(() => { const t = el.querySelector("textarea"); if (!t) throw new Error("no box"); return t; });
+        expect(box.placeholder).toBe("Sam, my sister; Ana from work");
+        fireEvent.input(box, { target: { value: "Sam, my sister" } });
+        button("Save").click();
+        await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("I like tea.\n\n## People who matter\n\nSam, my sister\n"));
+        await vi.waitFor(() => expect(el.querySelector(".tray-question")).toBeNull());
+      } finally {
+        dispose();
+        el.remove();
+      }
+
+      const again = await launch(store);
+      await settle();
+      expect(asked(store, again)).toEqual([]);
+      vi.setSystemTime(day(4));
+      const tomorrow = await launch(store);
+      await vi.waitFor(() => expect(asked(store, tomorrow)).toEqual(["What city or town do you live in?"]));
+    });
+
+    it("after the first week asks one a week", async () => {
+      const { store, host } = await personal();
+      await vi.waitFor(() => expect(asked(store, host)).toHaveLength(1));
+      store.write("ext_settings:a1:personal", JSON.stringify({ questions: { first: "2026-11-01", shown: "2026-11-10", answered: ["people"], answeredOn: "2026-11-10" } }));
+      vi.setSystemTime(day(16));
+      const early = await launch(store);
+      await settle();
+      expect(asked(store, early)).toEqual([]);
+      vi.setSystemTime(day(17));
+      const due = await launch(store);
+      await vi.waitFor(() => expect(asked(store, due)).toEqual(["What city or town do you live in?"]));
+    });
+
+    it("hides a question for the day after Not now, and for good after two in a row or Stop asking", async () => {
+      const { store, host } = await personal();
+      await vi.waitFor(() => expect(asked(store, host)).toHaveLength(1));
+      host.trayNotNow("personal", "people", store.today!.date);
+      expect(asked(store, host)).toEqual([]);
+      vi.setSystemTime(day(4));
+      const next = await launch(store);
+      await vi.waitFor(() => expect(next.trayRows("2026-11-04").map((r) => r.id)).toEqual(["people"]));
+      next.trayNotNow("personal", "people", "2026-11-04");
+      vi.setSystemTime(day(5));
+      const later = await launch(store);
+      await settle();
+      await settle();
+      expect(later.trayRows("2026-11-05")).toEqual([]);
+
+      const other = await personal();
+      await vi.waitFor(() => expect(asked(other.store, other.host)).toHaveLength(1));
+      other.host.trayStop("personal");
+      expect(asked(other.store, other.host)).toEqual([]);
+    });
+
+    it("asks nothing in a workspace with more than one member", async () => {
+      const { store, host } = await personal({ members: [
+        { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" },
+        { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-01T10:00:00Z" }
+      ] });
+      await vi.waitFor(() => expect(store.read("ext_settings:a1:personal")).toContain("shown"));
+      await settle();
+      await settle();
+      expect(asked(store, host)).toEqual([]);
+    });
+  });
+
   it("draws nothing for an icon name it does not know, including object built-ins", () => {
     const root = document.createElement("div");
     root.innerHTML = sanitizeWidget('<span data-icon="__proto__"></span><span data-icon="toString"></span><span data-icon="nope"></span>');
@@ -1104,7 +1256,7 @@ describe("end-to-end encrypted collections", () => {
     expect(reopened).toMatchObject({ title: "Lunch", record_refs: ["people/ada-1", "recipes/soup"] });
   });
 
-  it("keeps the event sheet open with the reason when this device has no key for encrypted events", async () => {
+  it("keeps a new event this device has no key for as waiting for the key, and sends nothing", async () => {
     const { server, store } = await workspace();
     await keysFor(store).ready(true, true);
     server.state.encrypted[CORE] = { calendar_events: 1 };
@@ -1117,17 +1269,18 @@ describe("end-to-end encrypted collections", () => {
     const title = form.querySelector<HTMLInputElement>("#event-title")!;
     title.value = "Dinner";
     title.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    // Said before anything is typed.
+    await vi.waitFor(() => expect(form.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* calendar events/));
     form.requestSubmit();
 
-    await vi.waitFor(() => expect(form.querySelector("[role=alert]")?.textContent).toMatch(/doesn't have the key .* calendar events/));
-    expect(closed).toBe(false);
-    expect(store.outbox).toEqual([]);
-    expect(server.state.requests.slice(from).some((r) => r.method === "POST" && r.path.endsWith("/calendar_events"))).toBe(false);
-    document.querySelector<HTMLAnchorElement>(".form-error a")!.click();
     await vi.waitFor(() => expect(closed).toBe(true));
+    const [made] = store.outbox;
+    expect(made).toMatchObject({ kind: "event.create", attrs: { title: "Dinner" } });
+    await vi.waitFor(() => expect(store.eventNotSent((made as { id: string }).id)).toBe("waiting for this device's key"));
+    expect(server.state.requests.slice(from).some((r) => r.method === "POST" && r.path.endsWith("/calendar_events"))).toBe(false);
   });
 
-  it("keeps a new note in the editor with the reason when this device has no key for encrypted notes", async () => {
+  it("keeps a new note this device has no key for as waiting for the key, and sends nothing", async () => {
     const { server, store } = await workspace();
     await keysFor(store).ready(true, true);
     server.state.encrypted[CORE] = { pages: 1 };
@@ -1141,19 +1294,8 @@ describe("end-to-end encrypted collections", () => {
     title.value = "Groceries";
     title.dispatchEvent(new InputEvent("input", { bubbles: true }));
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
-    await vi.waitFor(() => expect(screen.el.querySelector(".save-state")?.textContent).toBe("Not saved"));
-
-    // Closing the window asks first, and queues nothing.
-    title.value = "Groceries and milk";
-    title.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    const leaving = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(leaving);
-    expect(leaving.defaultPrevented).toBe(true);
-    window.dispatchEvent(new Event("pagehide"));
-    await vi.waitFor(() => expect(screen.el.querySelector(".save-state")?.textContent).toBe("Not saved"));
-    expect(title.value).toBe("Groceries and milk");
-    expect(store.outbox).toEqual([]);
-    expect([...store.pages.values()].some((p) => p.title === "Groceries")).toBe(false);
+    await vi.waitFor(() => expect(screen.el.querySelector(".draft-notice")?.textContent).toContain("Not saved: waiting for this device's key"));
+    expect([...store.pages.values()].some((p) => p.title === "Groceries")).toBe(true);
     expect(server.state.requests.slice(from).some((r) => r.method === "POST")).toBe(false);
     screen.dispose!();
   });
@@ -1622,6 +1764,45 @@ describe("end-to-end encrypted note bodies", () => {
 });
 
 describe("extension tabs", () => {
+  it("fills the new recipe form from a web page, each ingredient under the first step that names it", async () => {
+    // Ingredient lines and steps as pages write them, and the ingredients each step should get.
+    const cases: [string[], string[], string[][]][] = [
+      [["1 cup all-purpose flour", "2 large eggs", "1 cup milk"], ["Whisk the flour.", "Beat in the egg and milk."], [["1 cup all-purpose flour"], ["2 large eggs", "1 cup milk"]]],
+      [["2 Tomatoes, chopped", "1 tsp salt"], ["Preheat the oven.", "Roast the tomato with SALT."], [[], ["2 Tomatoes, chopped", "1 tsp salt"]]],
+      [["½ cup sugar", "a pinch of nutmeg"], ["Stir everything.", "Add sugar."], [[], ["a pinch of nutmeg", "½ cup sugar"]]],
+      [["2 cups black beans", "1 tsp black pepper"], ["Rinse the beans.", "Season with pepper."], [["2 cups black beans"], ["1 tsp black pepper"]]],
+      [["3 eggs"], [], [["3 eggs"]]]
+    ];
+    const page = (n: number) => `https://cook.example/${n}`;
+    const webRecipes = Object.fromEntries(cases.map(([ingredients, steps], n) => [page(n), {
+      name: "Pancakes", description: null, servings: 4, servings_unit: "pancakes", prep_minutes: 5, cook_minutes: null, ingredients, steps, source_url: page(n)
+    }]));
+    const { host, server } = await community("recipes", undefined, { webRecipes });
+    const lines = (v: unknown) => [v ?? []].flat().map((text) => String(text).split("\n").filter(Boolean));
+    // The Import button, or Enter in the address field, which presses the hidden Save.
+    const importing = async (url: string, op: string, name = "") => {
+      const blank = submitted(await host.renderView("recipes", "recipes", "new"), op);
+      await host.viewAction("recipes", "recipes", "save", { ...blank, recipe_name: name, import_url: url }, "new");
+      return host.renderView("recipes", "recipes", "new");
+    };
+    for (const [n, [, steps, want]] of cases.entries()) {
+      const form = submitted(await importing(` ${page(n)} `, n % 2 ? "save" : "import"), "save");
+      expect([form.recipe_name, form.servings, form.servings_unit, form.prep_minutes, form.cook_minutes, form.source_url]).toEqual(["Pancakes", "4", "pancakes", "5", "", page(n)]);
+      expect([form.step_instruction].flat()).toEqual(steps.length ? steps : [""]);
+      expect(lines(form.step_ingredients)).toEqual(want);
+    }
+
+    const id = (await host.viewAction("recipes", "recipes", "save", submitted(await importing(page(0), "import"), "save"), "new")).path;
+    expect(server.state.records.find((r: any) => r.id === id)?.data).toMatchObject({
+      name: "Pancakes", source_url: page(0), steps: [{ instruction: "Whisk the flour.", ingredients: [{ amount: 1, unit: "cup", food: "all-purpose flour" }] }, { instruction: "Beat in the egg and milk." }]
+    });
+
+    // A page without recipe data keeps what was typed, the address included.
+    const refused = await importing("https://cook.example/blog", "import", "Crepes");
+    expect(refused).toContain("This page has no recipe the app can read.");
+    expect(submitted(refused, "save")).toMatchObject({ recipe_name: "Crepes", import_url: "https://cook.example/blog" });
+  });
+
   it("registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", async () => {
     const { host, server, store } = await community("recipes");
     expect(server.state.extensions.recipes).toMatchObject({ name: "Recipes", collections: { recipes: { schema: { required: ["name", "steps"] } } } });

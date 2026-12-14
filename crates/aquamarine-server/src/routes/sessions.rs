@@ -690,9 +690,10 @@ pub(crate) async fn accounts_of(
     user: &str,
 ) -> Result<Vec<AccountRef>, ApiError> {
     let user = Uuid::parse_str(user).map_err(|_| ApiError::not_found())?;
-    let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
-        "SELECT a.id, a.name, a.onboarded_at IS NOT NULL AS onboarded FROM accounts a \
-         JOIN memberships m ON m.account_id = a.id \
+    let rows: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
+        "SELECT a.id, a.name, a.onboarded_at IS NOT NULL AS onboarded, \
+         a.onboarded_at IS NOT NULL AND coalesce(m.setup->'done' = 'false'::jsonb, false) \
+         FROM accounts a JOIN memberships m ON m.account_id = a.id \
          WHERE m.user_id = $1 ORDER BY a.created_at",
     )
     .bind(user)
@@ -700,10 +701,11 @@ pub(crate) async fn accounts_of(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, onboarded)| AccountRef {
+        .map(|(id, name, onboarded, setup_pending)| AccountRef {
             id: id.to_string(),
             name,
             onboarded,
+            setup_pending,
         })
         .collect())
 }
