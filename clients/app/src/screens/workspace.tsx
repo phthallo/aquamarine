@@ -601,8 +601,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               in place of the old widget. */}
           <div class="drop-overlay" hidden />
           <Show when={widget()} keyed>{(w) => {
-            const def = widgetByKind(w.kind);
-            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>;
+            // Read again on each store change: an extension registers its
+            // widgets once it has started, which can be after this pane drew.
+            const component = createMemo(() => (s(), widgetByKind(w.kind)?.component));
+            return <Show when={component()} keyed fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(c) =>
+              <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} />}</Show>;
           }}</Show>
         </div>
       </section>
