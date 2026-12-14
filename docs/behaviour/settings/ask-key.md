@@ -2,7 +2,7 @@
 
 ## Summary
 
-The row "Anthropic API key", on the "Search answers" subpage of the "Models and tools" tab of Settings (the line "These use their own Anthropic key, apart from your models." heads it), stores the key that lets the workspace answer questions about its notes. The key is saved on the server, encrypted, and is never sent back to the app: the row shows only the last four characters. The switch "Answer questions typed on the Search page" and the field "Model" above it are workspace preferences, described in [preferences](preferences.md). Asking questions is in [ask](../search/ask.md).
+The row "Anthropic API key", on the "Search answers" subpage of the "Models and tools" tab of Settings (the line "A workspace setting for every member, on an Anthropic key the workspace shares. Your models under "Models" are only yours." heads it), stores the key that lets the workspace answer questions about its notes. The key is saved on the server, encrypted, and is never sent back to the app: the row shows only the last four characters. The switch "Answer questions typed on the Search page" and the field "Model" above it are workspace preferences, described in [preferences](preferences.md). Asking questions is in [ask](../search/ask.md).
 
 Unlike preferences, the key goes straight to the server and waits for its answer; it is not queued. The key belongs to the workspace: every member's questions use it. Only the owner and admins can change it; a plain member sees the group greyed out.
 

@@ -385,7 +385,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
   const [model, setModel] = createSignal(s().decision_model ?? "");
   const [key, setKey] = createSignal("");
   const set = () => s().decision_key_set || !!s().decision_base_url;
-  const hint = "Classifies paragraphs before your main model runs. Used in encrypted workspaces only when you allow AI there.";
+  const hint = "A small, fast model that classifies your notes and decides when to suggest, before your main model runs. Without one, your main model's provider does it. Used in encrypted workspaces only when you allow AI there.";
   const info = () => DECISION_FORMATS[format()];
   // The default endpoint needs a key; the user's own may not.
   const keyRequired = () => !s().decision_key_set && format() === "system_one" && !baseUrl().trim();
@@ -420,14 +420,14 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
   return (
     <div class="group">
       <h2>Decision model</h2>
+      <p class="group-hint">{hint}</p>
       <Show when={set() && !editing()} fallback={
         <Show when={editing()} fallback={
-          <Row label="No decision model" hint={hint}>
+          <Row label="No decision model" hint={null}>
             <Button size="sm" variant="outline" onClick={edit}>Set up decision model</Button>
           </Row>
         }>
           <form class="row block ai-form" onSubmit={save}>
-            <div class="hint">{hint}</div>
             <div class="ai-fields">
               <Field label="API format">
                 <select aria-label="API format" value={format()} onChange={(e) => setFormat(e.currentTarget.value as AiSettings["decision_format"])}>
@@ -452,7 +452,10 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
         </Show>
       }>
         <Row label={DECISION_FORMATS[s().decision_format].label} hint={summary()}>
-          <MoreMenu label="Decision model actions" actions={[{ label: "Edit", run: edit }, testAction(props.enabled, test), { label: "Remove", run: remove }]} />
+          <div class="row">
+            <Chip tone="ok">In use</Chip>
+            <MoreMenu label="Decision model actions" actions={[{ label: "Edit", run: edit }, testAction(props.enabled, test), { label: "Remove", run: remove }]} />
+          </div>
         </Row>
       </Show>
     </div>
@@ -496,10 +499,10 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
   return (
     <div class="group">
       <h2>Web search</h2>
+      <p class="group-hint">Lets models whose provider has no search built in look things up on the web. Any API in the same format works with its base URL.</p>
       <Show when={props.search && !editing() ? props.search : null} fallback={
         <AddForm label="Add web search" open={editing()} onOpen={edit}>
           <form class="row block ai-form" onSubmit={save}>
-            <div class="hint">For models whose provider has no search built in. Any API in the same format works with its base URL.</div>
             <div class="ai-fields">
               <Field label="Service">
                 <select id="ai-search-kind" value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiWebSearch["kind"])}>
@@ -519,7 +522,10 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
         </AddForm>
       }>{(s) => (
         <Row label={SEARCH_KINDS[s().kind].label} hint={hint(s())}>
-          <MoreMenu label="Web search actions" actions={[{ label: "Edit", run: edit }, testAction(props.enabled, test), { label: "Remove", run: remove }]} />
+          <div class="row">
+            <Chip tone="ok">In use</Chip>
+            <MoreMenu label="Web search actions" actions={[{ label: "Edit", run: edit }, testAction(props.enabled, test), { label: "Remove", run: remove }]} />
+          </div>
         </Row>
       )}</Show>
     </div>
@@ -635,7 +641,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
         <form class="row block ai-form" onSubmit={save}>
           <div>
             <div class="form-title">{editing() ? `Edit ${editing()!.name}` : "Add an MCP server"}</div>
-            <div class="hint">A streamable HTTP MCP server, such as Slack, Notion, Linear or GitHub. Its tools ask before each call until you allow them under Tools.</div>
+            <div class="hint">A connector URL from a service such as Slack, Notion, Linear or GitHub. Each of its tools asks before every call until you allow it with "Tools" on the server's row.</div>
           </div>
           <div class="ai-fields">
             <Field label="Name">
