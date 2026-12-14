@@ -599,3 +599,63 @@ describe("source formatting", () => {
     expect(run("see https://x.test", "https://x.test", insertLink).text).toBe("see [](https://x.test)");
   });
 });
+
+describe("typing Markdown in the rich editor", () => {
+  // Types `keys` at the end of `source` as the keyboard would: "\n" is
+  // Enter, "\t" Tab, anything else goes through the input rules.
+  function typed(keys: string, source = "") {
+    const parsed = fromMarkdown(source);
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "" }) });
+    view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+    const press = (key: string) => view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key })));
+    for (const ch of keys) {
+      if (ch === "\n") press("Enter");
+      else if (ch === "\t") press("Tab");
+      else type(view, ch);
+    }
+    const out = { markdown: toMarkdown(view.state.doc, parsed), doc: view.state.doc };
+    view.destroy();
+    return out;
+  }
+
+  it.each([
+    ["task after task", "- [ ] a\n- [ ] b", "- [ ] a\n- [ ] b\n"],
+    ["bullet after bullet", "- a\n- b", "- a\n- b\n"],
+    ["star after star", "* a\n* b", "* a\n* b\n"],
+    ["number after number", "1. a\n2. b", "1. a\n2. b\n"],
+    ["task after bullet", "- a\n- [ ] b", "- a\n- [ ] b\n"],
+    ["bullet after task", "- [ ] a\n- b", "- [ ] a\n- b\n"],
+    ["Tab to nest", "- a\n\t- b", "- a\n  - b\n"]
+  ])("takes a marker typed on a continued list item as that item's: %s", (_name, keys, markdown) => {
+    expect(typed(keys).markdown).toBe(markdown);
+  });
+
+  it.each([
+    ["tasks", "- [ ] a\n- [ ] b\n\nafter", "- [ ] a\n- [ ] b\n\nafter\n"],
+    ["a nested list, one level", "- a\n\t- b\n\nc", "- a\n  - b\n- c\n"]
+  ])("ends a list on Enter in an empty item after typed markers: %s", (_name, keys, markdown) => {
+    expect(typed(keys).markdown).toBe(markdown);
+  });
+
+  it("keeps a list loose when its source had blank lines between items", () => {
+    expect(typed("\nc", "- a\n\n- b\n").markdown).toBe("- a\n\n- b\n\n- c\n");
+  });
+
+  it.each([
+    ["a note", "See [[Daily notes]] now", "[[Daily notes]]"],
+    ["a label", "See [[Plan|the plan]] now", "[[Plan|the plan]]"],
+    ["a heading", "See [[Plan#Goals]] now", "[[Plan#Goals]]"],
+    ["an embed", "![[photo.png]] now", "![[photo.png]]"]
+  ])("makes a typed [[link]] a link: %s", (_name, keys, raw) => {
+    const { markdown, doc } = typed(keys);
+    const links: string[] = [];
+    doc.descendants((node) => { if (node.type === schema.nodes.wikilink) links.push(node.attrs.raw); });
+    expect(links).toEqual([raw]);
+    expect(markdown).toBe(`${keys}\n`);
+  });
+
+  it("writes the release checklist as typed", () => {
+    const keys = "Before shipping v0.2 on Friday 19 Dec:\n- [ ] merge the onboarding lazy chunk\n- [ ] check the bundle stays under 650 kB\n- [ ] ask Sam to try sign in on his phone\n\nSee [[Daily notes]] and the deploy check.";
+    expect(typed(keys).markdown).toBe("Before shipping v0.2 on Friday 19 Dec:\n\n- [ ] merge the onboarding lazy chunk\n- [ ] check the bundle stays under 650 kB\n- [ ] ask Sam to try sign in on his phone\n\nSee [[Daily notes]] and the deploy check.\n");
+  });
+});

@@ -783,7 +783,7 @@ describe("page", () => {
     // Link is the card's primary action.
     expect(q<HTMLButtonElement>(card, ".sg-actions button").textContent).toBe("Link");
     choose("Link");
-    expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the [Weekly review](aquamarine:aquamarine/task-t9).\n");
+    expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the [weekly review](aquamarine:aquamarine/task-t9).\n");
     // Undo after the paragraph puts the words back.
     const undo = await vi.waitFor(() => {
       const line = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent?.startsWith("Linked"));
@@ -829,10 +829,11 @@ describe("page", () => {
 
   const LEAD_IN_LIST = "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n";
 
-  async function writeLeadInList(tasks: Autonomy) {
+  const LEAD_IN_TITLES: Record<string, [string, string]> = { "- pay rent": ["Pay rent", ""], "- call the landlord friday": ["Call the landlord", "2026-11-27"], "- book flights": ["Book flights", ""] };
+
+  async function writeLeadInList(tasks: Autonomy, list = LEAD_IN_LIST, titles = LEAD_IN_TITLES) {
     const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
     server.me.user.ai_enabled = true;
-    const titles: Record<string, [string, string]> = { "- pay rent": ["Pay rent", ""], "- call the landlord friday": ["Call the landlord", "2026-11-27"], "- book flights": ["Book flights", ""] };
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
       if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
       const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
@@ -849,9 +850,23 @@ describe("page", () => {
     document.body.append(screen.el);
     await wait(20);
     await showMode(screen, "Source");
-    typeSource(screen.el, LEAD_IN_LIST);
+    typeSource(screen.el, list);
     return { server, screen };
   }
+
+  it("on Auto makes a task of every checklist item under a lead-in, each linked by the words as typed", async () => {
+    const list = "Written before today.\nrelease checklist:\n- [ ] merge the lazy chunk\n- [ ] check the bundle\n- [ ] ask Sam to try sign in\n";
+    const { server, screen } = await writeLeadInList("auto", list, { "- [ ] merge the lazy chunk": ["Merge the lazy chunk", ""] });
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(3), { timeout: 6000 });
+    const body = await vi.waitFor(() => {
+      const text = source(screen.el).state.doc.toString();
+      expect(text.match(/\]\(aquamarine:aquamarine\/task-/g)).toHaveLength(3);
+      return text;
+    });
+    for (const words of ["merge the lazy chunk", "check the bundle", "ask Sam to try sign in"]) expect(body).toContain(`- [ ] [${words}](aquamarine:aquamarine/task-`);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
 
   it("adds each task under one lead-in on Auto, with one Undo line for them all", async () => {
     const { server, screen } = await writeLeadInList("auto");
@@ -990,7 +1005,7 @@ describe("page", () => {
     const task = server.state.tasks[0] as { id: string; title: string; due_on: string };
     expect(task.title).toBe("Call the landlord");
     expect(new Date(`${task.due_on}T12:00`).getDay()).toBe(5);
-    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[Call the landlord](aquamarine:aquamarine/task-${task.id})\n`));
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[call the landlord on friday](aquamarine:aquamarine/task-${task.id})\n`));
     q<HTMLButtonElement>(line, ".suggest-line-action").click();
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
     expect(source(screen.el).state.doc.toString()).toBe("call the landlord on friday\n");
@@ -1017,7 +1032,7 @@ describe("page", () => {
     release();
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(1));
     const task = server.state.tasks[0] as { id: string };
-    await vi.waitFor(() => expect(server.state.pages[0].body).toBe(`[Call the landlord](aquamarine:aquamarine/task-${task.id})\n`));
+    await vi.waitFor(() => expect(server.state.pages[0].body).toBe(`[call the landlord on friday](aquamarine:aquamarine/task-${task.id})\n`));
     localStorage.clear();
   });
 
