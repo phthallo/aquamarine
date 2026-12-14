@@ -2052,6 +2052,8 @@ span.ai-due { cursor: default; line-height: 22px; }
    Mod+J and Tab still reach it. */
 .ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+/* The pill sits bottom right, over where a note's word count would be. */
+body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 /* Today's write box is under the pill at this width (set by the tray): the
    pill goes above the box's top edge. */
 body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
@@ -2100,6 +2102,7 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 
 /* Command box and its notice. */
 .ai-command { position: fixed; left: 50%; top: 12vh; z-index: var(--z-ai); transform: translateX(-50%); display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: 70vh; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 16px 40px rgba(0, 0, 0, 0.22)); }
+.ai-command-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ai) - 1); background: var(--scrim); }
 .ai-command > .ai-ask { font-size: var(--text-md); padding: 8px 10px; }
 .ai-command-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 8px; }
 .ai-receipt { position: fixed; left: 16px; bottom: 36px; z-index: var(--z-ai); display: flex; align-items: center; gap: 8px; max-width: min(480px, calc(100vw - 32px)); padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.16)); font-size: var(--text-sm); animation: ai-card-in 160ms var(--ease-out); }
