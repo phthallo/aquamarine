@@ -43,8 +43,11 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 
 describe("settings", () => {
   it("gives every preference a control on some tab or one of its subpages", async () => {
-    // Search answers on, as their model is offered only then.
-    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
+    // Search answers on, as their model is offered only then, and one
+    // connection, as the sync interval is shown only then.
+    const connection = { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: {} };
+    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true }, undefined,
+      { connections: [{ provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }] });
     // The web has no workspace folder, so that tab is named for its members.
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(SETTINGS_TABS.map((t) => (t === "Members and folder" ? "Members" : t)));
     const shown = new Set<string>();
@@ -565,6 +568,22 @@ describe("connections", () => {
     expect(onSynced).toHaveBeenCalledOnce();
     dispose();
     el.remove();
+  });
+
+  it("shows Sync every only once something is connected", async () => {
+    const shown = async (list: ReturnType<typeof connections>) => {
+      const server = fakeServer({ connections: list });
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      const el = document.body.appendChild(document.createElement("div"));
+      const dispose = render(() => <Connections store={store} />, el);
+      await tick();
+      const text = el.textContent;
+      dispose();
+      el.remove();
+      return text?.includes("Sync every");
+    };
+    expect(await shown(connections().map((p) => ({ ...p, connection: null })))).toBe(false);
+    expect(await shown(connections())).toBe(true);
   });
 
   it("re-reads the list each time the window gets focus back after Connect", async () => {
