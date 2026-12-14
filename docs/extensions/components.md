@@ -366,8 +366,8 @@ html`<label class="ext-field"><span>Related page</span>${aquamarine.ui.notePicke
 
 A text box that suggests the workspace's pages by title as the person
 types, and sends the chosen page's id as `page`. Options: `placeholder`,
-`required`. The extension sees only the id of the page the person picks;
-reading it needs `read:notes`.
+`required`, and `kind: "folder"` to offer only folders. The extension sees
+only the id of the page the person picks; reading it needs `read:notes`.
 
 ## ui.tagPicker
 

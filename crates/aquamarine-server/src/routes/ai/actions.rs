@@ -557,7 +557,7 @@ async fn decide_one<C: Controller>(
     }
 }
 
-const UNDO_KEPT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+pub(crate) const UNDO_KEPT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
 
 const STALE: &str = "The note changed since this edit was proposed. Check the changes again.";
 

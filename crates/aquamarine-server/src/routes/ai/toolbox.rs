@@ -93,6 +93,55 @@ pub(super) async fn seals_note(
             .is_some())
 }
 
+/// What a run is told when the note it creates has the title of a note
+/// already there, so that it adds to that note instead.
+pub(super) fn title_taken(title: &str) -> String {
+    format!("A note called \"{title}\" already exists. Add to it instead.")
+}
+
+/// The title an unattended run's new note must not share with an existing
+/// note: a workspace `notes_create` with a title that is not blank.
+fn new_note_title(tool: &Tool, unattended: bool, args: &Map<String, Value>) -> Option<String> {
+    if !unattended
+        || tool.name != "notes_create"
+        || tool.server.is_some()
+        || tool.extension.is_some()
+    {
+        return None;
+    }
+    let title = args.get("title").map(params::to_s).unwrap_or_default();
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_string())
+}
+
+/// Why an unattended run may not create this note: a note that is not in
+/// the trash already has its title, ignoring case. Where notes are
+/// end-to-end encrypted the server cannot read titles, and the app refuses
+/// it when it seals the note.
+pub(super) async fn duplicate_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tool: &Tool,
+    unattended: bool,
+    args: &Map<String, Value>,
+) -> Result<Option<String>, ApiError> {
+    let Some(title) = new_note_title(tool, unattended, args) else {
+        return Ok(None);
+    };
+    if seals_note(conn, account, &tool.name).await? {
+        return Ok(None);
+    }
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+         AND kind = 'page' AND lower(btrim(title)) = lower($2))",
+    )
+    .bind(account)
+    .bind(&title)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(taken.then(|| title_taken(&title)))
+}
+
 #[derive(Clone)]
 pub(super) struct Tool {
     pub(super) name: String,
@@ -1721,6 +1770,34 @@ mod tests {
         let all = allowed(&every);
         assert!(all.contains(&"search".to_string()));
         assert!(!all.iter().any(|n| n == "web_search" || n == "web_fetch"));
+    }
+
+    #[test]
+    fn only_an_unattended_runs_new_workspace_note_is_checked_for_a_taken_title() {
+        let tool = |name: &str| {
+            workspace::tools()
+                .into_iter()
+                .map(from_workspace)
+                .find(|t| t.name == name)
+                .unwrap()
+        };
+        let args = |title: &str| json!({ "title": title }).as_object().unwrap().clone();
+        let create = tool("notes_create");
+        assert_eq!(
+            new_note_title(&create, true, &args("  Health ")).as_deref(),
+            Some("Health")
+        );
+        // A chat's proposal is left to the member.
+        assert_eq!(new_note_title(&create, false, &args("Health")), None);
+        assert_eq!(new_note_title(&create, true, &args("   ")), None);
+        assert_eq!(
+            new_note_title(&tool("notes_append"), true, &args("Health")),
+            None
+        );
+        assert_eq!(
+            title_taken("Health"),
+            "A note called \"Health\" already exists. Add to it instead."
+        );
     }
 
     #[test]

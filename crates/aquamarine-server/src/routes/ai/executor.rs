@@ -1035,7 +1035,15 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
     else {
         return Ok(None);
     };
-    let Some(first) = stamped(conn, ws, table, record_type, &[id]).await?.pop() else {
+    // Undoing a created page removes it, so only an edit of its content
+    // stops that: moving it into a folder does not.
+    let content_only = undo.get("kind").and_then(Value::as_str) == Some("archive_page");
+    let first = if content_only {
+        stamped_content(conn, ws, id).await?
+    } else {
+        stamped(conn, ws, table, record_type, &[id]).await?.pop()
+    };
+    let Some(first) = first else {
         return Ok(None);
     };
     let mut records = vec![first];
@@ -1094,6 +1102,30 @@ async fn stamped(
             ]))
         })
         .collect()
+}
+
+/// `[id, edited_at.iso8601(6), tag_names]` for a page: what changes when its
+/// content does, leaving out its folder, position and `updated_at`.
+async fn stamped_content(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    id: Uuid,
+) -> Result<Option<Value>, sqlx::Error> {
+    let Some(row) = sqlx::query("SELECT edited_at FROM pages WHERE account_id = $1 AND id = $2")
+        .bind(ws.account_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let at: NaiveDateTime = row.try_get("edited_at")?;
+    let mut names = tags::names(conn, "Page", &[id]).await?;
+    Ok(Some(json!([
+        id.to_string(),
+        iso8601(at, ws.zone),
+        json!(names.remove(&id).unwrap_or_default().join(", ")),
+    ])))
 }
 
 /// `iso8601(6)` in the workspace's zone.

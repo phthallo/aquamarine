@@ -1,7 +1,8 @@
 // Personal: an index over the notes tagged "personal", grouped by their
 // frontmatter `category` into themes, years and projects, under the first
-// paragraph of the note titled "memory". Paths: "" (the index) and
-// "relationships" (the old relationships, to copy into People by hand).
+// paragraph of the note titled "memory". Paths: "" (the index),
+// "relationships" (the old relationships, to copy into People by hand) and
+// "settings" (the folder for new pages).
 const TAG = "personal";
 const SECTIONS = [["theme", "Themes"], ["year", "Years"], ["project", "Projects"]];
 const MEMORY = "memory";
@@ -117,73 +118,181 @@ function readParagraphs(notes) {
 // per-member "About me" goes here for a workspace with more than one member,
 // where the assistant skips the memory note; the SDK tells neither yet.
 function introduction(memory) {
-  if (!memory) return html`<p class="personal-lead"><button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`;
+  if (!memory) return html`<p class="ext-lede"><button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`;
   const read = paragraphOf(memory);
-  const long = read?.long ? html`<p class="personal-hint">The assistant reads the first 2,000 characters.</p>` : null;
-  return html`<button type="button" class="personal-lead personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button>${long}`;
+  const long = read?.long ? html`<p class="muted">The assistant reads the first 2,000 characters.</p>` : null;
+  return html`<p class="ext-lede"><button type="button" class="personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button></p>${long}`;
 }
 
-function row(note, compact) {
-  const title = html`<strong>${note.title || "Untitled"}</strong>`;
-  if (compact) return html`<li><button type="button" class="personal-row" data-note="${note.id}">${title}</button></li>`;
+// A page the last update changed has a dot until it is opened from here,
+// so its row opens it through an action that records the open.
+function row(note, unread) {
   const read = paragraphOf(note);
-  const date = note.updated_at ? ui.date(note.updated_at) : null;
   const para = read?.text ? html`<span class="personal-para">${read.text}</span>` : null;
-  return html`<li><button type="button" class="personal-row" data-note="${note.id}"><span class="personal-row-head">${title}${date}</span>${para}</button></li>`;
+  const title = html`<strong>${note.title || "Untitled"}</strong>`;
+  if (!unread.has(note.id)) return html`<li><button type="button" class="personal-row" data-note="${note.id}">${title}${para}</button></li>`;
+  const dot = html`<span class="personal-dot" title="Changed by the daily update"><span class="sr-only">changed by the daily update</span></span>`;
+  return html`<li><button type="button" class="personal-row" data-action="open_page" data-value="${note.id}"><span class="personal-row-head">${title}${dot}</span>${para}</button></li>`;
+}
+
+// The pages the last run changed that have not been opened from here since.
+function unreadPages(status, saved) {
+  const run = status?.last_run;
+  if (!run?.changed?.length) return new Set();
+  const opened = saved.opened?.run === run.id ? saved.opened.ids : [];
+  return new Set(run.changed.map((c) => c.note_id).filter((id) => !opened.includes(id)));
+}
+
+// Whether Update now may start a run. A second run started while one is due,
+// running or has changes waiting would write the same pages again.
+function updatable(status) {
+  return !!status?.enabled && !status.due && status.last_run?.status !== "running" && !status.waiting;
 }
 
 // The "Update Personal pages" workflow's state, from `workflows.status`.
-// `undefined` means the status could not be read, such as offline. Changes
-// its runs proposed that wait for the person add a second text button.
-function statusLine(status) {
+// `undefined` means the status could not be read, such as offline, and the
+// block is left out. Changes its runs proposed that wait for the person add
+// a text button.
+function updateStatus(status) {
   if (status === undefined) return null;
   const count = status?.waiting || 0;
   const waiting = count
     ? html` <button type="button" class="ext-link" data-action="review_changes">${count === 1 ? "1 change waiting" : `${count.toLocaleString()} changes waiting`}</button>`
     : "";
-  const line = (text, action, label) => html`<p class="personal-hint personal-status">${text} <button type="button" class="ext-link" data-action="${action}">${label}</button>${waiting}</p>`;
-  if (status === null) return line("Keep these pages updated from your notes.", "turn_on", "Turn on");
-  if (!status.enabled) return line("Paused.", "turn_on", "Resume");
+  const button = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
+  const block = (text, action = "") => html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">${text}${action}${waiting}</p></section>`;
+  if (status === null) {
+    return html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">Keep these pages updated from your notes.${button("turn_on", "Turn on")}</p><p class="muted">Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update.</p></section>`;
+  }
+  if (!status.enabled) return block("Paused.", button("turn_on", "Resume"));
   const last = status.last_run;
-  if (last?.status === "running") return html`<p class="personal-hint personal-status">Updating now.${waiting}</p>`;
-  if (status.due && status.runs_on === "device") return line("Runs the next time the app is open.", "update_now", "Update now");
-  if (last?.status === "failed") return line(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`, "update_now", "Update now");
-  if (last?.status === "cancelled") return line("The last update was stopped.", "update_now", "Update now");
-  if (last?.status === "done") return line(html`Updated ${ui.date(last.at, { relative: true })}.`, "update_now", "Update now");
-  return line("Updates once a day.", "update_now", "Update now");
+  if (last?.status === "running") return block("Updating now.");
+  if (status.due && status.runs_on === "device") return block("Runs the next time the app is open.");
+  if (last?.status === "failed") return block(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`);
+  if (last?.status === "cancelled") return block("The last update was stopped.");
+  if (last?.status === "done" && last.changed?.length) {
+    // The waiting link already opens the run's changes.
+    const links = [last.undoable && button("undo_run", "Undo"), !count && button("review_changes", "Show changes")].filter(Boolean);
+    return block(html`Changed ${plural(last.changed.length, "page")} ${ui.date(last.at, { relative: true })}.`, links.length === 2 ? html`${links[0]} ·${links[1]}` : links[0] || "");
+  }
+  if (last?.status === "done") return block(html`Updated ${ui.date(last.at, { relative: true })}.`);
+  return block("Updates once a day.");
 }
 
-function moveLines(old) {
+// "Undid 3 changes", or "Undid 2 of 3. Health was edited since."
+function undoToast(undone, failed) {
+  if (!failed.length) return undone ? `Undid ${plural(undone, "change")}` : "Nothing left to undo";
+  const titles = [...new Set(failed.map((f) => f.title || "A page"))].join(", ");
+  const why = failed.every((f) => /edited/i.test(f.reason))
+    ? `${titles} ${failed.length === 1 ? "was" : "were"} edited since.`
+    : `Not undone: ${titles}. ${failed[0].reason}`;
+  return `Undid ${undone.toLocaleString()} of ${(undone + failed.length).toLocaleString()}. ${why}`;
+}
+
+// The SDK reads only Personal's own records, so People's are reached by
+// opening People.
+function closePeople() {
+  return html`<section class="section personal-people"><h2>People close to you</h2><p>Set what someone is to you, such as sister, on their page in People. <button type="button" class="ext-link" data-action="close_people">Open People</button></p></section>`;
+}
+
+function moveNotice(old) {
   const pages = old.pages.length + old.briefing.length;
+  if (!pages && !old.relationships.length) return null;
   const failed = unmoved ? ` ${plural(unmoved, "page")} could not be moved last time.` : "";
-  const move = pages ? html`<p class="personal-hint">Move ${plural(pages, "old page")} into notes.${failed} <button type="button" class="ext-link" data-action="move">Move</button></p>` : null;
-  const copy = old.relationships.length ? html`<p class="personal-hint">${plural(old.relationships.length, "old relationship")} to copy into People. <button type="button" class="ext-link" data-go="relationships">Show</button></p>` : null;
-  return html`${move}${copy}`;
+  const move = pages ? html`Move ${plural(pages, "old page")} into notes.${failed} <button type="button" class="ext-link" data-action="move">Move</button>` : "";
+  const copy = old.relationships.length ? html`${pages ? " " : ""}${plural(old.relationships.length, "old relationship")} to copy into People. <button type="button" class="ext-link" data-go="relationships">Show</button>` : "";
+  return html`<p class="ext-notice">${move}${copy}</p>`;
 }
 
-function indexPage(notes, old, size, status) {
-  const compact = size === "compact";
+function indexPage(notes, old, status, unread) {
   const mine = notes.filter(isPage);
   const sections = SECTIONS.map(([id, label]) => [label, sorted(mine.filter((n) => categoryOf(n) === id), id)]).filter(([, of]) => of.length);
-  const menu = ui.overflowMenu([{ label: "New page", icon: "plus", action: "new_page", key: "n", primary: true, collapse: "never" }]);
   const memory = memoryNote(notes);
-  const lead = !sections.length && !memory
-    ? html`<p class="personal-lead">Notes tagged personal show here by theme, year and project. <button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`
-    : introduction(memory);
-  const groups = sections.map(([label, of]) => html`<section class="section"><h2>${label}</h2><ul class="personal-rows">${of.map((n) => row(n, compact))}</ul></section>`);
-  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>${statusLine(status)}${moveLines(old)}${lead}${groups}` +
-    html`<ul class="personal-rows personal-people"><li><button type="button" class="personal-row" data-action="close_people"><strong>People close to you</strong></button></li></ul>`;
+  const always = (label, action) => ({ label, action, collapse: "always" });
+  const menu = ui.overflowMenu([
+    { label: "New page", icon: "plus", action: "new_page", key: "n", primary: true, collapse: "never" },
+    ...(memory ? [] : [always("Write memory note", "write_memory")]),
+    ...(updatable(status) ? [always("Update now", "update_now")] : []),
+    // workflows.open needs the workflow set up.
+    ...(status ? [always("Daily update settings", "review_changes")] : []),
+    always("Folder for new pages", "folder_settings")
+  ]);
+  const groups = sections.length
+    ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
+    : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p><button type="button" class="btn" data-action="new_page">New page</button></div>`;
+  return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
+    html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople()}${updateStatus(status)}</aside></div>`;
 }
 
 function relationshipsPage(relationships) {
   const rows = relationships.map((r) => {
     const since = r.data.since ? `, since ${r.data.since}` : "";
     const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
-    return html`<li class="personal-copy"><p class="personal-row-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="personal-hint">${r.data.kind}${since}</p>${summary}</li>`;
+    return html`<li class="personal-copy"><p class="personal-copy-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="muted">${r.data.kind}${since}</p>${summary}</li>`;
   });
-  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="personal-hint">Nothing left to copy.</p>`;
+  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="muted">Nothing left to copy.</p>`;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Old relationships</h1></header>` +
-    html`<p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}`;
+    html`<div class="personal-page"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
+}
+
+// Folder for new pages ---------------------------------------------------------
+
+// The host's refusal of a parent that is deleted, archived or not a folder.
+const NOT_A_FOLDER = "That isn't a folder.";
+
+function notAFolder(e) {
+  return String(e?.message || e).includes(NOT_A_FOLDER);
+}
+
+// `settings.set` replaces every setting, so each write starts from the saved ones.
+async function saveSettings(changes) {
+  return aquamarine.settings.set({ ...(await aquamarine.settings.get()), ...changes });
+}
+
+// "ok", "removed" when it was deleted or archived, or "unknown" offline.
+async function folderState(id) {
+  try {
+    const page = await aquamarine.notes.get(id);
+    return page.kind === "folder" && !page.archived_at ? "ok" : "removed";
+  } catch (e) {
+    return /not found/i.test(String(e?.message || e)) ? "removed" : "unknown";
+  }
+}
+
+function settingsPage(folder, state) {
+  const removed = state === "removed";
+  const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
+  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Personal settings</h1></header>` +
+    html`<form class="ext-form personal-page" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
+    html`<small>Pages you or the daily update create go here. Existing pages stay where they are.</small>${problem}</label>` +
+    html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
+}
+
+function createdBy(run) {
+  return (run?.changed || []).filter((c) => c.created).map((c) => c.note_id);
+}
+
+let filing = null;
+
+// Moves the top-level pages tagged personal that the last run made into the
+// folder for new pages. It runs on this device, so it moves end-to-end
+// encrypted notes too. `filed` remembers what was moved for the run, so a
+// page moved back out stays out, and a change the device saves after the run
+// ended is still filed.
+function fileNewPages(notes, status) {
+  const run = status?.last_run;
+  if (filing || !run || run.status === "running") return filing;
+  filing = (async () => {
+    const saved = await aquamarine.settings.get();
+    if (!saved.folder) return;
+    const filed = saved.filed?.run === run.id ? saved.filed.ids : [];
+    const made = new Set(createdBy(run).filter((id) => !filed.includes(id)));
+    const moving = notes.filter((n) => made.has(n.id) && tagged(n) && !n.parent_id).map((n) => n.id);
+    if (!moving.length) return;
+    for (const id of moving) await aquamarine.notes.update(id, { parent_id: saved.folder });
+    await saveSettings({ filed: { run: run.id, ids: [...filed, ...moving] } });
+  })().catch(() => {}).finally(() => { filing = null; });
+  return filing;
 }
 
 // Conversion -----------------------------------------------------------------
@@ -265,23 +374,60 @@ aquamarine.views.register({
   id: "personal",
   name: "Personal",
   icon: "book",
-  async render({ path, size }) {
+  wide: true,
+  async render({ path }) {
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
+    if (path === "settings") {
+      const { folder } = await aquamarine.settings.get();
+      return settingsPage(folder || "", folder ? await folderState(folder) : "ok");
+    }
     // Offline, the index still lists the notes this device has synced.
     const none = { pages: [], relationships: [], briefing: [] };
-    const [notes, old, status] = await Promise.all([
+    const [notes, old, status, saved] = await Promise.all([
       aquamarine.notes.list(),
       oldRecords().catch(() => none),
-      aquamarine.workflows.status(WORKFLOW).catch(() => undefined)
+      aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
+      aquamarine.settings.get()
     ]);
-    await readParagraphs([memoryNote(notes), ...(size === "compact" ? [] : notes.filter(isPage))]);
-    return indexPage(notes, old, size, status);
+    fileNewPages(notes, status);
+    await readParagraphs([memoryNote(notes), ...notes.filter(isPage)]);
+    return indexPage(notes, old, status, unreadPages(status, saved));
   },
   async action(name, data) {
+    // A removed folder means no folder: the page goes at the top level.
     if (name === "new_page") {
-      const note = await aquamarine.notes.create({ title: "Untitled", body: `${frontmatter("theme")}\n` });
+      const page = { title: "Untitled", body: `${frontmatter("theme")}\n` };
+      const { folder } = await aquamarine.settings.get();
+      const note = await aquamarine.notes.create(folder ? { ...page, parent_id: folder } : page).catch((e) => {
+        if (folder && notAFolder(e)) return aquamarine.notes.create(page);
+        throw e;
+      });
       aquamarine.workspace.open(`page/${note.id}`);
       return;
+    }
+    if (name === "folder_settings") return { go: "settings" };
+    if (name === "save_settings") {
+      const folder = typeof data.folder === "string" && data.folder ? data.folder : null;
+      if (folder && (await folderState(folder)) !== "ok") throw new Error(NOT_A_FOLDER);
+      // Pages already made, the last run's too, stay where they are.
+      const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
+      await saveSettings({ folder, ...(run && { filed: { run: run.id, ids: createdBy(run) } }) });
+      return { go: "", toast: "Saved" };
+    }
+    if (name === "open_page" && data.value) {
+      const id = String(data.value);
+      const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
+      if (run) {
+        const saved = await aquamarine.settings.get();
+        const opened = saved.opened?.run === run.id ? saved.opened.ids : [];
+        if (!opened.includes(id)) await saveSettings({ opened: { run: run.id, ids: [...opened, id] } });
+      }
+      aquamarine.workspace.open(`page/${id}`);
+      return;
+    }
+    if (name === "undo_run") {
+      const { undone, failed } = await aquamarine.workflows.undoLast(WORKFLOW);
+      return { go: "", toast: undoToast(undone, failed) };
     }
     if (name === "write_memory") {
       const note = await aquamarine.notes.create({ title: MEMORY, body: "" });
