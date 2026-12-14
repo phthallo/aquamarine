@@ -67,6 +67,9 @@ pub struct DatePhrase {
     pub day: Option<DayKind>,
     /// The day was written with a typo ("fridy").
     pub typo: bool,
+    /// A weekday written before the date is not that date's ("Friday 19
+    /// Dec" when 19 Dec is a Saturday); the date is kept.
+    pub weekday_differs: bool,
 }
 
 /// What a rule reads from a match: the phrase without its place.
@@ -131,10 +134,10 @@ struct Rule {
     read: fn(&Match) -> Option<Read>,
 }
 
-const MONTHS: [&str; 12] = [
+pub(super) const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
-const MONTH_NAMES: &str = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+pub(super) const MONTH_NAMES: &str = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
 /// Day names with their short forms. "mon", "wed", "sat" and "sun" are also
 /// words, so they have a rule of their own.
 const DAY_NAMES: &str =
@@ -143,7 +146,7 @@ const PART_OF_DAY: &str = r"(?:[\t ]+(?:am|pm|morning|afternoon|evening|night))?
 /// Words before a day that make it a date: "on wed", "nxt sat", "b4 fri".
 const DAY_LEAD: &str = "on|next|nxt|this|by|due|before|b4|until|till";
 
-fn day_name(word: &str) -> Option<&'static str> {
+pub(super) fn day_name(word: &str) -> Option<&'static str> {
     let w = word.to_lowercase();
     let full = match w.as_str() {
         "tue" | "tues" => "tuesday",
@@ -624,6 +627,7 @@ pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -
                     end: read.end,
                     day: read.day,
                     typo: read.typo,
+                    weekday_differs: false,
                 });
             }
             if from > text.len() {
@@ -650,10 +654,30 @@ pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -
                 last.day = last.day.or(phrase.day);
                 last.typo = last.typo || phrase.typo;
             }
+            // "Saturday 19 Dec", "Sat, 19 Dec": one day.
+            Some(last)
+                if JOIN.is_match(&text[last.to..phrase.from])
+                    && weekday_then_date(last, &phrase) =>
+            {
+                last.weekday_differs =
+                    last.date.map(|d| d.weekday()) != phrase.date.map(|d| d.weekday());
+                last.to = phrase.to;
+                last.date = phrase.date;
+                last.day = phrase.day;
+                last.typo = last.typo || phrase.typo;
+            }
             _ => joined.push(phrase),
         }
     }
     joined
+}
+
+/// A weekday alone, then a date alone.
+fn weekday_then_date(a: &DatePhrase, b: &DatePhrase) -> bool {
+    a.day == Some(DayKind::Weekday)
+        && a.time.is_none()
+        && b.time.is_none()
+        && matches!(b.day, Some(DayKind::MonthDay | DayKind::Iso))
 }
 
 /// One names only a day and the other only a time.
@@ -977,5 +1001,36 @@ mod tests {
             ]
         );
         assert_eq!(read("gym friday and then call at 5pm").len(), 2);
+    }
+
+    #[test]
+    fn a_weekday_before_a_date_is_one_day_and_the_date_wins_when_they_differ() {
+        // 19 Dec 2026 is a Saturday.
+        for (text, phrase, differs) in [
+            ("Saturday 19 Dec at the boathouse", "Saturday 19 Dec", false),
+            ("Saturday, 19 Dec", "Saturday, 19 Dec", false),
+            ("saturday 19th december", "saturday 19th december", false),
+            ("Saturday 2026-12-19", "Saturday 2026-12-19", false),
+            ("Fri 19 Dec", "Fri 19 Dec", true),
+            ("Friday 19 Dec", "Friday 19 Dec", true),
+            ("fridy 19 Dec", "fridy 19 Dec", true),
+        ] {
+            let found = phrases(text, TUESDAY, None);
+            assert_eq!(found.len(), 1, "{text}: {found:?}");
+            let p = &found[0];
+            assert_eq!(&text[p.from..p.to], phrase, "{text}");
+            assert_eq!(
+                p.date.map(|d| d.to_string()).as_deref(),
+                Some("2026-12-19"),
+                "{text}"
+            );
+            assert_eq!(p.weekday_differs, differs, "{text}");
+        }
+        assert_eq!(
+            read("Saturday 19 Dec 3pm"),
+            one("Saturday 19 Dec 3pm", Some("2026-12-19"), Some("15:00"))
+        );
+        // Two days apart stay two.
+        assert_eq!(read("Saturday and 19 Dec").len(), 2);
     }
 }

@@ -76,6 +76,8 @@ function refOf(p: Payload) {
 export function draggable(payload: Payload | (() => Payload), label: string | (() => string), handle = false) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
+    // Routines are not records the AI reads, so they get their own attribute, for the right-click menu.
+    get "data-routine"() { const p = typeof payload === "function" ? payload() : payload; return p.type === "routine" ? p.routine_id : undefined; },
     // Links and images start a native drag on their own, which ends the
     // pointer events this drag runs on.
     ondragstart: (e: DragEvent) => e.preventDefault(),

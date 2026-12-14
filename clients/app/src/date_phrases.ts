@@ -1,4 +1,4 @@
-import init, { date_phrases } from "./wasm/aquamarine_wasm.js";
+import init, { daily_notes_on, date_phrases } from "./wasm/aquamarine_wasm.js";
 import wasmUrl from "./wasm/aquamarine_wasm_bg.wasm?url";
 import { isoDate } from "./format";
 
@@ -19,6 +19,9 @@ export interface DatePhrase {
   end?: string | null;
   // The rule that named the day, which decides how sure a match is.
   day: "relative" | "today" | "weekday" | "week" | "iso" | "month_day" | null;
+  // A weekday written before the date that is not the date's ("Friday 19
+  // Dec" when 19 Dec is a Saturday); `date` is the written date.
+  weekday_differs?: boolean;
 }
 
 // How a numeric date like 11/20 is read: the user's date format when it
@@ -35,4 +38,11 @@ export function dateOrder(format: string | null | undefined): DateOrder {
 // read as one. `today` is YYYY-MM-DD.
 export function datePhrases(text: string, today = isoDate(new Date()), order: DateOrder = null): DatePhrase[] {
   return JSON.parse(date_phrases(text, today, order ?? ""));
+}
+
+// The indexes of the `titles` that are daily notes (YYYY-MM-DD) on the date
+// a search names however it is written, "december" or "14/12", as the
+// server's search finds them.
+export function dailyNotesOn(query: string, titles: string[], order: DateOrder = null): number[] {
+  return [...daily_notes_on(query, order ?? "", titles.map((t) => t.replace(/\n/g, " ")).join("\n"))];
 }

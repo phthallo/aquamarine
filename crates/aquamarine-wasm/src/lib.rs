@@ -1,10 +1,11 @@
-//! The date phrase parser for clients/app/src/date_phrases.ts, the
+//! The date phrase parser for clients/app/src/date_phrases.ts, the dates
+//! a search names for clients/app/src/store.ts, the
 //! repeat rules for clients/app/src/recurrence.ts and the crash report
 //! scrub for clients/app/src/crash_report.ts. Notes are parsed on the
 //! device, so their text never goes to the server for this. Offsets in and
 //! out are UTF-16 code units, as JavaScript strings count.
 use aquamarine_core::api::crash;
-use aquamarine_core::dates::{DateOrder, DatePhrase, phrases};
+use aquamarine_core::dates::{DateOrder, DatePhrase, daily_title_matches, day_patterns, phrases};
 use aquamarine_core::recurrence::{Freq, Rule};
 use chrono::{NaiveDate, Weekday};
 use serde_json::{Value, json};
@@ -17,13 +18,8 @@ pub fn date_phrases(text: &str, today: &str, order: &str) -> String {
     let Ok(today) = NaiveDate::parse_from_str(today, "%Y-%m-%d") else {
         return "[]".into();
     };
-    let order = match order {
-        "mdy" => Some(DateOrder::MonthDay),
-        "dmy" => Some(DateOrder::DayMonth),
-        _ => None,
-    };
     let units = Utf16Offsets::new(text);
-    let found: Vec<Value> = phrases(text, today, order)
+    let found: Vec<Value> = phrases(text, today, DateOrder::of_format(order))
         .iter()
         .map(|p| to_json(p, &units))
         .collect();
@@ -41,6 +37,9 @@ fn to_json(p: &DatePhrase, units: &Utf16Offsets) -> Value {
     });
     if let Some(end) = p.end {
         out["end"] = json!(clock(end));
+    }
+    if p.weekday_differs {
+        out["weekday_differs"] = json!(true);
     }
     out
 }
@@ -183,6 +182,23 @@ pub fn crash_scrub(report: &str) -> String {
         Ok(report) => serde_json::to_string(&report).unwrap_or_default(),
         Err(why) => json!({ "error": why }).to_string(),
     }
+}
+
+/// Which of `titles`, one per line, are daily notes on the date `query`
+/// names however it is written (dates/search.rs), as their indexes.
+/// `order` is "mdy", "dmy" or empty.
+#[wasm_bindgen]
+pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
+    let patterns = day_patterns(query, DateOrder::of_format(order));
+    if patterns.is_empty() {
+        return Vec::new();
+    }
+    titles
+        .split('\n')
+        .zip(0..)
+        .filter(|(title, _)| daily_title_matches(title, &patterns))
+        .map(|(_, i)| i)
+        .collect()
 }
 
 fn day(text: &str) -> Option<NaiveDate> {

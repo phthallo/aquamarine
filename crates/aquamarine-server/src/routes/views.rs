@@ -3,6 +3,7 @@
 //! `ReportsController`, with `Day`, `Week` and `WeeklyReport`).
 use std::collections::HashMap;
 
+use aquamarine_core::dates::{self, DateOrder};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -575,6 +576,15 @@ pub(crate) fn title_rank(column: &str) -> String {
     )
 }
 
+/// `title_rank` for pages, with the daily notes `days` (a bound `uuid[]`,
+/// from `daily_notes_on`) ranked as titles that start with the query.
+pub(crate) fn page_rank(days: &str) -> String {
+    format!(
+        "LEAST({}, CASE WHEN id = ANY({days}) THEN 1 ELSE 3 END)",
+        title_rank("title")
+    )
+}
+
 /// The same order as `title_rank` for a title read in Rust.
 fn rank_of(title: &str, query: &str) -> u8 {
     let (title, query) = (title.to_lowercase(), query.to_lowercase());
@@ -707,6 +717,37 @@ pub(crate) async fn matching_records(
         .collect())
 }
 
+/// The daily notes, titled YYYY-MM-DD, on the date `query` names however it
+/// is written ("december", "14 dec", "14/12"), or none when it names no
+/// date. Sealed notes have no readable title here; the device finds those.
+pub(crate) async fn daily_notes_on(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    archive_clause: &str,
+    query: &str,
+    order: Option<DateOrder>,
+) -> Result<Vec<Uuid>, ApiError> {
+    let patterns = dates::day_patterns(query, order);
+    if patterns.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT id, title FROM pages WHERE account_id = $1 AND {archive_clause} \
+         AND kind = 'page' AND title ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$'"
+    ))
+    .bind(account_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let title: String = row.try_get("title")?;
+        if dates::daily_title_matches(&title, &patterns) {
+            ids.push(row.try_get("id")?);
+        }
+    }
+    Ok(ids)
+}
+
 /// `GET /search?q=`: pages, tasks, projects, routines, events and extension
 /// records matching the text and the filters, each section empty for a
 /// family the token cannot read. Blank text finds everything the filters
@@ -731,13 +772,23 @@ async fn search(
     let mut conn = state.pool.acquire().await?;
     let mut pages = Vec::new();
     if can_read(&ctx, Some("notes")) && filter.wants("pages", true, false) {
+        let days = daily_notes_on(
+            &mut conn,
+            ws.account_id,
+            filter.archive_clause(),
+            query,
+            tasks::date_order(&ctx.account.preferences),
+        )
+        .await?;
+        let on = if tag.is_some() { "$6" } else { "$5" };
         let sql = format!(
             "SELECT {} FROM pages WHERE account_id = $1 AND {} AND kind = 'page' \
-             AND (title ILIKE $2 OR body ILIKE $2){} ORDER BY {}, updated_at DESC LIMIT $3",
+             AND (title ILIKE $2 OR body ILIKE $2 OR id = ANY({on})){} \
+             ORDER BY {}, updated_at DESC LIMIT $3",
             records::PAGE_COLUMNS,
             filter.archive_clause(),
             filter.clauses("pages", "Page"),
-            title_rank("title")
+            page_rank(on)
         );
         let mut select = sqlx::query(&sql)
             .bind(ws.account_id)
@@ -747,6 +798,7 @@ async fn search(
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
+        select = select.bind(&days);
         let rows = select.fetch_all(&mut *conn).await?;
         pages = records::pages(&mut conn, ws.zone, &rows, false).await?;
         // The body stays out of search results; a line of it around the match goes in.

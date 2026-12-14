@@ -12,9 +12,11 @@ use regex::{Captures, Regex};
 use crate::typo::WEEKDAYS;
 
 mod phrases;
+mod search;
 
 pub use phrases::{DateOrder, DatePhrase, DayKind, phrases};
 use phrases::{possessive, weekday_from};
+pub use search::{DayPattern, daily_title_matches, day_patterns};
 
 /// Ruby's `\s` and `\d`, which are ASCII-only.
 const S: &str = r"[\t\n\x0B\x0C\r ]";

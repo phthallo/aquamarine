@@ -163,11 +163,26 @@ describe("calculator lines", () => {
     expect(shown("$10 + $5", { rates: null })).toBe("$15.00");
   });
 
-  it("offers the answer after a trailing =, and only for a sum", () => {
-    expect(calculate("25*18 =", opts())).toMatchObject({ ghost: true, value: { text: "450" } });
-    expect(calculate("5 km in mi=", opts())).toMatchObject({ ghost: true, value: { text: "3.11 mi" } });
-    expect(calculate("$4.50 =", opts())).toBeNull();
+  it.each([
+    ["25*18 =", "450"],
+    ["5 km in mi=", "3.11 mi"],
+    ["Total: 4 + 6 + 5 =", "15"],
+    ["Budget: 120 * 3 =", "360"],
+    ["Total 4 + 6 + 5 =", "15"],
+    ["rent: $1,200 * 12 =", "$14,400.00"],
+    ["Grand total: (2 + 3) * 4 =", "20"],
+    ["$4.50 =", null],
+    ["Total: $4.50 =", null],
+    ["today - 3 days =", "Sat 31 Oct"]
+  ])("offers the answer after a trailing =, after a label too, and only for a sum: %s", (line, answer) => {
+    const found = calculate(line, opts());
+    if (answer == null) expect(found).toBeNull();
+    else expect(found).toMatchObject({ ghost: true, value: { text: answer } });
+  });
+
+  it("works out a line without a trailing = only when the whole line is a sum", () => {
     expect(calculate("25*18", opts())).toMatchObject({ ghost: false });
+    expect(calculate("Total: 4 + 6 + 5", opts())).toBeNull();
   });
 
   it("keeps an amount on its own for totals without showing an answer", () => {

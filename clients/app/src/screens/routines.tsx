@@ -58,7 +58,10 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
     <>
       <header>
         <h1>Routines</h1>
-        <OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} />
+        {/* The empty state has its own New routine button. */}
+        <Show when={store().routineList.length}>
+          <OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} />
+        </Show>
       </header>
       <For each={store().routineList} fallback={
         <EmptyState title="No routines yet" action={<Button size="sm" variant="outline" onClick={() => routineEditor(props.store)}>New routine</Button>} />

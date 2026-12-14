@@ -17,6 +17,7 @@ import { calloutHeader, calloutType, isCalloutKind } from "../callout";
 // editor has no node for (tables, HTML) becomes a `raw` block that shows
 // rendered and is edited in source mode.
 
+const cellAlign = (value: string | null | undefined) => (value && /^(left|center|right)$/.test(value) ? value : "");
 const isMarker = (line: string | undefined, kind: Marker["kind"]): line is string => !!line && !line.includes("\n") && marker(line)?.kind === kind;
 const isPlainLine = (line: string) => !marker(line) && !FENCE.test(line);
 // Pasted HTML can carry any label; only one a footnote can have is kept.
@@ -75,6 +76,24 @@ const nodes = base.spec.nodes
     group: "block", atom: true, selectable: true, defining: true,
     attrs: { source: {} },
     toDOM: () => ["div", { class: "raw-block" }]
+  })
+  // A GFM table. The first row is the header row; `align` is a column's
+  // alignment, read from its header cell.
+  .addToEnd("table", {
+    group: "block", content: "table_row+", isolating: true,
+    toDOM: () => ["table", ["tbody", 0]],
+    parseDOM: [{ tag: "table" }]
+  })
+  .addToEnd("table_row", {
+    content: "table_cell+",
+    toDOM: () => ["tr", 0],
+    parseDOM: [{ tag: "tr" }]
+  })
+  .addToEnd("table_cell", {
+    content: "inline*", isolating: true,
+    attrs: { header: { default: false }, align: { default: "" } },
+    toDOM: (node) => [node.attrs.header ? "th" : "td", node.attrs.align ? { style: `text-align: ${node.attrs.align}` } : {}, 0],
+    parseDOM: ["th", "td"].map((tag) => ({ tag, getAttrs: (dom: HTMLElement) => ({ header: tag === "th", align: cellAlign(dom.style.textAlign) }) }))
   })
   // `> [!kind] title`. The kind is kept as written, `|metadata` included,
   // and the title as its Markdown source.
@@ -267,7 +286,13 @@ const parser = new MarkdownParser(schema, tokenizer, {
   wikilink: { node: "wikilink", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content }) },
   reference: { node: "reference", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content, ...tok.meta }) },
   footnote_ref: { node: "footnote_ref", noCloseToken: true, getAttrs: (tok: Token) => ({ label: tok.meta.label }) },
-  footnote_def: { block: "footnote_def", getAttrs: (tok: Token) => ({ label: tok.meta.label }) }
+  footnote_def: { block: "footnote_def", getAttrs: (tok: Token) => ({ label: tok.meta.label }) },
+  table: { block: "table" },
+  thead: { ignore: true },
+  tbody: { ignore: true },
+  tr: { block: "table_row" },
+  th: { block: "table_cell", getAttrs: (tok: Token) => ({ header: true, align: cellAlign(tok.attrGet("style")?.replace(/^text-align:\s*/, "")) }) },
+  td: { block: "table_cell", getAttrs: (tok: Token) => ({ align: cellAlign(tok.attrGet("style")?.replace(/^text-align:\s*/, "")) }) }
 });
 // Line breaks inside a paragraph stay line breaks, so an edited paragraph
 // keeps its lines. The parser has no option for this; its default handler
@@ -431,7 +456,12 @@ const serializer = new MarkdownSerializer({
     state.renderContent(node);
   },
   text(state, node) {
-    state.text(escape(node.text!, (state as unknown as { atBlockStart: boolean }).atBlockStart), false);
+    const text = escape(node.text!, (state as unknown as { atBlockStart: boolean }).atBlockStart);
+    state.text(inCell ? text.replace(/\|/g, "\\|").replace(/\n/g, " ") : text, false);
+  },
+  hard_break(state, node, parent, index) {
+    if (inCell) state.write(" ");
+    else defaultMarkdownSerializer.nodes.hard_break(state, node, parent, index);
   },
   wikilink(state, node) {
     state.write(node.attrs.raw);
@@ -449,6 +479,12 @@ const serializer = new MarkdownSerializer({
     writeLines(state, node.attrs.source);
     state.closeBlock(node);
   },
+  table(state, node) {
+    writeLines(state, tableText(node));
+    state.closeBlock(node);
+  },
+  table_row() {},
+  table_cell() {},
   callout(state, node) {
     const body = quoteLines(node);
     writeLines(state, `${titleLine(node)}${body ? `\n${body}` : ""}`);
@@ -472,6 +508,34 @@ const serializer = new MarkdownSerializer({
   strike: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
   highlight: { open: "==", close: "==", mixable: true, expelEnclosingWhitespace: true }
 });
+
+// A table cell's Markdown is one line, and a `|` in it would end the cell.
+let inCell = false;
+
+function cellText(cell: Node): string {
+  inCell = true;
+  try {
+    // Code is written without escapes, so its pipes are escaped here.
+    return serializer.serialize(schema.topNodeType.create(null, schema.nodes.paragraph.create(null, cell.content))).trim().replace(/(?<!\\)\|/g, "\\|");
+  } finally {
+    inCell = false;
+  }
+}
+
+// A table written fresh, its columns padded to line up in source mode.
+function tableText(table: Node): string {
+  const rows = table.children.map((row) => row.children.map(cellText));
+  const width = Math.max(...rows.map((r) => r.length));
+  const aligns = Array.from({ length: width }, (_, i) => (table.firstChild!.maybeChild(i)?.attrs.align as string) || "");
+  const sizes = aligns.map((_, i) => Math.max(3, ...rows.map((r) => (r[i] ?? "").length)));
+  const line = (cells: string[]) => `| ${sizes.map((size, i) => (cells[i] ?? "").padEnd(size)).join(" | ")} |`;
+  const rule = sizes.map((size, i) => {
+    const a = aligns[i];
+    const dashes = "-".repeat(size - (a === "center" ? 2 : a ? 1 : 0));
+    return a === "center" ? `:${dashes}:` : a === "left" ? `:${dashes}` : a === "right" ? `${dashes}:` : dashes;
+  });
+  return [line(rows[0]), `| ${rule.join(" | ")} |`, ...rows.slice(1).map(line)].join("\n");
+}
 
 // Escapes only what would otherwise change meaning, so `[!note]`, `#tags`,
 // `==highlights==` and HTML written as text survive an edit.
@@ -710,8 +774,8 @@ function quoteNodes(item: Item, lines: string[], parsed: Parsed, references: Ref
 function blockNodes({ tokens, at }: NonNullable<Item["token"]>, firstLine: string, source: string, references: References): Node[] {
   const raw = [schema.nodes.raw.create({ source })];
   const tok = tokens[at];
-  // Tables and HTML blocks have no rich node.
-  if (tok.type === "table_open" || tok.type === "html_block") return raw;
+  // HTML blocks have no rich node.
+  if (tok.type === "html_block") return raw;
   let header: Node["attrs"] | null = null;
   if (tok.type === "blockquote_open") {
     // Level 2 is a paragraph of this quote, not of a quote inside it.

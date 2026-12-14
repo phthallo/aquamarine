@@ -141,7 +141,7 @@ impl Ws {
 
 /// Only a date format the user chose says how they write 11/12; the
 /// default preference does not.
-fn date_order(preferences: &Value) -> Option<DateOrder> {
+pub(crate) fn date_order(preferences: &Value) -> Option<DateOrder> {
     preferences
         .get("date_format")
         .and_then(Value::as_str)

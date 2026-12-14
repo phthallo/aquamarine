@@ -129,10 +129,10 @@ describe("dragging a block of the page", () => {
   it.each<[string, Place, Place, string]>([
     ["the last block to the top", para("last"), start, page(LAST, INTRO, HEADING, LIST, CALLOUT, TABLE, LAYOUT)],
     ["the first block to the end", para("intro"), end, page(HEADING, LIST, CALLOUT, TABLE, LAYOUT, LAST, INTRO)],
-    ["a heading down", (d) => at(d, "heading"), (d) => after(d, "raw", "| a"), page(INTRO, LIST, CALLOUT, TABLE, HEADING, LAYOUT, LAST)],
+    ["a heading down", (d) => at(d, "heading"), (d) => after(d, "table"), page(INTRO, LIST, CALLOUT, TABLE, HEADING, LAYOUT, LAST)],
     ["a list up", (d) => at(d, "bullet_list"), start, page(LIST, INTRO, HEADING, CALLOUT, TABLE, LAYOUT, LAST)],
     ["a callout up", (d) => at(d, "callout", "body"), para("intro"), page(CALLOUT, INTRO, HEADING, LIST, TABLE, LAYOUT, LAST)],
-    ["a table to the end", (d) => at(d, "raw", "| a"), end, page(INTRO, HEADING, LIST, CALLOUT, LAYOUT, LAST, TABLE)],
+    ["a table to the end", (d) => at(d, "table"), end, page(INTRO, HEADING, LIST, CALLOUT, LAYOUT, LAST, TABLE)],
     ["a layout to the top", (d) => at(d, "columns"), start, page(LAYOUT, INTRO, HEADING, LIST, CALLOUT, TABLE, LAST)],
     ["a layout to the end", (d) => at(d, "columns"), end, page(INTRO, HEADING, LIST, CALLOUT, TABLE, LAST, LAYOUT)]
   ])("moves %s and changes nothing else", (_name, from, to, expected) => {

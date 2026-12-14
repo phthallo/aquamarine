@@ -29,7 +29,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **New routine.** The "New routine" button in the header of the Routines screen opens the editor with empty fields.
+- **New routine.** The "New routine" button in the header of the Routines screen opens the editor with empty fields. While there are no routines the header has no button, and the "New routine" button of the "No routines yet" message does the same.
 - **Edit.** Clicking a routine row (or pressing Enter or Space on it) opens the editor, titled "Routine", with its values. A row can be dragged: onto a pane or the Today dashboard it becomes a routine widget.
 - **Start.** The "Start" button on a row opens the routine and starts a run at once, without the Start view that other ways of opening a routine show ([routine runs](routine-runs.md#starting)). It is disabled when the routine has no steps. It does not open the editor.
 - **Restore.** Archived routines are listed under "Archived" with a count and a "Restore" button.

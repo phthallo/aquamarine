@@ -223,6 +223,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
           </nav>
           <nav aria-labelledby="site-foot-docs">
             <h2 id="site-foot-docs">Docs</h2>
+            <a href="/docs/using">Using Aquamarine</a>
             <a href="/docs">Overview</a>
             <a href="/docs/api">REST API</a>
             <a href="/docs/mcp">MCP server</a>

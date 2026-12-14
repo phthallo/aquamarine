@@ -311,7 +311,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                 <Show when={s().task_id && (subtasks().length || adding())}>
                   <div class="subtasks">
                     <For each={subtasks()}>{(sub) => (
-                      <div class={sub.status === "done" ? "task done" : "task"} tabIndex={-1} data-row onClick={() => toggleSubtask(sub)}>
+                      <div class={sub.status === "done" ? "task done" : "task"} tabIndex={-1} data-row data-ref={`task:${sub.id}`} onClick={() => toggleSubtask(sub)}>
                         <CheckButton done={sub.status === "done"} label={sub.title} disabled={busy()} onCheck={(e) => { e.stopPropagation(); toggleSubtask(sub); }} />
                         <span class="body">{sub.title}</span>
                       </div>
