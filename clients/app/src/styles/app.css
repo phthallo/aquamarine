@@ -3184,6 +3184,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .focus.run { max-height: none; }
 /* Not a block row: wrapping a column makes each item as tall as it is at its narrowest. */
 [data-tile="medium"] .settings .row:not(.block), [data-tile="compact"] .settings .row:not(.block) { flex-wrap: wrap; row-gap: 6px; }
+/* A control wrapped under a long hint keeps the right edge, as on the rows that fit. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:not(.block) > :nth-child(2):last-child { margin-left: auto; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
