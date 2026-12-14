@@ -2,6 +2,7 @@ import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./a
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
+import { dailyNotesOn, dateOrder } from "./date_phrases";
 import { addDays, weekTitle } from "./calendar";
 import { dayOf, validTimezone } from "./zone";
 import { CORE, forgetKeys, keysFor, loadedKeys, type Sealer } from "./collection_keys";
@@ -440,6 +441,20 @@ export class Store extends EventTarget {
   // Counts extension record changes from the feed, so an open extension tab
   // knows to render again.
   extensionRecordsVersion = 0;
+  // Above zero while an extension command or view action runs: record
+  // changes wait for the last one to end, so its writes render once.
+  private recordsHeld = 0;
+  private recordsWaiting = false;
+  holdRecords() { this.recordsHeld++; }
+  recordsWritten() { if (this.recordsHeld) this.recordsWaiting = true; }
+  // True when it moved extensionRecordsVersion on.
+  releaseRecords() {
+    this.recordsHeld = Math.max(0, this.recordsHeld - 1);
+    if (this.recordsHeld || !this.recordsWaiting) return false;
+    this.recordsWaiting = false;
+    this.extensionRecordsVersion++;
+    return true;
+  }
   // The last request failed to reach the server.
   offline = false;
   outbox: Entry[] = [];
@@ -1701,7 +1716,8 @@ export class Store extends EventTarget {
   apply(change: Change): boolean {
     const { type, record_id: id, record } = change;
     if (type === "ExtensionRecord") {
-      this.extensionRecordsVersion++;
+      if (this.recordsHeld) this.recordsWaiting = true;
+      else this.extensionRecordsVersion++;
       return false;
     }
     if (type === "Attachment") {
@@ -3716,7 +3732,15 @@ export class Store extends EventTarget {
     if (!(await this.encryptsPages())) return results;
     const found = new Set(results.pages.map((p) => p.id));
     const pages = [...results.pages, ...this.localSearch(query, filters).pages.filter((p) => !found.has(p.id))];
-    return { ...results, pages: pages.sort(byMatch(query.trim().toLowerCase())) };
+    return { ...results, pages: pages.sort(byMatch(query.trim().toLowerCase(), this.dailyNotesOn(query, pages))) };
+  }
+
+  // The ids of the `pages` that are daily notes on the date `query` names,
+  // as views.rs `daily_notes_on` finds them. Only a date format the user
+  // chose says how they write 3/4; the default does not.
+  private dailyNotesOn(query: string, pages: Page[]): Set<string> {
+    const order = dateOrder(this.me?.account?.preferences?.date_format as string | undefined);
+    return new Set(dailyNotesOn(query.trim(), pages.map((p) => p.title || ""), order).map((i) => pages[i].id));
   }
 
   // Every encrypted page body, decrypted onto this device so search and the
@@ -3744,9 +3768,11 @@ export class Store extends EventTarget {
     const q = query.trim().toLowerCase();
     const open = q === "" && anyFilter(filters);
     const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));
+    const notes = [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => passes(filters, "pages", p));
+    const days = this.dailyNotesOn(q, notes);
     return {
       query: query.trim(),
-      pages: [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)).sort(byMatch(q)),
+      pages: notes.filter((p) => hit(p.title, p.body) || days.has(p.id)).sort(byMatch(q, days)),
       tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)).sort(byMatch(q)),
       projects: [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p)),
       routines: [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r)),
@@ -4535,10 +4561,13 @@ function titleRank(title: string | null | undefined, q: string) {
   return 3;
 }
 
-// Best match first, then open tasks before done ones, then newest first.
-function byMatch(q: string) {
-  return (a: { title?: string; status?: string; updated_at?: string }, b: typeof a) =>
-    titleRank(a.title, q) - titleRank(b.title, q) || Number(a.status === "done") - Number(b.status === "done") || byRecent(a, b);
+// Best match first, then open tasks before done ones, then newest first. A
+// daily note in `days` (ids), on the date the query names, ranks as a title
+// that starts with the query, as views.rs `page_rank`.
+function byMatch(q: string, days: Set<string> = new Set()) {
+  const rank = (x: { id?: string; title?: string }) => Math.min(titleRank(x.title, q), x.id && days.has(x.id) ? 1 : 3);
+  return (a: { id?: string; title?: string; status?: string; updated_at?: string }, b: typeof a) =>
+    rank(a) - rank(b) || Number(a.status === "done") - Number(b.status === "done") || byRecent(a, b);
 }
 
 // Records from before kinds existed have none and are notes.

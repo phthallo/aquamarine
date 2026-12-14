@@ -1,6 +1,6 @@
 //! /me, onboarding, today, search, the week report and the change feed.
 use aquamarine_contract::{Body, Env, Outcome, Workspace};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Case, case, today};
 
@@ -32,6 +32,7 @@ pub const CASES: &[Case] = &[
     case("workspace/search-trims-to-scopes", search_scoped),
     case("workspace/search-filters", search_filters),
     case("workspace/search-order", search_order),
+    case("workspace/search-dates", search_dates),
     case(
         "workspace/search-events-and-records",
         search_events_and_records,
@@ -918,6 +919,70 @@ fn search_order(env: &Env) -> Outcome {
             "done task placed: {:?}",
             resp.pluck("/tasks", "title")
         ));
+    }
+    Ok(())
+}
+
+/// A query that names a date, however it is written, finds the daily notes
+/// on it, which rank with titles that start with the query. The table of
+/// ways to write one is in aquamarine-core's dates/search_cases.json; this
+/// checks the server reads it, the date format preference included.
+fn search_dates(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for title in [
+        "2026-12-03",
+        "2026-12-14",
+        "2025-12-14",
+        "2026-04-03",
+        "2026-03-04",
+    ] {
+        ws.create("/pages", json!({ "title": title, "body": "" }))?;
+    }
+    ws.create(
+        "/pages",
+        json!({ "title": "Gifts", "body": "Wrap them in December" }),
+    )?;
+    ws.create("/pages", json!({ "title": "December plans", "body": "" }))?;
+    let titles = |query: &str| -> Result<Vec<Value>, String> {
+        Ok(ws
+            .get(&format!("/search?q={query}"))?
+            .pluck("/pages", "title"))
+    };
+    let expect = |query: &str, want: Vec<Value>| -> Outcome {
+        let got = titles(query)?;
+        let (mut a, mut b) = (got.clone(), want);
+        a.sort_by_key(Value::to_string);
+        b.sort_by_key(Value::to_string);
+        if a != b {
+            return Err(format!("q={query}: {got:?}"));
+        }
+        Ok(())
+    };
+    // Daily notes rank with "December plans", above a body match.
+    let december = titles("december")?;
+    if december.last() != Some(&json!("Gifts")) || december.len() != 5 {
+        return Err(format!("q=december: {december:?}"));
+    }
+    expect(
+        "Decmber%202026",
+        vec![json!("2026-12-03"), json!("2026-12-14")],
+    )?;
+    expect("14%20dec", vec![json!("2026-12-14"), json!("2025-12-14")])?;
+    expect("14%2F12", vec![json!("2026-12-14"), json!("2025-12-14")])?;
+    expect("2026-12", vec![json!("2026-12-03"), json!("2026-12-14")])?;
+    expect("monday", vec![json!("2026-12-14")])?;
+    expect("may", vec![])?;
+    // 3/4 reads both ways until the user picks a date format.
+    expect("3%2F4", vec![json!("2026-04-03"), json!("2026-03-04")])?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "date_format": "month_day" } }),
+    )?;
+    expect("3%2F4", vec![json!("2026-03-04")])?;
+    // A filter still applies to them.
+    let tagged = ws.get("/search?q=december&tag=home")?;
+    if !tagged.pluck("/pages", "title").is_empty() {
+        return Err("a tag filter let untagged daily notes through".into());
     }
     Ok(())
 }

@@ -998,6 +998,22 @@ describe("end-to-end encrypted collections", () => {
     return ids;
   }
 
+  it("never keeps a render of an encrypted collection's tab", async () => {
+    const { server, store } = await community("recipes");
+    await encryptedNotes(server, store, [{ ...BANANA_BREAD }], "recipes", "recipes");
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const open = () => { const screen = extensionViewScreen(store, nav, viewRoute("recipes", "recipes")); document.body.append(screen.el); return screen; };
+    const first = open();
+    for (let i = 0; i < 5; i++) await settle();
+    expect(first.el.textContent).not.toContain("Loading");
+    first.dispose?.();
+    first.el.remove();
+    const again = open();
+    expect(again.el.textContent).toContain("Loading");
+    again.dispose?.();
+    again.el.remove();
+  });
+
   it("keeps an extension that reads encrypted notes from writing plain tasks", async () => {
     const reader = await running("", ["read:notes", "write:tasks"]);
     const writer = await running("", ["write:tasks"]);
@@ -2338,6 +2354,42 @@ describe("extension tabs", () => {
     expect(reads()).toBeGreaterThan(before);
     screen.dispose?.();
     screen.el.remove();
+  });
+
+  it("shows a tab opened again with its last render while the new one loads", async () => {
+    const { host, store } = await community("recipes");
+    await host.viewAction("recipes", "recipes", "save", { ...BANANA_BREAD }, "new");
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const open = () => { const screen = extensionViewScreen(store, nav, viewRoute("recipes", "recipes")); document.body.append(screen.el); return screen; };
+    const close = (screen: ReturnType<typeof open>) => { screen.dispose?.(); screen.el.remove(); };
+
+    const first = open();
+    expect(first.el.textContent).toContain("Loading");
+    for (let i = 0; i < 5; i++) await settle();
+    expect(first.el.textContent).not.toContain("Loading");
+    close(first);
+
+    const again = open();
+    expect(again.el.textContent).not.toContain("Loading");
+    close(again);
+    // An update starts the extension again, with nothing kept from before.
+    await host.disable("recipes");
+    await host.enable("recipes");
+    await settle();
+    const restarted = open();
+    expect(restarted.el.textContent).toContain("Loading");
+    close(restarted);
+  });
+
+  it("moves the records version once for an action, however many records it writes", async () => {
+    const { host, store } = await community("recipes");
+    const before = store.extensionRecordsVersion;
+    const action = host.viewAction("recipes", "recipes", "save", { ...BANANA_BREAD }, "new");
+    // Changes from the feed while it runs wait for it.
+    store.apply({ type: "ExtensionRecord", record_id: uuid(1), record: null } as any);
+    expect(store.extensionRecordsVersion).toBe(before);
+    await action;
+    expect(store.extensionRecordsVersion).toBe(before + 1);
   });
 });
 

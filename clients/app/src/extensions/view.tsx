@@ -78,6 +78,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const entry = () => (store(), host()?.viewEntry(props.extensionId, props.viewId) || null);
   let generation = 0;
   let shown = 0;
+  let shownPath: string | null = null;
   let body: HTMLDivElement | undefined;
   let slot: HTMLDivElement | undefined;
   const size = useTileSize(() => body);
@@ -91,10 +92,21 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const path = props.path;
     if (!h || !entry()) return;
     const current = () => n > shown && (n === generation || path === props.path);
+    if (path !== shownPath) {
+      const kept = h.keptRender(props.extensionId, props.viewId, path);
+      if (kept != null) setHtml(kept);
+    }
     h.renderView(props.extensionId, props.viewId, path, size()).then(
       (markup) => fillHostParts(prepareHtml(sanitizeView(markup), props.store), props.store, props.extensionId),
     ).then(
-      (markup) => { if (current()) { shown = n; setHtml(markup); setError(null); } },
+      (markup) => {
+        if (!current()) return;
+        shown = n;
+        shownPath = path;
+        setHtml(markup);
+        setError(null);
+        h.keepRender(props.extensionId, props.viewId, path, markup);
+      },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }
@@ -171,10 +183,12 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (!h || busy()) return false;
     setBusy(true);
     try {
+      const version = props.store.extensionRecordsVersion;
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
       if (next.toast) toast(next.toast);
       if (next.path !== props.path) props.nav.go(viewRoute(props.extensionId, props.viewId, next.path));
-      else load();
+      // An action that wrote records has started the next render already.
+      else if (version === props.store.extensionRecordsVersion) load();
       return true;
     } catch (e) {
       setError((e as Error).message);
