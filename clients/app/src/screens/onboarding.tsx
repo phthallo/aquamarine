@@ -7,7 +7,7 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
 import { Switch as Toggle, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
-import { AppPreview, SAMPLE_DAY, type PreviewDay } from "~/ui/app_preview";
+import { PersonPicture, type PictureProject } from "~/ui/person_picture";
 import { attempt, errorText } from "../notify";
 import { confirmLeave } from "./confirm";
 import { Gate, GateFoot, SetupSteps } from "./gate";
@@ -16,24 +16,30 @@ import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference
 import { fileName } from "../vault";
 import { PRESETS, activeScheme, isStyle, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
 import { PresetButton } from "./settings/theme";
-import { HOURS, USES, clock, hoursPreset, starterContent, suggestedProjects, type Hours, type SetupStep, type SetupUpdate, type Use } from "../onboarding_plan";
+import {
+  ANSWER_MAX, FACTS_MAX, HOURS, QUESTIONS, USES, answerLines, answerNames, clock, hoursPreset, suggestedProjects,
+  type DraftTask, type Fact, type FollowUp, type Hours, type MemberAnswers, type Question, type SetupStep, type SetupUpdate, type Use
+} from "../onboarding_plan";
 import { CRASH_HINT, CRASH_QUESTION } from "../crash_queue";
 import "../styles/onboarding.css";
 
 // First run of a new workspace: what it is for and the usual hours, the
-// person's own model if they connect one, the look, then projects and
-// sample content. Beside each step is the app as the answers so far would
-// make it. The first answers pre-fill the later steps and are saved, so a
-// resumed onboarding suggests the same. The hours save in the background on
-// Next, look changes as they are made, and finishing creates the projects
-// and marks the workspace onboarded.
+// person's own model if they connect one, four questions about them, the
+// look, then projects and sample content. Beside each step a picture of the
+// person builds from the answers. The answers are saved as they are given,
+// so another device resumes where this one stopped, and finishing creates
+// the projects and marks the workspace onboarded.
+// A workspace switched to from another in this session gets the short
+// setup: hours from that workspace, then projects, and a way back.
 
-type Step = "welcome" | "model" | "look" | "first";
-const STEPS: Step[] = ["welcome", "model", "look", "first"];
+type Step = "welcome" | "model" | "about" | "look" | "first";
+const STEPS: Step[] = ["welcome", "model", "about", "look", "first"];
+const SHORT_STEPS: Step[] = ["welcome", "first"];
 // The server's name for each step; the first one saves the workday.
-const SERVER_STEP: Record<Step, SetupStep> = { welcome: "workday", model: "model", look: "look", first: "first" };
+const SERVER_STEP: Record<Step, SetupStep> = { welcome: "workday", model: "model", about: "about", look: "look", first: "first" };
 const MAX_PROJECTS = 5;
 const MODEL_PLACEHOLDER = "claude-sonnet-5-5";
+const NO_ANSWERS: MemberAnswers = { working_on: null, days: null, dropping: null, people: null };
 
 // On desktop every workspace has its own folder of Markdown files, chosen
 // before anything else. A new folder is named after the workspace; an
@@ -42,6 +48,7 @@ export function WorkspaceFolder(props: { store: Store }) {
   const store = useStore(props.store);
   const [busy, setBusy] = createSignal(false);
   const name = () => store().workspaceName || store().accounts.find((a) => a.id === store().accountId)?.name || "";
+  const previous = () => cameFrom(store());
 
   async function choose(create: boolean) {
     const vault = props.store.vault;
@@ -53,8 +60,8 @@ export function WorkspaceFolder(props: { store: Store }) {
   }
 
   return (
-    <Gate preview={<AppPreview day={{ ...SAMPLE_DAY, workspace: name() }} highlight="notes" />}>
-      <SetupSteps at={1} />
+    <Gate picture={<PersonPicture name={store().me?.user.name || ""} workspace={name()} />}>
+      <Show when={!previous()}><SetupSteps at={1} /></Show>
       <h1>Workspace folder</h1>
       <div class="brand">{name()}</div>
       <div class="stack">
@@ -70,9 +77,19 @@ export function WorkspaceFolder(props: { store: Store }) {
           <span class="muted">If you skip, your notes are kept only on the Aquamarine server at {store().server}, with no copy as files on this phone. You can choose a folder later in Settings.</span>
         </Show>
       </div>
-      <GateFoot store={props.store} />
+      <Show when={previous()} fallback={<GateFoot store={props.store} />}>{(from) => (
+        <div class="gate-foot">
+          <Button variant="ghost" size="sm" onClick={() => attempt(() => props.store.switchWorkspace(from().id))}>Back to {from().name}</Button>
+        </div>
+      )}</Show>
     </Gate>
   );
+}
+
+// The workspace this one was switched to from, while the person still has it.
+function cameFrom(store: Store) {
+  const from = store.switchedFrom;
+  return from && from.id !== store.accountId && store.accounts.some((a) => a.id === from.id) ? from : null;
 }
 
 const WORKDAY_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["work_start", "work_end", "work_days", "timezone", "time_format", "week_start"]);
@@ -80,18 +97,37 @@ const LOOK_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }
 const MODE: PreferenceField = { key: "theme", label: "Mode", type: "segment", options: [["light", "Light"], ["dark", "Dark"]] };
 const SINGLE_CONTROLS = new Set(["time", "select", "timezone", "number", "text"]);
 
+function matchingHours(workday: Record<string, unknown>): Hours | null {
+  const days = Array.isArray(workday.work_days) ? workday.work_days.join() : "";
+  return HOURS.find((h) => h.work_start === workday.work_start && h.work_end === workday.work_end && h.work_days.join() === days)?.id ?? null;
+}
+
+// Where a provider's requests go, for the line that says so.
+function providerHost(p: AiProvider) {
+  try {
+    return new URL(p.base_url || p.endpoint).host;
+  } catch {
+    return p.kind === "anthropic" ? "api.anthropic.com" : "";
+  }
+}
+
 export function Onboarding(props: { store: Store }) {
   const store = useStore(props.store);
   const api = () => props.store.api;
+  // Fixed when the step opens: a switch made later starts a new onboarding.
+  const from = cameFrom(props.store);
+  const short = !!from;
+  const steps = short ? SHORT_STEPS : STEPS;
+  const previous = () => cameFrom(store());
   const [step, setStep] = createSignal<Step>("welcome");
   const [uses, setUses] = createSignal<Use[]>([]);
-  const [hours, setHours] = createSignal<Hours | null>(null);
-  const [workday, setWorkday] = createSignal<Record<string, unknown>>(
-    Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, props.store.preferences[f.key]]))
-  );
+  const workdayFrom = (prefs: Record<string, unknown>) => Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, prefs[f.key]]));
+  const [workday, setWorkday] = createSignal<Record<string, unknown>>(workdayFrom(from?.preferences ?? props.store.preferences));
+  // The hours brought from the last workspace show as their choice, when one matches.
+  const [hours, setHours] = createSignal<Hours | null>(from ? matchingHours(workday()) : null);
   const [moreHours, setMoreHours] = createSignal(false);
   const [projects, setProjects] = createSignal<string[]>([]);
-  // Suggestions follow the first answers until the step they fill is edited.
+  // Suggestions follow the answers until the step they fill is edited.
   let projectsEdited = false;
   const [starter, setStarter] = createSignal(true);
   // Asked once per person: someone making a second workspace has answered.
@@ -116,6 +152,28 @@ export function Onboarding(props: { store: Store }) {
   const [connected, setConnected] = createSignal<AiProvider | null>(null);
   let made: { provider?: string; aiOn?: boolean; tested?: string } = {};
 
+  // The four questions. `asking` is the model's follow-up to the question
+  // at `qAt`, shown in its place. `modelDown` is set once a model request
+  // fails; the rest of setup goes on without the model.
+  const [qAt, setQAt] = createSignal(0);
+  const [asking, setAsking] = createSignal<string | null>(null);
+  const [answers, setAnswers] = createSignal<MemberAnswers>(NO_ANSWERS);
+  const [followUps, setFollowUps] = createSignal<Partial<Record<Question, FollowUp>>>({});
+  const [facts, setFacts] = createSignal<Fact[]>([]);
+  const [draft, setDraft] = createSignal("");
+  const [thinking, setThinking] = createSignal(false);
+  const [modelDown, setModelDown] = createSignal("");
+  const [drafts, setDrafts] = createSignal<DraftTask[]>([]);
+  const [added, setAdded] = createSignal<number[]>([]);
+  let drafted = false;
+  // What the picture has drawn, so going back does not draw it again.
+  const seen = new Set<string>();
+  let restoring = false;
+
+  const model = () => connected() ?? existing();
+  const withModel = () => props.store.aiEnabled && !!model() && !modelDown();
+  const question = () => QUESTIONS[qAt()];
+
   const firstName = () => (store().me?.user.name || "").trim().split(/\s+/)[0];
 
   // The page opens on the first step at once; the server says whether
@@ -125,18 +183,36 @@ export function Onboarding(props: { store: Store }) {
     try {
       const [state, ai] = await Promise.all([props.store.onboarding(), api().aiSettings().catch(() => null)]);
       if (answered) return;
+      restoring = true;
       const inUse = ai?.ai_enabled ? ai.providers.find((p) => p.selected) ?? ai.providers[0] : undefined;
       if (inUse) {
         setExisting(inUse);
         setModelChoice("connect");
       }
       if (state.answers) {
-        setHours(hoursPreset(state.answers.hours as Hours)?.id ?? null);
+        // An extra workspace keeps the hours brought from the last one
+        // until this one has its own.
+        if (state.answers.hours) setHours(hoursPreset(state.answers.hours as Hours)?.id ?? null);
         applyUses(state.answers.uses as Use[]);
       }
-      if (state.step !== "workday" && (STEPS as string[]).includes(state.step)) setStep(state.step as Step);
+      const resumed = state.step !== "workday" && (steps as string[]).includes(state.step);
+      if (short && (resumed || state.answers?.hours)) setWorkday(workdayFrom(props.store.preferences));
+      if (state.member && !state.member.done) {
+        setAnswers({ ...NO_ANSWERS, ...state.member.answers });
+        setFollowUps(state.member.follow_ups);
+        setFacts(state.member.facts);
+        setQAt(Math.min(Math.max(state.member.at, 0), QUESTIONS.length - 1));
+      }
+      if (resumed) {
+        setStep(state.step as Step);
+        if (state.step === "about") showQuestion(qAt(), false);
+      }
+      if (state.step === "first") openProjects();
+      else if (!projectsEdited) setProjects(suggested());
     } catch (e) {
       setLoadError(errorText(e));
+    } finally {
+      restoring = false;
     }
   }
   load();
@@ -171,6 +247,7 @@ export function Onboarding(props: { store: Store }) {
       await api().testAiProvider(provider.id);
       made.tested = name;
       setModelKey("");
+      setModelDown("");
       go(next("model"));
     } catch (e) {
       setModelError(errorText(e));
@@ -195,19 +272,30 @@ export function Onboarding(props: { store: Store }) {
   // is; failing to record it only loses that, so it fails quietly.
   function go(to: Step) {
     answered = true;
+    if (to === "about") showQuestion(qAt(), step() === "look" && !!followUps()[question().id]);
+    if (to === "first") openProjects();
     setStep(to);
     if (to !== "welcome") api().updateOnboarding(null, { at: SERVER_STEP[to] }).catch(() => {});
   }
-  const next = (from: Step) => STEPS[STEPS.indexOf(from) + 1];
+  const next = (from: Step) => steps[steps.indexOf(from) + 1];
   // Store.onboardingStep's types in store.ts and types.ts predate the model
   // and question steps.
   const saveStep = (at: SetupStep, body: SetupUpdate) => props.store.onboardingStep(at as OnboardingStep, body as OnboardingUpdate);
 
-  const answers = () => ({ uses: uses(), hours: hours() });
+  const workspaceAnswers = () => ({ uses: uses(), hours: hours() });
+  // A follow-up left out keeps the server's saved one, so a dropped one goes as null.
+  const member = () => ({
+    at: qAt(),
+    answers: answers(),
+    follow_ups: Object.fromEntries(QUESTIONS.map((q) => [q.id, followUps()[q.id] ?? null])),
+    facts: facts()
+  });
+  // In the background, like the step reached; the finish sends them again.
+  const saveMember = () => api().updateOnboarding(null, { member: member() }).catch(() => {});
 
   function applyUses(next: Use[]) {
     setUses(USES.map((u) => u.id).filter((u) => next.includes(u)));
-    if (!projectsEdited) setProjects(suggestedProjects(uses()));
+    if (!projectsEdited) setProjects(suggested());
   }
 
   function toggleUse(id: Use, on: boolean) {
@@ -223,12 +311,14 @@ export function Onboarding(props: { store: Store }) {
   }
 
   // The first step's answers and hours save together, in the background:
-  // the look step opens at once, and a failed save brings the person back.
+  // the next step opens at once, and a failed save brings the person back.
   function saveWelcome() {
     setSaveError("");
     answered = true;
-    setStep("model");
-    workdaySave = saveStep("workday", { preferences: workday(), answers: answers(), at: "model" }).then(
+    const to = next("welcome");
+    if (to === "first") openProjects();
+    setStep(to);
+    workdaySave = saveStep("workday", { preferences: workday(), answers: workspaceAnswers(), at: SERVER_STEP[to] }).then(
       () => true,
       (e) => {
         setSaveError(errorText(e));
@@ -236,6 +326,69 @@ export function Onboarding(props: { store: Store }) {
         return false;
       }
     );
+  }
+
+  // Questions ----------------------------------------------------------
+
+  function showQuestion(i: number, followUp: boolean) {
+    const id = QUESTIONS[i].id;
+    const asked = followUp ? followUps()[id] : undefined;
+    setQAt(i);
+    setAsking(asked?.question ?? null);
+    setDraft((asked ? asked.answer : answers()[id]) ?? "");
+  }
+
+  // Keeps the answer (none when skipped). With a model, an answer to a
+  // question gets one follow-up in its place, and each answer replaces
+  // the facts known for that question.
+  async function answer(skipped: boolean) {
+    if (thinking()) return;
+    answered = true;
+    const id = question().id;
+    const text = skipped ? null : draft().trim().slice(0, ANSWER_MAX) || null;
+    const followUp = asking();
+    if (followUp) setFollowUps({ ...followUps(), [id]: { question: followUp, answer: text } });
+    else setAnswers({ ...answers(), [id]: text });
+    // A question with no answer keeps nothing the model made of an earlier one.
+    if (!followUp && !text) {
+      setFacts(facts().filter((f) => f.question !== id));
+      const { [id]: _dropped, ...rest } = followUps();
+      setFollowUps(rest);
+    }
+    let ask: string | null = null;
+    if (text && withModel()) {
+      setThinking(true);
+      try {
+        const reply = await api().onboardingFollowUp({ question: id, answers: answers(), follow_ups: followUps() });
+        setFacts([...facts().filter((f) => f.question !== id), ...reply.facts].slice(0, FACTS_MAX));
+        if (!followUp) ask = reply.follow_up;
+      } catch {
+        setModelDown(`${model()!.name} could not be reached. Setup continues with your answers.`);
+      } finally {
+        setThinking(false);
+      }
+    }
+    if (ask) {
+      setAsking(ask);
+      setDraft("");
+    } else if (qAt() < QUESTIONS.length - 1) {
+      showQuestion(qAt() + 1, false);
+    } else {
+      void saveMember();
+      return go(next("about"));
+    }
+    void saveMember();
+  }
+
+  function backFromQuestion() {
+    if (asking()) return showQuestion(qAt(), false);
+    if (qAt() > 0) return showQuestion(qAt() - 1, !!followUps()[QUESTIONS[qAt() - 1].id]);
+    go("model");
+  }
+
+  function removeFact(fact: Fact) {
+    setFacts(facts().filter((f) => f !== fact));
+    void saveMember();
   }
 
   // The look step does not take `accent`, which a preset resets.
@@ -250,12 +403,44 @@ export function Onboarding(props: { store: Store }) {
   const schemePresets = () => PRESETS.filter((p) => p.base === scheme());
   const pickScheme = (value: unknown) => saveLook(presetPrefs(schemePreset(preset(), value as Scheme)));
 
+  // Projects -----------------------------------------------------------
+
+  // What the model made of the answers, where it answered; otherwise the
+  // fixed rules: each line of the first answer is a project, and each
+  // comma-separated name in the last a person.
+  const factsOf = (kind: Fact["kind"]) => facts().filter((f) => f.kind === kind);
+  const answeredProjects = (): PictureProject[] => {
+    const named = factsOf("project").flatMap((f) => (f.value?.name ? [{ name: f.value.name, ends: f.value.ends ?? null }] : []));
+    return named.length ? named : answerLines(answers().working_on).map((name) => ({ name }));
+  };
+  const answeredPeople = () => {
+    const named = factsOf("person").flatMap((f) => (f.value?.name ? [{ name: f.value.name, role: f.value.role }] : []));
+    return named.length ? named : answerNames(answers().people).map((name) => ({ name }));
+  };
+  const suggested = () => {
+    const named = answeredProjects().map((p) => p.name);
+    return (named.length ? [...new Set(named)] : suggestedProjects(uses())).slice(0, MAX_PROJECTS);
+  };
+
   const projectNames = () => [...new Set(projects().map((p) => p.trim()).filter(Boolean))];
 
   function editProjects(next: string[]) {
     projectsEdited = true;
     setProjects(next);
   }
+
+  // The projects follow the answers until edited. With a model, it drafts
+  // first tasks once, from the answers and these projects.
+  function openProjects() {
+    if (!projectsEdited) setProjects(suggested());
+    if (drafted || !withModel()) return;
+    drafted = true;
+    api().onboardingDraftTasks({ answers: answers(), follow_ups: followUps(), facts: facts(), projects: projectNames() })
+      .then((reply) => setDrafts(reply.tasks))
+      .catch(() => setModelDown(`${model()!.name} could not be reached. Setup continues with your answers.`));
+  }
+
+  const toggleDraft = (i: number) => setAdded(added().includes(i) ? added().filter((j) => j !== i) : [...added(), i]);
 
   let projectList: HTMLDivElement | undefined;
   function addProject() {
@@ -265,7 +450,8 @@ export function Onboarding(props: { store: Store }) {
 
   // Lands on Today. A failed finish leaves the person on the last step. The
   // answers go again in case their background save failed, since the server
-  // picks the sample content from them.
+  // picks the sample content from them and writes the member's answers
+  // where the assistant reads them.
   // `asked`: the person saw the crash report switch. Skipping leaves the
   // question unanswered, so it is asked later in a notice.
   // Skipping (`skip: true`) creates nothing and keeps none of the answers.
@@ -277,41 +463,32 @@ export function Onboarding(props: { store: Store }) {
     }
     if (asked && askCrashReports) void attempt(() => props.store.setDiagnosticsConsent(crashReports() ? "granted" : "declined"));
     location.hash = "#/today";
-    if (!(await attempt(() => saveStep("first", { ...body, answers: answers() })))) setFinishing(false);
+    if (!(await attempt(() => saveStep("first", { ...body, answers: workspaceAnswers() })))) setFinishing(false);
   }
 
-  const openToday = () => finish({ projects: projectNames(), starter: starter() }, true);
+  function openToday() {
+    const names = projectNames();
+    const tasks = [...added()].sort((a, b) => a - b).map((i) => drafts()[i])
+      .map((t) => ({ ...t, project: t.project && names.includes(t.project) ? t.project : null }));
+    finish({ projects: names, starter: starter(), ...(tasks.length ? { tasks } : {}), ...(short ? {} : { member: member() }) }, true);
+  }
   function skip() {
     void undoModel();
     finish({ skip: true }, false);
   }
 
   let heading: HTMLHeadingElement | undefined;
-  createEffect(on(step, () => queueMicrotask(() => heading?.focus()), { defer: true }));
+  createEffect(on([step, qAt, asking], () => queueMicrotask(() => heading?.focus()), { defer: true }));
 
   const title = () => ({
-    welcome: firstName() ? `Welcome, ${firstName()}` : "Welcome",
+    welcome: short ? "Set up this workspace" : firstName() ? `Welcome, ${firstName()}` : "Welcome",
     model: "Connect your model",
+    about: asking() ?? question().text,
     look: "Appearance",
     first: "Projects"
   })[step()];
 
   const timeFormat = () => workday().time_format;
-
-  // The workspace as these answers make it: its hours, and the sample
-  // content the server will add, or none.
-  const previewDay = (): PreviewDay => {
-    const sample = starter() ? starterContent(uses()) : { notes: [], tasks: [], routines: [] };
-    return {
-      workspace: store().workspaceName,
-      notes: sample.notes,
-      tasks: sample.tasks,
-      routines: sample.routines,
-      work_start: String(workday().work_start || "09:00"),
-      work_end: String(workday().work_end || "17:00"),
-      time_format: String(timeFormat() || "24h")
-    };
-  };
 
   const field = (f: PreferenceField, value: () => unknown, onChange: (value: unknown) => void) => {
     const control = <PreferenceControl field={f} value={value()} onChange={onChange} />;
@@ -322,22 +499,43 @@ export function Onboarding(props: { store: Store }) {
 
   const actions = (primary: JSX.Element) => <div class="row gate-actions">{primary}</div>;
 
-  const index = () => STEPS.indexOf(step());
-  const back = () => STEPS[index() - 1];
+  const back = () => steps[steps.indexOf(step()) - 1];
+  const goBack = () => (step() === "about" ? backFromQuestion() : go(back()!));
+
+  // The person as the answers so far describe them.
+  const picture = (
+    <PersonPicture
+      name={store().me?.user.name || ""}
+      workspace={store().workspaceName}
+      hours={hours() || short || step() !== "welcome" ? { start: String(workday().work_start || "09:00"), end: String(workday().work_end || "17:00"), days: (workday().work_days as string[]) || [] } : null}
+      projects={step() === "first" ? projectNames().map((name) => ({ name, ends: answeredProjects().find((p) => p.name === name)?.ends ?? null })) : answeredProjects()}
+      weekly={factsOf("weekly").flatMap((f) => (f.value?.days?.length ? [{ label: f.value.label || f.text, days: f.value.days, start: f.value.start, end: f.value.end }] : []))}
+      people={answeredPeople()}
+      lines={factsOf("note").map((f) => ({ text: f.text, remove: () => removeFact(f) }))}
+      seen={seen}
+      quiet={() => restoring}
+    />
+  );
 
   return (
-    <Gate wide phone={step() === "first"} preview={<AppPreview day={previewDay()} />}>
+    <Gate wide picture={picture}>
       <div class="onboarding">
-        <SetupSteps at={2} />
-        <p class="sr-only">Step {index() + 1} of {STEPS.length}</p>
-        <h1 ref={heading} tabindex="-1">{title()}</h1>
-        <div class="brand">{store().workspaceName}</div>
+        <Show when={!short}><SetupSteps at={2} /></Show>
+        <Show when={step() === "about"}>
+          <ol class="onb-dots" aria-label="Questions">
+            <For each={QUESTIONS}>{(q, i) => <li classList={{ on: i() <= qAt() }} aria-current={i() === qAt() ? "step" : undefined}><span class="sr-only">{q.text}</span></li>}</For>
+          </ol>
+          <Show when={asking() && answers()[question().id]}><p class="onb-said">{answers()[question().id]}</p></Show>
+        </Show>
+        <h1 ref={heading} tabindex="-1" id="onb-title">{title()}</h1>
+        <Show when={step() !== "about"}><div class="brand">{store().workspaceName}</div></Show>
         <Show when={loadError()}>
           <div class="row onb-load-error" role="alert">
             <span class="error">{loadError()}</span>
             <Button variant="outline" size="sm" onClick={load}>Try again</Button>
           </div>
         </Show>
+        <Show when={modelDown() && (step() === "about" || step() === "first")}><p class="muted" role="status">{modelDown()}</p></Show>
         <Switch>
           <Match when={step() === "welcome"}>
             <div class="stack">
@@ -415,6 +613,23 @@ export function Onboarding(props: { store: Store }) {
               )}
             </div>
           </Match>
+          <Match when={step() === "about"}>
+            <div class="stack">
+              <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
+              <Show when={withModel() && qAt() === 0 && !asking() && providerHost(model()!)}>
+                <p class="muted">Answers are sent to {providerHost(model()!)} to write follow-ups.</p>
+              </Show>
+              {actions(
+                <>
+                  <Button size="lg" onClick={() => answer(false)} disabled={thinking()}>
+                    <Show when={thinking()}><span class="spinner" aria-hidden="true" /></Show>
+                    Next
+                  </Button>
+                  <Button size="lg" variant="ghost" onClick={() => answer(true)} disabled={thinking()}>Skip</Button>
+                </>
+              )}
+            </div>
+          </Match>
           <Match when={step() === "look"}>
             <div class="stack">
               {field(MODE, scheme, pickScheme)}
@@ -452,6 +667,17 @@ export function Onboarding(props: { store: Store }) {
                   </Show>
                 </div>
               </fieldset>
+              <Show when={drafts().length}>
+                <div class="stack tight">
+                  <h2 class="label">Drafted first tasks</h2>
+                  <For each={drafts()}>{(t, i) => (
+                    <div class="onb-draft" classList={{ added: added().includes(i()) }}>
+                      <span>{t.title}<small>{[t.project, `${t.minutes} min`].filter(Boolean).join(", ")}</small></span>
+                      <Button variant="outline" size="sm" aria-pressed={added().includes(i())} onClick={() => toggleDraft(i())}>{added().includes(i()) ? "Added" : "Add"}</Button>
+                    </div>
+                  )}</For>
+                </div>
+              </Show>
               <Toggle class="onb-starter" checked={starter()} onChange={setStarter}>
                 <SwitchControl><SwitchThumb /></SwitchControl>
                 <SwitchLabel>Add sample tasks and notes</SwitchLabel>
@@ -475,12 +701,14 @@ export function Onboarding(props: { store: Store }) {
           </Match>
         </Switch>
         <div class="gate-foot">
-          <Show when={back()}><Button variant="ghost" size="sm" onClick={() => go(back()!)} disabled={finishing() || connecting()}>Back</Button></Show>
+          <Show when={step() === "about" || back()}><Button variant="ghost" size="sm" onClick={goBack} disabled={finishing() || connecting() || thinking()}>Back</Button></Show>
           <div class="row">
             <Show when={step() !== "first"}>
               <Button variant="link" size="sm" class="h-auto p-0" onClick={skip} disabled={finishing() || connecting()}>Skip setup and go to Today</Button>
             </Show>
-            <Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>
+            <Show when={previous()} fallback={<Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>}>{(from) => (
+              <Button variant="ghost" size="sm" onClick={() => attempt(() => props.store.switchWorkspace(from().id))}>Back to {from().name}</Button>
+            )}</Show>
           </div>
         </div>
       </div>

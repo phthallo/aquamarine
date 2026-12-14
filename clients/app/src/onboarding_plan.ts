@@ -1,6 +1,6 @@
-// What onboarding suggests from the first step's answers: the hours to start
-// the workday with, the first projects and the sample content the preview
-// shows. The server keeps the answers and makes the sample content.
+// What onboarding suggests from the answers: the hours to start the workday
+// with and the first projects. The server keeps the answers and makes the
+// sample content.
 
 import type { Onboarding, OnboardingAnswers } from "./types";
 
@@ -101,28 +101,6 @@ export type Hours = (typeof HOURS)[number]["id"];
 
 export function suggestedProjects(uses: Use[]): string[] {
   return [...new Set(USES.filter((u) => uses.includes(u.id)).flatMap((u) => u.projects))].slice(0, 5);
-}
-
-// The pages, tasks and routine the server makes for these uses
-// (`starter_content` in crates/aquamarine-server/src/routes/onboarding.rs):
-// "Start here" always, and with no use chosen the full set.
-export function starterContent(uses: Use[]): {
-  notes: string[];
-  tasks: { title: string; minutes: number }[];
-  routines: { name: string; icon: string; seconds: number }[];
-} {
-  const any = !uses.length;
-  const has = (id: Use) => uses.includes(id);
-  const notes = ["Start here"];
-  if (any || has("work")) notes.push("Weekly review");
-  if (has("writing")) notes.push("Drafts");
-  const tasks: { title: string; minutes: number }[] = [];
-  if (any || has("work")) tasks.push({ title: "Plan tomorrow", minutes: 10 });
-  if (any) tasks.push({ title: "Try a focus session", minutes: 25 });
-  if (has("study")) tasks.push({ title: "Plan a study session", minutes: 25 });
-  // Water, shower, breakfast and planning the day.
-  const routines = any || has("personal") ? [{ name: "Morning", icon: "☀️", seconds: 1860 }] : [];
-  return { notes, tasks, routines };
 }
 
 export function hoursPreset(id: Hours | null) {

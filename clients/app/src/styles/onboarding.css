@@ -24,6 +24,19 @@
 .onb-card-fields > .muted { grid-column: 1 / -1; font-size: var(--text-xs); }
 @media (max-width: 520px) { .onb-card-fields { grid-template-columns: minmax(0, 1fr); margin-left: 0; } }
 
+/* The four questions, one per screen, and the drafted first tasks. */
+.onb-dots { display: flex; gap: 6px; list-style: none; margin: 0 0 20px; padding: 0; }
+.onb-dots li { width: 22px; height: 4px; border-radius: var(--radius-sm); background: var(--line); }
+.onb-dots li.on { background: var(--ink-2); }
+.onb-dots li[aria-current="step"] { background: var(--accent); }
+.onb-said { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); overflow-wrap: anywhere; }
+.onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
+.onb-answer:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+.onb-draft.added { border-style: solid; }
+.onb-draft span { min-width: 0; overflow-wrap: anywhere; }
+.onb-draft small { display: block; color: var(--ink-3); font-size: var(--text-xs); }
+
 .person-picture { position: relative; width: min(100%, 420px); display: flex; flex-direction: column; gap: 22px; padding: 24px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow); color: var(--ink); }
 .pp-me { display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: 34px; }
 .pp-me b { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-size: var(--text-md); }

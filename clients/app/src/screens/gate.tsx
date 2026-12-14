@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Logo } from "~/ui/logo";
 import { DuskField } from "~/ui/dusk_field";
 import { AppPreview, SAMPLE_DAY } from "~/ui/app_preview";
+import { PersonPicture } from "~/ui/person_picture";
 import { Mail } from "lucide-solid";
 import { attempt, errorText } from "../notify";
 import { confirmLeave } from "./confirm";
@@ -33,7 +34,20 @@ const onEnter = (run: () => void) => (e: KeyboardEvent) => { if (e.key === "Ente
 
 // The first-run frame: the dusk band with a preview of the app, and the form.
 // `phone` keeps the preview on narrow windows, where the band is short.
-export function Gate(props: { children: JSX.Element; preview?: JSX.Element; phone?: boolean; wide?: boolean }) {
+// `picture` (ui/person_picture.tsx) takes the preview's place; it comes
+// after the form in reading order, and under it on narrow windows.
+export function Gate(props: { children: JSX.Element; preview?: JSX.Element; picture?: JSX.Element; phone?: boolean; wide?: boolean }) {
+  // Read once: each read of an element prop makes it again.
+  const picture = props.picture;
+  if (picture) return (
+    <div class="gate with-picture">
+      <div class="gate-main"><div class="card" classList={{ wide: !!props.wide }}>{props.children}</div></div>
+      <div class="gate-band">
+        <DuskField class="gate-art" />
+        {picture}
+      </div>
+    </div>
+  );
   return (
     <div class="gate">
       <div class="gate-band" classList={{ "with-phone": !!props.phone }}>
@@ -498,7 +512,7 @@ export function Profile(props: { store: Store }) {
     setBusy(false);
   }
   return (
-    <Gate preview={<AppPreview day={{ ...SAMPLE_DAY, workspace: workspace().trim() || (name().trim() ? `${name().trim()}'s workspace` : "Your workspace") }} highlight="workspace" />}>
+    <Gate picture={<PersonPicture name={name()} workspace={workspace().trim() || (name().trim() ? `${name().trim()}'s workspace` : "Your workspace")} />}>
       <SetupSteps at={1} />
       <h1>Set up your workspace</h1>
       <div class="stack">

@@ -943,8 +943,7 @@ pub(super) async fn save(
     Ok(())
 }
 
-/// What the starter content holds besides "Start here". The client's
-/// `starterContent` in onboarding_plan.ts describes the same choice.
+/// What the starter content holds besides "Start here".
 struct Starter {
     work: bool,
     focus: bool,
