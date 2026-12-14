@@ -1715,7 +1715,9 @@ button.sg-chip { cursor: pointer; }
 .page-row .title .name, .page-row .title .snippet { display: block; overflow: hidden; text-overflow: ellipsis; }
 .page-row .title .snippet { font-size: var(--text-sm); color: var(--ink-3); }
 .page-row .title .snippet b, .task-snippet b { font-weight: 600; color: var(--ink-2); }
-.task-snippet { margin: -4px 0 4px 34px; font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The snippet sits after its task row, so the row's divider moves under it. */
+.task:has(+ .task-snippet) { border-bottom-color: transparent; }
+.task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; border-bottom: 1px solid var(--line); font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .page-row.archived .title { color: var(--ink-3); }
 .doc .toolbar .page-actions { display: inline-flex; gap: 2px; }
