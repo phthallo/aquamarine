@@ -718,7 +718,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             }>
               <Button size="sm" variant="outline" onClick={() => stop(w())}>Stop</Button>
             </Show>
-            <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>Runs</Button>
+            {/* The changes waiting for review are in the runs list. */}
+            <Button size="sm" variant="outline" aria-expanded={open() === id} onClick={() => (open() === id ? setOpen(null) : showRuns(id))}>
+              {w().enabled && w().last_run?.waiting && open() !== id ? "Review" : "Runs"}
+            </Button>
             <MoreMenu label={`${w().name} actions`} actions={[
               { label: "Edit", run: () => edit(w()) },
               w().enabled

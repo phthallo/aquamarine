@@ -61,7 +61,7 @@ Times and days are on the workspace's clock, the one in the workspace's time zon
 
 Two paused rows read differently. A workflow paused after failures reads "Paused after 3 failures" with nothing after it; the error is in the runs list. A workflow paused by the loop flag reads "Paused: may be in a loop with Claude. Its last 5 runs each started from a change Claude made minutes after the previous run." ("Claude" stands for the MCP client's name.)
 
-Each row has a "Run now" button, a "Runs" button, which opens the runs list under the row, and a menu "<name> actions" with "Edit", "Pause" or "Resume", and "Delete". While a run is in progress "Stop" takes the place of "Run now". With "Use AI" off, "Run now" and "Resume" are disabled for a workflow that follows instructions and stay available for one that runs one tool.
+Each row has a "Run now" button, a "Runs" button, which opens the runs list under the row (it reads "Review" while the last run has changes waiting for review, since they are reviewed there), and a menu "<name> actions" with "Edit", "Pause" or "Resume", and "Delete". While a run is in progress "Stop" takes the place of "Run now". With "Use AI" off, "Run now" and "Resume" are disabled for a workflow that follows instructions and stay available for one that runs one tool.
 
 **The form.** "Add workflow" and "Edit" open the same form, headed "Edit <name>" when editing. Top to bottom:
 

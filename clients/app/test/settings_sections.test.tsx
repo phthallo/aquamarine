@@ -1068,7 +1068,7 @@ describe("settings sections", () => {
       const timed = { ...saved, starts: [daily()] };
       const run = (status: string, more = {}) => ({ id: "r1", status, at: at(7, 7), error: null, waiting: 0, ...more });
       const overloaded = "The model stopped answering: 529 overloaded_error from https://api.anthropic.com/v1/messages after 3 attempts";
-      const { pick, hint } = await workflows({
+      const { el, pick, hint } = await workflows({
         workflows: [
           { ...timed, id: "n1", name: "New", next_run_at: at(8, 7) },
           { ...timed, id: "n2", name: "Ran", next_run_at: at(8, 7), last_run: run("done") },
@@ -1090,6 +1090,9 @@ describe("settings sections", () => {
         "1,284 changes to review · every day at 07:00 · next tomorrow at 07:00",
         "Paused after 3 failures"
       ]);
+      // The runs list, where the changes are reviewed, opens from "Review".
+      const runsButton = (name: string) => [...rowOf(el, name).querySelectorAll("button")].find((b) => b.getAttribute("aria-expanded") != null)!.textContent;
+      expect(["Ran", "Waiting"].map(runsButton)).toEqual(["Runs", "Review"]);
 
       await pick("New", "Pause");
       expect(hint("New")).toBe("Paused · every day at 07:00");
