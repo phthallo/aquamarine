@@ -2798,8 +2798,11 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 /* A field that matters only once a choices picker in its form has a pick. */
 form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice { display: none; }
 .ext-log input[type="date"] { flex: 0 0 auto; width: 150px; }
+.ext-log input[type="time"] { flex: 0 0 auto; width: 120px; }
 .ext-log input[type="number"] { flex: 0 0 auto; width: 110px; }
-.ext-log input[type="text"] { flex: 1 1 200px; }
+/* The row grows the text field, or the label around it; inside a label the
+   field would grow down, as a label is a column. */
+.ext-log > input[type="text"], .ext-log > .ext-field:has(> input[type="text"]) { flex: 1 1 200px; }
 .ext-log > .ext-tag-input { flex: 1 1 220px; }
 .ext-notes { display: block; width: 100%; box-sizing: border-box; min-height: 160px; resize: vertical; font: inherit; line-height: 1.5; }
 .ext-log-list { list-style: none; margin: 0; padding: 0; }
@@ -2903,8 +2906,9 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-table tr[data-go] { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-table tbody tr:hover { background: var(--state-hover); } }
 
-.ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 0 0 16px; }
+.ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: 8px; margin: 0 0 16px; }
 .ext-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ext-stat dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-stat dd { margin: 0; overflow-wrap: anywhere; }
 .ext-stat small { font-size: var(--text-xs); color: var(--ink-2); }
 

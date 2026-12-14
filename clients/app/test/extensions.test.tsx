@@ -174,9 +174,11 @@ describe("install, enable, disable, uninstall", () => {
     expect(host.commands().map((c) => c.name)).toEqual(["Count every note"]);
 
     const page = store.pageList[0];
-    store.pages.set(page.id, { ...page, body: "one two three" });
+    // Frontmatter is not counted, as the note's own footer does not count it.
+    store.pages.set(page.id, { ...page, body: "---\ntags: [personal]\ncategory: theme\n---\none two three" });
     const html = await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id });
-    expect(html).toContain("<strong>3</strong> words");
+    expect(html).toContain('<dt class="l">Words</dt><dd class="v">3</dd>');
+    expect(html).toContain('<dt class="l">Characters</dt><dd class="v">13</dd>');
     expect(html).not.toContain("Every note");
     await host.runCommand("word-count", "total");
     expect(await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id })).toContain("Every note: <strong>5</strong> words");
@@ -351,12 +353,13 @@ describe("install, enable, disable, uninstall", () => {
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     const [update] = again.updates(entries);
-    expect(update).toMatchObject({ id: "word-count", version: "1.0.1" });
+    const { version } = saved.manifest;
+    expect(update).toMatchObject({ id: "word-count", version });
 
     await again.install(update);
     await settle();
     expect(again.updates(entries)).toEqual([]);
-    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.1" } });
+    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version } });
   });
 
   it("holds an update that asks for more scopes until they are allowed", async () => {
@@ -2385,7 +2388,9 @@ describe("extension tabs", () => {
   });
 
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
-    const { host, server, store } = await community("people");
+    // A zone no test machine is in, so a birthday drawn at the device's
+    // midnight would show on two days.
+    const { host, server, store } = await community("people", undefined, { preferences: { timezone: "Pacific/Kiritimati" } });
     const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("people", "people", name, data, path)).path;
     const ada = await act("save", {
       full_name: "Ada", birthday: "2000-12-10", birthday_no_year: "1", photo: `data:image/jpeg;base64,${btoa("a portrait")}`,
@@ -2396,7 +2401,10 @@ describe("extension tabs", () => {
     const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
     expect(adaData()).toMatchObject({ birthday: "--12-10", contacts: [{ type: "email", label: "work", value: "ada@example.test" }] });
     expect(JSON.stringify(server.state.files)).not.toContain(btoa("a portrait"));
-    expect(server.state.events).toEqual([expect.objectContaining({ title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada })]);
+    expect(server.state.events).toEqual([expect.objectContaining({
+      title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada,
+      starts_at: "2000-12-09T10:00:00.000Z", ends_at: "2000-12-10T10:00:00.000Z"
+    })]);
 
     const overview = await host.renderView("people", "people", ada);
     expect(overview).toContain(`data-image="${adaData().photo}"`);
