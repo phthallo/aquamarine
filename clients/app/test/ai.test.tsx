@@ -305,14 +305,20 @@ describe("AI", () => {
     }
     expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="About me"]')!.maxLength).toBe(2000);
 
-    // The memory note is made once, then opened.
+    // The memory note is made once, titled "Memory", then opened. A note an
+    // older version titled "memory" is opened instead of making another.
     try {
-      button(el, "Make the memory note").click();
-      const memory = store.pageByTitle("memory")!;
+      button(el, "Make the Memory note").click();
+      const memory = store.pageList.find((p) => p.title === "Memory")!;
       expect(memory.body).toBe("");
       expect(location.hash).toBe(`#/page/${memory.id}`);
-      button(el, "Open the memory note").click();
-      expect(store.pageList.filter((p) => p.title === "memory")).toHaveLength(1);
+      button(el, "Open the Memory note").click();
+      expect(store.pageList.filter((p) => p.title.toLowerCase() === "memory")).toHaveLength(1);
+      await store.updatePage(memory.id, { title: "memory" });
+      location.hash = "";
+      button(el, "Open the Memory note").click();
+      expect(location.hash).toBe(`#/page/${memory.id}`);
+      expect(store.pageList.filter((p) => p.title.toLowerCase() === "memory")).toHaveLength(1);
     } finally {
       location.hash = "";
     }

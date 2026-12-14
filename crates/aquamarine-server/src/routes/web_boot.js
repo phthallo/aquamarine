@@ -10,7 +10,7 @@
     shown = true;
     var box = document.createElement("div");
     box.setAttribute("role", "alert");
-    box.style.cssText = "font:15px/1.5 system-ui,sans-serif;text-align:center;padding:30vh 16px 0";
+    box.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:inherit;font:15px/1.5 system-ui,sans-serif;text-align:center;padding:30vh 16px 0";
     var text = document.createElement("p");
     text.textContent = "Aquamarine didn't finish loading.";
     var button = document.createElement("button");

@@ -76,14 +76,16 @@ export function GateFoot(props: { store: Store }) {
 const STAGES = ["Sign in", "Workspace", "Set up"];
 
 // Where the person is in setting up: signing in, the workspace, then the
-// questions that set it up.
-export function SetupSteps(props: { at: number }) {
+// questions that set it up. Not shown to someone back after setting up.
+export function SetupSteps(props: { at: number; returning?: boolean }) {
   return (
-    <ol class="setup-steps" aria-label="Setup">
-      <For each={STAGES}>{(name, i) => (
-        <li classList={{ on: i() <= props.at }} aria-current={i() === props.at ? "step" : undefined}>{name}</li>
-      )}</For>
-    </ol>
+    <Show when={!props.returning}>
+      <ol class="setup-steps" aria-label="Setup">
+        <For each={STAGES}>{(name, i) => (
+          <li classList={{ on: i() <= props.at }} aria-current={i() === props.at ? "step" : undefined}>{name}</li>
+        )}</For>
+      </ol>
+    </Show>
   );
 }
 
@@ -161,7 +163,7 @@ export function Setup(props: { store: Store }) {
 
   return (
     <Gate>
-      <SetupSteps at={0} />
+      <SetupSteps at={0} returning={props.store.setUpBefore} />
       <h1 id="setup-title"><Logo size={24} />{hosted ? "Where are your notes?" : "Connect to your server"}</h1>
       <div class="brand">Aquamarine</div>
       <div class="stack">
@@ -400,7 +402,7 @@ export function SignIn(props: { store: Store }) {
 
   return (
     <Gate>
-      <SetupSteps at={0} />
+      <SetupSteps at={0} returning={store().setUpBefore} />
       <h1><Logo size={24} />Sign in</h1>
       <div class="brand">{host(store().server)}</div>
       <Show when={store().heldWrites}>{(n) => (
@@ -548,7 +550,7 @@ export function Workspaces(props: { store: Store }) {
   const [creating, setCreating] = createSignal(false);
   return (
     <Gate preview={<AppPreview day={SAMPLE_DAY} highlight="workspace" />}>
-      <SetupSteps at={1} />
+      <SetupSteps at={1} returning={store().setUpBefore || store().accounts.length > 0} />
       <h1>{store().accounts.length ? "Workspaces" : "Set up your workspace"}</h1>
       <div class="stack">
         <Show when={store().accounts.length} fallback={<NewWorkspaceForm store={props.store} />}>

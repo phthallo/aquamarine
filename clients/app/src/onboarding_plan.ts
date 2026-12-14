@@ -68,9 +68,14 @@ export interface DraftTask {
 export const ANSWER_MAX = 2000;
 export const FACTS_MAX = 40;
 
-// Without a model: each line of the first answer is a project.
-export function answerLines(text: string | null): string[] {
-  return [...new Set((text || "").split("\n").map((l) => l.trim()).filter(Boolean))];
+// Without a model: each line of the first answer is a project. A one-line
+// answer is a sentence, split at commas, semicolons and " and "; lines
+// written separately may hold commas of their own ("Thesis, due May").
+export function answerProjects(text: string | null): string[] {
+  const lines = (text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const parts = lines.length === 1 ? lines[0].split(/\s*[,;]\s*(?:and\s+)?|\s+and\s+/i) : lines;
+  const names = parts.map((p) => p.trim().replace(/\.+$/, "")).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1));
+  return [...new Set(names)];
 }
 
 // Without a model: the comma-separated names in the last answer are people.

@@ -134,7 +134,7 @@ pub(super) fn tools() -> Vec<Tool> {
     let event_fields = json!({
         "title": text,
         "starts_at": { "type": "string", "description": "ISO 8601 time" },
-        "ends_at": { "type": "string", "description": "ISO 8601 time" },
+        "ends_at": { "type": "string", "description": "ISO 8601 time. For an all-day event, midnight after its last day, as in iCalendar: a one-day event on 15 December ends at midnight starting 16 December" },
         "all_day": { "type": "boolean" },
         "location": text,
         "meeting_url": text,

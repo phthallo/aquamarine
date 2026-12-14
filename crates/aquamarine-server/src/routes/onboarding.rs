@@ -581,7 +581,7 @@ async fn remember(
         let mut attrs = Map::new();
         attrs.insert("body".into(), json!(body));
         if id.is_none() {
-            attrs.insert("title".into(), json!("memory"));
+            attrs.insert("title".into(), json!("Memory"));
         }
         let id = id.map(|id| id.to_string());
         pages::save_page(

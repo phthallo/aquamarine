@@ -25,9 +25,19 @@ globalThis.ResizeObserver ??= class {
 
 // A single-fork run shares one document across test files, so what one
 // test appends would show up in the next one's queries.
-afterEach(() => {
+// Kobalte's stack of open menus and dialogs is shared too: one left open
+// after its elements are removed keeps later pages aria-hidden and their
+// body unclickable, so Escape closes each first, and Discard answers a
+// sheet that asks before closing.
+afterEach(async () => {
   activation.isActive = true;
   if (typeof document === "undefined") return;
+  for (let i = 0; i < 6 && document.querySelector("[role=dialog], [role=alertdialog], [role=menu]"); i++) {
+    const discard = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Discard");
+    if (discard) discard.click();
+    else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+  }
   document.body.replaceChildren();
   document.head.replaceChildren();
   document.documentElement.removeAttribute("style");

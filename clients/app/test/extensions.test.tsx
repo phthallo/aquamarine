@@ -970,7 +970,7 @@ describe("the aquamarine object", () => {
       expect(before[1]).toMatchObject({ text: "What city or town do you live in?", save: true, saved: null });
 
       await host.viewAction("personal", "personal", "answer_question", { question: "home", answer: "Leeds" }, "questions");
-      expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("## Where I live\n\nLeeds\n");
+      expect(server.state.pages.find((p: { title: string }) => p.title === "Memory").body).toBe("## Where I live\n\nLeeds\n");
       const after = await rows();
       expect(after.map((r) => r.text)).toEqual(before.map((r) => r.text));
       expect(after[1]).toEqual({ text: "What city or town do you live in?", save: false, saved: "Saved to your memory note", kept: true });
@@ -1280,6 +1280,25 @@ describe("end-to-end encrypted collections", () => {
     expect(again.el.textContent).toContain("Loading");
     again.dispose?.();
     again.el.remove();
+  });
+
+  it("says when a tab's extension is not installed on this device, apart from when it is off", async () => {
+    const { store, host } = await workspace();
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const text = async () => {
+      const screen = extensionViewScreen(store, nav, viewRoute("recipes", "recipes"));
+      document.body.append(screen.el);
+      await settle();
+      const shown = screen.el.textContent;
+      screen.dispose?.();
+      screen.el.remove();
+      return shown;
+    };
+    expect(await text()).toContain("This tab's extension isn't installed on this device. Install it");
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.disable("recipes");
+    await settle();
+    expect(await text()).toContain("This tab's extension is off. Turn it on");
   });
 
   it("keeps an extension that reads encrypted notes from writing plain tasks", async () => {

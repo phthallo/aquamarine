@@ -84,17 +84,42 @@ let noteStays = false;
 let noteBox: HTMLElement | null = null;
 let listening = false;
 
+// Screen readers hear a note from a live region of its own. The note itself
+// is made when first needed and hides between notes, and a region that is
+// new or was hidden when its words change is not reliably read out. The
+// words go in a moment after the region is emptied, so the same words twice,
+// such as "Task done" for two ticks, are read both times.
+let liveBox: HTMLElement | null = null;
+let liveTimer: ReturnType<typeof setTimeout> | undefined;
+const LIVE_DELAY = 50;
+function announce(text: string) {
+  let live = liveBox?.isConnected ? liveBox : null;
+  if (!live) {
+    live = document.createElement("div");
+    live.id = "note-live";
+    live.className = "sr-only";
+    live.setAttribute("aria-live", "polite");
+    live.setAttribute("aria-atomic", "true");
+    document.body.append(live);
+    liveBox = live;
+  }
+  const region = live;
+  region.textContent = "";
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => { region.textContent = text; }, LIVE_DELAY);
+}
+
 // `action` adds a button, such as Undo, and a close button; the line then
 // stays up longer. Closing only hides the line: it does not run the action
 // or end an Undo window. `stay` keeps the line until one of its buttons is
 // pressed or another note takes its place, and `onDone` runs when a button
 // is pressed. Returns a function that hides this note if it is still shown.
 export function note(text: string, kind = "", action?: { label: string; run: () => void }, opts: { stay?: boolean; onDone?: () => void; primary?: boolean } = {}) {
+  announce(text);
   let el = noteBox?.isConnected ? noteBox : null;
   if (!el) {
     el = document.createElement("div");
     el.id = "note";
-    el.setAttribute("role", "status");
     const box = el;
     box.addEventListener("pointerenter", () => pauseNote(true));
     box.addEventListener("pointerleave", () => { if (!box.contains(document.activeElement)) pauseNote(false); });
