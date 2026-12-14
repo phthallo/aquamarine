@@ -540,6 +540,8 @@ fn device_loop_after_read(env: &Env) -> Outcome {
 
 /// With notes plain and People end-to-end encrypted, a device run of a
 /// workflow that reaches People has read encrypted data from its start too.
+/// Its update of a person the device sent is proposed, and the device
+/// seals it on accept against the record as it read it.
 fn device_loop_reads_people(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     super::extensions::install(&ws, "people")?;
@@ -571,9 +573,22 @@ fn device_loop_reads_people(env: &Env) -> Outcome {
     let id = aquamarine_contract::id_of(&workflow.body)?;
     ws.patch(&format!("/workflows/{id}"), json!({ "saves": true }))?
         .same("/saves", json!(true))?;
+    let people = "/extensions/people/records/people";
+    let anna = Uuid::new_v4().to_string();
+    ws.post(
+        people,
+        json!({ "id": anna, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let read = ws
+        .get(&format!("{people}/{anna}"))?
+        .at("/updated_at")
+        .clone();
     let started = ws.post(
         &format!("/workflows/{id}/run"),
-        json!({ "loop": "device", "context": { "people": [] } }),
+        json!({ "loop": "device", "context": { "people": [
+            { "id": anna, "updated_at": read },
+        ] } }),
     )?;
     started.status(201)?;
     let system = started.at("/system_prompt").as_str().unwrap_or_default();
@@ -581,6 +596,45 @@ fn device_loop_reads_people(env: &Env) -> Outcome {
         return Err(format!("the device was not told its saves wait: {system}"));
     }
     let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+
+    // An update of a person the device sent waits for a device to seal it;
+    // one it did not send is refused.
+    let updated = ws.post(
+        &format!("/ai/runs/{run}/tool_calls"),
+        json!({ "calls": [
+            { "id": "u", "name": "people_update", "arguments": { "id": anna, "close": { "kind": "MARK-KIND" } } },
+            { "id": "x", "name": "people_update", "arguments": { "id": Uuid::new_v4().to_string(), "close": { "kind": "MARK-UNSENT" } } },
+        ] }),
+    )?;
+    updated.same("/results/0/is_error", json!(false))?;
+    updated.same("/results/1/is_error", json!(true))?;
+    let refused = updated
+        .at("/results/1/content")
+        .as_str()
+        .unwrap_or_default();
+    if !refused.contains("You can change only the people inside <device_context>") {
+        return Err(format!(
+            "the unsent person's update was answered {refused:?}"
+        ));
+    }
+    let action: Uuid = env.scalar(
+        sqlx::query_scalar(
+            "SELECT id FROM ai_actions WHERE ai_run_id = $1 AND tool = 'people_update' \
+             AND status = 'proposed' AND arguments->'close'->>'kind' = 'MARK-KIND'",
+        )
+        .bind(Uuid::parse_str(run).map_err(|e| e.to_string())?),
+    )?;
+    let accept = |base: Value| -> Result<aquamarine_contract::Resp, String> {
+        ws.post(
+            &format!("/ai/actions/{action}/apply"),
+            json!({ "sealed": {
+                "id": anna, "ciphertext": super::keys::blob()?, "key_version": 1,
+                "base_updated_at": base,
+            } }),
+        )
+    };
+    accept(json!("2020-01-01T00:00:00Z"))?.status(409)?;
+    accept(read.clone())?.same("/status", json!("applied"))?;
     let answered = ws.post(
         &format!("/ai/runs/{run}/tool_calls"),
         json!({ "calls": [{ "id": "t", "name": "tasks_create", "arguments": { "title": "MARK-PEOPLE" } }] }),
@@ -5388,7 +5442,7 @@ fn workflow_extension_steps(
     }
     ws.patch(
         &path,
-        json!({ "saves": true, "starts": [schedule_start("daily", "06:30")] }),
+        json!({ "saves": true, "save_after_read": true, "starts": [schedule_start("daily", "06:30")] }),
     )?
     .same("/starts/0/run_at", json!("06:30"))?;
     for refused in [
@@ -5402,13 +5456,19 @@ fn workflow_extension_steps(
     }
     ws.delete(&path)?.status(422)?;
 
-    // A manifest update rewrites the instructions and keeps the member's time.
+    // A manifest update rewrites the instructions and keeps the member's
+    // time. "Save after read" was given for the old instructions, so it goes.
+    ws.put("/extensions/daily", declared("Read the notes."))?
+        .status(200)?;
+    ws.get("/workflows")?
+        .same("/0/save_after_read", json!(true))?;
     ws.put("/extensions/daily", declared("Read every note."))?
         .status(200)?;
     let listed = ws.get("/workflows")?;
     listed.same("/0/instructions", json!("Read every note."))?;
     listed.same("/0/starts/0/run_at", json!("06:30"))?;
     listed.same("/0/saves", json!(true))?;
+    listed.same("/0/save_after_read", json!(false))?;
 
     // Saved before it listed its scope options, it takes any known scopes.
     let scoped =
@@ -12570,7 +12630,8 @@ fn run_workflows_job(env: &Env) -> Outcome {
 /// its owner's devices that runs workflows was used in the last 30 minutes,
 /// the job leaves it for 10 minutes and the device claims it. Left longer,
 /// or with no such device seen, the server runs it with the copy, and a
-/// device that claims it after that is refused.
+/// device that claims it after that is refused. The member is told of the
+/// first server run, and again after they deleted their last copy.
 fn workflow_device_first(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -12689,9 +12750,21 @@ fn workflow_device_first(env: &Env) -> Outcome {
         overdue(1)?;
         run_workflows_job(env)?;
         ran_keyed(2)?;
+        if told()? != 1 {
+            return Err(format!("{} notices of runs on the server, not 1", told()?));
+        }
+
+        // Turning the fallback off deletes the last copy; a copy given after
+        // that is told about again on its first server run.
+        ws.delete(&format!("/workflows/{workflow}/key"))?
+            .status(204)?;
+        keyed.give(&keyed.given(false))?;
+        overdue(1)?;
+        run_workflows_job(env)?;
+        ran_keyed(3)?;
         match told()? {
-            1 => Ok(()),
-            n => Err(format!("{n} notices of runs on the server, not 1")),
+            2 => Ok(()),
+            n => Err(format!("{n} notices of runs on the server, not 2")),
         }
     })();
     stop.store(true, Ordering::Relaxed);
