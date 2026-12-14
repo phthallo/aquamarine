@@ -24,7 +24,7 @@ import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
-import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
+import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug, CalendarRange, ChartColumn, Ellipsis, Keyboard, LayoutTemplate } from "lucide-solid";
 import { weekStart } from "../calendar";
