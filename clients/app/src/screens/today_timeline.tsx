@@ -158,7 +158,7 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
     if (list().length === 0) setOpen(false);
     deleteNote(`Deleted ${task.title || "task"}`, props.store.holdDelete("task", task.id));
   }
-  const asked = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today()).toLowerCase()}` : `has had no date for ${q.weeks} weeks`;
+  const asked = (q: Question) => q.kind === "overdue" ? `was due ${fmtDay(q.task.due_on!, today())}` : `has had no date for ${q.weeks} weeks`;
   const label = () => {
     const late = list().filter((q) => q.kind === "overdue").length;
     return late ? `${late} overdue${list().length > late ? " +1" : ""}` : "1 to decide";

@@ -299,7 +299,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                 </div>
                 <div class="title-row">
                   <Show when={s().task_id}>
-                    <CheckButton done={false} title="Done (E)" onCheck={() => finish("done")} disabled={busy()} />
+                    <CheckButton done={false} label={s().task_title || "Focus"} title="Done (E)" onCheck={() => finish("done")} disabled={busy()} />
                   </Show>
                   <h2>{s().task_title || "Focus"}</h2>
                 </div>
@@ -312,7 +312,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                   <div class="subtasks">
                     <For each={subtasks()}>{(sub) => (
                       <div class={sub.status === "done" ? "task done" : "task"} tabIndex={-1} data-row data-ref={`task:${sub.id}`} onClick={() => toggleSubtask(sub)}>
-                        <CheckButton done={sub.status === "done"} aria-label={sub.status === "done" ? `Reopen ${sub.title}` : `Complete ${sub.title}`} disabled={busy()} onCheck={(e) => { e.stopPropagation(); toggleSubtask(sub); }} />
+                        <CheckButton done={sub.status === "done"} label={sub.title} disabled={busy()} onCheck={(e) => { e.stopPropagation(); toggleSubtask(sub); }} />
                         <span class="body">{sub.title}</span>
                       </div>
                     )}</For>

@@ -494,7 +494,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           )}</Show>
           <div class="te-title">
             <Show when={existing}>
-              <CheckButton done={done} onCheck={finish} />
+              <CheckButton done={done} label={existing?.title ?? ""} onCheck={finish} />
             </Show>
             <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
               <textarea

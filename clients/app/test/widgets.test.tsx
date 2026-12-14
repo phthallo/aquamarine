@@ -134,6 +134,23 @@ describe("week widgets", () => {
     expect(container.querySelector(".bars")).not.toBeNull();
     done();
   });
+
+  it("fetches the week report again for a sync, not for every other store change", async () => {
+    const report = {
+      week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: true,
+      focus_minutes: 0, flow_sessions: 0, tasks_done: 0, flow_efficiency: 0, unended_sessions: 0, routines_finished: 0, peak_day: null,
+      by_day: [], by_project: [], routine_runs: []
+    };
+    const { store, done } = await mountWidget("week-report", { report });
+    const fetched = vi.spyOn(store.api, "report");
+    store.dispatchEvent(new Event("change"));
+    store.dispatchEvent(new Event("change"));
+    expect(fetched).not.toHaveBeenCalled();
+    store.syncedAt = new Date("2026-11-03T07:05:00Z");
+    store.dispatchEvent(new Event("change"));
+    expect(fetched).toHaveBeenCalledTimes(1);
+    done();
+  });
 });
 
 describe("calendar widget", () => {
@@ -146,6 +163,20 @@ describe("calendar widget", () => {
     });
     await wait();
     expect([...container.querySelectorAll(".cal-grid button.busy")].map((b) => [b.querySelector(".n")!.textContent, b.querySelector(".cal-items")?.textContent])).toEqual([["4", "Dig"], ["12", "Dentist"]]);
+    done();
+  });
+
+  // This week's range follows the workspace's today, which the store holds.
+  it("fetches events again for a sync, not for every other store change", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const { store, done } = await mountWidget("week", { today: "2026-11-03" });
+    const calendar = vi.spyOn(store, "calendar");
+    store.dispatchEvent(new Event("change"));
+    store.dispatchEvent(new Event("change"));
+    expect(calendar).not.toHaveBeenCalled();
+    store.syncedAt = new Date("2026-11-03T07:05:00Z");
+    store.dispatchEvent(new Event("change"));
+    expect(calendar).toHaveBeenCalledTimes(1);
     done();
   });
 });
