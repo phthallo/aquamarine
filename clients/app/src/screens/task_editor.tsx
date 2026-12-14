@@ -62,12 +62,14 @@ export function discardDraft(store: Store, id: string) {
 export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
   return openDialog<true | null>((close) => {
     signal?.addEventListener("abort", () => close(null), { once: true });
-    const guard = unsavedGuard(() => close(null));
+    // Subtasks save as they are made, so only the sheet's own fields count.
+    let unsaved = () => false;
+    const guard = unsavedGuard(() => close(null), () => unsaved());
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save">
           <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} />
+            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
         </DialogContent>
       </Dialog>
@@ -78,7 +80,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
 // While the title is typed the server parses it with the capture rules and
 // fills the fields the person has not set by hand; the title is saved
 // without the parsed fragments.
-function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void }) {
+function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void; unsaved: (check: () => boolean) => void }) {
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
@@ -209,6 +211,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const changed = (key: string) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]);
     return Object.fromEntries(Object.entries(now).filter(([key]) => changed(key)));
   }
+  props.unsaved(() => {
+    const now = values();
+    return Object.keys(now).some((key) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]))
+      || pending().length > 0 || !!subtaskText().trim();
+  });
 
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openPage() {
