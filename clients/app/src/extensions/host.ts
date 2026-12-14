@@ -35,6 +35,7 @@ import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
 import { parseRule } from "../recurrence";
+import { workspaceCurrency } from "../currency";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -1395,12 +1396,12 @@ const HANDLERS: Record<string, Handler> = {
     return task;
   },
   async "tasks.create"(ext, [attrs]) {
-    const a = pick(attrs, ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags"], "task");
+    const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "task"));
     str(a.title, "title");
     return this.adoptTask(await ext.api.createTask(a as Partial<Task>));
   },
   async "tasks.update"(ext, [taskId, attrs]) {
-    const a = pick(attrs, ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags"], "changes");
+    const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "changes"));
     return this.adoptTask(await ext.api.updateTask(id(taskId), a as Partial<Task>));
   },
   async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
@@ -1453,7 +1454,10 @@ const HANDLERS: Record<string, Handler> = {
     const uses: TagUse[] = await this.store.api.tagUses();
     return uses.filter((t) => t.uses > 0).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).map((t) => ({ name: t.name, count: t.uses }));
   },
-  "workspace.info"() { return { name: this.store.workspaceName, user: this.store.userName, timezone: this.store.pref("timezone") }; },
+  "workspace.info"() {
+    const timezone = this.store.pref("timezone");
+    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone) };
+  },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
   "workspace.view"() { return this.view?.() || NO_VIEW; },
   "workspace.open"(ext, [route]) {
@@ -1642,6 +1646,15 @@ function tagOption(options: unknown): { tags?: string[] } {
   if (tags === undefined) return {};
   if (!Array.isArray(tags) || !tags.every((t) => typeof t === "string")) throw new Error("tags must be a list of strings");
   return { tags };
+}
+
+const TASK_FIELDS = ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags", "record_id"];
+// A task's `record_id` links it to one of the extension's own records, as
+// the "<extension>/<record id>" ref the task's links hold; null removes it.
+function taskAttrs(ext: Running, a: Record<string, unknown>) {
+  if (!("record_id" in a)) return a;
+  const { record_id: record, ...rest } = a;
+  return { ...rest, record_refs: record == null ? [] : [`${ext.manifest.id}/${id(record)}`] };
 }
 
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];

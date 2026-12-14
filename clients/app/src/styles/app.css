@@ -2632,6 +2632,9 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 .ext-fieldset legend { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); padding: 0 4px; }
 .ext-log { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 .ext-log select { flex: 0 0 auto; width: auto; }
+.ext-log:has(> .ext-field) { align-items: flex-end; }
+/* A field that matters only once a choices picker in its form has a pick. */
+form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice { display: none; }
 .ext-log input[type="date"] { flex: 0 0 auto; width: 150px; }
 .ext-log input[type="number"] { flex: 0 0 auto; width: 110px; }
 .ext-log input[type="text"] { flex: 1 1 200px; }

@@ -21,26 +21,6 @@ const CYCLE_CHOICES = [
   ["2:month", "Every 2 months"], ["quarterly", "Every 3 months"], ["6:month", "Every 6 months"], ["yearly", "Every year"], ["2:year", "Every 2 years"]
 ];
 const UNIT_SHORT = { week: "week", month: "month", year: "year" };
-const REGION_CURRENCY = {
-  US: "USD", AU: "AUD", GB: "GBP", CA: "CAD", NZ: "NZD", IN: "INR", JP: "JPY", CN: "CNY", KR: "KRW", CH: "CHF",
-  SE: "SEK", NO: "NOK", DK: "DKK", PL: "PLN", CZ: "CZK", HU: "HUF", BR: "BRL", MX: "MXN", ZA: "ZAR", SG: "SGD", HK: "HKD",
-  IL: "ILS", TR: "TRY", ID: "IDR", PH: "PHP", TH: "THB", MY: "MYR", AR: "ARS", CL: "CLP", CO: "COP"
-};
-const EURO = new Set(["AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PT", "SI", "SK"]);
-// The region of a time zone, for the regions above. Every Australia/ zone is AU.
-const ZONE_REGION = {
-  "America/New_York": "US", "America/Chicago": "US", "America/Denver": "US", "America/Los_Angeles": "US", "America/Phoenix": "US",
-  "America/Anchorage": "US", "Pacific/Honolulu": "US", "America/Toronto": "CA", "America/Vancouver": "CA", "America/Edmonton": "CA",
-  "America/Winnipeg": "CA", "America/Halifax": "CA", "America/St_Johns": "CA", "America/Regina": "CA", "Pacific/Auckland": "NZ",
-  "Pacific/Chatham": "NZ", "Europe/London": "GB", "Europe/Dublin": "IE", "Europe/Berlin": "DE", "Europe/Paris": "FR",
-  "Europe/Madrid": "ES", "Europe/Rome": "IT", "Europe/Amsterdam": "NL", "Europe/Brussels": "BE", "Europe/Vienna": "AT",
-  "Europe/Lisbon": "PT", "Europe/Helsinki": "FI", "Europe/Athens": "GR", "Europe/Zurich": "CH", "Europe/Stockholm": "SE",
-  "Europe/Oslo": "NO", "Europe/Copenhagen": "DK", "Europe/Warsaw": "PL", "Europe/Prague": "CZ", "Europe/Budapest": "HU",
-  "Europe/Istanbul": "TR", "Asia/Tokyo": "JP", "Asia/Shanghai": "CN", "Asia/Seoul": "KR", "Asia/Singapore": "SG",
-  "Asia/Hong_Kong": "HK", "Asia/Kolkata": "IN", "Asia/Calcutta": "IN", "Asia/Jerusalem": "IL", "Asia/Jakarta": "ID",
-  "Asia/Manila": "PH", "Asia/Bangkok": "TH", "Asia/Kuala_Lumpur": "MY", "America/Sao_Paulo": "BR", "America/Mexico_City": "MX",
-  "America/Argentina/Buenos_Aires": "AR", "America/Santiago": "CL", "America/Bogota": "CO", "Africa/Johannesburg": "ZA"
-};
 const SETTLE_MS = 2000;
 const CHANGE_GAP_MS = 60_000;
 const LIST_LIMIT = 500;
@@ -187,22 +167,14 @@ function money(amount, currency, { whole = false, locale } = {}) {
   }
 }
 
-const regionCurrency = (region) => (EURO.has(region) ? "EUR" : REGION_CURRENCY[region]);
-
 // The currency a new subscription starts with: the one most already use,
-// else the one of the workspace time zone's region, else the device's.
-function defaultCurrency(records, zone) {
+// else the workspace's.
+async function defaultCurrency(records) {
   const counts = new Map();
   for (const r of records) counts.set(r.data.currency, (counts.get(r.data.currency) || 0) + 1);
   const used = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   if (used) return used[0];
-  const fromZone = regionCurrency(zone?.startsWith("Australia/") ? "AU" : ZONE_REGION[zone]);
-  if (fromZone) return fromZone;
-  try {
-    return regionCurrency(new Intl.Locale(new Intl.NumberFormat().resolvedOptions().locale).maximize().region) || "USD";
-  } catch {
-    return "USD";
-  }
+  return (await aquamarine.workspace.info().catch(() => null))?.currency || "USD";
 }
 
 function cycleText(cycle) {
@@ -249,9 +221,17 @@ function planFor(data, today) {
     next,
     event: active ? { title: `${data.name} renews · ${price}`, day: anchor, recurrence: cycleRule(cycle) } : null,
     reminder: active && remind > 0
-      ? { title: `Cancel or keep ${data.name}?`, due_on: due < today ? today : due, notes: `Renews ${next} for ${price}.`, for: next }
+      ? { title: `Cancel or keep ${data.name}?`, due_on: due < today ? today : due, notes: `Renews ${dayWords(next)} for ${price}.`, for: next }
       : null
   };
+}
+
+// "Sun 20 Dec 2026" for "2026-12-20", for text saved in a task. It is in
+// one fixed language, as the price is, since aquamarine.ui.date is markup
+// for a view and each device would write its own words.
+function dayWords(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).replace(/,/g, "");
 }
 
 function eventAttrs(wanted, zone) {
@@ -288,17 +268,19 @@ async function syncEvent(record, wanted, events, zone) {
 }
 
 // The reminder fields the record should hold once its task is in line.
-async function syncReminder(data, wanted) {
+// The task links the subscription, so it opens from the task.
+async function syncReminder(record, wanted) {
+  const data = record.data;
   const task = await taskOrNull(data.reminder_task_id);
   const open = task && task.status !== "done" ? task : null;
   if (!wanted) {
     if (open) await aquamarine.tasks.delete(open.id);
     return { reminder_task_id: null, reminder_for: null };
   }
-  const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes };
+  const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes, record_id: record.id };
   // The title is left alone, so a task the person retitled stays so.
   if (open) {
-    if (open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes });
+    if (open.due_on !== attrs.due_on) await aquamarine.tasks.update(open.id, { due_on: attrs.due_on, notes: attrs.notes, record_id: record.id });
     return { reminder_task_id: open.id, reminder_for: wanted.for };
   }
   // This renewal's reminder was done or deleted: it is answered.
@@ -329,7 +311,7 @@ async function reconcileAll() {
     await (whole ? Promise.resolve(events) : aquamarine.calendar.list({ record_id: record.id }))
       .then((own) => syncEvent(record, plan.event, own, zone))
       .catch(() => { failed = true; });
-    await syncReminder(record.data, plan.reminder).then((fields) => Object.assign(patch, fields), () => { failed = true; });
+    await syncReminder(record, plan.reminder).then((fields) => Object.assign(patch, fields), () => { failed = true; });
     const changed = changes(record.data, patch);
     if (Object.keys(changed).length) {
       await aquamarine.records.update(SUBS, record.id, changed);
@@ -515,7 +497,7 @@ aquamarine.views.register({
     if (id !== "new" && sub !== "edit") drafts.clear();
     try {
       if (!id) return listPage(await reconcile().catch(() => aquamarine.records.list(SUBS, { limit: LIST_LIMIT })), size);
-      if (id === "new") return editPage(null, drafts.get(path), defaultCurrency(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT }), await workspaceZone()));
+      if (id === "new") return editPage(null, drafts.get(path), await defaultCurrency(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT })));
       const record = await aquamarine.records.get(SUBS, id).catch((e) => {
         if (e.message === "not found") return null;
         throw e;

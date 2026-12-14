@@ -243,7 +243,10 @@ buttons (`btn`, `btn-primary`, `btn-danger`, `small`) follow the person's
 theme. There is no way to add your own CSS. Use one `btn-primary` per
 view, usually in the header; an empty state's button is a `btn`. A
 `btn-danger` with `data-confirm` shows as red text, because the dialog
-that follows holds the filled button.
+that follows holds the filled button. An `ext-needs-choice` field in a
+form stays hidden until the form's `choicesPicker` has something picked,
+for a choice that only means something then (such as how to split a cost
+with the people picked).
 
 ## 7. Link records
 
