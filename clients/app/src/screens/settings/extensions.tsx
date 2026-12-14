@@ -302,7 +302,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
           <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
             <Row label={<>{entry.name}<Show when={host()?.indexIsOfficial}> <Verified /></Show></>} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
-              <Show when={!installed(entry.id)} fallback={<span class="muted">Installed</span>}>
+              <Show when={!installed(entry.id)} fallback={<span class="muted text-sm">Installed</span>}>
                 <Button size="sm" variant="outline" disabled={!store().manager} onClick={(e) => installFrom(entry, e.currentTarget)}>Install</Button>
               </Show>
             </Row>

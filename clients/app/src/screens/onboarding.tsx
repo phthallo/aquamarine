@@ -6,7 +6,7 @@ import type { AiProvider, OnboardingStep, OnboardingUpdate } from "../types";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
-import { Switch as Toggle, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
+import { Switch as Toggle, SwitchControl, SwitchDescription, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { PersonPicture, type PictureProject } from "~/ui/person_picture";
 import { attempt, errorText } from "../notify";
 import { confirmLeave } from "./confirm";
@@ -101,6 +101,8 @@ const WORKDAY_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[
 const LOOK_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["font"]);
 const MODE: PreferenceField = { key: "theme", label: "Mode", type: "segment", options: [["light", "Light"], ["dark", "Dark"]] };
 const SINGLE_CONTROLS = new Set(["time", "select", "timezone", "number", "text"]);
+// Without a model these answers are split as written (answerLines, answerNames).
+const SPLIT_HINT: Partial<Record<string, string>> = { working_on: "One per line", people: "Names, separated by commas" };
 
 function matchingHours(workday: Record<string, unknown>): Hours | null {
   const days = Array.isArray(workday.work_days) ? workday.work_days.join() : "";
@@ -517,7 +519,17 @@ export function Onboarding(props: { store: Store }) {
   }
 
   let heading: HTMLHeadingElement | undefined;
-  createEffect(on([step, qAt, asking], () => queueMicrotask(() => heading?.focus()), { defer: true }));
+  // Each step, the first one included, starts at its heading, which a screen
+  // reader then reads.
+  createEffect(on([step, qAt, asking], () => queueMicrotask(() => heading?.focus())));
+  // A link that opens more fields goes away; focus moves into what it opened.
+  let opened = false;
+  const open = (set: (on: boolean) => void) => () => { opened = true; set(true); };
+  const focusInto = (el: HTMLElement) => {
+    if (!opened) return;
+    opened = false;
+    queueMicrotask(() => el.querySelector<HTMLElement>("input, select, textarea, button")?.focus());
+  };
 
   const title = () => ({
     welcome: firstName() ? `Welcome, ${firstName()}` : "Welcome",
@@ -618,9 +630,9 @@ export function Onboarding(props: { store: Store }) {
                   )}</For>
                 </div>
                 <Show when={moreHours()} fallback={
-                  <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={() => setMoreHours(true)}>Change days, time zone or week start</Button></div>
+                  <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={open(setMoreHours)}>Change days, time zone or week start</Button></div>
                 }>
-                  <div class="stack onb-workday">
+                  <div class="stack onb-workday" ref={focusInto}>
                     <For each={WORKDAY_FIELDS}>{(f) => field(f, () => workday()[f.key], (value) => { answered = true; setWorkday({ ...workday(), [f.key]: value }); })}</For>
                   </div>
                 </Show>
@@ -631,15 +643,15 @@ export function Onboarding(props: { store: Store }) {
           <Match when={step() === "model"}>
             <div class="stack">
               <label class="onb-card" classList={{ on: modelChoice() === "skip" }}>
-                <input type="radio" name="onb-model" checked={modelChoice() === "skip"} onChange={() => setModelChoice("skip")} />
-                <span class="onb-card-title">Skip for now</span>
-                <span class="onb-card-text">Four questions, each answer kept as typed.</span>
+                <input type="radio" name="onb-model" aria-labelledby="onb-skip" aria-describedby="onb-skip-text" checked={modelChoice() === "skip"} onChange={() => setModelChoice("skip")} />
+                <span class="onb-card-title" id="onb-skip">Skip for now</span>
+                <span class="onb-card-text" id="onb-skip-text">Four questions, each answer kept as typed.</span>
               </label>
               <div class="onb-card" classList={{ on: modelChoice() === "connect" }}>
                 <label class="onb-card-pick">
-                  <input type="radio" name="onb-model" checked={modelChoice() === "connect"} onChange={() => setModelChoice("connect")} />
-                  <span class="onb-card-title">Connect a model</span>
-                  <span class="onb-card-text">Asks one follow-up per answer and adds short facts. Remove any.</span>
+                  <input type="radio" name="onb-model" aria-labelledby="onb-connect" aria-describedby="onb-connect-text" checked={modelChoice() === "connect"} onChange={() => setModelChoice("connect")} />
+                  <span class="onb-card-title" id="onb-connect">Connect a model</span>
+                  <span class="onb-card-text" id="onb-connect-text">Asks one follow-up per answer and adds short facts. Remove any.</span>
                 </label>
                 <Show when={modelChoice() === "connect"}>
                   <Show when={!existing()} fallback={<span class="onb-card-text onb-card-fields">{existing()!.model}</span>}>
@@ -668,7 +680,7 @@ export function Onboarding(props: { store: Store }) {
           </Match>
           <Match when={step() === "about"}>
             <div class="stack">
-              <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
+              <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} placeholder={withModel() || asking() ? undefined : SPLIT_HINT[question().id]} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
               <Show when={joining && qAt() === 0 && !asking()}>
                 <p class="muted">Your answers go to About me in Settings, which only you see.</p>
               </Show>
@@ -677,9 +689,9 @@ export function Onboarding(props: { store: Store }) {
               </Show>
               <Show when={qAt() === QUESTIONS.length - 1 && !asking()}>
                 <Show when={bringing()} fallback={
-                  <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={() => setBringing(true)}>Bring a calendar, Todoist or notes</Button></div>
+                  <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={open(setBringing)}>Bring a calendar, Todoist or notes</Button></div>
                 }>
-                  <div class="stack onb-bring">
+                  <div class="stack onb-bring" ref={focusInto}>
                     <Show when={props.store.manager}>
                       <CalendarFeeds store={props.store} />
                       <ProviderConnect store={props.store} provider="todoist" />
@@ -758,13 +770,11 @@ export function Onboarding(props: { store: Store }) {
                 </Toggle>
               </Show>
               <Show when={askCrashReports}>
-                <div class="stack tight">
-                  <Toggle class="onb-starter" checked={crashReports()} onChange={setCrashReports}>
-                    <SwitchControl><SwitchThumb /></SwitchControl>
-                    <SwitchLabel>{CRASH_QUESTION}</SwitchLabel>
-                  </Toggle>
-                  <p class="muted">{CRASH_HINT}</p>
-                </div>
+                <Toggle class="onb-starter" checked={crashReports()} onChange={setCrashReports}>
+                  <SwitchControl><SwitchThumb /></SwitchControl>
+                  <SwitchLabel>{CRASH_QUESTION}</SwitchLabel>
+                  <SwitchDescription class="muted onb-hint">{CRASH_HINT}</SwitchDescription>
+                </Toggle>
               </Show>
               {actions(
                 <Button size="lg" onClick={openToday} disabled={finishing()}>

@@ -117,9 +117,10 @@ describe("an emailed sign-in code", () => {
     return { server, store, container };
   }
 
-  it("is sent with the token its request was answered", async () => {
+  it("is sent with the token its request was answered, without the spaces it was typed with", async () => {
     const { server, store, container } = await codeForm();
-    typeIn(container, "Code", SIGN_IN_CODE.toLowerCase());
+    const code = SIGN_IN_CODE.toLowerCase();
+    typeIn(container, "Code", `${code.slice(0, 4)} ${code.slice(4)}`);
     press(container, "Sign in");
     await wait(50);
     expect(signIns(server)).toEqual([{ code: SIGN_IN_CODE.toLowerCase(), pending: "pending-1", email: "sam@example.com" }]);
