@@ -762,6 +762,29 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("says on the card's date which weekday was written when it is not the date's", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 10, 0));
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Call Sam about the lease on Friday 19 Dec.\n");
+    await store.loadPage(id);
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    await showMode(screen, "Edit");
+    saveSuggestions(store, true);
+    // 19 Dec 2026 is a Saturday: the date is kept and the card says so.
+    const underline = await vi.waitFor(() => [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].find((s) => s.textContent === "on Friday 19 Dec") ?? Promise.reject(new Error("no underline")));
+    underline.click();
+    if (!panel().querySelector("[aria-label='New task']")) choose("Create task…");
+    const chip = q<HTMLButtonElement>(q<HTMLElement>(panel(), "[aria-label='New task']"), "button.sg-chip");
+    expect(chip.textContent).toMatch(/^Sat 19\b.*· you wrote Friday$/);
+    screen.dispose!();
+    localStorage.clear();
+    vi.useRealTimers();
+  });
+
   it("asks the AI about changed paragraphs only, and links words it says are the same as an existing task", async () => {
     const server = fakeServer({
       pages: [{ id: "p1", title: "Trip", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }],
