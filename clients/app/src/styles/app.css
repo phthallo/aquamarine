@@ -1085,10 +1085,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-gap-task .tl-pick { flex: 1 1 10rem; min-width: 0; flex-direction: column; align-items: stretch; gap: 0; }
 .tl-gap-task .tl-pick span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .tl-gap-task > :last-child { flex: none; }
-/* A text action in the accent, the row's title stays the thing to read. :root outranks the kit's utilities. */
-:root .tl-do-now { color: var(--accent-text); }
-/* Beside a Now card, the card's Start focus is the one accented action. */
-:root .tl:has(> .now) .tl-do-now, :root .tl-left > button { color: var(--ink-2); }
+/* Quiet text actions, so the task titles stay the thing to read. :root outranks the kit's utilities. */
+:root .tl-do-now, :root .tl-left > button { color: var(--ink-2); }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
 .empty-state { display: flex; align-items: center; gap: 16px; max-width: 52ch; padding: 20px 0; }
 .empty-state-art { display: block; flex: none; width: 56px; height: 56px; border-radius: var(--radius-lg); }
