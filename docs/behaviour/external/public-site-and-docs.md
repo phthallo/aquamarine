@@ -2,9 +2,9 @@
 
 ## Summary
 
-The server serves a public home page at `/` and documentation under `/docs`. Anyone can open them without an account. The home page introduces Aquamarine under the heading "A second brain on your own server", offers "Sign in" (or "Open app" when the visitor is already signed in) and "Host your own", and has demos that run in the page: a sample app window, an example-question strip, quick add and a Markdown sheet. The docs describe self-hosting, the REST API, the MCP server, publishing, and how to write extensions.
+The server serves a public home page at `/` and documentation under `/docs`. Anyone can open them without an account. The home page introduces Aquamarine under the heading "A second brain on your own server", offers "Sign in" (or "Open app" when the visitor is already signed in) and "Host your own", and has demos that run in the page: a sample app window, an example-question strip, quick add and a Markdown sheet. The docs describe using the app, self-hosting, the REST API, the MCP server, publishing, and how to write extensions.
 
-The docs list at `/docs` has eight pages, in this order: REST API, MCP server, Publishing, Self-hosting, Writing extensions, Extension components, Extension API and Sharing extensions. The last four are `docs/extensions/guide.md`, `components.md`, `api.md` and `community/CONTRIBUTING.md`, rendered by the server. The REST API page lists every route with a description. An unknown docs address gives a 404.
+The docs list at `/docs` has ten pages, in this order: Using Aquamarine, REST API, MCP server, Publishing, Install, Self-hosting, Writing extensions, Extension components, Extension API and Sharing extensions. The last four are `docs/extensions/guide.md`, `components.md`, `api.md` and `community/CONTRIBUTING.md`, rendered by the server. The REST API page lists every route with a description. An unknown docs address gives a 404.
 
 ## The simple case
 
