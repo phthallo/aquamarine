@@ -24,10 +24,31 @@ const isPlainLine = (line: string) => !marker(line) && !FENCE.test(line);
 // Pasted HTML can carry any label; only one a footnote can have is kept.
 const footnoteLabel = (label: string | undefined) => (label && /^[^\]\s]+$/.test(label) ? { label } : false);
 
+// A list copied from this editor says whether it is tight; one from a web
+// page or a document is, unless an item holds more than one paragraph.
+const pastedTight = (dom: HTMLElement) => {
+  const said = dom.getAttribute("data-tight");
+  if (said != null) return said !== "false";
+  return ![...dom.children].some((li) => li.querySelectorAll(":scope > p").length > 1);
+};
+
 const nodes = base.spec.nodes
-  .update("bullet_list", { ...base.spec.nodes.get("bullet_list")!, attrs: { tight: { default: false }, bullet: { default: "-" } } })
+  .update("bullet_list", {
+    ...base.spec.nodes.get("bullet_list")!,
+    attrs: { tight: { default: false }, bullet: { default: "-" } },
+    parseDOM: [{ tag: "ul", getAttrs: (dom) => ({ tight: pastedTight(dom as HTMLElement) }) }],
+    toDOM: (node) => ["ul", { "data-tight": String(node.attrs.tight) }, 0]
+  } as NodeSpec)
   // `delim` is the `.` or `)` after the numbers.
-  .update("ordered_list", { ...base.spec.nodes.get("ordered_list")!, attrs: { ...base.spec.nodes.get("ordered_list")!.attrs, delim: { default: "." } } })
+  .update("ordered_list", {
+    ...base.spec.nodes.get("ordered_list")!,
+    attrs: { ...base.spec.nodes.get("ordered_list")!.attrs, delim: { default: "." } },
+    parseDOM: [{ tag: "ol", getAttrs: (dom) => {
+      const el = dom as HTMLElement;
+      return { order: el.hasAttribute("start") ? Number(el.getAttribute("start")) || 1 : 1, tight: pastedTight(el) };
+    } }],
+    toDOM: (node) => ["ol", { start: node.attrs.order === 1 ? null : node.attrs.order, "data-tight": String(node.attrs.tight) }, 0]
+  } as NodeSpec)
   .update("list_item", {
     ...base.spec.nodes.get("list_item")!,
     attrs: { checked: { default: null } },

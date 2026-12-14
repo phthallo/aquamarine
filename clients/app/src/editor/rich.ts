@@ -1,6 +1,6 @@
 import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
-import type { MarkType, Node, NodeType } from "prosemirror-model";
+import { Slice, type MarkType, type Node, type NodeType, type ResolvedPos } from "prosemirror-model";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
@@ -11,7 +11,7 @@ import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
 import { dateWords } from "./date_words";
 import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, type CellAt } from "./tables";
-import { pastedFiles } from "./paste";
+import { cleanPastedHtml, pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../extensions/icons";
@@ -62,6 +62,25 @@ export function active(state: EditorState, format: Format): boolean {
     case "ordered": return listKind(state) === n.ordered_list;
     default: return false;
   }
+}
+
+// Plain text that reads as Markdown: a heading, list, quote, fence or table
+// line, or a link, bold run or inline code.
+const MD_BLOCK = /^(#{1,6} |\s*[-*+] |\s*\d+[.)] |> |```|~~~|\|.*\|\s*$)/m;
+const MD_INLINE = /\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\)|`[^`\n]+`/;
+// A clipboard whose HTML only styles the text, as a code editor's does.
+const SEMANTIC_HTML = /<(h[1-6]|ul|ol|li|table|strong|b|em|i|a|img|blockquote|p)[\s>]/i;
+
+// Pasted Markdown as the nodes it stands for; null for other text, or
+// inside code, where the text goes in as typed.
+function markdownSlice(text: string, $at: ResolvedPos): Slice | null {
+  if ($at.parent.type.spec.code || !(MD_BLOCK.test(text) || MD_INLINE.test(text))) return null;
+  const content = fromMarkdown(text.replace(/\r\n?/g, "\n")).doc.content;
+  if (!content.childCount) return null;
+  // An outer paragraph joins the text around the caret; a heading, list or
+  // table stays whole.
+  const open = (node: Node | null) => (node?.type === n.paragraph ? 1 : 0);
+  return new Slice(content, open(content.firstChild), open(content.lastChild));
 }
 
 function listKind(state: EditorState): NodeType | null {
@@ -733,13 +752,25 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
         }
       } : {})
     },
-    handlePaste(_v, event) {
+    handlePaste(v, event) {
       const files = pastedFiles(event.clipboardData);
-      if (!files.length || !options.onFiles) return false;
+      if (files.length && options.onFiles) {
+        event.preventDefault();
+        options.onFiles(files, null);
+        return true;
+      }
+      // Text copied from a code editor comes with HTML that only colours
+      // it; its Markdown is read as Markdown, as when it comes alone.
+      const html = event.clipboardData?.getData("text/html") || "";
+      if (!html || SEMANTIC_HTML.test(html)) return false;
+      const slice = markdownSlice(event.clipboardData?.getData("text/plain") || "", v.state.selection.$from);
+      if (!slice) return false;
       event.preventDefault();
-      options.onFiles(files, null);
+      v.dispatch(v.state.tr.replaceSelection(slice).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
       return true;
     },
+    clipboardTextParser: (text, $context, plain) => (plain ? null : markdownSlice(text, $context)) as Slice,
+    transformPastedHTML: cleanPastedHtml,
     handleDrop(v, event) {
       const files = droppedFiles(event.dataTransfer);
       if (!files.length || !options.onFiles) return false;
