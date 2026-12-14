@@ -21,6 +21,16 @@ export interface Timed<T> {
 export interface Placed<T> extends Timed<T> {
   lane: number;
   lanes: number;
+  // Set when its cluster has more lanes than are shown: the blocks leave
+  // room on the right for the "+N" button.
+  capped?: boolean;
+}
+
+// The blocks of one cluster left out for want of lanes, shown from a "+N"
+// button at the top of the cluster.
+export interface More<T> {
+  start: Date;
+  hidden: Timed<T>[];
 }
 
 export const HOUR_HEIGHT = 48;
@@ -35,12 +45,25 @@ const TWO_LINE_HEIGHT = 32;
 // is drawn over, so back-to-back short blocks sit side by side instead of
 // covering each other.
 export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>[] {
+  return fitLanes(items, Infinity, hourHeight).placed;
+}
+
+// As lanes, with at most `max` lanes in a cluster. A cluster that needs more
+// shows its first `max` lanes, and the blocks of the others go in `more`.
+export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT): { placed: Placed<T>[]; more: More<T>[] } {
   const drawnMs = (MIN_BLOCK_HEIGHT / hourHeight) * 3600000;
   const result: Placed<T>[] = [];
+  const more: More<T>[] = [];
   let cluster: { timed: Timed<T>; lane: number }[] = [];
   let laneEnds: number[] = [];
   const flush = () => {
-    for (const { timed, lane } of cluster) result.push({ ...timed, lane, lanes: laneEnds.length });
+    const count = laneEnds.length;
+    if (count > max) {
+      for (const { timed, lane } of cluster) if (lane < max) result.push({ ...timed, lane, lanes: max, capped: true });
+      more.push({ start: cluster[0].timed.start, hidden: cluster.filter((c) => c.lane >= max).map((c) => c.timed) });
+    } else {
+      for (const { timed, lane } of cluster) result.push({ ...timed, lane, lanes: count });
+    }
     cluster = [];
     laneEnds = [];
   };
@@ -53,7 +76,7 @@ export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>
     cluster.push({ timed, lane });
   }
   flush();
-  return result;
+  return { placed: result, more };
 }
 
 // True when a block is drawn too short for its title and time on two lines.
@@ -64,12 +87,22 @@ export function isShort(block: Timed<unknown>, hourHeight = HOUR_HEIGHT) {
 // Blocks leave this strip on the right of a column empty, so there is always
 // room to press and drag out a new block beside them.
 const FREE_STRIP = 12;
+// A capped cluster's "+N" button sits in this strip instead.
+export const MORE_STRIP = 30;
+// The narrowest a block is drawn, so its title shows more than a letter.
+const MIN_LANE = 48;
+const MAX_LANES = 3;
+
+// How many blocks side by side fit a day column `width` pixels wide.
+export function lanesThatFit(width: number): number {
+  return Math.max(1, Math.min(MAX_LANES, Math.floor((width - MORE_STRIP) / (MIN_LANE + 4))));
+}
 
 // Pixel box of one placed block in a column whose first row is `firstHour`.
 export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string): Record<string, string> {
   const startHour = hoursOf(block.start, tz);
   const minutes = Math.max(0, (block.end.getTime() - block.start.getTime()) / 60000);
-  const lane = `(100% - ${FREE_STRIP}px) / ${block.lanes}`;
+  const lane = `(100% - ${block.capped ? MORE_STRIP : FREE_STRIP}px) / ${block.lanes}`;
   return {
     top: `${Math.round((startHour - firstHour) * hourHeight)}px`,
     height: `${Math.round(Math.max((minutes / 60) * hourHeight, MIN_BLOCK_HEIGHT))}px`,

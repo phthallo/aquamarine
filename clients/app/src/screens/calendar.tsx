@@ -34,7 +34,7 @@ import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
-import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type Timed } from "../calendar";
+import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
@@ -333,10 +333,11 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const dates = createMemo(() => items().map(({ day }) => day.date));
   const byDate = createMemo(() => new Map(items().map((c) => [c.day.date, c])));
   const dayOf = (ymd: string) => byDate().get(ymd)?.day;
-  const blocksOf = (ymd: string) => {
-    const c = byDate().get(ymd);
-    return c ? lanes(c.timed, hourHeight()) : [];
-  };
+  // Lanes a day column has room for; before the first measure, the most.
+  const maxLanes = () => (width() ? lanesThatFit((width() - GUTTER) / Math.max(1, dates().length)) : Infinity);
+  const fitted = createMemo(() => new Map(items().map((c) => [c.day.date, fitLanes(c.timed, maxLanes(), hourHeight())])));
+  const blocksOf = (ymd: string) => fitted().get(ymd)?.placed ?? [];
+  const moreOf = (ymd: string) => fitted().get(ymd)?.more ?? [];
   const firstHour = () => hours()[0] ?? 8;
   const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
@@ -385,6 +386,26 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     else if (item.event.extension_id && item.event.record_id) openRecord(props.store, props.nav, item.event.extension_id, item.event.record_id);
     else editEvent({ event: item.event });
   };
+  const titleOf = (item: Item) => (item.kind === "task" ? item.task.title : item.kind === "proposed" ? item.placement.title : item.event.title) || "Untitled";
+  // The blocks of a cluster with more overlaps than lanes, behind a "+N"
+  // button at its top that opens them in the list the all-day row uses.
+  const MoreBlocks = (p: { more: More<Item>; date: string; top: string }) => {
+    const [opened, setOpened] = createSignal(false);
+    return (
+      <Popover open={opened()} onOpenChange={setOpened} placement="bottom-end">
+        <PopoverTrigger as="button" type="button" class="block-more" style={{ top: p.top, width: `${MORE_STRIP - 4}px` }} aria-label={`${p.more.hidden.length} more at ${timeOf(p.more.start)} on ${fmtDate(localDate(p.date))}`}>+{p.more.hidden.length}</PopoverTrigger>
+        <PopoverContent class="allday-list" aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDate(p.date))}`}>
+          <h3>{fmtDate(localDate(p.date))}</h3>
+          <For each={p.more.hidden}>{(block) => (
+            <button type="button" class={`block ${block.item.kind === "task" ? "task" : "event"}`} onClick={() => { setOpened(false); open(block.item); }}>
+              <span class="n">{titleOf(block.item)}</span>
+              <span class="t">{timeOf(block.start)}</span>
+            </button>
+          )}</For>
+        </PopoverContent>
+      </Popover>
+    );
+  };
   // Pressing on a column's empty space and dragging selects the quarter hours
   // to make an event over; a press without a drag makes an hour-long one.
   // The ends are kept in hours below the first row, as Fit day can change the
@@ -399,7 +420,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   };
   const onColumnDown = (e: PointerEvent, ymd: string) => {
     // Shift+click picks records for the AI; it never starts a new event.
-    if (e.button !== 0 || e.shiftKey || (e.target as HTMLElement).closest(".block")) return;
+    if (e.button !== 0 || e.shiftKey || (e.target as HTMLElement).closest(".block, .block-more")) return;
     e.preventDefault();
     const col = e.currentTarget as HTMLElement;
     const offset = (ev: PointerEvent) =>
@@ -805,6 +826,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                     </button>
                   );
                 })()}</For>
+                <For each={moreOf(date)}>{(more) => <MoreBlocks more={more} date={date} top={style({ ...more.hidden[0], start: more.start, lane: 0, lanes: 1 }).top} />}</For>
               </div>
             )}</For>
           </div>
