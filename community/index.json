@@ -31,17 +31,17 @@
     "name": "Personal",
     "description": "Your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.2.2",
+    "version": "2.3.0",
     "url": "personal/",
-    "sha256": "e6917cfd8a0dbbcddefb9bdf0ca8d1d20b0ef4b612eb42b34686a26f82a824c1"
+    "sha256": "55413b0e5c4c65d25bd0a7ffe0a7ee09fb17d737eb424121ef518b2ec28c7c51"
   },
   {
     "id": "subscriptions",
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "url": "subscriptions/",
-    "sha256": "f3c67106c661b8383c96c537fade1dc45bf9fc5582e5e6445023dd435af26980"
+    "sha256": "a38f41a21a6237d5b6125c803623105ddbd94d1cb872b4ddaa4b74e2e696f97c"
   }
 ]

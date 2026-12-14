@@ -208,7 +208,7 @@ export function fakeServer(options = {}) {
     comments: /** @type {any[]} */ ([])
   };
   const me = {
-    user: { id: "u1", name: "Ada", ai_enabled: false },
+    user: { id: "u1", name: "Ada", ai_enabled: !!options.aiEnabled },
     account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, role: options.role || "owner", setup_pending: !!options.setupPending, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: /** @type {{ id: string, name: string, onboarded?: boolean }[]} */ ([{ id: "a1", name: "Personal", onboarded: options.onboarded ?? true }]),
     tag_colors: options.tagColors || {},

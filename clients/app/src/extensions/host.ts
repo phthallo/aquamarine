@@ -1746,7 +1746,7 @@ const HANDLERS: Record<string, Handler> = {
   },
   "workspace.info"() {
     const timezone = this.store.pref("timezone");
-    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone) };
+    return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone), ai_off: !this.store.aiEnabled };
   },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
   "workspace.dateFormat"() { return this.store.pref("date_format") || "day_month"; },
@@ -1763,11 +1763,13 @@ const HANDLERS: Record<string, Handler> = {
   async "workflows.ensure"(ext, [key]) {
     if (!ext.commandsRunning) throw new Error("workflows.ensure only works while one of the extension's commands or a view's action runs");
     const declared = manifestWorkflow(ext, key);
-    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id, this.scopesOf(ext.manifest.id)));
+    return workflowStatus(await this.store.api.ensureWorkflow(ext.manifest.id, declared.id, this.scopesOf(ext.manifest.id)), !this.store.aiEnabled);
   },
   async "workflows.status"(ext, [key]) {
     const found = await extensionWorkflow(this, ext, key);
-    return found ? workflowStatus(found) : null;
+    const aiOff = !this.store.aiEnabled;
+    if (found) return workflowStatus(found, aiOff);
+    return { set_up: false, ai_off: aiOff, enabled: false, runs_on: manifestWorkflow(ext, key).runs_on === "device" ? "device" : "server", due: false, last_run: null, waiting: 0 } satisfies ExtensionWorkflowStatus;
   },
   async "workflows.run"(ext, [key]) {
     if (!ext.commandsRunning) throw new Error("workflows.run only works while one of the extension's commands or a view's action runs");
@@ -1832,6 +1834,20 @@ const HANDLERS: Record<string, Handler> = {
   // An end-to-end encrypted collection reaches the server as ciphertext:
   // this device decrypts what it reads, searches it here, and encrypts
   // what it writes.
+  // Read as People, with a scope from the extension's scope option, which
+  // `call` does not check.
+  async "people.closeness"(ext) {
+    const scopes = this.scopesOf(ext.manifest.id);
+    if (!scopes.includes("read:extensions:people") && !scopes.includes("read:extensions")) throw new ScopeError(ext.manifest.name, "read:extensions:people");
+    const people = this.running.get("people");
+    if (!people) return [];
+    const rows = await HANDLERS["records.list"].call(this, people, ["people", { limit: 500 }]) as StoredRecord[];
+    return rows.flatMap((r) => {
+      const d = r.data ?? {};
+      const label = (d.close as { kind?: unknown } | undefined)?.kind;
+      return typeof label === "string" && label.trim() && typeof d.name === "string" && !d.archived ? [{ id: r.id, name: d.name, label: label.trim() }] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  },
   async "records.list"(ext, [name, options]) {
     const o = options == null ? {} : obj(options, "options");
     const path = recordsPath(ext, name);
@@ -1921,8 +1937,10 @@ async function extensionWorkflow(host: ExtensionHost, ext: Running, key: unknown
 }
 
 // What an extension sees of its workflow: never the member's other fields.
-function workflowStatus(w: Workflow): ExtensionWorkflowStatus {
+function workflowStatus(w: Workflow, aiOff: boolean): ExtensionWorkflowStatus {
   return {
+    set_up: true,
+    ai_off: aiOff,
     enabled: w.enabled,
     runs_on: onDevice(w) ? "device" : "server",
     due: !!w.due,

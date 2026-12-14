@@ -195,6 +195,15 @@ describe("subscriptions extension", () => {
     expect(page.querySelector<HTMLInputElement>("input[name=currency]")!.value).toBe("JPY");
   });
 
+  it("mentions asking the AI on the empty list only while Use AI is on", async () => {
+    const s = await subscriptions();
+    const empty = async () => new DOMParser().parseFromString(await s.list(), "text/html").querySelector(".ext-empty p")!.textContent;
+    expect(await empty()).toBe("No subscriptions yet. Add what you pay for.");
+    s.server.me.user.ai_enabled = true;
+    await s.store.refresh();
+    expect(await empty()).toBe("No subscriptions yet. Add what you pay for, or press Ctrl+J and ask the AI to add them.");
+  });
+
   it("adds up active subscriptions a month and a year per currency, leaving out inactive ones, and lists each as a row", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-01");

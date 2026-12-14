@@ -1236,18 +1236,23 @@ describe("the aquamarine object", () => {
       aquamarine.commands.register({ id: "setup", name: "Set up", run: async () => aquamarine.settings.set({ ensured: await aquamarine.workflows.ensure("brief") }) });
       aquamarine.commands.register({ id: "run", name: "Run", run: () => aquamarine.workflows.run("brief") });
     `;
-    const { call, host, server } = await running(code, [], { workflows: [brief] });
+    const { call, host, server, store } = await running(code, [], { workflows: [brief] });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
     expect(server.state.extensions.probe.workflows).toEqual([brief]);
-    expect(await call("workflows.status", "brief")).toBeNull();
+    expect(await call("workflows.status", "brief")).toEqual({ set_up: false, ai_off: false, enabled: false, runs_on: "device", due: false, last_run: null, waiting: 0 });
     await expect(call("workflows.ensure", "brief")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
     await expect(call("workflows.status", "other")).rejects.toThrow(/declares no workflow "other"/);
     await expect(call("workflows.run", "brief")).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
     await expect(host.runCommand("probe", "run")).rejects.toThrow(/not set up/);
 
     await host.runCommand("probe", "setup");
-    const status = { enabled: true, runs_on: "device", due: false, last_run: null, waiting: 0 };
+    const status = { set_up: true, ai_off: false, enabled: true, runs_on: "device", due: false, last_run: null, waiting: 0 };
     expect(await call("settings.get")).toEqual({ ensured: status });
     expect(await call("workflows.status", "brief")).toEqual(status);
+    server.me.user.ai_enabled = false;
+    await store.refresh();
+    expect(await call("workflows.status", "brief")).toEqual({ ...status, ai_off: true });
 
     await host.disable("probe");
     const patches = server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/extensions/probe");
@@ -2097,6 +2102,28 @@ describe("extension tabs", () => {
     expect(opened).toEqual(["ext/people/people"]);
   });
 
+  it("lists what people are to the person on the Personal index while its scope option reaches People", async () => {
+    const { host, server } = await community("people");
+    await host.install((await host.index()).find((e) => e.id === "personal")!);
+    await host.enable("personal");
+    await settle();
+    const person = (id: string, data: Record<string, unknown>) => server.state.records.push({ id, extension_id: "people", collection: "people", data, tags: [] });
+    person("p1", { name: "Priya", close: { kind: "sister", summary: "Kept from Personal" } });
+    person("p2", { name: "Sam" });
+    person("p3", { name: "Old friend", close: { kind: "best friend" }, archived: true });
+    const close = async () => {
+      const el = document.createElement("div");
+      el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
+      return [...el.querySelectorAll(".personal-close li")].map((li) => li.textContent);
+    };
+    expect(await host.call("personal", "people.closeness", [])).toEqual([{ id: "p1", name: "Priya", label: "sister" }]);
+    expect(await close()).toEqual(["Priya sister"]);
+
+    await host.setScopeChoice("personal", "none");
+    await expect(host.call("personal", "people.closeness", [])).rejects.toBeInstanceOf(ScopeError);
+    expect(await close()).toEqual([]);
+  });
+
   it("makes a new Personal page as an encrypted note with its frontmatter when notes are encrypted", async () => {
     const { host, server, store } = await community("personal");
     const { pagesKey } = await encryptPages(server, store, "Diary text");
@@ -2129,7 +2156,7 @@ describe("extension tabs", () => {
 
   it("files new Personal pages and the pages a finished daily update made into the chosen folder, on this device where notes are encrypted", async () => {
     const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
-    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] } });
+    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] }, aiEnabled: true });
     await encryptPages(server, store, "Diary text");
     const life = uuid(41);
     server.state.pages.push({ id: life, title: "Life", kind: "folder", body: "", archived_at: null, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
@@ -2247,7 +2274,7 @@ describe("extension tabs", () => {
 
   it("shows how the Update Personal pages workflow stands on the index, and turns it on, resumes it and runs it on this device", async () => {
     const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
-    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] } });
+    const { host, server, store } = await community("personal", undefined, { ai: { providers: [anthropic] }, aiEnabled: true });
     const status = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
@@ -2292,6 +2319,15 @@ describe("extension tabs", () => {
     expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);
     Object.assign(workflow, { waiting: 0 });
 
+    // With Use AI off nothing runs, so the line says so before Update now can fail.
+    server.me.user.ai_enabled = false;
+    await store.refresh();
+    expect(await status()).toEqual(["Needs AI, which is off. Open Settings", ["ai_settings"], false]);
+    await host.viewAction("personal", "personal", "ai_settings", {}, "");
+    expect(opened.at(-1)).toBe("settings/behaviour");
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+
     // A device workflow's run is driven here and reads the notes changed since its last successful run.
     const changedAt = new Date().toISOString();
     Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } });
@@ -2311,7 +2347,7 @@ describe("extension tabs", () => {
     const anthropic = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "m", selected: true, key_set: true, key_hint: "abcd" };
     const [health, sleep, work] = [uuid(51), uuid(52), uuid(53)];
     const note = (id: string, title: string) => ({ id, title, body: "Text.", category: "theme", tags: ["personal"], links: [], kind: "page", updated_at: "2026-11-04T10:00:00Z" });
-    const { host, server } = await community("personal", undefined, { ai: { providers: [anthropic] }, pages: [note(health, "Health"), note(sleep, "Sleep"), note(work, "Work")] });
+    const { host, server } = await community("personal", undefined, { ai: { providers: [anthropic] }, aiEnabled: true, pages: [note(health, "Health"), note(sleep, "Sleep"), note(work, "Work")] });
     const opened: string[] = [];
     host.open = (route) => opened.push(route);
     const render = async () => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "")); return el; };

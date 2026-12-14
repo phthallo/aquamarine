@@ -1073,6 +1073,10 @@ export type RanOn = { kind: "device"; session_id: string; device_name: string | 
 
 // What `aquamarine.workflows.status` answers an extension.
 export interface ExtensionWorkflowStatus {
+  // False before `workflows.ensure` set it up.
+  set_up: boolean;
+  // The member's Use AI is off, so it can't run.
+  ai_off: boolean;
   enabled: boolean;
   // "device": the member's devices run it first; with a key copy the server runs it when none does.
   runs_on: "server" | "device";
