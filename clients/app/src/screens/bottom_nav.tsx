@@ -11,6 +11,7 @@ const LINKS: [string, string, Icon, string[]][] = [
   ["calendar", "Calendar", CalendarDays, ["calendar"]],
   ["pages", "Notes", FileText, ["pages", "page"]]
 ];
+export const BOTTOM_ROUTES = LINKS.map(([route]) => route);
 
 // Keeps `prop` on the root element at `el`'s height, 0px while it is not
 // shown, for fixed elements that sit above it. Returns the stop.
