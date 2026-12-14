@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type 
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDay, isoDate, noteTitle } from "../format";
+import { fmtDay, fmtDayMonth, fmtWeekday, isoDate, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -624,13 +624,21 @@ function complete(s: AiSuggestion, src: SuggestSource) {
   return !!f.title;
 }
 
-// The weekday as written in `text` when it is not the weekday of `day`, the
-// date the phrase was read as ("Friday" in "on Friday 19 Dec", a Saturday).
-// Null once the card's date is changed away from that day.
-export function writtenWeekday(text: string, day: string, order: DateOrder) {
-  if (!day) return null;
-  const p = datePhrases(text, isoDate(new Date()), order).find((p) => p.weekday_differs && p.date === day);
-  return p ? text.slice(p.from, p.to).match(/[A-Za-z]+/g)?.find((w) => !/^(?:on|next|nxt|this|by|due|before|b4|until|till)$/i.test(w)) ?? null : null;
+// Two letters tell the weekdays apart, typos included ("Satruday", "Thurs").
+const WEEKDAY_STARTS = ["su", "mo", "tu", "we", "th", "fr", "sa"];
+
+// A weekday and a date in `text` that disagree ("Friday" in "on Friday 19
+// Dec", a Saturday): the word as written, the date, and the day with that
+// weekday nearest the date (Friday 18 Dec), the two readings a card offers.
+export function weekdayReadings(text: string, order: DateOrder) {
+  const p = datePhrases(text, isoDate(new Date()), order).find((p) => p.weekday_differs && p.date);
+  const word = p && text.slice(p.from, p.to).match(/[A-Za-z]+/g)?.find((w) => !/^(?:on|next|nxt|this|by|due|before|b4|until|till)$/i.test(w));
+  const want = word ? WEEKDAY_STARTS.indexOf(word.slice(0, 2).toLowerCase()) : -1;
+  if (!p?.date || !word || want < 0) return null;
+  const at = new Date(`${p.date}T00:00:00Z`);
+  const ahead = (want - at.getUTCDay() + 7) % 7;
+  at.setUTCDate(at.getUTCDate() + (ahead > 3 ? ahead - 7 : ahead));
+  return { word, date: p.date, weekdayDate: at.toISOString().slice(0, 10) };
 }
 
 const fieldName = (f: string) => f.replace("_at", "").replace("_on", "").replace("_", " ");
@@ -1029,7 +1037,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // they are now.
       // A device to-do leaves lines from when the note opened alone, as a day does.
       const kept = item.key.startsWith("todo|") && opened!.has(item.block.text);
-      if (d === "auto" && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      // As with a day the app read itself, two readings wait for the person.
+      const twoReadings = (sug.kind === "task" || sug.kind === "event") && !!weekdayReadings(item.text, s.dateOrder());
+      if (d === "auto" && !twoReadings && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
         const plan = autoPlan(item);
@@ -1400,7 +1410,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // more likely what the words mean.
   function localAuto(s: SuggestSource, v: Shown, block: Block, p: number): LocalAuto | null {
     const when = v.refs[0] as DateRef;
-    if (!when.date) return null;
+    // A weekday that is not the date's leaves two readings for the person
+    // to pick between on the card.
+    if (!when.date || when.weekdayDiffers) return null;
     const title = sentenceTitle(block.text, v.from - block.from, v.to - block.from);
     const id = `local|${title.toLowerCase()}|${when.date}`;
     if (!title || applied.has(id)) return null;
@@ -1986,7 +1998,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const cardView = (c: Accessor<Card>) => {
     const fmt = () => source()?.timeFormat() ?? "24h";
     const noteTitle = () => source()?.self()[0] ?? null;
-    const wrote = () => writtenWeekday(c().text, c().when.slice(0, 10), source()?.dateOrder() ?? null);
+    const readings = createMemo(() => weekdayReadings(c().text, source()?.dateOrder() ?? null));
+    const day = () => c().when.slice(0, 10);
+    // Named only while the card is on the date as read.
+    const wrote = () => (readings()?.date === day() ? readings()!.word : null);
+    // The reading the card is not on, while it is on one of the two.
+    const otherReading = () => {
+      const r = readings();
+      return !r ? null : day() === r.date ? r.weekdayDate : day() === r.weekdayDate ? r.date : null;
+    };
     const focus = (el: HTMLElement) => queueMicrotask(() => el.focus());
     const add = (): CardAction => ({ label: c().kind === "event" ? "Add event" : "Add task", run: () => addCard(c()), disabled: !canAdd(c()) });
     const link = (): CardAction | null => {
@@ -2017,6 +2037,17 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
           }>
             <input class="sg-chip-input" type={c().kind === "event" || c().when.includes("T") ? "datetime-local" : "date"} aria-label={c().kind === "event" ? "When" : "Due"} value={c().kind === "event" && c().when && !c().when.includes("T") ? `${c().when}T09:00` : c().when} onChange={(e) => patchCard({ when: e.currentTarget.value })} ref={focus} />
           </Show>
+          <Show when={!c().editing && otherReading()}>{(d) => {
+            const when = () => d() + c().when.slice(10);
+            // Always the weekday, which is what tells the two readings apart.
+            const text = () => {
+              const [y, m, day] = d().split("-").map(Number);
+              const date = new Date(y, m - 1, day);
+              const time = c().when.slice(11);
+              return `${fmtWeekday(date)} ${fmtDayMonth(date)}${time ? ` ${timeLabel(time, fmt())}` : ""}`;
+            };
+            return <SuggestChip label={`Use ${text()} instead`} onClick={() => patchCard({ when: when() })}>or {text()}</SuggestChip>;
+          }}</Show>
           <For each={c().who}>{(w) => <SuggestChip icon={UserRound}>{w.name}</SuggestChip>}</For>
           <Show when={noteTitle()}>{(t) => <SuggestChip icon={FileText}>{t()}</SuggestChip>}</Show>
         </div>

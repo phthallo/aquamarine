@@ -737,24 +737,32 @@ describe("page", () => {
     localStorage.clear();
   });
 
-  it("says on the card's date which weekday was written when it is not the date's", async () => {
+  // December 2026: Wed 16, Thu 17, Fri 18, Sat 19, Sun 20.
+  it.each([
+    ["Call Sam about the lease on Friday 19 Dec.", "on Friday 19 Dec", "Sat 19", "Friday", "Fri 18"],
+    ["Ship the beta wed 17 dec then rest", "wed 17 dec", "Thu 17", "wed", "Wed 16"],
+    ["Book the hall thurs 19 dec", "thurs 19 dec", "Sat 19", "thurs", "Thu 17"],
+    ["Pick up the cake sun, dec 19", "sun, dec 19", "Sat 19", "sun", "Sun 20"]
+  ])("keeps a written weekday that is not the date's as a second reading on the card: %s", async (line, words, read, wrote, other) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 14, 10, 0));
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    const { id } = await encryptPages(server, store, "Call Sam about the lease on Friday 19 Dec.\n");
+    const { id } = await encryptPages(server, store, `${line}\n`);
     await store.loadPage(id);
     const screen = pageScreen(store, nav, id);
     document.body.append(screen.el);
     await showMode(screen, "Edit");
     saveSuggestions(store, true);
-    // 19 Dec 2026 is a Saturday: the date is kept and the card says so.
-    const underline = await vi.waitFor(() => [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].find((s) => s.textContent === "on Friday 19 Dec") ?? Promise.reject(new Error("no underline")));
+    const underline = await vi.waitFor(() => [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].find((s) => s.textContent === words) ?? Promise.reject(new Error("no underline")));
     underline.click();
     if (!panel().querySelector("[aria-label='New task']")) choose("Create task…");
-    const chip = q<HTMLButtonElement>(q<HTMLElement>(panel(), "[aria-label='New task']"), "button.sg-chip");
-    expect(chip.textContent).toMatch(/^Sat 19\b.*· you wrote Friday$/);
+    const chips = () => [...q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")].slice(0, 2).map((b) => b.textContent!.replace(/\s*·\s*/g, " · ").trim());
+    // The date is kept as read, and the card says which weekday was written.
+    expect(chips()).toEqual([`${read} · you wrote ${wrote}`, `or ${other} Dec`]);
+    q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")[1]!.click();
+    await vi.waitFor(() => expect(chips()).toEqual([other, `or ${read} Dec`]));
     screen.dispose!();
     localStorage.clear();
     vi.useRealTimers();
@@ -1004,7 +1012,7 @@ describe("page", () => {
     localStorage.clear();
   });
 
-  async function writeTodo(tasks?: Autonomy) {
+  async function writeTodo(tasks?: Autonomy, line = "call the landlord on friday") {
     const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -1013,9 +1021,30 @@ describe("page", () => {
     document.body.append(screen.el);
     await wait(20);
     await showMode(screen, "Source");
-    write(screen.el, "call the landlord on friday\n");
+    write(screen.el, `${line}\n`);
     return { server, screen };
   }
+
+  // 17 Dec 2026 is a Thursday.
+  it.each([
+    ["call the landlord on thu 17 dec", 1],
+    ["call the landlord on wed 17 dec", 0],
+    ["call the landlord on Wednesday 17 December", 0]
+  ])("adds a task on Auto only when the weekday written is the date's: %s", async (line, added) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 10, 0));
+    try {
+      const { server, screen } = await writeTodo(undefined, line);
+      await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-line, .source-host .suggest")).not.toBeNull());
+      await wait(100);
+      expect(server.state.tasks).toHaveLength(added);
+      if (!added) expect(screen.el.querySelector(".source-host .suggest")).not.toBeNull();
+      screen.dispose!();
+    } finally {
+      localStorage.clear();
+      vi.useRealTimers();
+    }
+  });
 
   it("adds a task for an instruction with a day without AI, and Undo removes it and puts the words back", async () => {
     const { server, screen } = await writeTodo();
