@@ -24,7 +24,6 @@ const FAILURES_TO_PAUSE = 3;
 const RUNNING_POLL_MS = 3000;
 // The server sends a workflow's runs 10 at a time.
 const RUNS_PAGE = 10;
-// How a fixed step's reply starts (`fixed_step::run` on the server).
 // Offered while there are no workflows, to start the form from.
 type Example = { name: string; instructions: string; starts: WorkflowStart[] };
 const at = (run_at: string, days: string): WorkflowStart => ({ kind: "schedule", days, run_at, every_hours: null, on_record: null, on_action: null });
@@ -34,6 +33,7 @@ const EXAMPLES: Example[] = [
   { name: "Sort new tasks", instructions: "Give each new unscheduled task the project and tags that fit it.", starts: [{ kind: "change", days: null, run_at: null, every_hours: null, on_record: "Task", on_action: "created" }] }
 ];
 
+// How a fixed step's reply starts (`fixed_step::run` on the server).
 const DEVICE_REPLY = "Waiting for one of your devices";
 const STEP_REPLIES = ["Done", "Waiting for you", DEVICE_REPLY];
 
