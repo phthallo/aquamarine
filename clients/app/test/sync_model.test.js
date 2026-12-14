@@ -27,14 +27,16 @@ async function run(seed) {
     if (!res.ok) return res;
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
     const action = path.match(/^\/tasks\/([^/]+)\/(complete|reopen)$/);
+    const one = path.match(/^\/tasks\/([^/]+)$/);
     if (path === "/captures") for (const task of (await res.clone().json()).tasks) server.change("Task", task, "created");
     else if (action) server.change("Task", server.state.tasks.find((t) => t.id === action[1]));
+    else if (one && init.method === "DELETE") server.change("Task", { id: one[1] }, "deleted");
     else if (path === "/pages/p1" && init.method === "PATCH") server.change("Page", server.state.pages.find((p) => p.id === "p1"));
     return res;
   };
 
   // A tab's session storage, which holds its outbox's tab id, outlives a reload.
-  const device = (name) => ({ name, storage: memoryStorage(signedIn), session: memoryStorage(), offline: false, pending: [], store: null, life: null });
+  const device = (name) => ({ name, storage: memoryStorage(signedIn), session: memoryStorage(), offline: false, pending: [], holds: [], store: null, life: null });
   // What one run of the app sees. Once it ends, its storage writes are lost
   // and its requests never answer, though one already sent may still reach
   // the server.
@@ -69,8 +71,15 @@ async function run(seed) {
 
   // Kept: titles and bodies a device stored before it could crash. Made:
   // everything asked for, which a crash may lose but never duplicate.
-  const kept = { tasks: new Set(), bodies: new Set() };
+  const kept = { tasks: new Set(), bodies: new Set(), deleted: new Set() };
   const made = { tasks: new Set(), bodies: new Set() };
+  // Tasks whose delete was committed, which a crash may still lose.
+  const deleting = new Set();
+  // A held delete's Undo window ends: it is queued like any other write.
+  const commit = (d, hold) => {
+    deleting.add(hold.title);
+    d.pending.push(["deleted", hold.title]);
+  };
   // For each body, the edits made on top of it, which may replace it.
   const editedOver = new Map();
   let n = 0;
@@ -96,8 +105,31 @@ async function run(seed) {
       d.pending.push(["bodies", body]);
       await d.store.updatePage("p1", { body });
     },
-    async save(d) {
-      await d.store.saveNow();
+    // Deleting offers Undo for a while before the delete is queued.
+    async remove(d) {
+      const tasks = [...d.store.tasks.values()].filter((t) => !t.parent_id);
+      if (!tasks.length) return;
+      const task = pick(tasks);
+      let end;
+      const window = new Promise((resolve) => (end = resolve));
+      d.holds.push({ title: task.title, handle: d.store.holdDelete("task", task.id, window), end });
+    },
+    async undo(d) {
+      if (!d.holds.length) return;
+      const hold = d.holds.splice(Math.floor(rand() * d.holds.length), 1)[0];
+      hold.handle.undo();
+    },
+    async endUndo(d) {
+      if (!d.holds.length) return;
+      const hold = d.holds.splice(Math.floor(rand() * d.holds.length), 1)[0];
+      hold.end();
+      await hold.handle.settled;
+      commit(d, hold);
+    },
+    // `closing`: the page is going, which ends every Undo window.
+    async save(d, closing = false) {
+      if (closing) for (const hold of d.holds.splice(0)) commit(d, hold);
+      await d.store.saveNow(closing);
       // Writes the device warns it could not keep are not counted as kept.
       if (d.store.outboxAtRisk) return;
       for (const [kind, value] of d.pending.splice(0)) kept[kind].add(value);
@@ -106,11 +138,12 @@ async function run(seed) {
     async sync(d) { await d.store.sync().catch(() => {}); },
     async wait() { await tick(); },
     async restart(d) {
-      await steps.save(d);
+      await steps.save(d, true);
       await start(d);
     },
     async crash(d) {
       d.pending.length = 0;
+      d.holds.length = 0;
       await start(d);
     }
   };
@@ -124,6 +157,7 @@ async function run(seed) {
 
   for (const d of devices) {
     d.offline = false;
+    while (d.holds.length) await steps.endUndo(d);
     await steps.save(d);
   }
   // sync() returns at once while another sync runs, so each round waits that one out.
@@ -139,7 +173,8 @@ async function run(seed) {
   for (const title of made.tasks) {
     const count = titles.filter((t) => t === title).length;
     expect(count, `${title} reached the server ${count} times. ${where}`).toBeLessThanOrEqual(1);
-    if (kept.tasks.has(title)) expect(count, `${title} was kept but never reached the server. ${where}`).toBe(1);
+    if (kept.deleted.has(title)) expect(count, `${title} was deleted and kept but is still on the server. ${where}`).toBe(0);
+    else if (kept.tasks.has(title) && !deleting.has(title)) expect(count, `${title} was kept but never reached the server. ${where}`).toBe(1);
   }
   const bodies = server.state.pages.map((p) => p.body ?? "").join("\n");
   // An edit sent before a crash can replace a body without ever counting as kept.
