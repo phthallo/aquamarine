@@ -4,7 +4,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { calendarScreen, eventEditor } from "../src/screens/calendar";
 import type { Nav, Screen } from "../src/screens/shell";
-import { keysFor } from "../src/collection_keys";
+import { keysFor, CORE } from "../src/collection_keys";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 // The fake server's workspace date is 2026-11-03.
@@ -74,6 +74,38 @@ describe("calendar screen", () => {
     const { starts_at, ends_at } = patches()[0].body as { starts_at: string; ends_at: string };
     expect(new Date(starts_at).getDate()).toBe(4);
     expect(new Date(ends_at).getTime() - new Date(starts_at).getTime()).toBe(3600000);
+  });
+
+  it("moves an event dragged in a calendar this device has no key for, since its times are not sealed", async () => {
+    const server = fakeServer({
+      events: [{ id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", tags: [] }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    await keysFor(store).ready(true, true);
+    server.state.encrypted[CORE] = { calendar_events: 1 };
+    await keysFor(store).ready(true);
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const from = server.state.requests.length;
+
+    // jsdom has no layout: the pointer is over the element the move is sent to.
+    const pointer = (type: string, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y, button: 0 });
+    screen.el.querySelector<HTMLElement>('.block[data-ref="event:e1"]')!.dispatchEvent(pointer("pointerdown", 0));
+    window.dispatchEvent(pointer("pointermove", 30));
+    screen.el.querySelector<HTMLElement>('.col[data-date="2026-11-04"]')!.dispatchEvent(pointer("pointermove", 0));
+    window.dispatchEvent(pointer("pointerup", 0));
+
+    // Only the times change, and they are not sealed, so the server takes
+    // the move without the key.
+    const patches = () => server.state.requests.slice(from).filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/calendar_events/e1");
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    const { starts_at, ends_at } = patches()[0].body as { starts_at: string; ends_at: string };
+    expect(new Date(starts_at).getDate()).toBe(4);
+    expect(new Date(ends_at).getTime() - new Date(starts_at).getTime()).toBe(3600000);
+    await vi.waitFor(() => expect(store.outbox).toEqual([]));
+    expect(document.body.textContent).not.toContain("Not moved");
   });
 
   it("changes an event's end by dragging its bottom edge, to no less than 15 minutes, and offers no edge on a connected event", async () => {

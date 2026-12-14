@@ -953,16 +953,33 @@ describe("the aquamarine object", () => {
       expect(later.trayRows("2026-11-04")).toEqual([]);
     });
 
-    it("lists the unanswered questions on the Personal tab and saves an answer to the memory note", async () => {
+    it("saves an answer from the Personal tab's questions in place, and drops it on the next visit", async () => {
       const { server, host } = await personal();
+      const rows = async () => {
+        const el = document.createElement("div");
+        el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "questions"));
+        return [...el.querySelectorAll(".personal-question")].map((r) => ({
+          text: r.querySelector(".ext-field > span")!.textContent,
+          save: !!r.querySelector("button[type=submit]"),
+          saved: r.querySelector(".personal-saved")?.textContent ?? null,
+          kept: !!r.querySelector("textarea") && !!r.querySelector("button")
+        }));
+      };
       await vi.waitFor(async () => expect(await host.renderView("personal", "personal", "")).toContain("12 questions left for your memory note."));
-      expect(await host.renderView("personal", "personal", "questions")).toContain("What city or town do you live in?");
-      const done = await host.viewAction("personal", "personal", "answer_question", { question: "home", answer: "Leeds" }, "questions");
-      expect(done.toast).toMatchObject({ text: "Saved to your memory note" });
+      const before = await rows();
+      expect(before[1]).toMatchObject({ text: "What city or town do you live in?", save: true, saved: null });
+
+      await host.viewAction("personal", "personal", "answer_question", { question: "home", answer: "Leeds" }, "questions");
       expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("## Where I live\n\nLeeds\n");
-      const page = await host.renderView("personal", "personal", "questions");
-      expect(page).not.toContain("What city or town do you live in?");
-      expect(page).toContain("Who are the people you see or talk to most?");
+      const after = await rows();
+      expect(after.map((r) => r.text)).toEqual(before.map((r) => r.text));
+      expect(after[1]).toEqual({ text: "What city or town do you live in?", save: false, saved: "Saved to your memory note", kept: true });
+      expect(after[2]).toEqual(before[2]);
+
+      await host.renderView("personal", "personal", "");
+      const next = (await rows()).map((r) => r.text);
+      expect(next).not.toContain("What city or town do you live in?");
+      expect(next).toHaveLength(11);
     });
   });
 

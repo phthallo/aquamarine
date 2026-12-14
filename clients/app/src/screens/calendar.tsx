@@ -424,7 +424,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // occurrence or every one moves; without its text (a locked event) a
   // single occurrence cannot be made, so every one moves.
   const retime = (event: CalendarEvent | undefined, id: string, times: Partial<CalendarEvent>, refused: string) => attempt(async () => {
-    // Any other problem holds the write, sealed to this device's key.
+    // A missing key doesn't stop a move: an event's times are not sealed.
     const problem = await props.store.writeBlocked("calendar_events");
     if (problem === SWITCHED) throw new Error(`${refused}. ${problem}`);
     if (event && parseRule(event.recurrence)) {

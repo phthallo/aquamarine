@@ -3078,6 +3078,10 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .personal-question:first-of-type { margin-top: 12px; }
 .personal-question .ext-field > span { font-size: var(--text-base); color: var(--ink); }
 .personal-question .form-actions { margin: 0; }
+.personal-answer { display: grid; }
+.personal-answer > * { grid-area: 1 / 1; }
+.personal-ghost { visibility: hidden; }
+.personal-saved { align-self: center; margin: 0; padding: 0 12px; font-size: var(--text-sm); color: var(--ink-2); }
 
 /* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
    below), so these follow the pane, not the window. */
