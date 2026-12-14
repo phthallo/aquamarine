@@ -384,7 +384,7 @@ async fn weekly(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
     let url = app_url(account.id, "/report");
     let heading = format!("Week of {}", week.start.format("%-d %B"));
     let counts = format!(
-        "{} flow sessions, {} focused minutes, {} tasks done.",
+        "{} focus sessions of 25 min or more, {} minutes in focus sessions, {} tasks done.",
         week.flow_sessions(),
         week.focus_minutes(),
         week.completed.len()
@@ -418,7 +418,7 @@ async fn weekly(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
     Ok(Some(Mail {
         to,
         subject: format!(
-            "Your week: {} flow sessions, {} tasks done",
+            "Your week: {} focus sessions, {} tasks done",
             week.flow_sessions(),
             week.completed.len()
         ),

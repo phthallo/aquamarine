@@ -16,6 +16,7 @@
     "tasks_done": 0,
     "flow_efficiency": 0,
     "routines_finished": 0,
+    "unended_sessions": 0,
     "peak_day": null,
     "by_day": [
       {
