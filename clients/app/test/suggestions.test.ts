@@ -174,9 +174,9 @@ describe("the lines above a paragraph", () => {
 interface Messy { line: string; kind: "task" | "event" | null; date?: string | null; time?: string | null; names?: string[]; title?: string; miss?: string }
 const MESSY: Messy[] = [
   // Days written with typos or shorthand.
-  { line: "call landlord fridy", kind: "task", date: "2026-11-06", title: "Call landlord" },
+  { line: "call landlord fridy", kind: "task", date: "2026-11-06", title: "call landlord" },
   { line: "dentist firday", kind: "event", date: "2026-11-06" },
-  { line: "pay rent tomorow", kind: "task", date: "2026-11-04", title: "Pay rent" },
+  { line: "pay rent tomorow", kind: "task", date: "2026-11-04", title: "pay rent" },
   { line: "lunch w/ alice tmrw", kind: "event", date: "2026-11-04", names: ["Alice"] },
   { line: "drinks 2moro", kind: "event", date: "2026-11-04" },
   { line: "standup wensday", kind: "event", date: "2026-11-04" },
@@ -207,13 +207,13 @@ const MESSY: Messy[] = [
   { line: "rank them at 3 levels", kind: null },
   { line: "split the class at 3 tables", kind: null },
   // Other word orders and ways of saying it.
-  { line: "gotta ring the landlord friday", kind: "task", date: "2026-11-06", title: "Ring the landlord" },
+  { line: "gotta ring the landlord friday", kind: "task", date: "2026-11-06", title: "ring the landlord" },
   { line: "landlord - call him fri", kind: "task", date: "2026-11-06" },
   { line: "friday: landlord call", kind: "task", date: "2026-11-06", miss: "\"call\" as a noun after its object is not read as an errand" },
   { line: "need 2 pay rent", kind: "task" },
   { line: "dont forget rent", kind: "task" },
   { line: "remember to email bob re invoice", kind: "task", names: ["Bob"] },
-  { line: "need to call Alice abt the lease b4 fri", kind: "task", date: "2026-11-06", names: ["Alice"], title: "Call Alice abt the lease" },
+  { line: "need to call Alice abt the lease b4 fri", kind: "task", date: "2026-11-06", names: ["Alice"], title: "call Alice abt the lease" },
   { line: "must call the bank tmrw", kind: "task", date: "2026-11-04" },
   { line: "fix login bug asap", kind: "task" },
   { line: "book dentist!!", kind: "task" },

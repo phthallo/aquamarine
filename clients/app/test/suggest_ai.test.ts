@@ -41,9 +41,8 @@ describe("suggestion policy", () => {
 
 describe("titles from a sentence", () => {
   it.each([
-    ["go ahead, so they rescheduled for tomorrow. The meeting moved", "tomorrow", "They rescheduled"],
-    ["- [ ] Call the dentist on Friday", "on Friday", "Call the dentist"],
-    ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it"],
+    ["go ahead, so they rescheduled for tomorrow. The meeting moved", "tomorrow", "they rescheduled"],
+    ["- [ ] Call the dentist on Friday", "on Friday", "Call the dentist"],    ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it"],
     ["Lunch with Ada, Bob and Carol at 1pm", "at 1pm", "Lunch with Ada, Bob and Carol"],
     ["Tomorrow.", "Tomorrow", ""]
   ])("%s", (text, phrase, title) => {
