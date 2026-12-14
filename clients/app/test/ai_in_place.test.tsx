@@ -175,12 +175,12 @@ describe("AI changes in place", () => {
     const { server, store } = await ask("inbox", actions, { fail });
 
     expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("Add 3 tasks");
-    // The inbox list shows them, so the bar folds them to one line.
-    const toggle = document.querySelector<HTMLElement>(".ai-bar .ai-group-head .toggle")!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.querySelector(".where")!.textContent).toContain("Lists");
-    expect(document.querySelector(".ai-bar .ai-items")).toBeNull();
-    fireEvent.click(button(content(), "Accept all"));
+    // The inbox list shows them, so the bar is one link to them, with no buttons of its own.
+    await wait();
+    const group = document.querySelector<HTMLElement>(".ai-bar .ai-group")!;
+    expect(group.querySelector(".ai-to-rows")!.textContent).toBe("3 tasks below ↓");
+    expect(group.querySelector(".ai-items, .ai-decide")).toBeNull();
+    fireEvent.click(button(content(), "Add all"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
     const status = content().querySelector<HTMLElement>(".ai-bulk")!;

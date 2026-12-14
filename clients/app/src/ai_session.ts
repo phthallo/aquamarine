@@ -99,6 +99,12 @@ export class AiSession {
   // Accepted workspace changes that can still be taken back.
   get undoable(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "applied" && a.undoable && !a.remote); }
   latest(action: AiAction) { return this.actions.get(action.id) || action; }
+  // The undecided changes outside the given threads, whose open cards
+  // already show theirs.
+  proposalsOutside(threads: Thread[]): AiAction[] {
+    const shown = new Set(threads.flatMap((t) => t.runs.flatMap((r) => r.actions.map((a) => a.id))));
+    return this.proposals.filter((a) => !shown.has(a.id));
+  }
 
   private put(thread: Thread, run: AiRun) {
     const i = thread.runs.findIndex((r) => r.id === run.id);
@@ -709,6 +715,15 @@ export function groupLabel(actions: AiAction[]) {
   return `${verb[0]} ${n} ${verb[2] ? verb[1] : `${verb[1]}s`}`;
 }
 
+// "2 tasks", for a link to changes another part of the screen shows.
+export function countLabel(actions: AiAction[]) {
+  const first = actions[0];
+  const n = actions.length;
+  const verb = first && actions.every((a) => a.tool === first.tool) ? verbOf(first) : null;
+  if (!verb) return n === 1 ? "1 change" : `${n} changes`;
+  return `${n} ${n === 1 || verb[2] ? verb[1] : `${verb[1]}s`}`;
+}
+
 const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
@@ -739,6 +754,12 @@ export function pastOfAll(actions: AiAction[]) {
 export function acceptVerb(action: AiAction) {
   const verb = verbOf(action)?.[0];
   return verb === "Edit" ? "Apply" : verb || "Accept";
+}
+
+// The word on an accept-all button: "Add all" when every change adds.
+export function allVerb(actions: AiAction[]) {
+  const verbs = new Set(actions.map(acceptVerb));
+  return `${verbs.size === 1 ? [...verbs][0] : "Accept"} all`;
 }
 
 // The name an action's summary quotes, or the whole summary.
