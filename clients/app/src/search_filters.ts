@@ -56,9 +56,9 @@ export function filterParams(f: SearchFilters): Record<string, string> {
 const DAYS = { day: 1, week: 7, month: 30 };
 
 // Whether a record on this device passes the filters, as the server decides
-// it: projects and routines have no tags or status, so those filters leave
-// them out, and tasks are never archived.
-export function passes(f: SearchFilters, family: Family, record: { tags?: string[]; status?: string; updated_at?: string | null; archived_at?: string | null }, now = Date.now()) {
+// it: projects, routines and events have no tags or status, so those filters
+// leave them out, and tasks and events are never archived.
+export function passes(f: SearchFilters, family: Family | "events", record: { tags?: string[]; status?: string; updated_at?: string | null; archived_at?: string | null }, now = Date.now()) {
   if (f.kind && f.kind !== family) return false;
   if (!!f.archived !== !!record.archived_at) return false;
   const tagged = family === "pages" || family === "tasks";

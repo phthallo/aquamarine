@@ -2,16 +2,20 @@
 // note. They are written on this device, so they work with encrypted notes
 // and offline.
 
+import { wallClock } from "./zone";
+
 const SECTION = /^##\s+journal\s*$/i;
 const HEADING = /^#{1,2}\s/;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-// The user's words as written, after the time they were sent. Tasks link to
-// an entry by its stamp, so one in a minute `body` already has gets the
-// seconds too, moved on until the stamp is free.
-export function journalEntry(at: Date, text: string, body = ""): string {
-  const minute = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+// The user's words as written, after the time they were sent on the clock
+// of `tz`, the workspace's zone that picks the daily note (unset: this
+// device's). Tasks link to an entry by its stamp, so one in a minute `body`
+// already has gets the seconds too, moved on until the stamp is free.
+export function journalEntry(at: Date, text: string, body = "", tz?: string): string {
+  const clock = wallClock(at, tz);
+  const minute = `${pad(clock.hour)}:${pad(clock.minute)}`;
   const used = new Set(journalEntries(body).map((e) => e.anchor));
   let time = minute;
   for (let s = at.getSeconds(); used.has(time) && s < 60; s++) time = `${minute}:${pad(s)}`;

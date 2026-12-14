@@ -1,4 +1,5 @@
 import type { Store } from "../store";
+import type { CalendarEvent, SearchRecord } from "../types";
 import type { Nav } from "./shell";
 import { hostFor } from "../extensions/host";
 import { viewRoute } from "../extensions/view";
@@ -27,4 +28,18 @@ export function openRecord(store: Store, nav: Pick<Nav, "go">, extensionId: stri
   if (claim) return nav.go(viewRoute(extensionId, claim.view, recordId));
   const name = host?.states().find((s) => s.id === extensionId)?.manifest.name;
   note(name ? `Turn on ${name} under Settings, Extensions to open this.` : `This links to the ${extensionId} extension, which is not installed.`);
+}
+
+// A record Search found, in the view its manifest reference names.
+export function openFoundRecord(store: Store, nav: Pick<Nav, "go">, rec: SearchRecord) {
+  if (rec.view) return nav.go(viewRoute(rec.extension_id, rec.view, rec.id));
+  openRecord(store, nav, rec.extension_id, rec.id);
+}
+
+// An event opens its record when an extension owns it, else its editor.
+export function openEvent(store: Store, nav: Pick<Nav, "go">, e: CalendarEvent) {
+  if (e.extension_id && e.record_id) return openRecord(store, nav, e.extension_id, e.record_id);
+  return attempt(async () => {
+    if (await (await import("./calendar")).eventEditor(store, { event: e })) store.refresh();
+  });
 }

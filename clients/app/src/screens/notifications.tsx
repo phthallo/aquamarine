@@ -1,4 +1,6 @@
-import { createMemo, createResource, For, type JSX, Show } from "solid-js";
+import { type Component, createMemo, createResource, For, type JSX, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { ChevronRight } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -71,8 +73,9 @@ function limitedBody(n: Notification, l: Limited, devices: Device[]) {
   return l.unreached.length ? started : `${started} It ran without web pages, remote servers or your Behaviour instructions.`;
 }
 
-// The sidebar's notification popover.
-export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
+// The sidebar's notification popover, and the phone's sheet, which passes
+// its dialog title as `Title`.
+export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task">; Title?: Component<{ children: JSX.Element }> }) {
   const store = useStore(props.store);
   // A workflow that runs every day says the same thing each time: its
   // notifications show as one row, the newest, with how many there are.
@@ -129,7 +132,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
   return (
     <>
       <div class="pop-head">
-        Notifications
+        <Dynamic component={props.Title ?? "span"}>Notifications</Dynamic>
         <Show when={store().unreadCount}>
           <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>
@@ -148,7 +151,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
             </div>
           }
         >
-          <button class={unread ? "notif unread" : "notif"} onClick={() => open(n, all)}>{text(n, all)}</button>
+          <button class={unread ? "notif unread" : "notif"} onClick={() => open(n, all)}>{text(n, all)}<ChevronRight size={16} class="go" aria-hidden="true" /></button>
         </Show>
         }>{(l) => (
           // Its answers sit beside the text, so the row is not one button.

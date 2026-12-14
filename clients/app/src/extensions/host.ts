@@ -877,8 +877,9 @@ export class ExtensionHost extends EventTarget {
     this.changed();
   }
 
-  // Tells the server the collections and tools the manifest declares, so
-  // it can store the extension's records and offer its MCP tools, and
+  // Tells the server the collections, tools and references the manifest
+  // declares, so it can store the extension's records, offer its MCP tools
+  // and search the records by title, and
   // limits the person's own workflows of it to `scopes`. The server takes
   // only the scopes of one of `scope_choices`.
   private async registerData(manifest: Manifest, scopes = effectiveScopes(manifest, this.choiceOf(manifest.id))) {
@@ -889,7 +890,7 @@ export class ExtensionHost extends EventTarget {
       return;
     }
     const choices = manifest.scopeChoices?.options.map((o) => effectiveScopes(manifest, o.id)) ?? [];
-    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, description: manifest.description, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices });
+    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, description: manifest.description, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices, references: manifest.references });
     if (manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(manifest.id, scopes);
     this.store.write(key, manifest.version);
   }

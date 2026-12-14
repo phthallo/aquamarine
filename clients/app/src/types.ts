@@ -362,6 +362,19 @@ export interface SearchResults {
   tasks: (Task & { snippet?: string })[];
   projects: Project[];
   routines: Routine[];
+  events: CalendarEvent[];
+  records: SearchRecord[];
+}
+
+// An extension record Search found by the title field its manifest names.
+// `view` is the extension's view that shows it, when it has one.
+export interface SearchRecord {
+  id: string;
+  extension_id: string;
+  collection: string;
+  title: string;
+  view: string | null;
+  updated_at: string;
 }
 
 export interface ReportDay {

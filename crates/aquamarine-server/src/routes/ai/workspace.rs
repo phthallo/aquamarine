@@ -24,6 +24,7 @@ use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::{archive_page, like_escape, restore_page, save_page};
 use crate::routes::tasks::{self, Ws};
+use crate::routes::views::{self, title_rank};
 use crate::routes::{calendar, projects, records, routines, sealed};
 use crate::webhooks::Events;
 use crate::{ApiError, time};
@@ -394,7 +395,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "search",
             ANY_READ,
-            "Search notes, tasks, projects and routines; only the families the token can read are searched.",
+            "Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field); only the families the token can read are searched. Notes, tasks and events come best title match first: the title equal to the query, then starting with it, then holding it, then a match in the body only.",
             json!({ "query": text }),
             &["query"],
         ),
@@ -1156,11 +1157,14 @@ fn without_body(mut page: Value) -> Value {
 /// How much of a search query is searched for: a model can send any length.
 const QUERY_CHARS: usize = 200;
 
-/// An ILIKE pattern for text holding the first `QUERY_CHARS` characters of
-/// `query`, taken literally.
+/// The first `QUERY_CHARS` characters of `query`, trimmed.
+fn searched(query: &str) -> String {
+    params::strip(query).chars().take(QUERY_CHARS).collect()
+}
+
+/// An ILIKE pattern for text holding `searched(query)`, taken literally.
 fn holding(query: &str) -> String {
-    let query: String = params::strip(query).chars().take(QUERY_CHARS).collect();
-    format!("%{}%", like_escape(&query))
+    format!("%{}%", like_escape(&searched(query)))
 }
 
 /// `Page.matching` on the plain columns: active pages whose title or body
@@ -1173,13 +1177,15 @@ async fn matching(
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
     let pattern = holding(query);
-    let ids: Vec<Uuid> = sqlx::query_scalar(
+    let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-         AND (title ILIKE $2 OR body ILIKE $2) ORDER BY updated_at DESC LIMIT $3",
-    )
+         AND (title ILIKE $2 OR body ILIKE $2) ORDER BY {}, updated_at DESC LIMIT $3",
+        title_rank("title")
+    ))
     .bind(ws.account_id)
     .bind(pattern)
     .bind(limit)
+    .bind(searched(query))
     .fetch_all(&mut *conn)
     .await?;
     listed(conn, ws, keys, &ids).await
@@ -1615,11 +1621,14 @@ pub(super) async fn search(
     let tasks = if reads("read:tasks") {
         let rows = sqlx::query(&format!(
             "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
-             ORDER BY status ASC, updated_at DESC LIMIT 20",
-            tasks::COLUMNS
+             ORDER BY {}, status = 'done', updated_at DESC LIMIT $3",
+            tasks::COLUMNS,
+            title_rank("title")
         ))
         .bind(account)
         .bind(&pattern)
+        .bind(20_i64)
+        .bind(searched(query))
         .fetch_all(&mut *conn)
         .await?;
         task_values(conn, ws, &tasks::rows(&rows)?).await?
@@ -1655,11 +1664,39 @@ pub(super) async fn search(
     } else {
         Vec::new()
     };
+    let events = if reads("read:calendar") {
+        views::matching_events(conn, ws, &searched(query), "", 20).await?
+    } else {
+        Vec::new()
+    };
+    let records = if params::blank(query) {
+        Vec::new()
+    } else {
+        let preferences: Value =
+            sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+                .bind(account)
+                .fetch_one(&mut *conn)
+                .await?;
+        let may_read = |id: &str| reads(&crate::auth::extension_scope("read:extensions", id));
+        let at_rest = crate::encryption::key()?;
+        views::matching_records(
+            conn,
+            ws,
+            at_rest,
+            &preferences,
+            &searched(query),
+            None,
+            may_read,
+        )
+        .await?
+    };
     Ok(json!({
         "pages": pages,
         "tasks": tasks,
         "projects": projects,
         "routines": routines,
+        "events": events,
+        "records": records,
     }))
 }
 

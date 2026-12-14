@@ -4,7 +4,7 @@
 
 Two different things are called notifications in the app, and this document covers both.
 
-- **The notifications list.** Records made by the server (a failed integration sync, "<provider> sync failed", and the workflow notifications described in [workflows](../workflows.md)). A bell button in the sidebar header opens a popover that lists them. The bell shows the number of unread ones for the signed-in member. The list holds at most 50 notifications.
+- **The notifications list.** Records made by the server (a failed integration sync, "<provider> sync failed", and the workflow notifications described in [workflows](../workflows.md)). A bell button in the sidebar header opens a popover that lists them; on a phone the bell is in the top bar and opens the list as a full-screen sheet ([narrow window](narrow-window.md)). A row that opens something ends in a chevron. The bell shows the number of unread ones for the signed-in member. The list holds at most 50 notifications.
 - **Status notes.** The short message at the bottom of the window that reports what just happened ("Back online.", an error). They are not records and are not in the list.
 
 The old Notifications screen no longer exists; the route `notifications` opens Today ([navigation](../foundations/navigation.md)). Notification records follow [records and sync](../foundations/records-and-sync.md) like any other record.

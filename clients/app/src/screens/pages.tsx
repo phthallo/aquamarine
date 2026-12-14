@@ -64,6 +64,7 @@ import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
 import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
+import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
 import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
@@ -1052,6 +1053,7 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
 }
 
 export function pageScreen(store: Store, nav: Nav, id: string | null, initialTitle?: string, parentId?: string): Screen {
+  if (id) noteOpened(store, "page", id);
   let handle: PageHandle | undefined;
   const screen = mountScreen(() => <PageView store={store} nav={nav} id={id} initialTitle={initialTitle} parentId={parentId} register={(h) => (handle = h)} />, "doc");
   return { ...screen, shortcut: (e) => handle?.shortcut(e) ?? false, commands: () => handle?.commands() ?? [] };
