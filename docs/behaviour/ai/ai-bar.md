@@ -32,7 +32,7 @@ stateDiagram-v2
 
 The AI opens on Ctrl/Cmd+J or from the palette entry "Ask AI" (also found as "assistant"). Shift makes no difference: Ctrl/Cmd+Shift+J does the same. For a user with AI off neither the shortcut nor the palette entry works. Pressing Ctrl/Cmd+J inside the panel folds it away.
 
-- **Docked panel**: a panel docked under the screen; the field reads "Ask, or describe a change".
+- **Docked panel**: a panel docked under the screen; the field reads "Ask, or describe a change". While it is hidden, the status bar shows "Ask AI" (title "Show the AI (Ctrl+J)"), which opens it again.
 - **Command box**: a box over the screen with the same field. A click outside closes it.
 - **Beside changes**: a small pill with the field "Ask, or describe a change" is always on screen, at the bottom right; while Today's write box is shown it sits higher, above that box's send button. Ctrl/Cmd+J puts the cursor in it. Each conversation is a card placed next to what it changed or was asked about. The pill's "+" button, and the "+" on a card, can be dragged onto any record or day to start a conversation about it; with the keyboard, Enter or Space on "+" starts one about what had focus.
 - **In place**: one line "Ask AI" in the status bar. Changes show only where they land, with "Accept all" beside the line. An answer opens above it only when it has something to read.

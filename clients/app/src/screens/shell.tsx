@@ -828,7 +828,11 @@ export function Shell(props: { store: Store }) {
         <Show when={store().aiEnabled && aiLayout() === "anchored"}>
           <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposals} nav={nav} /></div>
         </Show>
-        <Show when={aiActivity()}>{(text) => (
+        <Show when={aiActivity()} fallback={
+          <Show when={store().aiEnabled && aiLayout() === "docked" && !aiOpen()}>
+            <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>Ask AI</button>
+          </Show>
+        }>{(text) => (
           <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
         )}</Show>
         <Show when={store().runningFocus}>{(f) => (
