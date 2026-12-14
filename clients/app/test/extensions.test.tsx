@@ -33,6 +33,7 @@ import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
 import { Extensions } from "../src/screens/settings/extensions";
+import { TrayQuestions } from "../src/screens/tray_questions";
 import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
@@ -767,6 +768,95 @@ describe("the aquamarine object", () => {
     store.switchWorkspace("a2");
     await settle();
     expect(again.states()).toEqual([]);
+  });
+
+  describe("Personal's questions in Today's tray", () => {
+    const day = (d: number) => new Date(2026, 10, d, 9);
+    // A fresh launch of the app on the same device and workspace.
+    const launch = async (store: Store) => { const h = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }); await h.load(); return h; };
+    const asked = (store: Store, host: ExtensionHost) => host.trayRows(store.today!.date).map((r) => r.text);
+    async function personal(options: Record<string, unknown> = {}) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(day(3));
+      const made = await workspace(undefined, options);
+      await made.host.install((await made.host.index()).find((e) => e.id === "personal")!);
+      await made.host.enable("personal", false, "none");
+      return made;
+    }
+    afterEach(() => vi.useRealTimers());
+
+    it("asks one a day, and appends each answer to the memory note under its heading", async () => {
+      const { server, store } = await personal({ pages: [{ id: uuid(1), title: "memory", body: "I like tea.", updated_at: "2026-11-01T10:00:00Z" }] });
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <TrayQuestions store={store} />, el);
+      const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+      try {
+        await vi.waitFor(() => expect(el.querySelector(".tray-question p")?.textContent).toBe("Who are the people you see or talk to most?"));
+        button("Answer").click();
+        const box = await vi.waitFor(() => { const t = el.querySelector("textarea"); if (!t) throw new Error("no box"); return t; });
+        expect(box.placeholder).toBe("Sam, my sister; Ana from work");
+        fireEvent.input(box, { target: { value: "Sam, my sister" } });
+        button("Save").click();
+        await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("I like tea.\n\n## People who matter\n\nSam, my sister\n"));
+        await vi.waitFor(() => expect(el.querySelector(".tray-question")).toBeNull());
+      } finally {
+        dispose();
+        el.remove();
+      }
+
+      const again = await launch(store);
+      await settle();
+      expect(asked(store, again)).toEqual([]);
+      vi.setSystemTime(day(4));
+      const tomorrow = await launch(store);
+      await vi.waitFor(() => expect(asked(store, tomorrow)).toEqual(["What city or town do you live in?"]));
+    });
+
+    it("after the first week asks one a week", async () => {
+      const { store, host } = await personal();
+      await vi.waitFor(() => expect(asked(store, host)).toHaveLength(1));
+      store.write("ext_settings:a1:personal", JSON.stringify({ questions: { first: "2026-11-01", shown: "2026-11-10", answered: ["people"], answeredOn: "2026-11-10" } }));
+      vi.setSystemTime(day(16));
+      const early = await launch(store);
+      await settle();
+      expect(asked(store, early)).toEqual([]);
+      vi.setSystemTime(day(17));
+      const due = await launch(store);
+      await vi.waitFor(() => expect(asked(store, due)).toEqual(["What city or town do you live in?"]));
+    });
+
+    it("hides a question for the day after Not now, and for good after two in a row or Stop asking", async () => {
+      const { store, host } = await personal();
+      await vi.waitFor(() => expect(asked(store, host)).toHaveLength(1));
+      host.trayNotNow("personal", "people", store.today!.date);
+      expect(asked(store, host)).toEqual([]);
+      vi.setSystemTime(day(4));
+      const next = await launch(store);
+      await vi.waitFor(() => expect(next.trayRows("2026-11-04").map((r) => r.id)).toEqual(["people"]));
+      next.trayNotNow("personal", "people", "2026-11-04");
+      vi.setSystemTime(day(5));
+      const later = await launch(store);
+      await settle();
+      await settle();
+      expect(later.trayRows("2026-11-05")).toEqual([]);
+
+      const other = await personal();
+      await vi.waitFor(() => expect(asked(other.store, other.host)).toHaveLength(1));
+      other.host.trayStop("personal");
+      expect(asked(other.store, other.host)).toEqual([]);
+    });
+
+    it("asks nothing in a workspace with more than one member", async () => {
+      const { store, host } = await personal({ members: [
+        { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" },
+        { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-01T10:00:00Z" }
+      ] });
+      await vi.waitFor(() => expect(store.read("ext_settings:a1:personal")).toContain("shown"));
+      await settle();
+      await settle();
+      expect(asked(store, host)).toEqual([]);
+    });
   });
 
   it("draws nothing for an icon name it does not know, including object built-ins", () => {

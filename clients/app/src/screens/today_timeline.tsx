@@ -17,6 +17,7 @@ import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
+import { TrayQuestions } from "./tray_questions";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
@@ -116,7 +117,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           </section>
           <Show when={date()} keyed>{(d) => (
             <DayTray store={props.store} nav={props.nav} date={d} offset={offset()}>
-              <Show when={isToday()}><LaterLine store={props.store} later={later} /></Show>
+              <Show when={isToday()}><LaterLine store={props.store} later={later} /><TrayQuestions store={props.store} /></Show>
             </DayTray>
           )}</Show>
         </div>
