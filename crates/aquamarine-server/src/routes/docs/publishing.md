@@ -50,7 +50,7 @@ Published pages live at `{origin}/p/<slug>`. The default slug is the title plus 
 
 ## Custom domains
 
-Add a domain under Settings → Members and folder → Custom domains. Settings shows two DNS records to create at your DNS provider:
+Add a domain under Settings → Workspace → Custom domains. Settings shows two DNS records to create at your DNS provider:
 
 | Type | Name | Value |
 | --- | --- | --- |

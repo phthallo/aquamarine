@@ -758,7 +758,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
 
   return (
     <div class="group workflows" ref={group}>
-      <h2>Workflows</h2>
       <Show when={grouped()}><h3>Yours</h3></Show>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
       <Show when={props.enabled && ids()?.length === 0 && !adding() && editing() == null}>

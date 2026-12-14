@@ -91,7 +91,7 @@ describe("settings sections", () => {
     const server = fakeServer({ ai: {}, ...options });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    const screen = settingsScreen(store, "models-and-tools/workflows");
+    const screen = settingsScreen(store, "workflows");
     const el = screen.el;
     document.body.append(el);
     await wait();
@@ -1680,7 +1680,7 @@ describe("settings sections", () => {
       failing && new URL(String(input)).pathname.endsWith("/workflows") ? Promise.resolve(new Response("{}", { status: 500 })) : server.fetch(input, init);
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = settingsScreen(store, "models-and-tools/workflows").el;
+    const el = settingsScreen(store, "workflows").el;
     document.body.append(el);
     await vi.waitFor(() => expect(button(el, "Try again")).toBeDefined());
     expect(button(el, "Add workflow")).toBeUndefined();
@@ -1691,7 +1691,7 @@ describe("settings sections", () => {
 
   it("shows a new webhook's secret once", async () => {
     const { el, server, show } = await open();
-    await show("About");
+    await show("Integrations");
     button(el, "Webhooks").click();
     await tick();
     button(el, "Add webhook").click();
@@ -1707,6 +1707,19 @@ describe("settings sections", () => {
       "task.created", "task.updated", "task.completed", "task.deleted", "page.created", "page.updated",
       "calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "routine_run.finished", "focus_session.finished"
     ]);
+  });
+
+  it("opens a workflow's runs from its own Workflows tab", async () => {
+    const server = fakeServer({ ai: {}, workflows: [{ ...saved, id: "w1", name: "Sort" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = settingsScreen(store, "workflows?workflow=w1");
+    document.body.append(screen.el);
+    try {
+      await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "GET" && r.path === "/workflows/w1/runs")).toBe(true));
+    } finally {
+      screen.dispose!();
+    }
   });
 
   it("shows what an import will do and sends nothing until it is confirmed", async () => {
@@ -1760,6 +1773,7 @@ describe("MCP clients", () => {
     const el = settingsScreen(store, "sign-in-and-devices/mcp-clients").el;
     document.body.append(el);
     await vi.waitFor(() => expect(el.textContent).toContain("Created note 0"));
+    expect([...el.querySelectorAll("a")].find((a) => a.textContent === "MCP servers")?.getAttribute("href")).toBe("#/settings/models-and-tools/mcp-servers");
     expect(el.textContent).toContain("https://s/mcp");
     const labels = () => [...el.querySelectorAll(".row label")].map((l) => l.textContent).filter((t) => t?.startsWith("Created note"));
     expect(labels()).toHaveLength(8);

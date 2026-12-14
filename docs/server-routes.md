@@ -2081,7 +2081,7 @@ workflow deletes them before a device saves them. A failed run adds 1 to
 `failures`, pauses the workflow at 3 (its `next_run_at` is then null) and saves a
 `workflow_failed` notification: "<name> failed" with the error as its body,
 or, for the failure that paused it, "<name> was paused after 3 failures" with
-the body "Resume it from its menu in Settings > Models and tools. Last error:
+the body "Resume it from its menu in Settings > Workflows. Last error:
 <error>". Both are for the owner only. Every notification the server makes is
 logged in `changes` as a created `Notification`, so a client that syncs shows
 it without reloading; another member's feed carries the row with a null
@@ -2266,22 +2266,22 @@ opens is told apart before the seals, which that change breaks too, and is
 not deleted:
 
 - "This workflow changed after it was given access to encrypted data.
-  Confirm it again in Settings > Models and tools." when the run's prompt is
+  Confirm it again in Settings > Workflows." when the run's prompt is
   not one `begin` builds or the definition's HMAC does not match, including a
   copy whose permissions after reading were changed in the database (while
   the provider's seal still matches, a copy that does not open is not taken
   for a changed server key);
 - "This workflow's access was given for <host>. Confirm it again in
-  Settings > Models and tools." when the provider is another one or its
+  Settings > Workflows." when the provider is another one or its
   kind, address, key or model changed;
 - "This workflow reads encrypted data, so its AI model must be reached over
   https. Change the model's address in Settings > Models and tools." for a
   plain http model;
 - "This workflow's access to <collections> ended on <date>. Renew it in
-  Settings > Models and tools." when the copy expired;
+  Settings > Workflows." when the copy expired;
 - "This server's encryption key changed, so this workflow's access to
-  <collections> no longer works. Confirm it again in Settings > Models and
-  tools." when the
+  <collections> no longer works. Confirm it again in Settings > Workflows."
+  when the
   copy no longer unwraps; the workflow's `key.expired` is then true;
 - "Access to encrypted data was removed during the run." when the copy was
   removed or replaced.
@@ -2327,7 +2327,7 @@ Notifications of key copies, each with `user_id` set:
   `/<account>/settings/encryption`.
 - `workflow_key_ending`, to the owner once when the copy ends within three
   days: "<name> can read <collections> until <day>", body "Renew it in
-  Settings > Models and tools to keep it running.", path
+  Settings > Workflows to keep it running.", path
   `/<account>/settings/ai?workflow=<id>`.
 - `workflow_key_removed`, to the owner when the collection moves to a new key
   and the copy is deleted: "<name> can no longer read <collection>: they
@@ -2341,7 +2341,7 @@ Notifications of key copies, each with `user_id` set:
   transaction that saves the first one and retitled for each later one:
   "<name> saved <n> change(s) outside encrypted data after reading it".
 
-  Both have the body "Its runs are listed in Settings > Models and tools,
+  Both have the body "Its runs are listed in Settings > Workflows,
   where editing the workflow can turn this permission off." and the path
   `/<account>/settings/ai?workflow=<id>`, and hold neither the query nor any
   record's text.

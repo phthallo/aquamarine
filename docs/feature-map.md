@@ -90,18 +90,23 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Models and tools
 - **Route:** `go settings/models-and-tools`
-- **Contains:** subpages Models, Decision model, Workflows, Web search, MCP servers, Search answers.
-- **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; `node script/drive.mjs go settings/models-and-tools screenshot /tmp/x.png`
+- **Contains:** subpages Models, Decision model, Web search, MCP servers, Search answers.
+- **Proof:** `settings_sections.test.tsx`, `ai.test.tsx`; `node script/drive.mjs go settings/models-and-tools screenshot /tmp/x.png`
+
+### Workflows
+- **Route:** `go settings/workflows`
+- **Contains:** the member's workflows, their runs and key copies.
+- **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; `node script/drive.mjs go settings/workflows screenshot /tmp/x.png`
 
 ### History
 - **Route:** `go settings/history`
 - **Contains:** past AI conversations, with show, hide, delete and undo.
 - **Proof:** `ai_history.test.tsx`; `node script/drive.mjs go settings/history screenshot /tmp/x.png`
 
-### Members and folder
-- **Route:** `go settings/members-and-folder`
-- **Contains:** workspace members and roles, the local workspace folder (desktop app only; the web names the tab "Members").
-- **Proof:** `workspace.test.js`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/members-and-folder screenshot /tmp/x.png`
+### Workspace
+- **Route:** `go settings/workspace`
+- **Contains:** the workspace name, members and roles, file storage, custom domains, the local workspace folder (desktop app only) and deleting the workspace.
+- **Proof:** `workspace.test.js`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/workspace screenshot /tmp/x.png`
 
 ### Tags
 - **Route:** `go settings/tags`
@@ -110,7 +115,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Integrations
 - **Route:** `go settings/integrations`
-- **Contains:** connections and calendar feeds (managers only).
+- **Contains:** connections and calendar feeds (managers only); subpage Webhooks.
 - **Proof:** `calendar_feeds.test.tsx`, `domains.test.tsx`; `node script/drive.mjs go settings/integrations screenshot /tmp/x.png`
 
 ### Extensions
@@ -135,5 +140,5 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### About
 - **Route:** `go settings/about`
-- **Contains:** version and app information; under "Developer", subpages Webhooks, Diagnostics.
+- **Contains:** version and app information; under "Developer", subpage Diagnostics.
 - **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`

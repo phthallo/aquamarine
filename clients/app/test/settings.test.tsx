@@ -48,8 +48,10 @@ describe("settings", () => {
     const connection = { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: {} };
     const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true }, undefined,
       { connections: [{ provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }] });
-    // The web has no workspace folder, so that tab is named for its members.
-    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(SETTINGS_TABS.map((t) => (t === "Members and folder" ? "Members" : t)));
+    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([
+      "General", "Appearance", "Workday", "Behaviour", "Models and tools", "Workflows", "History",
+      "Workspace", "Tags", "Integrations", "Extensions", "Data", "Sign-in and devices", "Encryption", "About"
+    ]);
     const shown = new Set<string>();
     const collect = () => { for (const n of el.querySelectorAll("[id^=pref-]")) shown.add(n.id.slice("pref-".length)); };
     for (const tab of SETTINGS_TABS) {
@@ -78,12 +80,12 @@ describe("settings", () => {
     leaf.append(screen.el);
     document.body.append(leaf);
     try {
-      screen.el.querySelector<HTMLElement>(`#settings-tab-${settingsTabSlug("About")}`)!.click();
-      expect(location.hash).toBe("#/settings/about");
-      expect(screen.show!("settings/about")).toBe(true);
+      screen.el.querySelector<HTMLElement>(`#settings-tab-${settingsTabSlug("Integrations")}`)!.click();
+      expect(location.hash).toBe("#/settings/integrations");
+      expect(screen.show!("settings/integrations")).toBe(true);
       expect(screen.show!("settings/appearance")).toBe(false);
       screen.el.querySelector<HTMLElement>("[data-subpage=webhooks]")!.click();
-      expect(location.hash).toBe("#/settings/about/webhooks");
+      expect(location.hash).toBe("#/settings/integrations/webhooks");
     } finally {
       screen.dispose!();
       leaf.remove();
@@ -124,7 +126,7 @@ describe("settings", () => {
 
     const bo = { id: "m2", role: "member", user_id: "u2", name: "Bo", email_address: "bo@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
     const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
-    const { server, el } = await open({}, "members-and-folder", { members: [ada, bo] });
+    const { server, el } = await open({}, "workspace", { members: [ada, bo] });
     await tick();
     const role = el.querySelector<HTMLSelectElement>('select[aria-label="Role of Bo"]')!;
     role.value = "admin";
@@ -138,7 +140,7 @@ describe("settings", () => {
     [1.2 * 1024 ** 3, "1.2 GB of 5 GB used", false],
     [4.5 * 1024 ** 3, "4.5 GB of 5 GB used", true]
   ])("shows how much of the workspace's file storage is used (%d bytes), with a bar only above 80%%", async (used, text, bar) => {
-    const { el, rowOf } = await open({}, "members-and-folder", { storage: { used, limit: 5 * 1024 ** 3 } });
+    const { el, rowOf } = await open({}, "workspace", { storage: { used, limit: 5 * 1024 ** 3 } });
     await tick();
     expect(rowOf("Files").textContent).toContain(text);
     expect(!!rowOf("Files").querySelector("[role=progressbar]")).toBe(bar);
@@ -151,7 +153,7 @@ describe("settings", () => {
     const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === text)!;
 
     it("is offered to a member other than the owner, asks first, and leaves", async () => {
-      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
+      const { server, store, el, rowOf } = await open({}, "workspace", { members: [owner, bo] });
       await tick();
       leaveButton(el)!.click();
       await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.textContent).toContain("Leave Personal?"));
@@ -162,7 +164,7 @@ describe("settings", () => {
     });
 
     it("is not offered to the owner", async () => {
-      const { el, rowOf } = await open({}, "members-and-folder");
+      const { el, rowOf } = await open({}, "workspace");
       await tick();
       expect(rowOf("Delete this workspace")).toBeDefined();
       expect(leaveButton(el)).toBeUndefined();
@@ -170,7 +172,7 @@ describe("settings", () => {
     });
 
     it("waits until unsent changes have gone, since leaving would drop them", async () => {
-      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo] });
+      const { server, store, el, rowOf } = await open({}, "workspace", { members: [owner, bo] });
       await tick();
       server.state.down = true;
       await store.capture("Call mum");
@@ -302,7 +304,7 @@ describe("settings", () => {
     }
 
     it("asks again with the server's message before leaving, and Cancel keeps the membership", async () => {
-      const { server, store, el, rowOf } = await open({}, "members-and-folder", { members: [owner, bo], unopenedKeys: 1 });
+      const { server, store, el, rowOf } = await open({}, "workspace", { members: [owner, bo], unopenedKeys: 1 });
       await tick();
       leaveButton(el)!.click();
       await vi.waitFor(() => expect(dialogButton("Leave")).toBeDefined());
@@ -321,7 +323,7 @@ describe("settings", () => {
 
     it("asks again with the server's message before an admin removes a member", async () => {
       const ada = { ...owner, you: true };
-      const { server, el } = await open({}, "members-and-folder", { members: [ada, { ...bo, you: false }], unopenedKeys: 1 });
+      const { server, el } = await open({}, "workspace", { members: [ada, { ...bo, you: false }], unopenedKeys: 1 });
       await tick();
       [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Remove")!.click();
       await vi.waitFor(() => expect(dialogButton("Remove")).toBeDefined());
@@ -380,7 +382,7 @@ describe("settings", () => {
     const browser = await screen(false);
     expect(group(browser.el).textContent).toContain("Old boxWaiting for approval");
     expect(buttonIn(group(browser.el), "Add a runner")).toBeUndefined();
-    expect(group(browser.el).querySelector("p.muted")!.textContent).toBe("Add a runner from the desktop app on a computer that holds your whole account key.");
+    expect(group(browser.el).querySelector("p.hint")!.textContent).toBe("Add a runner from the desktop app on a computer that holds your whole account key.");
     browser.el.remove();
 
     const { server, el } = await screen(true);
@@ -619,7 +621,7 @@ describe("settings lists", () => {
 
   it("shows a webhook's last answer", async () => {
     const webhook = { id: "w1", url: "https://hooks.test/a", events: ["task.created"], enabled: true, last_delivered_at: new Date().toISOString(), last_status: 500, created_at: "2026-11-01T10:00:00Z" };
-    const { el, rowOf } = await open({}, "about/webhooks", { webhooks: [webhook] });
+    const { el, rowOf } = await open({}, "integrations/webhooks", { webhooks: [webhook] });
     await tick();
     expect(rowOf("https://hooks.test/a").querySelector(".hint")!.textContent).toBe("task.created. Last answer 500, just now");
     el.remove();

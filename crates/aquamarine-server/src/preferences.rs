@@ -137,9 +137,9 @@ fn defaults() -> [(&'static str, Value); 38] {
         ("focus_minutes", json!(25)),
         ("default_task_minutes", json!(30)),
         ("daily_report_email", json!(false)),
-        ("weekly_report_email", json!(true)),
+        ("weekly_report_email", json!(false)),
         ("sync_interval_minutes", json!(15)),
-        ("double_click_new_tab", json!(true)),
+        ("double_click_new_tab", json!(false)),
         ("double_click_ms", json!(225)),
         ("custom_css", json!("")),
         ("custom_css_in_extensions", json!(false)),
@@ -444,6 +444,18 @@ pub(crate) fn text(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_member_gets_no_report_emails_and_no_double_click_wait() {
+        let prefs = all(&json!({}));
+        for key in [
+            "daily_report_email",
+            "weekly_report_email",
+            "double_click_new_tab",
+        ] {
+            assert_eq!(prefs[key], false, "{key}");
+        }
+    }
 
     #[test]
     fn stored_values_are_cast_like_rails_and_missing_ones_default() {
