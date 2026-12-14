@@ -2,7 +2,7 @@
 
 ## Summary
 
-Search finds notes, tasks, projects and routines by text. It is the Search screen, opened from the palette: the "Search" command, or the "Search everything for “<text>”" row that the palette shows under what the user has typed. The user types, results group by kind, and a click opens one. Pressing Enter in the box opens the first result. A "Filter" menu narrows the results by type, tag, change date, task status and archived state. The Ask button, shown only when the workspace has answers turned on and a key saved, asks the notes a question, which is described in [ask](ask.md).
+Search finds notes, tasks, projects, routines, calendar events and extension records by text. It is the Search screen, opened from the palette: the "Search" command, or the "Search everything for “<text>”" row that the palette shows under what the user has typed. The user types, results group by kind, and a click opens one. Pressing Enter in the box opens the first result. A "Filter" menu narrows the results by type, tag, change date, task status and archived state. The Ask button, shown only when the workspace has answers turned on and a key saved, asks the notes a question, which is described in [ask](ask.md).
 
 ## The simple case
 
@@ -28,7 +28,13 @@ The screen opens with the box focused, placeholder "Search". A route `search/<qu
 
 ### Ending at once
 
-Leaving the box empty, with no filter chosen, shows no results. Opening and leaving does nothing else.
+Leaving the box empty, with no filter chosen, shows no results. Instead it shows:
+
+- one chip for each of the Filter choices "Only notes", "Open tasks", "Changed this week" and "Archived", which applies that filter as the Filter menu does;
+- "Recent": the last 8 notes and tasks opened on this device that are still there (archived notes and deleted records drop out);
+- "Searches": the last 5 searches on this device whose results were opened, by click or Enter. Clicking one searches it again.
+
+Both lists are kept per server and workspace on this device and never sent. With nothing recent, only the chips show. Opening and leaving does nothing else.
 
 ### Becoming extended
 
@@ -37,11 +43,13 @@ Typing or changing a filter starts a search 250 ms after the last change. Each n
 ### While extended
 
 - **Filters.** "Filter" opens a menu: "Type" (Notes, Tasks, Projects, Routines), "Tag" (only when some note or task has tags), "Changed" (today, this week, this month), "Task status" (Open tasks, Done tasks) and "Archived". Each choice becomes a chip such as "Only notes", "Tagged #garden", "Changed this week", "Open tasks" or "Archived". The chip's × removes it. Alt-click on a "Tagged" or task status chip turns it to its opposite ("Not tagged #garden", "Done tasks"). A filter with no text finds everything it allows; "Nothing matches these filters" shows when nothing does.
-- **What matches.** The server matches note titles and bodies, task titles and notes, project names and routine names, ignoring case, as a substring. It returns at most 20 notes and 20 tasks, newest change first for notes. Projects and routines have no limit. Folders and sections are not results.
+- **What matches.** The server matches note titles and bodies, task titles and notes, project names, routine names, event titles and locations, and each enabled extension's records by the title field its manifest names, ignoring case, as a substring. Only collections that can be mentioned (with `@` or `%`) are searched, and of each only the 500 most recently changed records. It returns at most 20 each of notes, tasks, events and records. Projects and routines have no limit. Folders and sections are not results. Events and records have no tags, status or archive, so a tag, task status or "Archived" filter leaves them out, as does a "Type" filter.
+- **Order.** Notes, tasks, events and records come best title match first: the title is the query, then it starts with the query, then it holds it, then only the body (or location) matched. Within each, notes and records go newest change first, tasks open before done and then newest change first, and events latest start first. This device's search orders the same way.
 - **Snippets.** When a note's body or a task's notes matched, the row shows one line of that text around the first match, with the match in bold, Markdown marks and frontmatter left out, and "…" where it was cut. A subtask's row says "in <parent task>". Archived items are left out unless the "Archived" filter is on, which also leaves out tasks.
-- **Encrypted workspaces.** The server cannot read sealed note bodies and matches their titles only. This device searches the notes it has opened and adds those it finds to the results.
-- **Headings.** Results show under "Notes", "Tasks", "Projects" and "Routines", each with a count. When nothing matches, the screen says "Nothing matches “<query>”".
-- **Enter.** It opens the first result: the first note, else the first task, else the first project (its task list), else the first routine. If Enter is pressed while results are still loading, it acts when they arrive. With no results it does nothing.
+- **Encrypted workspaces.** The server cannot read sealed note bodies and matches their titles only. This device searches the notes it has opened and adds those it finds to the results. Sealed events are searched in this device's copy of the days it last fetched. End-to-end encrypted extension collections are not searched.
+- **Headings.** Results show under "Notes", "Tasks", "Projects", "Routines" and "Events", then one heading per extension collection named after it ("Recipes"), each with a count. An event row shows its date and a record row when it last changed. When nothing matches, the screen says "Nothing matches “<query>”".
+- **Opening events and records.** An event opens its editor, or its record when an extension owns it. A record opens in the extension view its manifest names, or else as any link to it does.
+- **Enter.** It opens the first result: the first note, else the first task, else the first project (its task list), else the first routine, else the first event, else the first record. If Enter is pressed while results are still loading, it acts when they arrive. With no results it does nothing.
 - **Project dots.** A project result shows a dot in the project's colour.
 - **Ask.** The Ask button asks ([ask](ask.md)). It shows only when the workspace has answers turned on and a key saved, read from `/settings/ask` and read again when the device is back online. An answer shows above the results, which stay visible.
 - **Dragging.** A note, project or routine row can be dragged out of the results, for example onto the page tree ([move a page](../notes/move-a-page.md)).
@@ -84,11 +92,11 @@ A result opens as any navigation does: a plain click waits out the double-click 
 
 **Encryption.** See Edge cases and the [privacy model](../../privacy-model.md).
 
-**Offline and sync.** Offline, search runs over this device's copy of notes (archived ones too, with the "Archived" filter), tasks, projects and routines, and matches the same fields.
+**Offline and sync.** Offline, search runs over this device's copy of notes (archived ones too, with the "Archived" filter), tasks, projects, routines and the events of the days it last fetched, and matches the same fields in the same order. Extension records are not searched offline.
 
 **Other devices and members.** Everyone in the workspace searches the same records.
 
-**History and undo.** No search history is kept.
+**History and undo.** The last searches and opened notes and tasks are kept on this device only (see Ending at once).
 
 **Containers.** Search covers the current workspace only.
 
@@ -98,9 +106,11 @@ A result opens as any navigation does: a plain click waits out the double-click 
 
 **Publishing.** No interaction.
 
-**Extensions.** Extension records are not searched here.
+**Extensions.** Records of enabled extensions are searched by their title field. A token sees an extension's records only with its read scope.
 
-**AI and MCP.** Ask uses the same screen ([ask](ask.md)). MCP clients have a `notes_list` tool with a text query.
+**AI and MCP.** Ask uses the same screen ([ask](ask.md)). The assistant's and MCP clients' `search` tool returns the same sections in the same order, without filters. MCP clients also have a `notes_list` tool with a text query.
+
+**Palette.** With nothing typed, the palette (Alt+K) lists the same "Recent" notes and tasks above its commands. Its server results include events and records too.
 
 **Notifications and webhooks.** No interaction.
 
@@ -109,13 +119,13 @@ A result opens as any navigation does: a plain click waits out the double-click 
 ## Edge cases
 
 - A query of only spaces with no filter searches nothing.
-- Searching is plain substring, so "bud" finds "budget".
+- Searching is plain substring, so "bud" finds "budget", ranked under a note titled "Bud" or "Budget".
 - Local search results can differ from the server's: they have no 20-result limit.
 - A "Tag" filter lists the tags found on this device's notes and tasks only.
 
 ## Open questions and verification
 
 - Not confirmed: whether a result for a deleted record can still show, and the screen's behaviour on a slow network beyond the 250 ms pause.
-- Kept tests: `clients/app/test/search.test.tsx` "opens the first result on Enter, also when Enter comes before the results"; "does nothing on Enter when nothing matches, and hides Ask without a key"; "keeps the results under an answer from the Ask button". `clients/app/test/search_filters.test.ts` (the filters and "archived keeps archived notes"). `clients/app/test/palette.test.tsx` "finds pages by scattered letters and hands the query to the full search". `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down". Server, `crates/aquamarine-contract/tests/cases/workspace.rs`: `workspace/search-show`, `workspace/search-filters` (includes `archived=1`) and `workspace/search-trims-to-scopes`.
+- Kept tests: `clients/app/test/search.test.tsx` "opens the first result on Enter, also when Enter comes before the results"; "does nothing on Enter when nothing matches, and hides Ask without a key"; "keeps the results under an answer from the Ask button"; "shows the filter chips, then recent notes, tasks and searches, while nothing is typed". `clients/app/test/search_filters.test.ts` (the filters and "archived keeps archived notes"). `clients/app/test/palette.test.tsx` "finds pages by scattered letters and hands the query to the full search"; "lists the notes opened on this device first while nothing is typed". `clients/app/test/store.test.js` "opens the daily note, a cached page and search from this device while the server is down"; "orders this device's search as the server does…". Server, `crates/aquamarine-contract/tests/cases/workspace.rs`: `workspace/search-show`, `workspace/search-filters` (includes `archived=1`), `workspace/search-order`, `workspace/search-events-and-records` and `workspace/search-trims-to-scopes` (events and records included).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
