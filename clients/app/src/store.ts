@@ -172,6 +172,8 @@ type Sealable = "pages" | "calendar_events";
 // How long leaving a workspace waits for a sealed save of the outbox, a
 // capture message being kept, or the kept outbox being read.
 const HOLD_WAIT = 3000;
+// How many newer saves `savesDone` waits for after the one in flight.
+const SAVE_PASSES = 4;
 // How long a switch or sign-out waits for the answer to the write being
 // sent. A write still unanswered then is kept and sent again later, which
 // repeats a stretch or a completion the server did take.
@@ -619,7 +621,7 @@ export class Store extends EventTarget {
     const generation = this._generation;
     // A save in flight would write this tab's outbox back without the
     // writes taken over, after their tab's copy is gone.
-    await within(this._saving.then(() => this._outboxWrites), HOLD_WAIT);
+    await within(this.savesDone(), HOLD_WAIT);
     if (this.stale(generation) || key !== this._outboxKey) return;
     const { text, taken } = await this.readOutbox(key, true);
     if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
@@ -4064,7 +4066,7 @@ export class Store extends EventTarget {
       const key = `${base}|tab-${this._tab}`;
       // A save started before a switch away and back may still be writing
       // it. One that hangs (keys that never load) is not waited for.
-      await within(this._saving.then(() => this._outboxWrites), HOLD_WAIT);
+      await within(this.savesDone(), HOLD_WAIT);
       if (this.stale(generation)) return;
       let text: string | null;
       try {
@@ -4167,6 +4169,20 @@ export class Store extends EventTarget {
   // memory (CaptureChat.unkept).
   get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0 || this.captureChat.unkept; }
 
+  // Every save started so far has written. A save that a newer one replaces
+  // while it seals writes nothing, so the newer one is waited for too, up to
+  // SAVE_PASSES times: saves that keep starting would otherwise never let
+  // this return.
+  private async savesDone() {
+    for (let pass = 0; pass < SAVE_PASSES; pass++) {
+      const saving = this._saving;
+      const writes = this._outboxWrites;
+      await saving;
+      await writes;
+      if (saving === this._saving && writes === this._outboxWrites) return;
+    }
+  }
+
   // Asks open editors for drafts still waiting on their timers ("save-drafts"
   // event), then resolves once the newest state is in storage.
   // `closing`: the page or window is going, so the Undo window ends and
@@ -4178,7 +4194,7 @@ export class Store extends EventTarget {
     // of the kept outbox in progress saves it with the queued writes.
     return (this.captureChat.keepsPending ? within(this.captureChat.settled, HOLD_WAIT) : Promise.resolve())
       .then(() => this._outboxLoad)
-      .then(() => this._saving).then(() => this._outboxWrites)
+      .then(() => this.savesDone())
       .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
   }
 
