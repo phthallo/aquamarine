@@ -186,6 +186,35 @@ describe("calendar widget", () => {
     done();
   });
 
+  it.each([
+    [160, "grid", true],
+    [130, "grid", true],
+    [112, "strip", true],
+    [300, "grid", false]
+  ])("in a month %dpx wide shows the %s, with small digits: %s", async (width, shape, small) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height: 300 }) as DOMRect; queueMicrotask(this.cb); }
+      disconnect() {}
+    });
+    const { container, nav, done } = await mountWidget("calendar", { today: "2026-11-03", tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] }, {}, "compact");
+    expect(!!container.querySelector(".cal-strip")).toBe(shape === "strip");
+    expect(!!container.querySelector(".cal-grid")).toBe(shape === "grid");
+    expect(container.querySelector(".cal-month")!.classList.contains("cal-small")).toBe(small);
+    if (shape === "strip") {
+      // The week holding today, Monday first, each day named.
+      const days = [...container.querySelectorAll<HTMLButtonElement>(".cal-strip button")];
+      expect(days.map((d) => d.textContent)).toEqual(["M2", "T3", "W4", "T5", "F6", "S7", "S8"]);
+      expect(days.map((d) => d.className)).toEqual(["", "today", "busy", "", "", "", ""]);
+      days[2].click();
+      expect(nav.open).toHaveBeenCalledWith("calendar", { filter: { date: "2026-11-04" } });
+      expect(container.querySelector(".cal-today")).toBeNull();
+    }
+    vi.unstubAllGlobals();
+    done();
+  });
+
   // This week's range follows the workspace's today, which the store holds.
   it("fetches events again for a sync, not for every other store change", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });

@@ -599,6 +599,27 @@ describe("the all-day row", () => {
   });
 });
 
+describe("the header", () => {
+  // jsdom has no layout: the actions are drawn on a row below the title, as
+  // an 1180 px tablet draws them with the year in the title.
+  it("drops the year from the title when the actions would wrap under it", async () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON() {} }) as DOMRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.classList.contains("actions") ? rect(40, 32) : this.classList.contains("title-group") ? rect(0, 32) : rect(0, 0);
+    });
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    const title = () => screen!.el.querySelector(".calendar-page > header h1")?.textContent ?? "";
+    await vi.waitFor(() => expect(title()).not.toMatch(/2026/));
+    expect(screen.el.querySelector(".calendar-page > header")!.classList.contains("tight")).toBe(true);
+    vi.restoreAllMocks();
+    store.stop();
+  });
+});
+
 describe("weekly notes", () => {
   it("makes the week's note once, in Weekly notes, from the Weekly note template", async () => {
     const server = fakeServer({ pages: [{ id: "p1", title: "Weekly note", body: "# Week of {{date}}", template: true, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }] });

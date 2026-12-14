@@ -21,7 +21,7 @@ import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
-import { clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
+import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", link_style: "wikilink", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
@@ -1430,6 +1430,7 @@ export class Store extends EventTarget {
     this._cursor = 0;
     this._api = null;
     this.nextGeneration();
+    clearNote();
     const me = this.me;
     const accounts = this.accounts;
     this.clearRecords();
