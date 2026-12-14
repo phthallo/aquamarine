@@ -650,7 +650,7 @@ describe("app", () => {
   it("keeps the sidebar order and hidden links the next time the app opens", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" });
-    const links = (root: HTMLElement) => [...root.querySelectorAll(".side nav a")].map((a) => a.getAttribute("href")!.slice(2));
+    const links = (root: HTMLElement) => [...root.querySelectorAll(".side nav a:not(.nav-add)")].map((a) => a.getAttribute("href")!.slice(2));
     const link = (root: HTMLElement, route: string) => root.querySelector<HTMLElement>(`.side nav a[href="#/${route}"]`)!;
 
     const store = new Store(storage, { fetch: server.fetch });
@@ -700,7 +700,7 @@ describe("app", () => {
     const { container } = render(() => (
       <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} />
     ));
-    const navs = [...container.querySelectorAll("nav")].map((nav) => [...nav.querySelectorAll("a")].map((a) => a.getAttribute("href")));
+    const navs = [...container.querySelectorAll("nav")].map((nav) => [...nav.querySelectorAll("a:not(.nav-add)")].map((a) => a.getAttribute("href")));
     expect(navs).toEqual([["#/today", "#/tasks"], ["#/ext/people/people", "#/ext/recipes/recipes"]]);
     expect(container.querySelector("nav[aria-labelledby]")!.previousElementSibling!.textContent).toBe("Extensions");
 

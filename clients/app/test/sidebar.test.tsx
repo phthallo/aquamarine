@@ -13,14 +13,14 @@ const items: NavItem[] = [
   { route: "focus", label: "Focus", icon, optional: true }
 ];
 
-async function mount(sidebar: object = {}, editing = false) {
-  const server = fakeServer({ preferences: { sidebar } });
+async function mount(sidebar: object = {}, editing = false, role = "owner") {
+  const server = fakeServer({ preferences: { sidebar }, role });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const root = document.createElement("div");
   document.body.append(root);
   const dispose = render(() => <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} editing={editing} />, root);
-  const links = () => [...root.querySelectorAll("nav a")].map((a) => a.textContent);
+  const links = () => [...root.querySelectorAll("nav a:not(.nav-add)")].map((a) => a.textContent);
   return { server, store, root, links, dispose };
 }
 
@@ -76,5 +76,21 @@ describe("sidebar links", () => {
     await store.flush();
     expect(server.me.account.preferences.sidebar).toEqual({ hidden: ["tasks"], shown: ["inbox"], order: ["tasks", "today", "inbox", "focus"] });
     dispose();
+  });
+
+  it("offers Add extensions under an Extensions heading to those who can install, and not while editing", async () => {
+    const add = (root: Element) => root.querySelector<HTMLAnchorElement>('nav[aria-labelledby="side-extensions"] a.nav-add');
+    const owner = await mount();
+    expect(owner.root.querySelector("#side-extensions")?.textContent).toBe("Extensions");
+    expect(add(owner.root)?.textContent).toBe("Add extensions");
+    expect(add(owner.root)?.getAttribute("href")).toBe("#/settings/extensions");
+    owner.dispose();
+
+    for (const [role, editing] of [["member", false], ["owner", true]] as const) {
+      const other = await mount({}, editing, role);
+      expect(add(other.root)).toBeNull();
+      expect(other.root.querySelector("#side-extensions")).toBeNull();
+      other.dispose();
+    }
   });
 });
