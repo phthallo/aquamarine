@@ -38,9 +38,16 @@ pub(super) struct SitePage<'a> {
     pub description: Option<&'a str>,
     /// Extra tags at the end of `<head>`.
     pub head: &'a str,
-    /// Marks the Docs link as the current page.
-    pub docs: bool,
+    /// The header link marked as the current page.
+    pub section: Section,
     pub body: &'a str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Section {
+    Home,
+    Docs,
+    Download,
 }
 
 /// A fresh script nonce (`SecureRandom.base64(16)`).
@@ -100,10 +107,20 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
         .description
         .map(|d| format!(r#"<meta name="description" content="{}">"#, esc(d)))
         .unwrap_or_default();
-    let current = if page.docs {
-        r#" aria-current="page""#
+    let mark = |section| {
+        if page.section == section {
+            r#" aria-current="page""#
+        } else {
+            ""
+        }
+    };
+    let (docs_current, download_current) = (mark(Section::Docs), mark(Section::Download));
+    // On /download the header button marks the page instead of being a
+    // second filled button next to the page's own.
+    let download_class = if page.section == Section::Download {
+        "btn"
     } else {
-        ""
+        "btn-primary"
     };
     let action = if b.signed_in.is_some() {
         r#"<a class="btn small" href="/accounts">Open app</a>"#
@@ -147,14 +164,14 @@ try {{
       <div class="site-bar">
         <a class="site-wordmark" href="/">{logo}Aquamarine</a>
         <nav class="site-nav" id="site-menu" aria-label="Site">
-          <a{current} href="/docs">Docs</a>
-          <a class="site-nav-download" href="/download">Download</a>
+          <a{docs_current} href="/docs">Docs</a>
+          <a class="site-nav-download"{download_current} href="/download">Download</a>
           <a href="{REPO}">GitHub</a>
           <div class="theme-picker site-menu-theme" data-theme-picker></div>
         </nav>
         <div class="site-actions">
           {action}
-          <a class="btn-primary small site-download" href="/download">Download</a>
+          <a class="{download_class} small site-download"{download_current} href="/download">Download</a>
           <button type="button" class="site-menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="site-menu">{MENU_ICON}</button>
         </div>
       </div>
@@ -330,7 +347,7 @@ async fn show(mut b: Browser) -> Response {
                 "A free, open source second brain you host yourself: notes, tasks and calendar, saved as Markdown, with an optional AI model.",
             ),
             head: &head,
-            docs: false,
+            section: Section::Home,
             body: &body,
         },
     )

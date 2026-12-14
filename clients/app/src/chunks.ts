@@ -13,6 +13,7 @@ export function isMissingChunk(e: unknown) {
 }
 
 export const UPDATED = "Aquamarine was updated. Reload to get the latest version.";
+const OFFLINE = "You're offline. Reload when you're back online.";
 
 // The first missing file reloads the tab, which loads the new files. A
 // second within this window means reloading didn't help, so the note asks
@@ -35,11 +36,16 @@ function markReload() {
 let told = false;
 export function missingChunk() {
   if (told) return;
+  // Offline, the same import error means the network is down, and a reload
+  // would land on the browser's error page. A failure once back online is
+  // handled as a missing file.
+  if (!navigator.onLine) {
+    note(OFFLINE, "warning", { label: "Reload", run: reloadApp }, { stay: true, primary: true });
+    return;
+  }
   told = true;
   // The desktop app's files are on the device, so a deploy can't remove them.
-  // Offline, the same import error means the network is down, and a reload
-  // would land on the browser's error page.
-  if (!inTauri() && navigator.onLine && markReload()) {
+  if (!inTauri() && markReload()) {
     reloadApp();
     return;
   }
