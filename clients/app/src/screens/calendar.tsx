@@ -31,7 +31,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { atMost, useTileSize, WIDE_WIDTH, type TileSize } from "~/ui/responsive";
+import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
@@ -118,9 +118,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
-  // Below this the header has no room for Autoplan and Focus beside the
-  // dates and would wrap, so they move into the More menu.
-  const secondary = (): TileSize => (width() && width() < WIDE_WIDTH ? "full" : "medium");
   const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
   const [pickedZone, setPickedZone] = createSignal(storedZone());
   const zone = () => pickedZone() || workspaceZone();
@@ -536,8 +533,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             </DropdownMenuContent>
           </DropdownMenu>
           <OverflowMenu actions={[
-            { label: "Autoplan", icon: CalendarClock, collapse: secondary(), title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
-            { label: "Focus", icon: Timer, collapse: secondary(), title: "Focus on the task scheduled now", run: focusNow },
+            { label: "Autoplan", icon: CalendarClock, collapse: "full", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
+            { label: "Focus", icon: Timer, collapse: "full", title: "Focus on the task scheduled now", run: focusNow },
             { label: "Weekly note", icon: CalendarRange, collapse: "full", title: `Open the note for ${weekTitle(shownWeek())}`, run: openWeekly },
             { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
