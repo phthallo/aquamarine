@@ -170,10 +170,56 @@ describe("encryption keys after a restart with no network", () => {
       await again.refresh();
       again.createTask({ title: "Buy milk" });
       await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Buy milk"));
-      expect(again.keyWait(id)).toBe("waiting for this device's key");
+      expect(again.keyWait(id)).toBe("this device no longer has the key this edit was kept for");
     } finally {
       again.stop();
     }
+  });
+
+  it("drops a held edit whose device key is gone when discarded, and sends the note's later edits", async () => {
+    const { storage, server, id, restart, share, read } = await heldEdit();
+    const other = (await cc.generateKeyPair()).publicKey;
+    for (const k of outboxText(storage)) storage.setItem(k, storage.getItem(k)!.replace(/"device":"[^"]+"/, `"device":"${other}"`));
+    const again = restart();
+    try {
+      await again.refresh();
+      await again.flush();
+      expect(again.keyLost(id)).toBe(true);
+      again.discardKeyLost(id);
+      await vi.waitFor(() => expect(again.pages.get(id)?.body).toBe("Lunch with Anna"));
+      expect(again.keyWait(id)).toBeNull();
+      expect(again.pending).toBe(0);
+
+      await share();
+      await again.refresh();
+      await again.updatePage(id, { body: "Tea with Dana" });
+      await vi.waitFor(() => expect(again.pending).toBe(0));
+      expect((await read(server.state.pages.find((p: { id: string }) => p.id === id))).body).toBe("Tea with Dana");
+    } finally {
+      again.stop();
+    }
+  });
+
+  it("deletes the cached key answers of another person on this server once this person's session loads", async () => {
+    const { storage, server } = await synced();
+    const answers = JSON.parse(storage.getItem("key_answers")!);
+    const [own] = Object.keys(answers);
+    storage.setItem("key_answers", JSON.stringify({ ...answers, "https://s|a1|someone-else": answers[own], "https://elsewhere|a1|someone-else": answers[own] }));
+    const store = Store.load(storage, { fetch: server.fetch });
+    try {
+      await store.refresh();
+      expect(Object.keys(JSON.parse(storage.getItem("key_answers")!)).sort()).toEqual(["https://elsewhere|a1|someone-else", own]);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("deletes the cached key answers on a start with no session", async () => {
+    const { storage } = await synced();
+    expect(storage.getItem("key_answers")).not.toBeNull();
+    storage.removeItem("token");
+    Store.load(storage).stop();
+    expect(storage.getItem("key_answers")).toBeNull();
   });
 
   it("deletes the cached key answers on sign-out", async () => {

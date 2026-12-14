@@ -188,6 +188,7 @@ const WITHHELD = Symbol("withheld");
 const SWITCHED = "Not saved: the workspace changed.";
 // Why a write is held: this device cannot seal it yet. It is sent once the key arrives.
 const KEY_WAIT = "waiting for this device's key";
+const KEY_LOST = "this device no longer has the key this edit was kept for";
 const DROPPED = "dropped_notes";
 const DROPPED_KEPT = 200;
 // How many times a locked keychain is asked for the session token at launch.
@@ -782,7 +783,28 @@ export class Store extends EventTarget {
   private _unopenable = new WeakSet<Entry>();
   // Why the latest edit to `id` is not saved yet, while it is held for this device's key.
   keyWait(id: string): string | null {
+    if (this.keyLostEntries(id).length) return KEY_LOST;
     return this.keyWaitIds().has(id) ? KEY_WAIT : null;
+  }
+  private keyLostEntries(id: string) {
+    return this.outbox.filter((e) => this._unopenable.has(e) && "id" in e && e.id === id);
+  }
+  // Whether `id` has an edit kept for a device key this device no longer
+  // has, which only discarding it can clear.
+  keyLost(id: string) {
+    return this.keyLostEntries(id).length > 0;
+  }
+  // Drops the edits to `id` kept for a lost device key, so later writes to
+  // it are sent; the note goes back to the server's version, and a note
+  // the server never had goes.
+  discardKeyLost(id: string) {
+    const lost = this.keyLostEntries(id);
+    if (!lost.length) return;
+    this.outbox = this.outbox.filter((e) => !lost.includes(e));
+    const create = lost.find(isCreate);
+    if (create) this.dropCreate(create);
+    // Offline, the next refresh brings the server's version.
+    void this.revert(create ?? lost[0], this._generation).catch(() => {}).then(() => this.flush());
   }
   private draftOf(id: string) {
     return this.outbox.find((e): e is Extract<Entry, { uid: string }> => isCreate(e) && e.refused != null && madeIds(e).includes(id));
@@ -952,6 +974,8 @@ export class Store extends EventTarget {
 
   private begin() {
     this.restore();
+    // Signed out, possibly in a tab that no longer held storage's session.
+    if (!this.signedIn) forgetKeyAnswers(this);
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
       this.start();
@@ -971,9 +995,13 @@ export class Store extends EventTarget {
     // The open workspace's own are left to leaveIfGone, which also stops
     // the writes still in memory.
     if (this.accountId) mine.add(this.accountId);
+    // Another person's on this server have no session here any more: their
+    // sign-out ran in a tab that no longer held storage's session, so it
+    // left them.
+    const current = this.sessionCurrent;
     forgetKeyAnswers(this, (slot) => {
       const [s, account, person] = slot.split("|");
-      return s === server && person === user && !mine.has(account);
+      return s === server && (person === user ? !mine.has(account) : current);
     });
     // In the outbox chain, so two answers close together, or a leave that
     // already dropped them, do not drop and report the same writes twice.
