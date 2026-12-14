@@ -769,6 +769,8 @@ async fn update(
         Some("first") => {
             // Skipping finishes with nothing made, whatever else was sent.
             let skip = params.get("skip").is_some_and(preferences::boolean);
+            // Set up by someone else: a member finishing their own steps.
+            let joining = state.onboarded_at.is_some();
             if state.onboarded_at.is_none() {
                 let names = if skip {
                     Vec::new()
@@ -819,6 +821,29 @@ async fn update(
             }
             if !setup.done {
                 if !skip {
+                    // A joining member's first tasks: no projects are made
+                    // in a workspace someone else set up, so none names one.
+                    if joining {
+                        let account = auth::Account {
+                            id: account,
+                            name: state.name.clone(),
+                            preferences: state.preferences.clone(),
+                            onboarded_at: state.onboarded_at,
+                        };
+                        for task in first_tasks(&params, &[])? {
+                            let minutes = i64::from(task.minutes);
+                            tasks::create_task(
+                                &mut tx,
+                                &mut changes,
+                                &account,
+                                &task.title,
+                                minutes,
+                                None,
+                                None,
+                            )
+                            .await?;
+                        }
+                    }
                     remember(&mut tx, &mut changes, &ctx, &setup).await?;
                 }
                 setup = MemberSetup {
