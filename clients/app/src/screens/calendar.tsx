@@ -539,7 +539,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 <DropdownMenuSeparator />
                 <Show when={fittingModes().length > 1}>
                   <DropdownMenuRadioGroup value={mode()} onChange={(m: string) => switchMode(m as Mode)}>
-                    <For each={fittingModes()}>{(m) => <DropdownMenuRadioItem value={m}>{MODE_LABEL[m]}</DropdownMenuRadioItem>}</For>
+                    <For each={fittingModes()}>{(m) => <DropdownMenuRadioItem value={m} closeOnSelect>{MODE_LABEL[m]}</DropdownMenuRadioItem>}</For>
                   </DropdownMenuRadioGroup>
                   <DropdownMenuSeparator />
                 </Show>

@@ -377,7 +377,8 @@ export function SignIn(props: { store: Store }) {
     if (link) return request(() => props.store.redeemCode(link.email, link.code, link.proof));
     // A code works only with the token of the request that sent it.
     if (!token()) return setError("Paste the link from the email, not the code.");
-    return request(() => props.store.redeemCode(email(), value, token()));
+    // A code typed with spaces or dashes, as people group what they read.
+    return request(() => props.store.redeemCode(email(), value.replace(/[\s-]/g, ""), token()));
   }
   const token = () => (codeToken?.email === email() ? codeToken.pending : "");
   const codeLabel = () => !refused() ? "Code" : token() ? "Code or link from the email" : "Link from the email";
