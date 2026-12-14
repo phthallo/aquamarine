@@ -131,6 +131,10 @@ describe("AI layouts", () => {
     await wait(400);
     expect(runs()[0].body.context.task_ids).toEqual(["t1"]);
     expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
+    // The list shows the change, so the card links to it, and the status bar leaves out the open card's run.
+    expect(card.querySelector(".ai-to-rows")!.textContent).toBe("1 task below ↓");
+    expect(card.querySelector(".ai-items")).toBeNull();
+    expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
 
     type(reply, "make it friday");
     await wait(400);
@@ -162,6 +166,33 @@ describe("AI layouts", () => {
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
     expect(document.querySelector(".status .ai-proposal-bar")!.textContent).toContain("Add task “Call the dentist”");
     store.stop();
+  });
+
+  it("beside changes: a card that doesn't fit right of its task goes below it, never over the sidebar", async () => {
+    const rects: Record<string, Partial<DOMRect>> = {
+      side: { left: 0, right: 240, width: 240, top: 0, bottom: 768, height: 768 },
+      task: { left: 420, right: 1010, width: 590, top: 200, bottom: 230, height: 30 }
+    };
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const r = this.matches(".side") ? rects.side : this.matches('[data-ref="task:t1"]') ? rects.task : {};
+      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, ...r } as DOMRect;
+    });
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? 360 : 0; });
+    try {
+      const { store } = await open("anchored");
+      fireEvent.focusIn(content().querySelector('[data-ref="task:t1"]')!);
+      fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
+      await wait();
+      window.dispatchEvent(new Event("resize"));
+      await wait();
+      const [x, y] = document.querySelector<HTMLElement>(".ai-card")!.style.transform.match(/-?\d+/g)!.map(Number);
+      expect(x).toBe(420);
+      expect(y).toBeGreaterThanOrEqual(230);
+      store.stop();
+    } finally {
+      rect.mockRestore();
+      width.mockRestore();
+    }
   });
 
   it("beside changes: Enter held or pressed twice in the pill sends once, and each pill message starts its own conversation", async () => {
@@ -507,7 +538,7 @@ describe("AI layouts", () => {
     store.stop();
   });
 
-  it("in place: Ctrl+J focuses the status bar line, changes wait on the screen with Accept all beside it, and the layout switches live", async () => {
+  it("in place: Ctrl+J focuses the status bar line, changes wait on the screen with Add all beside it until the answer opens, and the layout switches live", async () => {
     const { store } = await open("inplace");
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     const input = document.querySelector<HTMLTextAreaElement>(".status .ai-status-ask textarea")!;
@@ -517,11 +548,13 @@ describe("AI layouts", () => {
     await wait(400);
     expect(document.querySelector(".ai-pop")).toBeNull();
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
-    expect(button(document.querySelector(".ai-status-ask")!, "Accept all")).toBeTruthy();
+    expect(button(document.querySelector(".ai-status-ask")!, "Add all")).toBeTruthy();
 
     fireEvent.click(button(document.querySelector(".ai-status-ask")!, "Answer"));
     await wait();
     expect(document.querySelector(".ai-pop")).not.toBeNull();
+    // The open answer shows its run's changes, so the status bar leaves them out.
+    expect(document.querySelector(".ai-status-ask > .ai-proposal-bar")).toBeNull();
 
     // A new conversation started while a reply is still coming stays empty.
     type(input, "and again");

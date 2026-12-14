@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show, type Accessor } from "solid-js";
+import { createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { CalendarDays, Ellipsis, FileText, ListChecks, Plus, Sun } from "lucide-solid";
 import { IconButton } from "../ui/icon-button";
 import type { Icon } from "./palette";
@@ -65,14 +65,25 @@ export function BottomNav(props: {
   );
 }
 
+// What the open note puts in the phone's More sheet in place of its own row
+// of controls: the mode switch, and its options menu, which opens under
+// More's button.
+export interface NoteMore {
+  mode: JSX.Element;
+  // Unset while the note has no options: not saved yet, or archived.
+  openOptions: ((anchor: DOMRect) => void) | undefined;
+}
+export const [noteMore, setNoteMore] = createSignal<NoteMore | null>(null);
+
 // More's button for the phone's top bar, with what the AI is doing as a badge.
 export function MoreButton(props: {
   open: boolean;
   badge?: { text: string; label: string } | undefined;
   onOpen(): void;
+  ref?: (el: HTMLButtonElement) => void;
 }) {
   return (
-    <IconButton size="touch" class="more" label={props.badge ? `More, ${props.badge.label}` : "More"} title="More" aria-haspopup="dialog" aria-expanded={props.open ? "true" : "false"} onClick={() => props.onOpen()}>
+    <IconButton size="touch" class="more" ref={props.ref} label={props.badge ? `More, ${props.badge.label}` : "More"} title="More" aria-haspopup="dialog" aria-expanded={props.open ? "true" : "false"} onClick={() => props.onOpen()}>
       <Ellipsis size={18} aria-hidden="true" />
       <Show when={props.badge}>{(b) => <span class="badge" aria-hidden="true">{b().text}</span>}</Show>
     </IconButton>

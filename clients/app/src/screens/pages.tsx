@@ -14,6 +14,8 @@ import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
 import { RoutineIcon } from "./routines";
 import { Segmented } from "~/ui/segmented";
+import { NARROW, useMedia } from "~/ui/responsive";
+import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
@@ -602,6 +604,29 @@ function PageEditor(props: PageViewProps) {
     if (renaming) void finishRename();
   });
 
+  // The More sheet has room for the names beside the icons.
+  const modeSwitch = (named = false) => (
+    <Segmented
+      class="mode"
+      label="Mode"
+      title={`${keyLabel("Mod+E")} cycles`}
+      options={([["read", BookOpen, "Read"], ["edit", Pencil, "Edit"], ["source", FileCode, "Source"]] as const).map(([value, Glyph, name]) => [value, <><Glyph size={14} />{named && <span>{name}</span>}</>, name] as const)}
+      value={mode()}
+      onChange={switchTo}
+    />
+  );
+  // On a phone the top bar's More holds the mode switch and the note's
+  // options, so the note row has neither.
+  const phone = useMedia(NARROW);
+  const [optionsAt, setOptionsAt] = createSignal<DOMRect | null>(null);
+  const hasOptions = createMemo(() => !!serverId() && !!page() && !page()!.archived_at);
+  createEffect(() => {
+    if (!phone()) return;
+    const mine: NoteMore = { mode: modeSwitch(true), openOptions: hasOptions() ? setOptionsAt : undefined };
+    setNoteMore(mine);
+    onCleanup(() => { if (noteMore() === mine) setNoteMore(null); });
+  });
+
   return (
     <Show when={!loading()} fallback={<LoadState error={loadError()} retry={load} />}>
       <Show when={writing()}>
@@ -636,14 +661,7 @@ function PageEditor(props: PageViewProps) {
         <Show when={page() && editedAt(page()!)}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         <span class="spacer" />
-        <Segmented
-          class="mode"
-          label="Mode"
-          title={`${keyLabel("Mod+E")} cycles`}
-          options={[["read", <BookOpen size={14} />, "Read"], ["edit", <Pencil size={14} />, "Edit"], ["source", <FileCode size={14} />, "Source"]]}
-          value={mode()}
-          onChange={switchTo}
-        />
+        <Show when={!phone()}>{modeSwitch()}</Show>
         <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
@@ -654,7 +672,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} /></Show>
             </span>
           )}
         </Show>
@@ -738,7 +756,9 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
-function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined }) {
+// On a phone it has no button of its own: More opens it, under `anchor`.
+function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+  const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
   const spec = () => readValuesSpec(properties(props.body).values);
@@ -769,8 +789,12 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
   // A line's value shows on the line; only one turned down is listed.
   const history = () => decisions().filter((d) => d.data?.text && (d.kind !== "value" || d.decision === "dismissed")).slice(0, 12);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger as={IconButton} size="sm" label="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
+    <DropdownMenu
+      open={props.open || triggered()}
+      onOpenChange={(open) => { setTriggered(open && !props.hideTrigger); props.onOpenChange(open); }}
+      getAnchorRect={(trigger) => (props.hideTrigger && props.anchor) || trigger?.getBoundingClientRect()}
+    >
+      <DropdownMenuTrigger as={IconButton} size="sm" label="Note options" hidden={props.hideTrigger}><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
         <Show when={props.store.aiEnabled}>
           <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, props.title || "Untitled")}>Ask about this</DropdownMenuItem>

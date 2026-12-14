@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
-import { Maximize2, MessageSquare, Plus, X } from "lucide-solid";
+import { Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
@@ -151,6 +151,7 @@ const EDGE = 12;
 const MAX_WIRES = 8;
 // How far the pointer moves before a press on a knob counts as a drag.
 const DRAG_START = 5;
+const KNOB_HINT_KEY = "aquamarine.ai-knob-hint-shown";
 const NUDGE = 24;
 const FLASH_MS = 300;
 // The `data-ref` kind of the records each tool family changes.
@@ -176,6 +177,18 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   let dropEl: Element | null = null;
 
   props.register?.(() => pill?.focus(), point);
+
+  // The knob's job is said once per device, the first time the pill gets focus.
+  const [knobHint, setKnobHint] = createSignal(false);
+  const knobHintOnce = () => {
+    try {
+      if (localStorage.getItem(KNOB_HINT_KEY)) return;
+      localStorage.setItem(KNOB_HINT_KEY, "1");
+    } catch {
+      return;
+    }
+    setKnobHint(true);
+  };
 
   // A message from the pill starts a thread of its own, pointed at the
   // first record selected, if any.
@@ -225,11 +238,12 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     return out;
   };
 
-  function place(rects: DOMRect[], w: number, vw: number) {
+  // Beside the targets, never over the sidebar, whose right edge is `minX`.
+  function place(rects: DOMRect[], w: number, vw: number, minX: number) {
     const u = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
     let x = u.right + CARD_GAP, y = u.top - 8;
     if (x + w > vw - EDGE) x = u.left - CARD_GAP - w;
-    if (x < EDGE) { x = u.left; y = u.bottom + CARD_GAP / 2; }
+    if (x < minX) { x = Math.max(u.left, minX); y = u.bottom + CARD_GAP / 2; }
     return { x, y };
   }
 
@@ -263,6 +277,8 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
 
     // Cards with nothing to point at yet stack upward from the pill.
     const bar = pill?.isConnected ? pill.closest(".ai-pill-ask")?.getBoundingClientRect() : undefined;
+    const side = document.querySelector(".side")?.getBoundingClientRect();
+    const minX = side && side.width && side.right > 0 && side.right < vw / 2 ? side.right + EDGE : EDGE;
     let stackTop = bar ? bar.top - CARD_GAP / 2 : 0;
 
     let d = "", dashed = "", dots = "";
@@ -272,8 +288,9 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     for (const m of measured) {
       const { t, w, h, rects } = m;
       const pin = moved.get(t.id);
-      // A card whose targets scrolled away or went stays where it was.
-      let pos = pin || (rects.length ? place(rects, w, vw) : placed.get(t.id));
+      // A card whose targets scrolled away waits by the pill, where its link
+      // leads back to them; one whose targets went stays where it was.
+      let pos = pin || (rects.length ? place(rects, w, vw, minX) : m.targets.length ? undefined : placed.get(t.id));
       if (!pos && bar) {
         // The pill sits in the corner, so the card is kept on screen.
         pos = { x: Math.max(16, Math.min(bar.left + bar.width / 2 - w / 2, vw - w - 16)), y: stackTop - h };
@@ -281,7 +298,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       }
       if (!pos) { pos = { x: vw - w - 24 - free * 18, y: vh - h - 96 - free * 18 }; free++; }
       const top = EDGE + m.stack, bottom = vh - h - 64;
-      let x = Math.round(Math.min(Math.max(pos.x, EDGE), vw - w - EDGE));
+      let x = Math.round(Math.min(Math.max(pos.x, pin ? EDGE : minX), vw - w - EDGE));
       let y = Math.round(Math.min(Math.max(pos.y, top), bottom));
       // Two cards about the same thing step down rather than cover each other.
       if (!pin) for (let n = 0; n < 20 && boxes.some((b) => overlaps(b, { x, y: y - m.stack, w, h: h + m.stack })); n++) {
@@ -449,12 +466,14 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
         expand={() => { props.store.ai.focus(t.id); props.onExpand(t.id); }} />}</For>
       {/* The chat opened in full has its own field where the pill would sit. */}
       <Show when={!props.chatOpen}>
-        <div class="ai-pill-ask ai-convo" data-ai-ui onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}>
+        <div class="ai-pill-ask ai-convo" data-ai-ui onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
+          onFocusIn={knobHintOnce} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKnobHint(false); }}>
+          <Show when={knobHint()}><p class="ai-knob-hint" role="status">Drag ⌖ onto anything to ask about it</p></Show>
           <MessageSquare size={14} class="ai-mark" aria-hidden="true" />
           <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)} />
           <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
           <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
-            onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Plus size={14} /></button>
+            onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Crosshair size={14} /></button>
         </div>
       </Show>
     </>
@@ -539,7 +558,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       </div>
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : `Ask about ${title()}`} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
-        onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Plus size={14} /></button>
+        onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Crosshair size={14} /></button>
     </section>
   );
 }
@@ -710,7 +729,7 @@ export function InPlaceAi(props: Common) {
       <Show when={!open() && ai().runs.length && !ai().busy}>
         <button type="button" class="link ai-link" data-tone="quiet" onClick={() => setOpen(true)}>Answer</button>
       </Show>
-      <ProposalBar store={props.store} bulkKey="status" actions={ai().proposals} nav={props.nav} />
+      <ProposalBar store={props.store} bulkKey="status" actions={open() ? ai().proposalsOutside([ai().thread]) : ai().proposals} nav={props.nav} />
     </div>
   );
 }

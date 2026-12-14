@@ -577,6 +577,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    :root outranks the kit's utilities, which load after this sheet. */
 :root .more-sheet { top: auto; bottom: 0; left: 0; translate: none; max-width: none; max-height: 85dvh; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--radius-lg) var(--radius-lg) 0 0; border-width: 1px 0 0; }
 .more-list { display: flex; flex-direction: column; }
+.more-note { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.more-note > .mode { align-self: stretch; }
+.more-note > .mode button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: var(--text-sm); }
 .more-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; font-size: var(--text-base); text-align: left; text-decoration: none; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .more-row:hover { background: var(--state-hover); } }
 .more-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -1998,7 +2001,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
    "shown in" part wraps out of view before the label is ellipsized. */
 .ai-group-head .toggle { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 4px; height: 1.5em; line-height: 1.5em; overflow: hidden; flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .ai-group-head .toggle .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-group-head .toggle .where { flex: none; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
+.ai-group-head .ai-to-rows { padding: 2px 0; font-size: var(--text-sm); white-space: nowrap; }
 .ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform var(--t-state) var(--ease-out); }
 .ai-group-head .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ai-applied { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--ink-3); white-space: nowrap; }
@@ -2100,6 +2103,7 @@ body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 /* Today's write box is under the pill at this width (set by the tray): the
    pill goes above the box's top edge. */
 body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
+.ai-knob-hint { position: absolute; right: 8px; bottom: calc(100% + 6px); margin: 0; padding: 4px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: var(--text-xs); white-space: nowrap; pointer-events: none; }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); } }
 .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
@@ -3138,4 +3142,6 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
   /* The command box's result line. --bnav-h is the bottom bar's height with
      its safe-area padding, 0 while it is hidden. */
   .ai-receipt { bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
+  .ai-review-bar { position: fixed; left: 50%; bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 8px); z-index: var(--z-fixed); transform: translateX(-50%); min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); color: var(--ink); font: inherit; font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }
+  .ai-review-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 }
