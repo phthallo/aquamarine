@@ -1432,7 +1432,9 @@ button.notif { position: relative; padding-right: 32px; }
 .doc .rich-host, .doc .source-host { min-height: 60vh; display: flex; flex-direction: column; }
 .doc .rich { flex: 1; outline: none; color: var(--ink); max-width: none; }
 .doc .rich[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--ink-3); pointer-events: none; }
-.doc .rich .wikilink { color: var(--link); background: var(--accent-soft); padding: 0 3px; border-radius: var(--radius-sm); }
+.doc .rich .wikilink { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 2px; }
+.doc .rich .wikilink[data-embed] { text-decoration: none; }
+.rich .merged-away { display: none; }
 /* Wraps the image so the selected-node outline goes around all of it. */
 .doc .rich .wikilink[data-embed]:has(> img.attachment-image) { display: inline-block; vertical-align: top; max-width: 100%; margin-bottom: 12px; background: none; padding: 0; border-radius: var(--radius); }
 .doc .rich a { color: var(--accent-text); }
@@ -1501,8 +1503,7 @@ button.notif { position: relative; padding-right: 32px; }
 /* Room to scroll the last line above the docked toolbar. */
 .rich-host.docked { padding-bottom: calc(var(--kb-inset) + 64px); }
 .doc .prose { font-size: var(--text-lg); line-height: 1.65; }
-.doc .prose a.wikilink { color: var(--link); text-decoration: none; border-bottom: 1px solid var(--accent-soft); cursor: pointer; }
-.doc .prose a.wikilink.missing { color: var(--ink-3); border-bottom-style: dashed; }
+.doc .prose a.wikilink { cursor: pointer; }
 .doc .prose a.ref { color: var(--link); background: var(--accent-soft); padding: 0 4px; border-radius: var(--radius-sm); text-decoration: none; cursor: pointer; }
 .doc .prose a.ref.missing { color: var(--ink-3); background: var(--surface-2); font-style: italic; }
 .doc .rich a.ref.ProseMirror-selectednode { outline: 2px solid var(--link); outline-offset: 1px; }

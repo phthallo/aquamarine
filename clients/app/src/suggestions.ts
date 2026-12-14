@@ -2,6 +2,7 @@ import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { fmtDay, isoDate } from "./format";
 import { typoName } from "./fuzzy";
+import { dateWordSpans } from "./note_links";
 import { sentenceBounds } from "./suggest_card";
 
 // Suggestions while writing: names of notes, people and tags, and day and
@@ -166,7 +167,10 @@ const NEVER = [
 // With `prefixed`, words after a reference prefix are left for the
 // mentions pass.
 export function maskText(text: string, prefixed = false) {
+  // "on 21 November [[2026-11-21]]": the words are the link's, and already
+  // name their day.
   let out = text;
+  for (const s of dateWordSpans(text)) out = out.slice(0, s.from) + MASK.repeat(s.to - s.from) + out.slice(s.to);
   for (const pattern of prefixed ? NEVER.slice(0, -1) : NEVER) out = out.replace(pattern, (m) => MASK.repeat(m.length));
   return out;
 }

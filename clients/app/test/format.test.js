@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dayLabel, fmtDay, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, setDateFormat } from "../src/format";
+import { dayLabel, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, fmtShortRange, setDateFormat } from "../src/format";
 
 describe("format", () => {
   // Today is Tue 3 Nov 2026 on the workspace's clock.
@@ -15,6 +15,17 @@ describe("format", () => {
   ])("labels %s as %s, and as %s inside a phrase", (ymd, label, inPhrase) => {
     expect(dayLabel(ymd, "2026-11-03")).toBe(label);
     expect(fmtDay(ymd, "2026-11-03")).toBe(inPhrase);
+  });
+
+  it.each([
+    ["day_month", "14 Dec", "14 Dec 2025"],
+    ["month_day", "Dec 14", "Dec 14 2025"],
+    ["dmy", "14/12/2026", "14/12/2025"],
+    ["mdy", "12/14/2026", "12/14/2025"],
+    ["iso", "2026-12-14", "2025-12-14"]
+  ])("labels a day in %s, with the year only when it isn't this year's", (format, thisYear, lastYear) => {
+    expect(fmtDayLabel(new Date(2026, 11, 14), "2026-12-01", format)).toBe(thisYear);
+    expect(fmtDayLabel(new Date(2025, 11, 14), "2026-12-01", format)).toBe(lastYear);
   });
 
   it.each([
