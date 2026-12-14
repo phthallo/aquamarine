@@ -96,8 +96,16 @@ function ago(isoDate) {
   return `${Math.round(days / 365)} years ago`;
 }
 
+// The workspace's currency, read on each render of a person; amounts owed
+// are all in it.
+let currency = null;
+
 function money(amount) {
-  return Number(amount).toLocaleString(undefined, { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 });
+  const digits = { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 };
+  try {
+    if (currency) return Number(amount).toLocaleString(undefined, { style: "currency", currency, ...digits });
+  } catch { /* an unknown code: the number alone */ }
+  return Number(amount).toLocaleString(undefined, digits);
 }
 
 function plural(n, word) {
@@ -538,15 +546,16 @@ function moneyTab(record, everyone, debts) {
   };
   return (summary ? `<p><strong>${summary}</strong></p>` : "") +
     `<form class="ext-log" data-action="debt">` +
-      `<select name="debt_direction" aria-label="Who owes whom"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select>` +
-      `<input type="number" name="debt_amount" min="0.01" step="0.01" placeholder="Amount" aria-label="Amount" required>` +
-      `<input type="text" name="debt_reason" maxlength="200" placeholder="Concert tickets" aria-label="What for (optional)">` +
-      aquamarine.ui.choicesPicker("debt_with", choices(everyone, record.id), [], { label: "Split with anyone else?" }) +
-      `<select name="debt_split" aria-label="How to split it">` +
+      `<label class="ext-field"><span>Who owes</span><select name="debt_direction"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select></label>` +
+      `<label class="ext-field"><span>Amount${currency ? ` (${escape(currency)})` : ""}</span><input type="number" name="debt_amount" min="0.01" step="0.01" required></label>` +
+      `<label class="ext-field"><span>What for</span><input type="text" name="debt_reason" maxlength="200" placeholder="e.g. concert tickets"></label>` +
+      `<label class="ext-field"><span>Split with</span>${aquamarine.ui.choicesPicker("debt_with", choices(everyone, record.id), [], { label: "Split with anyone else?" })}</label>` +
+      // Shown once someone else is picked (app.css .ext-needs-choice).
+      `<label class="ext-field ext-needs-choice"><span>How to split</span><select name="debt_split">` +
         `<option value="equal">Split equally between them</option>` +
         `<option value="with_me">Split equally, you included</option>` +
         `<option value="each">Each owes the full amount</option>` +
-      `</select>` +
+      `</select></label>` +
       `<button class="btn">Add</button>` +
     `</form>` +
     (debts.length ? `<ul class="ext-log-list">${open.map(line).join("")}${settled.map(line).join("")}</ul>` : `<p class="muted">Nothing owed either way.</p>`);
@@ -839,9 +848,11 @@ aquamarine.views.register({
       if (sub === "edit") return editPage(record, everyone, drafts.get(path));
       if (sub === "delete") return deletePage(record);
       const tab = TAB_PATHS.has(sub) ? sub : "";
-      const [interactions, gifts, debts] = await Promise.all([
-        aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } }), giftsFor(id), forPerson(DEBTS, id)
+      const [interactions, gifts, debts, info] = await Promise.all([
+        aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } }), giftsFor(id), forPerson(DEBTS, id),
+        aquamarine.workspace.info().catch(() => null)
       ]);
+      currency = info?.currency ?? null;
       const counts = { gifts: gifts.filter((g) => g.data.status === "idea").length, money: debts.filter((d) => !d.data.settled).length };
       const shown = notice ? `<p class="ext-notice" role="status">${escape(notice)}</p>` : "";
       notice = "";

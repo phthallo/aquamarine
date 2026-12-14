@@ -55,7 +55,7 @@ The recipient has the email. A code is valid for 15 minutes and works once. The 
 
 **Daily report.** Subject "<Weekday>: N done, M min focused". The body has the date as a heading, "N tasks done, M minutes in focus sessions.", the list of tasks done with their project, "Still open:" with overdue and due-today tasks, and an "Open today" link to the web app's Today screen. It goes to each member who turned it on. The same check posts the next day's plan to Slack if Slack is connected ([integrations](integrations.md)).
 
-**Weekly report.** Subject "Your week: N flow sessions, M tasks done". The body has "Week of <date>", flow sessions, focused minutes and tasks done, "Peak day: <weekday>.", a by-project list ("<name>: N tasks, M min") and an "Open the report" link to the app's `report` route, which opens Today ([navigation](../foundations/navigation.md)). It goes to each member who has it on.
+**Weekly report.** Subject "Your week: N focus sessions, M tasks done". The body has "Week of <date>", then "N focus sessions of 25 min or more, M minutes in focus sessions, K tasks done.", "Peak day: <weekday>.", a by-project list ("<name>: N tasks, M min") and an "Open the report" link to the app's `report` route, which opens Today ([navigation](../foundations/navigation.md)). It goes to each member who has it on.
 
 ## Modifiers
 

@@ -83,8 +83,8 @@ server refuses the same writes to a plain collection.
 | --- | --- | --- | --- |
 | `tasks.list()` | `read:tasks` | Task[] | The tasks the app has synced, open ones first. |
 | `tasks.get(id)` | `read:tasks` | Task | One task. |
-| `tasks.create({ title, notes, due_on, scheduled_at, priority, project_id, tags })` | `write:tasks` | Task | Makes a task on the server. |
-| `tasks.update(id, attrs)` | `write:tasks` | Task | Changes a task on the server. |
+| `tasks.create({ title, notes, due_on, scheduled_at, priority, project_id, tags, record_id })` | `write:tasks` | Task | Makes a task on the server. `record_id` links the task to one of the extension's own records, so the task opens it; write dates in `notes` as words, since `aquamarine.ui.date` gives markup for a view. |
+| `tasks.update(id, attrs)` | `write:tasks` | Task | Changes a task on the server. `record_id: null` removes the link. |
 | `tasks.complete(id)` | `write:tasks` | Task | Marks a task done. |
 | `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done task. |
 | `tasks.delete(id)` | `write:tasks` |  | Deletes a task the extension made, with its subtasks. The server refuses any other task, and the call fails with "<extension> has no task". |
@@ -116,7 +116,7 @@ server refuses the same writes to a plain collection.
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `workspace.info()` | `read:workspace` | { name, user, timezone } | The workspace's name, the signed-in person's name and the workspace timezone. |
+| `workspace.info()` | `read:workspace` | { name, user, timezone, currency } | The workspace's name, the signed-in person's name, the workspace timezone, and its currency as an ISO code ("AUD"): the one of the time zone's region, else of this device's region, else "USD". |
 | `workspace.layout()` | `read:workspace` | Layout | The saved pane layout (the `layout` preference). |
 | `workspace.view()` | `read:workspace` | { route, pageId } | What the active tab shows. |
 | `workspace.open(route)` | none |  | Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands or a view's `action` runs, so the person started it. |

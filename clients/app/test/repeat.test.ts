@@ -10,6 +10,8 @@ describe("task and event repeats", () => {
     ["weekdays", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"],
     ["weekly", "FREQ=WEEKLY"],
     ["monthly", "FREQ=MONTHLY"],
+    ["yearly", "FREQ=YEARLY"],
+    ["FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH"],
     ["", null],
     [null, null]
   ])("a task repeating %j is an event rule %j", (repeat, rule) => {
@@ -25,12 +27,12 @@ describe("task and event repeats", () => {
     ["FREQ=WEEKLY;BYDAY=WE", "weekly"],
     ["FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "weekdays"],
     ["weekdays", "weekdays"],
-    ["FREQ=WEEKLY;BYDAY=TH", null],
-    ["FREQ=WEEKLY;BYDAY=MO,WE", null],
-    ["FREQ=YEARLY", null],
-    ["FREQ=WEEKLY;INTERVAL=2", null],
+    ["FREQ=WEEKLY;BYDAY=TH", "FREQ=WEEKLY;BYDAY=TH"],
+    ["FREQ=WEEKLY;BYDAY=MO,WE", "FREQ=WEEKLY;BYDAY=MO,WE"],
+    ["FREQ=YEARLY", "yearly"],
+    ["FREQ=WEEKLY;INTERVAL=2", "FREQ=WEEKLY;INTERVAL=2"],
     ["FREQ=DAILY;COUNT=5", null],
-    ["FREQ=MONTHLY;UNTIL=20270101", null],
+    ["FREQ=MONTHLY;UNTIL=20270101", "FREQ=MONTHLY;UNTIL=20270101"],
     ["FREQ=MONTHLY;BYMONTHDAY=15", null],
     [null, null]
   ])("an event rule %j is a task repeat %j", (rule, repeat) => {

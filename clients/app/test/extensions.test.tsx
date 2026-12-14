@@ -308,7 +308,7 @@ describe("install, enable, disable, uninstall", () => {
 
     await again.install(people);
     await settle();
-    expect(again.missingScopes("people")).toEqual(["read:calendar", "write:calendar"]);
+    expect(again.missingScopes("people")).toEqual(["read:calendar", "write:calendar", "read:workspace"]);
     expect(again.states().find((s) => s.id === "people")).toMatchObject({ enabled: true, running: false, error: expect.stringContaining("Allow access") });
 
     await again.grantScopes("people");
@@ -2065,10 +2065,14 @@ describe("extension tabs", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("They owe you 17.50");
+    // Amounts carry the workspace's currency; with nobody else picked, how to split stays hidden (app.css).
+    const moneyView = await host.renderView("people", "people", `${ada}/money`);
+    expect(moneyView).toMatch(/They owe you [^\d<\s]+17\.50/);
+    expect(moneyView).toMatch(/<span>Amount \([A-Z]{3}\)<\/span>/);
+    expect(moneyView).toContain('class="ext-field ext-needs-choice"');
     await act("gift_given", { value: idea }, ada);
     await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe")!.id }, ada);
-    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("You owe them 12.50");
+    expect(await host.renderView("people", "people", `${ada}/money`)).toMatch(/You owe them [^\d<\s]+12\.50/);
     expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain("Mark given");
 
     // Other people on a log entry, a gift and a bill; a bill is split equally unless asked otherwise.
@@ -2091,7 +2095,7 @@ describe("extension tabs", () => {
       ["Cab", "ada", 5, 5], ["Cab", "grace", 5, 5]
     ]);
     const graceMoney = await host.renderView("people", "people", `${grace}/money`);
-    expect(graceMoney).toContain("They owe you 12.33");
+    expect(graceMoney).toMatch(/They owe you [^\d<\s]+12\.33/);
     expect(graceMoney).toContain("split with Ada");
     expect(graceMoney).toContain("10 in all");
 

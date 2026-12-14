@@ -26,7 +26,8 @@ export function DraftNotice(props: { store: Store; id: string }) {
   );
 }
 
-export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; showDue?: boolean }) {
+// `showParent`: a subtask says which task it is in, for lists outside that task.
+export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; showDue?: boolean; showParent?: boolean }) {
   const store = useStore(props.store);
   const live = () => store().tasks.get(props.task.id) || props.task;
   const done = () => live().status === "done";
@@ -35,6 +36,8 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   const meta = () => {
     const t = live();
     const out: (string | { tag: string } | { due: string } | { id: string; color?: string | null | undefined; name: string })[] = [];
+    const parent = props.showParent && t.parent_id ? store().tasks.get(t.parent_id) : undefined;
+    if (parent) out.push(`in ${parent.title}`);
     if (props.showDue && t.due_on) out.push({ due: `due ${fmtDay(t.due_on, store().today?.date)}` });
     if (t.duration_minutes) out.push(fmtMinutes(t.duration_minutes));
     if (t.subtasks_total) out.push(`${t.subtasks_done ?? 0}/${t.subtasks_total}`);

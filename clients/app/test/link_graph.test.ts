@@ -51,7 +51,7 @@ describe("graphAround", () => {
 
   it("draws tasks, events and records it links, and those that link it, as leaves", () => {
     const store = workspace([
-      { id: "n", title: "N", body: "[@Anna](aquamarine:people/p1) and [Call](aquamarine:aquamarine/task-t1) and [x](aquamarine:aquamarine/note-m) and [Yard](aquamarine:aquamarine/project-pr1)" },
+      { id: "n", title: "N", body: "[@Anna](aquamarine:people/p1) and [Call](aquamarine:aquamarine/task-t1) and [x](aquamarine:aquamarine/note-m) and [Yard](aquamarine:aquamarine/project-pr1) and [Old](aquamarine:aquamarine/task-gone)" },
       { id: "m", title: "M" }
     ], {
       server: "https://s",
@@ -61,7 +61,9 @@ describe("graphAround", () => {
     store.tasks.set("t2", { id: "t2", title: "Read N", tags: [], record_refs: ["aquamarine/note-n"] } as unknown as Task);
     store.projects.set("pr1", { id: "pr1", name: "Garden" } as unknown as Project);
     const g = graphAround(store, "n")!;
-    expect(g.nodes.filter((n) => n.side === "out").map((n) => [n.kind, n.label])).toEqual([["note", "M"], ["task", "Call the bank"], ["record", "Anna"], ["record", "Garden"]]);
+    expect(g.nodes.filter((n) => n.side === "out").map((n) => [n.kind, n.label, !!n.gone])).toEqual([
+      ["note", "M", false], ["task", "Call the bank", false], ["task", "Old", true], ["record", "Anna", false], ["record", "Garden", false]
+    ]);
     expect(g.nodes.filter((n) => n.side === "in").map((n) => [n.kind, n.label])).toEqual([["task", "Read N"], ["event", "Sealed dinner"]]);
   });
 

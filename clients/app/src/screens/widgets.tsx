@@ -8,7 +8,7 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
+import { editedAt, fmtDate, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
 import { dayOf, wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
@@ -102,15 +102,18 @@ export function widgetTitle(store: Store, widget: Widget) {
 // Asks which page, task or routine a widget shows. Resolves with the
 // config fields to save, or null.
 export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Promise<Partial<Widget> | null> {
-  const items = needs === "page" ? (store.pageList as Page[]).map((p) => ({ id: p.id, label: p.title, field: "page_id" as const }))
-    : needs === "task" ? (store.openTasks as Task[]).map((t) => ({ id: t.id, label: t.title, field: "task_id" as const }))
-    : store.routineList.map((r) => ({ id: r.id, label: r.name, field: "routine_id" as const }));
+  const noun = needs === "page" ? "note" : needs;
+  // A daily note's title is its ISO date; it reads as "Sun 13 Dec" and still matches the date typed.
+  const pageLabel = (title: string) => (/^\d{4}-\d{2}-\d{2}$/.test(title) ? fmtDate(new Date(`${title}T00:00`)) : title);
+  const items = needs === "page" ? (store.pageList as Page[]).map((p) => ({ id: p.id, label: pageLabel(p.title), match: p.title, field: "page_id" as const }))
+    : needs === "task" ? (store.openTasks as Task[]).map((t) => ({ id: t.id, label: t.title, match: t.title, field: "task_id" as const }))
+    : store.routineList.map((r) => ({ id: r.id, label: r.name, match: r.name, field: "routine_id" as const }));
   return new Promise((resolve) => {
     const dispose = mount(() => {
       const [query, setQuery] = createSignal("");
       const shown = createMemo(() => {
         const q = query().trim().toLowerCase();
-        return items.filter((i) => !q || i.label.toLowerCase().includes(q)).slice(0, 12);
+        return items.filter((i) => !q || i.label.toLowerCase().includes(q) || i.match.toLowerCase().includes(q)).slice(0, 12);
       });
       const close = (value: Partial<Widget> | null) => {
         queueMicrotask(dispose);
@@ -134,15 +137,15 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
       return (
         <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
           <DialogContent variant="launcher" class="palette">
-            <DialogTitle class="sr-only">Choose a {needs}</DialogTitle>
+            <DialogTitle class="sr-only">Pin a {noun}</DialogTitle>
             <input
-              type="search" placeholder="Search" aria-label="Search" role="combobox" aria-expanded="true" aria-controls="record-picker-list"
+              type="search" placeholder={`Pin a ${noun}`} aria-label={`Pin a ${noun}`} role="combobox" aria-expanded="true" aria-controls="record-picker-list"
               aria-activedescendant={shown().length ? `record-picker-opt-${selected()}` : undefined}
               value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }} onKeyDown={onKey}
               ref={(el) => queueMicrotask(() => el.focus())}
             />
             <ul id="record-picker-list" role="listbox" aria-label="Results">
-              <For each={shown()} fallback={<li class="none" role="presentation">{items.length ? "Nothing matches" : `No ${needs}s yet`}</li>}>{(i, at) => (
+              <For each={shown()} fallback={<li class="none" role="presentation">{items.length ? "Nothing matches" : `No ${noun}s yet`}</li>}>{(i, at) => (
                 <li id={`record-picker-opt-${at()}`} role="option" aria-selected={at() === selected()} onClick={() => pick(at())} onMouseMove={() => setSelected(at())}>{i.label}</li>
               )}</For>
             </ul>
@@ -796,7 +799,7 @@ function ProjectsWidget(props: WidgetProps) {
             const next = () => (atLeast(props.size(), "medium") ? [...open()].sort(byDue).slice(0, 3) : []);
             return (
               <li>
-                <a class={`c-${p.color || "gray"}`} href={`#/${route}`} onClick={(e) => { e.preventDefault(); props.nav.open(route); }} {...draggable({ type: "route", route }, p.name)}>
+                <a class={`c-${p.color || "gray"}`} href={`#/${route}`} onClick={(e) => { e.preventDefault(); props.nav.openTab(route); }} {...draggable({ type: "route", route }, p.name)}>
                   <span class="dot" /><span class="name">{p.name}</span><Show when={open().length}><span class="count">{open().length} open</span></Show>
                 </a>
                 <Show when={next().length}>

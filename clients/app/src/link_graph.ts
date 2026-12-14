@@ -23,6 +23,8 @@ export interface GraphNode {
   parent: string | null;
   // Links the centre and is linked by it.
   both?: boolean | undefined;
+  // A task, project or routine this device can't find, as when it was deleted.
+  gone?: boolean | undefined;
   // The nodes a "daily" or "more" node stands for.
   members?: GraphNode[];
 }
@@ -93,12 +95,15 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
     const core = parseCoreRef(ref);
     if (core?.kind === "note") { if (core.id !== centre.id) noteOut.add(core.id); continue; }
     const saved = labels.get(ref) ?? "";
-    const label = core?.kind === "task" ? store.tasks.get(core.id)?.title ?? saved
-      : core?.kind === "event" ? store.cachedEvents().find((e) => e.id === core.id)?.title ?? saved
-      : core?.kind === "project" ? store.projects.get(core.id)?.name ?? saved
-      : core?.kind === "routine" ? store.routines.get(core.id)?.name ?? saved
+    const task = core?.kind === "task" ? store.tasks.get(core.id) ?? [...store.subtasks.values()].flat().find((t) => t.id === core.id) : undefined;
+    const found = core?.kind === "task" ? task?.title
+      : core?.kind === "event" ? store.cachedEvents().find((e) => e.id === core.id)?.title
+      : core?.kind === "project" ? store.projects.get(core.id)?.name
+      : core?.kind === "routine" ? store.routines.get(core.id)?.name
       : stripPrefix(saved);
-    leaves.push({ id: ref, kind: nodeKind(core?.kind), label: label || ref, side: "out", step: 1, parent: null });
+    // Events are cached for some days only, so one not found may still exist.
+    const gone = found == null && (core?.kind === "task" || core?.kind === "project" || core?.kind === "routine");
+    leaves.push({ id: ref, kind: nodeKind(core?.kind), label: found || (core ? saved : "") || ref, side: "out", step: 1, parent: null, gone });
   }
   const resolve = store.linkResolver();
   const written = new Map<string, string>();

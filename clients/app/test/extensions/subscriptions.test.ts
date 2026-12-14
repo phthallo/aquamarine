@@ -74,7 +74,10 @@ describe("subscriptions extension", () => {
     // The renewals follow the save, while the record's page is already open.
     await vi.waitFor(() => expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" }));
     expect(s.events()).toEqual([expect.objectContaining({ record_id: id, extension_id: "subscriptions", all_day: true, recurrence: "FREQ=MONTHLY;INTERVAL=3", title: expect.stringMatching(/^Netflix renews · .*15\.99/) })]);
-    expect(s.openTasks()).toEqual([expect.objectContaining({ id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
+    expect(s.openTasks()).toEqual([expect.objectContaining({
+      id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17",
+      notes: expect.stringMatching(/^Renews Fri 20 Mar 2026 for .*15\.99\.$/), record_refs: [`subscriptions/${id}`]
+    })]);
 
     // Rendering again finds everything in place and changes nothing.
     const before = JSON.stringify([s.records(), s.events(), s.server.state.tasks]);

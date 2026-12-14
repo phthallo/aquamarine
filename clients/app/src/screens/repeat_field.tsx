@@ -6,10 +6,12 @@ import { shiftDay, weekdayOf, type Freq, type Rule } from "../recurrence";
 const FREQS: [Freq, string, string][] = [["DAILY", "Daily", "day"], ["WEEKLY", "Weekly", "week"], ["MONTHLY", "Monthly", "month"], ["YEARLY", "Yearly", "year"]];
 const DAYS = [["M", "Monday"], ["T", "Tuesday"], ["W", "Wednesday"], ["T", "Thursday"], ["F", "Friday"], ["S", "Saturday"], ["S", "Sunday"]];
 
-// How an event repeats: how often, on which weekdays for a weekly one, and
-// when it ends. `start` is the day the event starts on, which a weekly
-// rule meets on unless other days are picked.
-export function RepeatField(props: { value: Rule | null; start: string; onChange: (rule: Rule | null) => void }) {
+// How an event or task repeats: how often, on which weekdays for a weekly
+// one, and when it ends. `start` is the day it starts on, which a weekly
+// rule meets on unless other days are picked. A task's rule can't end
+// after a count (`noCount`), and `label` names the frequency select.
+export function RepeatField(props: { value: Rule | null; start: string; onChange: (rule: Rule | null) => void; id?: string; label?: string; noCount?: boolean }) {
+  const id = props.id ?? "event-repeat";
   const rule = () => props.value;
   const set = (patch: Partial<Rule>) => props.onChange({ ...rule()!, ...patch });
   const pickFreq = (value: string) => {
@@ -35,16 +37,16 @@ export function RepeatField(props: { value: Rule | null; start: string; onChange
 
   return (
     <>
-      <Field id="event-repeat" label="Repeat">
-        <select id="event-repeat" value={rule()?.freq || ""} onInput={(e) => pickFreq(e.currentTarget.value)}>
+      <Field id={id} label={props.label ?? "Repeat"}>
+        <select id={id} value={rule()?.freq || ""} onInput={(e) => pickFreq(e.currentTarget.value)}>
           <option value="">Does not repeat</option>
           <For each={FREQS}>{([value, name]) => <option value={value}>{name}</option>}</For>
         </select>
       </Field>
       <Show when={rule()}>{(r) => (
         <>
-          <Field id="event-repeat-interval" label="Every" class="shown repeat-every">
-            <input id="event-repeat-interval" type="number" min="1" max="99" value={r().interval} onChange={(e) => set({ interval: whole(e.currentTarget.value, 99) })} />
+          <Field id={`${id}-interval`} label="Every" class="shown repeat-every">
+            <input id={`${id}-interval`}type="number" min="1" max="99" value={r().interval} onChange={(e) => set({ interval: whole(e.currentTarget.value, 99) })} />
             <span class="muted">{r().interval === 1 ? unit() : `${unit()}s`}</span>
           </Field>
           <Show when={r().freq === "WEEKLY"}>
@@ -54,21 +56,21 @@ export function RepeatField(props: { value: Rule | null; start: string; onChange
               )}</For>
             </span>
           </Show>
-          <Field id="event-repeat-ends" label="Ends" class="shown">
-            <select id="event-repeat-ends" value={ends()} onInput={(e) => pickEnds(e.currentTarget.value)}>
+          <Field id={`${id}-ends`} label="Ends" class="shown">
+            <select id={`${id}-ends`} value={ends()} onInput={(e) => pickEnds(e.currentTarget.value)}>
               <option value="never">Never</option>
               <option value="until">On a date</option>
-              <option value="count">After</option>
+              <Show when={!props.noCount}><option value="count">After</option></Show>
             </select>
           </Field>
           <Show when={r().until}>
-            <Field id="event-repeat-until" label="Last day">
-              <input id="event-repeat-until" type="date" value={r().until} min={props.start} onChange={(e) => { if (e.currentTarget.value) set({ until: e.currentTarget.value }); }} />
+            <Field id={`${id}-until`} label="Last day">
+              <input id={`${id}-until`}type="date" value={r().until} min={props.start} onChange={(e) => { if (e.currentTarget.value) set({ until: e.currentTarget.value }); }} />
             </Field>
           </Show>
           <Show when={r().count}>
-            <Field id="event-repeat-count" label="Times" class="repeat-every">
-              <input id="event-repeat-count" type="number" min="1" max="999" value={r().count} onChange={(e) => set({ count: whole(e.currentTarget.value, 999) })} />
+            <Field id={`${id}-count`} label="Times" class="repeat-every">
+              <input id={`${id}-count`}type="number" min="1" max="999" value={r().count} onChange={(e) => set({ count: whole(e.currentTarget.value, 999) })} />
               <span class="muted">{r().count === 1 ? "time" : "times"}</span>
             </Field>
           </Show>

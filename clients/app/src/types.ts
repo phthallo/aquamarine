@@ -34,7 +34,7 @@ export interface Task {
   recurrence?: string | null;
   // The next occurrence counts from the completion day, not the due date.
   repeat_from_completion?: boolean;
-  // Minutes before the scheduled time, or before 09:00 on the due date,
+  // Minutes before the scheduled time, or before "Work starts" on the due date,
   // that the server sends a reminder.
   reminder_minutes?: number | null;
   completed_at?: string | null;
@@ -356,8 +356,10 @@ export interface Notification {
 // What the search endpoint answers for one query; pages come without bodies.
 export interface SearchResults {
   query: string;
-  pages: Page[];
-  tasks: Task[];
+  // `snippet`: a line of the body around the match, when the body matched.
+  pages: (Page & { snippet?: string })[];
+  // `snippet`: a line of the notes around the match, when the notes matched.
+  tasks: (Task & { snippet?: string })[];
   projects: Project[];
   routines: Routine[];
 }
@@ -378,6 +380,8 @@ export interface Report {
   tasks_done: number;
   // Flow time as a percentage of the week's planned work hours.
   flow_efficiency: number;
+  // Sessions started this week and never ended; their time isn't counted.
+  unended_sessions?: number;
   routines_finished: number;
   peak_day: string | null;
   by_day: ReportDay[];

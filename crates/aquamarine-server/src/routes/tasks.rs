@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::{Status, Task, TaskDetail};
 use aquamarine_core::dates::DateOrder;
+use aquamarine_core::recurrence::Freq;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -49,7 +50,11 @@ pub fn router() -> Router<AppState> {
         .route("/tasks/{id}/unschedule", post(unschedule))
 }
 
-const RECURRENCES: &[&str] = &["daily", "weekdays", "weekly", "monthly"];
+/// A task repeats by one of these words or by a rule `recurrence::Rule`
+/// reads. A rule's COUNT is refused: a task keeps no series start to count from.
+fn valid_recurrence(text: &str) -> bool {
+    recurrence::Rule::parse(text).is_some_and(|rule| rule.count.is_none())
+}
 const DONE_COLUMN: i64 = 3;
 /// `Api::V1::CalendarController::MAX_DAYS`.
 pub(crate) const MAX_DAYS: u64 = 31;
@@ -180,7 +185,7 @@ pub(crate) struct Fields {
     /// The extension whose own token made the task. Set once, on create.
     pub(crate) extension_id: Option<String>,
     /// Minutes before the task's time (its scheduled time, or
-    /// `reminders::DUE_HOUR` on its due date) that a reminder is sent.
+    /// the workspace's "Work starts" time on its due date) that a reminder is sent.
     pub(crate) reminder_minutes: Option<i64>,
     /// The member the reminder goes to; every member when none.
     pub(crate) reminder_user_id: Option<Uuid>,
@@ -410,7 +415,7 @@ impl Stored {
         }
         if f.recurrence
             .as_deref()
-            .is_some_and(|r| !RECURRENCES.contains(&r))
+            .is_some_and(|r| !valid_recurrence(r))
         {
             errors.push("Recurrence is not included in the list".to_string());
         }
@@ -1060,16 +1065,26 @@ fn next_occurrence(f: &Fields, base: NaiveDate) -> Option<(NaiveDate, Option<i16
         _ => base.day(),
     };
     let next = next_occurrence_date(f.recurrence.as_deref(), base, day)?;
-    let repeat_day = (f.recurrence.as_deref() == Some("monthly")
-        && !f.repeat_from_completion
-        && next.day() != day)
+    let by_month = f.recurrence.as_deref().is_some_and(|r| {
+        r == "monthly"
+            || recurrence::Rule::parse(r)
+                .is_some_and(|rule| matches!(rule.freq, Freq::Monthly | Freq::Yearly))
+    });
+    let repeat_day = (by_month && !f.repeat_from_completion && next.day() != day)
         .then(|| i16::try_from(day).ok())
         .flatten();
     Some((next, repeat_day))
 }
 
-/// `Task#next_occurrence_date`. A monthly repeat falls on `day` of the next
-/// month, or on its last day when the month is shorter.
+/// `day` of the month `months` after `from`'s, or its last day when shorter.
+fn months_on(from: NaiveDate, months: u32, day: u32) -> Option<NaiveDate> {
+    let first = from.with_day(1)?.checked_add_months(Months::new(months))?;
+    let last = first.checked_add_months(Months::new(1))?.pred_opt()?.day();
+    first.with_day(day.clamp(1, last))
+}
+
+/// `Task#next_occurrence_date`. A monthly or yearly repeat falls on `day`
+/// of its next month, or on that month's last day when it is shorter.
 fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate, day: u32) -> Option<NaiveDate> {
     match recurrence? {
         "daily" => from.checked_add_days(Days::new(1)),
@@ -1081,12 +1096,22 @@ fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate, day: u32) -> 
             Some(date)
         }
         "weekly" => from.checked_add_days(Days::new(7)),
-        "monthly" => {
-            let first = from.with_day(1)?.checked_add_months(Months::new(1))?;
-            let last = first.checked_add_months(Months::new(1))?.pred_opt()?.day();
-            first.with_day(day.clamp(1, last))
+        "monthly" => months_on(from, 1, day),
+        // `from` starts the run, so an interval and weekdays count from it,
+        // and a rule past its UNTIL gives no next date.
+        other => {
+            let rule = recurrence::Rule::parse(other)?;
+            let next = match rule.freq {
+                Freq::Monthly => months_on(from, rule.interval, day)?,
+                Freq::Yearly => months_on(from, rule.interval * 12, day)?,
+                Freq::Daily | Freq::Weekly => {
+                    // INTERVAL goes to 99, so a weekly rule may next fall 99 weeks on.
+                    let last = from.checked_add_days(Days::new(7 * 100))?;
+                    rule.dates(from, from.succ_opt()?, last).next()?
+                }
+            };
+            rule.until.is_none_or(|until| next <= until).then_some(next)
         }
-        _ => None,
     }
 }
 
@@ -2205,13 +2230,38 @@ mod tests {
             next_occurrence_date(Some("weekdays"), d(2026, 11, 13), 13),
             Some(d(2026, 11, 16))
         );
-        assert_eq!(next_occurrence_date(Some("yearly"), d(2026, 1, 1), 1), None);
+        assert_eq!(
+            next_occurrence_date(Some("yearly"), d(2026, 1, 1), 1),
+            Some(d(2027, 1, 1))
+        );
+        // Every second week on Monday and Thursday, counted from the due day.
+        let fortnightly = Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH");
+        assert_eq!(
+            next_occurrence_date(fortnightly, d(2026, 12, 14), 14),
+            Some(d(2026, 12, 17))
+        );
+        assert_eq!(
+            next_occurrence_date(fortnightly, d(2026, 12, 17), 17),
+            Some(d(2026, 12, 28))
+        );
+        assert_eq!(
+            next_occurrence_date(Some("FREQ=DAILY;UNTIL=20261215"), d(2026, 12, 15), 15),
+            None
+        );
+        assert_eq!(
+            next_occurrence_date(Some("FREQ=YEARLY;INTERVAL=5"), d(2026, 3, 1), 1),
+            Some(d(2031, 3, 1))
+        );
     }
 
     /// Each occurrence is made from the one before, as completing it does.
     fn monthly_dates(start: NaiveDate, count: usize) -> Vec<NaiveDate> {
+        repeated_dates("monthly", start, count)
+    }
+
+    fn repeated_dates(recurrence: &str, start: NaiveDate, count: usize) -> Vec<NaiveDate> {
         let mut f = Fields {
-            recurrence: Some("monthly".into()),
+            recurrence: Some(recurrence.into()),
             due_on: Some(start),
             ..Fields::default()
         };
@@ -2249,6 +2299,15 @@ mod tests {
         assert_eq!(
             monthly_dates(d(2026, 1, 29), 3),
             [d(2026, 1, 29), d(2026, 2, 28), d(2026, 3, 29)]
+        );
+        // Monthly and yearly rules keep their day the same way.
+        assert_eq!(
+            repeated_dates("FREQ=MONTHLY;UNTIL=20270101", d(2026, 1, 31), 3),
+            [d(2026, 1, 31), d(2026, 2, 28), d(2026, 3, 31)]
+        );
+        assert_eq!(
+            repeated_dates("yearly", d(2028, 2, 29), 3),
+            [d(2028, 2, 29), d(2029, 2, 28), d(2030, 2, 28)]
         );
     }
 

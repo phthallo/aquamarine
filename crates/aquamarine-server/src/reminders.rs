@@ -1,6 +1,6 @@
 //! Task reminders: the `REMINDERS_DUE` job sends each task's reminder as a
 //! notification once its time comes. A task's time is its scheduled time,
-//! or `DUE_HOUR` in the workspace's zone on its due date; the reminder
+//! or the workspace's "Work starts" time in its zone on its due date; the reminder
 //! comes `reminder_minutes` before it.
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
@@ -11,8 +11,9 @@ use crate::queue::Failure;
 use crate::routes::notifications::{self, ForMember};
 use crate::{preferences, time};
 
-/// The hour a task with a due date and no scheduled time is reminded at.
-pub(crate) const DUE_HOUR: u32 = 9;
+/// The time a task with a due date and no scheduled time is reminded at
+/// when the workspace's `work_start` doesn't read.
+const DAY_START: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).expect("a valid time");
 /// A reminder found later than this after its time (the server was down,
 /// or the reminder was set for a time already past) is not sent.
 const LATE: TimeDelta = TimeDelta::hours(12);
@@ -25,15 +26,20 @@ pub(crate) fn due_at(
     due_on: Option<NaiveDate>,
     minutes: i64,
     zone: Tz,
+    day_start: NaiveTime,
 ) -> Option<NaiveDateTime> {
     let at = match (scheduled_at, due_on) {
         (Some(at), _) => at,
-        (None, Some(day)) => {
-            time::local(zone, day.and_time(NaiveTime::from_hms_opt(DUE_HOUR, 0, 0)?))
-        }
+        (None, Some(day)) => time::local(zone, day.and_time(day_start)),
         (None, None) => return None,
     };
     Some(at - TimeDelta::minutes(minutes))
+}
+
+/// The workspace's "Work starts" time.
+fn work_start(stored: &serde_json::Value) -> NaiveTime {
+    let text = preferences::text(&preferences::get(stored, "work_start"));
+    NaiveTime::parse_from_str(&text, "%H:%M").unwrap_or(DAY_START)
 }
 
 /// What a reminder says under the task's title: when the task is.
@@ -76,11 +82,9 @@ pub(crate) async fn send_due(pool: &PgPool) -> Result<(), Failure> {
         let scheduled_at: Option<NaiveDateTime> = row.try_get("scheduled_at")?;
         let due_on: Option<NaiveDate> = row.try_get("due_on")?;
         let minutes = i64::from(row.try_get::<i32, _>("reminder_minutes")?);
-        let zone = time::zone(&preferences::text(&preferences::get(
-            &row.try_get("preferences")?,
-            "timezone",
-        )));
-        let Some(at) = due_at(scheduled_at, due_on, minutes, zone) else {
+        let stored: serde_json::Value = row.try_get("preferences")?;
+        let zone = time::zone(&preferences::text(&preferences::get(&stored, "timezone")));
+        let Some(at) = due_at(scheduled_at, due_on, minutes, zone, work_start(&stored)) else {
             continue;
         };
         if at > now {
@@ -155,22 +159,30 @@ mod tests {
     fn a_scheduled_task_is_reminded_before_its_scheduled_time() {
         let zone = time::zone("Australia/Sydney");
         assert_eq!(
-            due_at(Some(at("2026-12-11 05:00")), None, 15, zone),
+            due_at(Some(at("2026-12-11 05:00")), None, 15, zone, DAY_START),
             Some(at("2026-12-11 04:45"))
         );
     }
 
     #[test]
-    fn a_task_with_only_a_due_date_is_reminded_before_nine_in_the_workspace_zone() {
+    fn a_task_with_only_a_due_date_is_reminded_before_work_starts_in_the_workspace_zone() {
         let zone = time::zone("Australia/Sydney");
         let day = NaiveDate::from_ymd_opt(2026, 12, 11);
-        // 09:00 in Sydney (UTC+11 in December) is 22:00 UTC the day before.
-        assert_eq!(due_at(None, day, 0, zone), Some(at("2026-12-10 22:00")));
-        assert_eq!(due_at(None, day, 60, zone), Some(at("2026-12-10 21:00")));
+        let start = work_start(&serde_json::json!({ "work_start": "08:30" }));
+        // 08:30 in Sydney (UTC+11 in December) is 21:30 UTC the day before.
+        assert_eq!(
+            due_at(None, day, 0, zone, start),
+            Some(at("2026-12-10 21:30"))
+        );
+        assert_eq!(
+            due_at(None, day, 60, zone, start),
+            Some(at("2026-12-10 20:30"))
+        );
+        assert_eq!(work_start(&serde_json::json!({})), DAY_START);
     }
 
     #[test]
     fn a_task_with_no_time_has_no_reminder() {
-        assert_eq!(due_at(None, None, 0, time::zone("UTC")), None);
+        assert_eq!(due_at(None, None, 0, time::zone("UTC"), DAY_START), None);
     }
 }
