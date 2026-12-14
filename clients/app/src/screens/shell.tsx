@@ -684,7 +684,7 @@ export function Shell(props: { store: Store }) {
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: desktop("Mod+T"), run: () => ws.openTab(s.pref("start_page") || "today") },
       { label: "Close tab", kind: "Do", glyph: SquareX, keys: desktop("Mod+W"), run: () => ws.closeActive() },
       { label: "Reopen closed tab", kind: "Do", glyph: History, keys: desktop("Mod+Shift+T"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) note("No closed tab to reopen"); } },
-      { label: "Split right", kind: "Do", glyph: Columns2, aliases: ["side by side", "new pane"], run: () => void ws.splitRight() },
+      ...(narrow() ? [] : [{ label: "Split right", kind: "Do", glyph: Columns2, aliases: ["side by side", "new pane"], run: () => void ws.splitRight() }]),
       { label: "Undo", kind: "Do", glyph: Undo2, keys: "Mod+Z", run: () => void undoLast() },
       { label: "Redo", kind: "Do", glyph: Redo2, keys: "Mod+Shift+Z", run: () => void redoLast() },
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
