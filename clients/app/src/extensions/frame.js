@@ -797,7 +797,13 @@ export function runFrame(root, port, keys, own) {
 
   if (own) {
     // The webview's menu offers reload and back, which would navigate the frame.
-    doc.addEventListener("contextmenu", (e) => { if (!typing(e.target)) e.preventDefault(); });
+    // A right-click on a record opens the app's menu for it instead.
+    doc.addEventListener("contextmenu", (e) => {
+      if (typing(e.target)) return;
+      e.preventDefault();
+      var about = record(e.target);
+      if (about) port.post({ t: "menu", ref: about.dataset.record, label: recordLabel(about), x: e.clientX, y: e.clientY });
+    });
     doc.addEventListener("toggle", measure, true);
     if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);
     new doc.defaultView.MutationObserver(measure).observe(root, { childList: true, subtree: true, attributes: true });
