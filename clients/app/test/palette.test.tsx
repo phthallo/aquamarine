@@ -105,7 +105,7 @@ describe("today's tray on another page", () => {
   it("opens today's capture while Today shows yesterday, and gives focus back on close", async () => {
     await boot();
     location.hash = "#/today";
-    await wait(50);
+    await waitFor(() => expect(document.querySelector('[aria-label="Previous day"]')).not.toBeNull(), { timeout: SLOW });
     fireEvent.click(document.querySelector<HTMLElement>('[aria-label="Previous day"]')!);
     await wait();
     expect(document.querySelector(".content .today-tray h2")?.textContent).toContain("Yesterday's note");
@@ -130,7 +130,8 @@ describe("today's tray on another page", () => {
     render(() => <App store={store} />);
     await store.refresh();
     location.hash = "#/tasks";
-    await wait(50);
+    // The shell mounts once /me has answered or failed.
+    await waitFor(() => expect(document.querySelector(".app .side")).not.toBeNull(), { timeout: SLOW });
     expect(store.today).toBeFalsy();
     fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
     await wait();
