@@ -550,6 +550,14 @@ export function Shell(props: { store: Store }) {
     if (button && link.contains(button)) return;
     if (opener.open({ path: link.getAttribute("href")!.slice(2) }, () => {})) e.preventDefault();
   }
+  // The served page has <base href="/client/">, so a "#/…" link no handler
+  // took would leave the app. Runs in the bubble phase, after every handler.
+  function linkFallback(e: MouseEvent) {
+    const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href^="#/"]') : null;
+    if (!link || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    location.hash = link.getAttribute("href")!;
+  }
 
   // The desktop webview refuses to leave the app, so a link elsewhere (in a
   // note, a model's reply or a published page's preview) opens in the
@@ -569,6 +577,7 @@ export function Shell(props: { store: Store }) {
   window.addEventListener("click", clickStart, true);
   window.addEventListener("click", clickEnd);
   document.addEventListener("click", linkClick, true);
+  window.addEventListener("click", linkFallback);
   window.addEventListener("hashchange", onHashChange);
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
@@ -591,6 +600,7 @@ export function Shell(props: { store: Store }) {
     window.removeEventListener("click", clickStart, true);
     window.removeEventListener("click", clickEnd);
     document.removeEventListener("click", linkClick, true);
+    window.removeEventListener("click", linkFallback);
     document.removeEventListener("click", externalClick);
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);
