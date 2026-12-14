@@ -31,6 +31,11 @@ pub const CASES: &[Case] = &[
     case("workspace/changes-index", changes_index),
     case("workspace/search-trims-to-scopes", search_scoped),
     case("workspace/search-filters", search_filters),
+    case("workspace/search-order", search_order),
+    case(
+        "workspace/search-events-and-records",
+        search_events_and_records,
+    ),
     case("workspace/report-counts-week", report_counts),
     case("workspace/changes-scoped-and-deleted", changes_scoped),
     case("workspace/daily-report-once", daily_report_once),
@@ -869,28 +874,159 @@ fn search_filters(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// Notes and tasks come best title match first, whatever their age: the
+/// title is the query, then starts with it, then holds it, then only the
+/// body matched. Each is made older than the next, so newest-first alone
+/// would give the reverse order.
+fn search_order(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for (title, body) in [
+        ("Garden", ""),
+        ("Garden plan", ""),
+        ("My garden", ""),
+        ("Spring", "Dig the garden"),
+    ] {
+        ws.create("/pages", json!({ "title": title, "body": body }))?;
+        ws.create("/tasks", json!({ "title": title, "notes": body }))?;
+    }
+    let want = [
+        json!("Garden"),
+        json!("Garden plan"),
+        json!("My garden"),
+        json!("Spring"),
+    ];
+    for query in ["garden", "GARDEN", "%20garden%20"] {
+        let resp = ws.get(&format!("/search?q={query}"))?;
+        for section in ["/pages", "/tasks"] {
+            if resp.pluck(section, "title") != want {
+                return Err(format!(
+                    "q={query} {section}: {:?}",
+                    resp.pluck(section, "title")
+                ));
+            }
+        }
+    }
+    // A done task with the same rank goes after the open ones.
+    let done = ws.create("/tasks", json!({ "title": "Garden" }))?;
+    ws.post(&format!("/tasks/{done}/complete"), json!({}))?;
+    let resp = ws.get("/search?q=garden")?;
+    let statuses = resp.pluck("/tasks", "status");
+    if resp.pluck("/tasks", "id").get(1) != Some(&json!(done))
+        || statuses.first() == Some(&json!("done"))
+    {
+        return Err(format!(
+            "done task placed: {:?}",
+            resp.pluck("/tasks", "title")
+        ));
+    }
+    Ok(())
+}
+
+/// Events match by title and location, and records of an extension whose
+/// manifest names a title field match by it. A kind filter leaves both
+/// out, and so do the filters they have no field for.
+fn search_events_and_records(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let day = today();
+    let event = |title: &str, location: &str| {
+        ws.create(
+            "/calendar_events",
+            json!({ "title": title, "location": location,
+                "starts_at": format!("{day}T09:00:00Z"), "ends_at": format!("{day}T10:00:00Z") }),
+        )
+    };
+    event("Garden club", "Hall")?;
+    event("Lunch", "Botanic garden")?;
+    event("Dentist", "Clinic")?;
+    let mut people = super::extensions::manifest("people")?;
+    people["references"] = json!([
+        { "prefix": "@", "collection": "people", "title": "name", "view": "people" }
+    ]);
+    ws.made("PUT", "/extensions/people", people)?;
+    let lee = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee Garden" } }),
+    )?;
+    ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Sam" } }),
+    )?;
+
+    let resp = ws.get("/search?q=garden")?;
+    resp.status(200)?;
+    if resp.pluck("/events", "title") != vec![json!("Garden club"), json!("Lunch")] {
+        return Err(format!("events: {:?}", resp.pluck("/events", "title")));
+    }
+    let records = resp.at("/records");
+    let found = &records[0];
+    if resp.pluck("/records", "id") != vec![json!(lee)]
+        || found["extension_id"] != json!("people")
+        || found["collection"] != json!("people")
+        || found["title"] != json!("Lee Garden")
+        || found["view"] != json!("people")
+        || found.get("data").is_some()
+    {
+        return Err(format!("records: {records}"));
+    }
+    for filter in ["kind=pages", "status=open", "tag=home", "archived=1"] {
+        let resp = ws.get(&format!("/search?q=garden&{filter}"))?;
+        resp.same("/events", json!([]))?;
+        resp.same("/records", json!([]))?;
+    }
+    Ok(())
+}
+
 /// A blank query answers empty sections; a token that cannot read a family
-/// gets that section empty.
+/// gets that section empty, events and extension records included.
 fn search_scoped(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.create("/projects", json!({ "name": "Garden" }))?;
     ws.create("/tasks", json!({ "title": "Water the garden" }))?;
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Garden club", "starts_at": format!("{}T09:00:00Z", today()),
+            "ends_at": format!("{}T10:00:00Z", today()) }),
+    )?;
+    let mut people = super::extensions::manifest("people")?;
+    people["references"] = json!([{ "prefix": "@", "collection": "people", "title": "name" }]);
+    ws.made("PUT", "/extensions/people", people)?;
+    ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee Garden" } }),
+    )?;
     ws.get("/search?q=%20")?.same(
         "",
-        json!({ "query": "", "pages": [], "tasks": [], "projects": [], "routines": [] }),
+        json!({ "query": "", "pages": [], "tasks": [], "projects": [], "routines": [],
+            "events": [], "records": [] }),
     )?;
-    let token = ws.scoped(&["read:tasks"])?;
-    let resp = env.call(
-        "GET",
-        "/search?q=garden",
-        Some(&token),
-        Some(&ws.account()),
-        Body::None,
-    )?;
+    let search = |scopes: &[&str]| {
+        let token = ws.scoped(scopes)?;
+        env.call(
+            "GET",
+            "/search?q=garden",
+            Some(&token),
+            Some(&ws.account()),
+            Body::None,
+        )
+    };
+    let resp = search(&["read:tasks"])?;
     resp.same("/projects", json!([]))?;
+    resp.same("/events", json!([]))?;
+    resp.same("/records", json!([]))?;
     if resp.pluck("/tasks", "title") != vec![json!("Water the garden")] {
         return Err(format!("tasks found: {:?}", resp.pluck("/tasks", "title")));
     }
+    let resp = search(&["read:calendar", "read:extensions:people"])?;
+    resp.same("/tasks", json!([]))?;
+    if resp.pluck("/events", "title") != vec![json!("Garden club")]
+        || resp.pluck("/records", "title") != vec![json!("Lee Garden")]
+    {
+        return Err(format!("calendar and people token: {}", resp.at("")));
+    }
+    // Another extension's scope does not reach People's records.
+    let resp = search(&["read:tasks", "read:extensions:recipes"])?;
+    resp.status(200)?;
+    resp.same("/records", json!([]))?;
     Ok(())
 }
 

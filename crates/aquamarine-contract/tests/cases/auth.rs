@@ -642,10 +642,12 @@ fn session_code_mail(env: &Env) -> Outcome {
     if second == code {
         return Err("the second sign-in message carries the first code".into());
     }
-    let expired = "That code has expired. Request a new one.";
+    // The address has live codes, so a guess without their token is sent
+    // to the emailed link rather than told the code expired.
+    let elsewhere = "Open the link in the email to sign in on this device, or ask for a new code.";
     let wrong = "That code is not right. Check it and try again.";
     // A request without `pending` at all, as an app from before it sends,
-    // is refused as expired and counts against no code (checked below).
+    // is refused and counts against no code (checked below).
     for code in ["ZZZZZZZZ", second.as_str()] {
         let sent = json!({ "code": code, "email_address": ws.email, "device_name": "Phone" });
         env.call_out(
@@ -658,12 +660,12 @@ fn session_code_mail(env: &Env) -> Outcome {
             ],
             Some(sent.to_string().as_bytes()),
         )?
-        .refused(401, expired)?;
+        .refused(401, elsewhere)?;
     }
     // The right code is refused without its own token: with none, with a
     // made-up one, or with the other code's token, which it counts against.
-    guess(&second, "", 0)?.refused(401, expired)?;
-    guess(&second, "made-up", 1)?.refused(401, expired)?;
+    guess(&second, "", 0)?.refused(401, elsewhere)?;
+    guess(&second, "made-up", 1)?.refused(401, elsewhere)?;
     guess(&second, &first_pending, 2)?.refused(401, wrong)?;
     // A new code leaves the one the person already holds working.
     guess(&code, &first_pending, 3)?.status(201)?;
@@ -671,7 +673,7 @@ fn session_code_mail(env: &Env) -> Outcome {
     // Someone who knows the address but holds no token guesses as often as
     // they like and ends nothing.
     for n in 4..=14 {
-        guess("ZZZZZZZZ", "", n)?.refused(401, expired)?;
+        guess("ZZZZZZZZ", "", n)?.refused(401, elsewhere)?;
     }
     // Someone who asks for a code of their own ends only that one: ten
     // wrong guesses with its token, and its right value is refused too.

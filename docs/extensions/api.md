@@ -293,7 +293,7 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Create a calendar event. |
 | `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Change or reschedule a calendar event. |
 | `events_delete` | `write:calendar` | `id`, `confirm?` | Delete a calendar event. |
-| `search` | any `read:` scope | `query` | Search notes, tasks, projects and routines. Only the families the token can read are searched. |
+| `search` | any `read:` scope | `query` | Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field). Only the families the token can read are searched. Best title match first: the title is the query, then starts with it, then holds it, then only the body matched. |
 
 ### Resources
 

@@ -218,19 +218,8 @@ pub(crate) async fn send_magic_link(
         .bind(identity)
         .execute(&mut *conn)
         .await?;
-    let (sent, last): (i64, Option<chrono::NaiveDateTime>) = sqlx::query_as(
-        "SELECT count(*), max(created_at) FROM magic_links \
-         WHERE identity_id = $1 AND purpose = 'sign_in' AND created_at > $2",
-    )
-    .bind(identity)
-    .bind(now - TimeDelta::hours(1))
-    .fetch_one(&mut *conn)
-    .await?;
-    if last.is_some_and(|last| last > now - CODE_SEND_GAP) {
-        return Ok(Sent::Limited(CODE_TOO_SOON));
-    }
-    if sent >= CODE_SENDS_PER_HOUR {
-        return Ok(Sent::Limited(CODE_TOO_MANY));
+    if let Some((message, _)) = send_wait(conn, identity, now).await? {
+        return Ok(Sent::Limited(message));
     }
     let pending = token::secure_token(32)?;
     let magic_link: Uuid = sqlx::query_scalar(
@@ -254,6 +243,111 @@ pub(crate) async fn send_magic_link(
     Ok(Sent::Mailed { email, pending })
 }
 
+/// Whether the send limits refuse the identity another code now: the
+/// message that says which, and how long until it lifts.
+async fn send_wait(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    now: chrono::NaiveDateTime,
+) -> Result<Option<(&'static str, TimeDelta)>, ApiError> {
+    let hour = TimeDelta::hours(1);
+    let (sent, first, last): (
+        i64,
+        Option<chrono::NaiveDateTime>,
+        Option<chrono::NaiveDateTime>,
+    ) = sqlx::query_as(
+        "SELECT count(*), min(created_at), max(created_at) FROM magic_links \
+             WHERE identity_id = $1 AND purpose = 'sign_in' AND created_at > $2",
+    )
+    .bind(identity)
+    .bind(now - hour)
+    .fetch_one(&mut *conn)
+    .await?;
+    if let Some(last) = last.filter(|last| *last > now - CODE_SEND_GAP) {
+        return Ok(Some((CODE_TOO_SOON, last + CODE_SEND_GAP - now)));
+    }
+    if sent >= CODE_SENDS_PER_HOUR {
+        let lifts = first.map_or(hour, |first| first + hour - now);
+        return Ok(Some((CODE_TOO_MANY, lifts)));
+    }
+    Ok(None)
+}
+
+/// The newest unused, unexpired sign-in code of an address, as a browser
+/// that was refused another one sees it.
+pub(crate) struct LiveCode {
+    /// The browser's pending token belongs to one of the address's live
+    /// codes, so the code it typed works there.
+    pub(crate) held: bool,
+    pub(crate) sent_ago: TimeDelta,
+    /// Until the address may ask for another code.
+    pub(crate) next_in: TimeDelta,
+}
+
+pub(crate) async fn live_code(
+    conn: &mut PgConnection,
+    email: &str,
+    pending: &str,
+) -> Result<Option<LiveCode>, ApiError> {
+    let now = time::now();
+    let rows: Vec<(Uuid, Option<String>, chrono::NaiveDateTime)> = sqlx::query_as(
+        "SELECT magic_links.identity_id, magic_links.pending_digest, magic_links.created_at \
+         FROM magic_links JOIN identities ON identities.id = magic_links.identity_id \
+         WHERE identities.email_address = $1 AND magic_links.purpose = 'sign_in' \
+         AND magic_links.used_at IS NULL AND magic_links.expires_at > $2 \
+         ORDER BY magic_links.created_at DESC",
+    )
+    .bind(normalize_email(email))
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(&(identity, _, newest)) = rows.first() else {
+        return Ok(None);
+    };
+    let digest = pending_digest(pending);
+    let held = !params::blank(pending)
+        && rows.iter().any(|(_, stored, _)| {
+            stored
+                .as_deref()
+                .is_some_and(|s| auth::constant_time_eq(s.as_bytes(), digest.as_bytes()))
+        });
+    let next_in = send_wait(conn, identity, now)
+        .await?
+        .map_or(TimeDelta::zero(), |(_, wait)| wait);
+    Ok(Some(LiveCode {
+        held,
+        sent_ago: now - newest,
+        next_in,
+    }))
+}
+
+/// What to do in a browser that was refused a code while the address
+/// still has a live one it can't use: "We sent a code to this address 2
+/// minutes ago. Open the link in that email to sign in here, or ask for a
+/// new code in 40 seconds." Relative times, because the sign-in pages
+/// don't know the visitor's timezone.
+pub(crate) fn code_elsewhere(code: &LiveCode) -> String {
+    let ago = match code.sent_ago.num_minutes() {
+        0 => "less than a minute ago".to_string(),
+        1 => "a minute ago".to_string(),
+        n => format!("{n} minutes ago"),
+    };
+    let seconds = code.next_in.num_seconds().max(1);
+    let when = if seconds == 1 {
+        "in a second".to_string()
+    } else if seconds < 60 {
+        format!("in {seconds} seconds")
+    } else {
+        match (seconds + 59) / 60 {
+            1 => "in a minute".to_string(),
+            n => format!("in {n} minutes"),
+        }
+    };
+    format!(
+        "We sent a code to this address {ago}. Open the link in that email to sign in here, or ask for a new code {when}."
+    )
+}
+
 /// SHA-256 of a pending token, in hex, as `magic_links.pending_digest`
 /// stores it.
 fn pending_digest(pending: &str) -> String {
@@ -274,8 +368,9 @@ pub(crate) fn link_proof(magic_link: Uuid) -> Result<String, ApiError> {
 /// `MagicLink.authenticate`: the identity of an unused, unexpired code,
 /// which is used up. A code only works with the address it was sent to and
 /// with `pending`, the token `POST /session/code` answered to whoever asked
-/// for it or the proof in its email. A guess without either is refused as
-/// an expired code and counts against nothing; a wrong guess counts only
+/// for it or the proof in its email. A guess without either counts against
+/// nothing: it is refused as a code for another browser while the address
+/// has a live code, else as an expired one. A wrong guess counts only
 /// against the code whose proof it carries, and the caller commits that even
 /// though sign-in fails. Guesses with `pending` and with the link's proof
 /// are counted apart: whoever asked for a code for someone else's address
@@ -286,7 +381,7 @@ pub(crate) async fn redeem_magic_link(
     email: &str,
     pending: &str,
 ) -> Result<Redeemed, ApiError> {
-    if params::blank(code) || params::blank(email) || params::blank(pending) {
+    if params::blank(code) || params::blank(email) {
         return Ok(Redeemed::Expired);
     }
     let now = time::now();
@@ -302,9 +397,10 @@ pub(crate) async fn redeem_magic_link(
     .bind(now)
     .fetch_all(&mut *conn)
     .await?;
+    let live = !found.is_empty();
     let digest = pending_digest(pending);
     let mut held = None;
-    for row in found {
+    for row in found.into_iter().filter(|_| !params::blank(pending)) {
         let by_token = row
             .4
             .as_deref()
@@ -319,7 +415,11 @@ pub(crate) async fn redeem_magic_link(
         }
     }
     let Some(((id, identity, stored, by_pending, _, by_link), counter)) = held else {
-        return Ok(Redeemed::Expired);
+        return Ok(if live {
+            Redeemed::Elsewhere
+        } else {
+            Redeemed::Expired
+        });
     };
     let wrong = if counter == "wrong_guesses" {
         by_pending
@@ -360,7 +460,10 @@ pub(crate) enum Redeemed {
     Identity(Uuid),
     /// The proof names an unused code of the address, and this is not it.
     Wrong,
-    /// The proof names no unused, unexpired code of the address.
+    /// The address has an unused, unexpired code, but the proof is none of
+    /// theirs: the code was asked for in another browser.
+    Elsewhere,
+    /// The address has no unused, unexpired code.
     Expired,
     /// The code the proof names took too many wrong guesses.
     TooManyAttempts,
@@ -372,6 +475,9 @@ impl Redeemed {
         match self {
             Redeemed::Identity(id) => Ok(id),
             Redeemed::Wrong => Err("That code is not right. Check it and try again."),
+            Redeemed::Elsewhere => {
+                Err("Open the link in the email to sign in on this device, or ask for a new code.")
+            }
             Redeemed::Expired => Err(EXPIRED_CODE),
             Redeemed::TooManyAttempts => Err("Too many wrong codes. Request a new code."),
         }

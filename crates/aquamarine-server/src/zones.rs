@@ -69,47 +69,66 @@ pub fn known(name: &str) -> bool {
     MAPPING.iter().any(|(rails, _)| *rails == name) || name.parse::<chrono_tz::Tz>().is_ok()
 }
 
-/// `timezone_options`: one `(label, IANA name)` per IANA zone in
-/// `ActiveSupport::TimeZone.all` order (standard offset, then name),
-/// labelled with the zone named after the city, else the first one.
+/// One `(label, IANA name)` per IANA zone that [`valid`] accepts, UTC
+/// first, then by name. Labels follow the app's timezone picker
+/// (`timezone_picker.tsx`): "Australia/Sydney · GMT+11", the offset as it
+/// is right now.
 pub fn options() -> Vec<(String, &'static str)> {
-    use chrono::TimeZone;
-    use chrono_tz::OffsetComponents;
+    use chrono::{Offset, TimeZone};
 
     let now = chrono::Utc::now().naive_utc();
-    let mut zones: Vec<(i64, &'static str, &'static str)> = MAPPING
-        .iter()
-        .map(|(name, iana)| {
-            let offset = iana.parse::<chrono_tz::Tz>().map_or(0, |tz| {
-                tz.offset_from_utc_datetime(&now)
-                    .base_utc_offset()
-                    .num_seconds()
-            });
-            (offset, *name, *iana)
-        })
-        .collect();
-    zones.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(b.1)));
-    let mut identifiers: Vec<&'static str> = Vec::new();
-    for (_, _, iana) in &zones {
-        if !identifiers.contains(iana) {
-            identifiers.push(iana);
-        }
-    }
-    identifiers
+    let mut identifiers: Vec<&'static str> = MAPPING.iter().map(|(_, iana)| *iana).collect();
+    identifiers.sort_unstable();
+    identifiers.dedup();
+    let mut options: Vec<(String, &'static str)> = identifiers
         .into_iter()
         .map(|iana| {
-            let city = iana.rsplit('/').next().unwrap_or(iana).replace('_', " ");
-            let group = || zones.iter().filter(|z| z.2 == iana);
-            let (offset, name, _) = group()
-                .find(|z| z.1 == city)
-                .or_else(|| group().next())
-                .expect("each identifier came from a zone");
-            let sign = if *offset < 0 { '-' } else { '+' };
-            let minutes = offset.abs() / 60;
-            let label = format!("(GMT{sign}{:02}:{:02}) {name}", minutes / 60, minutes % 60);
+            // "UTC-12" already says its offset.
+            if let Some(name) = etc_label(iana) {
+                return (name, iana);
+            }
+            let name = iana.replace('_', " ");
+            let label = match iana.parse::<chrono_tz::Tz>() {
+                Ok(tz) => {
+                    let offset = tz.offset_from_utc_datetime(&now).fix().local_minus_utc();
+                    let sign = if offset < 0 { '-' } else { '+' };
+                    let (hours, minutes) = (offset.abs() / 3600, offset.abs() % 3600 / 60);
+                    match (offset, minutes) {
+                        (0, _) => format!("{name} · GMT"),
+                        (_, 0) => format!("{name} · GMT{sign}{hours}"),
+                        _ => format!("{name} · GMT{sign}{hours}:{minutes:02}"),
+                    }
+                }
+                Err(_) => name,
+            };
             (label, iana)
         })
-        .collect()
+        .collect();
+    options.sort_by_key(|(_, iana)| *iana != "Etc/UTC");
+    options
+}
+
+/// `etcZoneLabel` in `clients/app/src/zone.ts`: "UTC-12" for
+/// "Etc/GMT+12", whose sign is the reverse of its offset, and "UTC" for
+/// "Etc/UTC".
+fn etc_label(iana: &str) -> Option<String> {
+    let rest = iana.strip_prefix("Etc/")?;
+    if rest == "UTC" {
+        return Some("UTC".into());
+    }
+    let offset = rest.strip_prefix("GMT")?;
+    let (sign, hours) = if let Some(hours) = offset.strip_prefix('+') {
+        ('-', hours)
+    } else if let Some(hours) = offset.strip_prefix('-') {
+        ('+', hours)
+    } else {
+        return offset.is_empty().then(|| "UTC".into());
+    };
+    Some(if hours == "0" {
+        "UTC".into()
+    } else {
+        format!("UTC{sign}{hours}")
+    })
 }
 
 /// The IANA zone for an ActiveSupport name, or the name itself.
