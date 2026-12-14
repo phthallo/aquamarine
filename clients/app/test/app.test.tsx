@@ -607,6 +607,45 @@ describe("app", () => {
     store.stop();
   });
 
+  it("offers a joining member with a model their drafted first tasks after the last question, without projects", async () => {
+    const server = fakeServer({ setupPending: true, role: "member" });
+    const ai = withAi(server, {
+      followUp: () => ({ follow_up: null, facts: [] }),
+      draft: () => ({ tasks: [{ title: "Read the grant call", minutes: 30, project: "Grant" }, { title: "Ask Sam for last year's report", minutes: 15, project: null }] })
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
+    type(container, "Model", "claude-sonnet-5-5");
+    type(container, "API key", "sk-test");
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: "Grant report" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    for (let i = 0; i < 2; i++) fireEvent.click(button(container, "Skip"));
+    expect(container.textContent).toContain("Next sends your answers to api.anthropic.com to draft first tasks.");
+    fireEvent.click(button(container, "Skip"));
+    await wait();
+    expect(heading(container)).toBe("First tasks");
+    expect(ai.calls.find((c) => c.path === "/onboarding/draft_tasks")?.body.projects).toEqual([]);
+    // Only the drafts: no projects to make and no sample content in a workspace someone else set up.
+    expect(container.querySelector("input[aria-label^='Project']")).toBeNull();
+    expect(container.textContent).not.toContain("Add sample tasks and notes");
+    expect([...container.querySelectorAll(".onb-draft > span")].map((s) => s.firstChild?.textContent)).toEqual(["Read the grant call", "Ask Sam for last year's report"]);
+    fireEvent.click(container.querySelectorAll<HTMLButtonElement>(".onb-draft button")[0]);
+    fireEvent.click(button(container, "Open Today"));
+    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
+    const patches = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body);
+    expect(patches.filter((b) => "at" in b || "answers" in b)).toEqual([]);
+    const finish = patches.at(-1)!;
+    expect(Object.keys(finish).sort()).toEqual(["member", "step", "tasks"]);
+    expect(finish.tasks).toEqual([{ title: "Read the grant call", minutes: 30, project: null }]);
+    store.stop();
+  });
+
   it("goes on without the model when it cannot be reached", async () => {
     const server = fakeServer({ onboarded: false });
     server.state.onboardingStep = "model";
