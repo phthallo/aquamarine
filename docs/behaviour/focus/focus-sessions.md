@@ -84,7 +84,7 @@ The running card shows:
 
 **Extend and shorten.** Extend adds minutes up to a total of 240; at 240 the "Extend" button is disabled. Shorten takes 15 minutes off, never below 1. When the session's task has a calendar block that had started and had not ended when the session began, the block is resized by the same amount, here and on the server, so both end together.
 
-**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. The client store does this on a timer, so it runs while the app is open on any screen. With the app closed nothing extends the session; when the app opens again it catches up at once, 15 minutes at a time, until the end is ahead or 240 is reached. With the app open on two devices the 15 minutes are added once: each device sends the planned time it expects to replace, and the server ignores the second device's request because the session has already been extended.
+**Auto-extend.** When on and the planned time reaches zero, 15 minutes are added, until 240 is reached. The client store does this on a timer, so it runs while the app is open on any screen. With the app closed the server does it: once a minute it adds 15 minutes at a time to each session whose time ran out, until the end is ahead or 240 is reached, and stretches the task's started block by the same amount, as Extend does (`crates/aquamarine-server/src/routes/focus.rs`, `extend_due`). The extension can therefore arrive up to a minute late, and other devices see it through the change feed. With the app open on two devices, or an app opening after the server already extended, the 15 minutes are added once: each device sends the planned time it expects to replace, and the server ignores the second device's request because the session has already been extended.
 
 ### Finishing
 
@@ -168,9 +168,8 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 ## Open questions and verification
 
-- **Looks like a bug (low): with the app open on two devices, auto-extend adds 15 minutes on each,** so one expiry can add 30.
 - **Not confirmed:** whether a task completed elsewhere ends its running session.
 - **Not confirmed:** whether sessions are per member.
-- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done". `clients/app/test/store.test.js` "plans a focus session with no task length for the Focus length preference"; "extends a session with auto-extend each time its time runs out, with no screen open"; "runs a focus session and marks notifications offline, sending the session with its own times once back" (also listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification)). Contract cases `focus/create-update-finish`, `focus/show-and-index`, `focus/one-running-and-clamped`, `focus/block-under-way`, `focus/offline-times`, `focus/notifications`, `focus/notifications-per-member` and `focus/finished-webhook`.
+- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done". `clients/app/test/store.test.js` "plans a focus session with no task length for the Focus length preference"; "extends a session with auto-extend each time its time runs out, with no screen open"; "runs a focus session and marks notifications offline, sending the session with its own times once back" (also listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification)). Contract cases `focus/create-update-finish`, `focus/show-and-index`, `focus/one-running-and-clamped`, `focus/block-under-way`, `focus/auto-extend-while-closed`, `focus/offline-times`, `focus/notifications`, `focus/notifications-per-member` and `focus/finished-webhook`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

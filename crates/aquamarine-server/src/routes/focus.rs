@@ -12,14 +12,15 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::tasks::{self, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
-use crate::{ApiError, AppState, preferences, time};
+use crate::queue::Failure;
+use crate::{ApiError, AppState, integrations, preferences, time};
 
 pub struct FocusSessionsController;
 
@@ -227,6 +228,98 @@ async fn resize_for_focus(
     tasks::save(conn, changes, ws, before, task, None).await
 }
 
+/// `FocusSession#stretch!`: the task's started block keeps the session's end.
+async fn stretch(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    focus: &mut Focus,
+    delta: i64,
+) -> Result<(), ApiError> {
+    let before = focus.clone();
+    focus.planned_minutes = (focus.planned_minutes + delta).clamp(1, MAX_PLANNED);
+    save(conn, changes, &before, focus).await?;
+    let applied = focus.planned_minutes - before.planned_minutes;
+    let task = task_of(conn, ws, focus).await?;
+    if applied != 0 && block_started(focus, task.as_ref(), ws) {
+        let task = task.expect("a started block has a task");
+        let minutes = (task.effective_duration(ws) + applied).clamp(1, MAX_BLOCK);
+        resize_for_focus(conn, changes, ws, &task, minutes).await?;
+    }
+    Ok(())
+}
+
+/// What auto-extend adds each time a session's planned time runs out.
+const EXTEND_STEP: i64 = 15;
+
+/// The minutes auto-extend adds to a session that planned `planned` minutes
+/// from `started_at`: 15 at a time until its end is after `now`, up to 240.
+/// The app catches up the same way when it opens.
+fn overdue_extension(started_at: NaiveDateTime, planned: i64, now: NaiveDateTime) -> i64 {
+    let mut minutes = planned;
+    while minutes < MAX_PLANNED && started_at + TimeDelta::minutes(minutes) <= now {
+        minutes += EXTEND_STEP;
+    }
+    minutes.min(MAX_PLANNED) - planned
+}
+
+const DUE: &str = "f.ended_at IS NULL AND f.auto_extend AND f.planned_minutes < $1 \
+                   AND f.started_at + make_interval(mins => f.planned_minutes) <= $2";
+
+/// The `FOCUS_EXTEND_DUE` job, once a minute: auto-extends the sessions
+/// whose time ran out while no app was open to do it. Each session is
+/// locked as the `PATCH` locks it, so an app's own extension of the same
+/// end, sent with `if_planned_minutes`, adds nothing on top.
+pub(crate) async fn extend_due(pool: &PgPool) -> Result<(), Failure> {
+    let now = time::now();
+    let due: Vec<(Uuid, Uuid)> = sqlx::query_as(&format!(
+        "SELECT f.id, f.account_id FROM focus_sessions f WHERE {DUE} ORDER BY f.started_at LIMIT 500"
+    ))
+    .bind(MAX_PLANNED as i32)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    for (id, account_id) in due {
+        // One session that cannot be extended, such as one whose task is
+        // gone, must not hold up the others.
+        if let Err(error) = extend_one(pool, id, account_id, now).await {
+            tracing::warn!(%id, error = %error.body(), "focus auto-extend");
+        }
+    }
+    Ok(())
+}
+
+async fn extend_one(
+    pool: &PgPool,
+    id: Uuid,
+    account_id: Uuid,
+    now: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    let locked = sqlx::query(&format!(
+        "SELECT 1 FROM focus_sessions f WHERE {DUE} AND f.id = $3 FOR UPDATE SKIP LOCKED"
+    ))
+    .bind(MAX_PLANNED as i32)
+    .bind(now)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if locked.is_none() {
+        return Ok(());
+    }
+    let Some((_, ws)) = integrations::workspace(&mut tx, account_id).await? else {
+        return Ok(());
+    };
+    let mut focus = from_row(&find_row(&mut tx, &ws, id).await?)?.0;
+    let delta = overdue_extension(focus.started_at, focus.planned_minutes, now);
+    let mut changes = Changes::new(account_id);
+    stretch(&mut tx, &mut changes, &ws, &mut focus, delta).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(pool);
+    Ok(())
+}
+
 async fn task_of(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -397,19 +490,8 @@ async fn update(
     if let Some(delta) = p.delta.filter(params::present)
         && expected.is_none_or(|minutes| minutes == focus.planned_minutes)
     {
-        // `FocusSession#stretch!`: the task's started block keeps the
-        // session's end.
         let delta = to_i(&delta, "Delta")?;
-        let before = focus.clone();
-        focus.planned_minutes = (focus.planned_minutes + delta).clamp(1, MAX_PLANNED);
-        save(&mut tx, &mut changes, &before, &focus).await?;
-        let applied = focus.planned_minutes - before.planned_minutes;
-        let task = task_of(&mut tx, &ws, &focus).await?;
-        if applied != 0 && block_started(&focus, task.as_ref(), &ws) {
-            let task = task.expect("a started block has a task");
-            let minutes = (task.effective_duration(&ws) + applied).clamp(1, MAX_BLOCK);
-            resize_for_focus(&mut tx, &mut changes, &ws, &task, minutes).await?;
-        }
+        stretch(&mut tx, &mut changes, &ws, &mut focus, delta).await?;
     }
     if let Some(sent) = p.auto_extend.sent() {
         let before = focus.clone();
@@ -494,5 +576,26 @@ mod tests {
         assert_eq!(ceil_minutes(TimeDelta::seconds(61)), 2);
         assert_eq!(ceil_minutes(TimeDelta::microseconds(1)), 1);
         assert_eq!(ceil_minutes(TimeDelta::zero()), 0);
+    }
+
+    #[test]
+    fn auto_extend_catches_up_in_steps_up_to_240() {
+        let start = NaiveDateTime::default();
+        // (planned, minutes since the start, minutes added)
+        for (planned, elapsed, added) in [
+            (25, 24, 0),
+            (25, 25, 15),
+            (25, 40, 30),
+            (25, 41, 30),
+            (230, 300, 10),
+            (240, 300, 0),
+        ] {
+            let now = start + TimeDelta::minutes(elapsed);
+            assert_eq!(
+                overdue_extension(start, planned, now),
+                added,
+                "{planned} planned, {elapsed} elapsed"
+            );
+        }
     }
 }

@@ -3,7 +3,7 @@ use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case, today};
+use super::{Case, case, run_job, today};
 
 pub const CASES: &[Case] = &[
     case("focus/create-update-finish", focus),
@@ -11,6 +11,7 @@ pub const CASES: &[Case] = &[
     case("focus/one-running-and-clamped", focus_running),
     case("focus/block-under-way", focus_block),
     case("focus/auto-extend-applies-once", focus_extend_once),
+    case("focus/auto-extend-while-closed", focus_extend_closed),
     case("focus/offline-times", focus_offline),
     case("focus/notifications", notifications),
     case("focus/notifications-per-member", notifications_per_member),
@@ -221,6 +222,45 @@ fn focus_extend_once(env: &Env) -> Outcome {
         .same("/planned_minutes", json!(planned + 15))?;
     ws.get(&format!("/tasks/{task}"))?
         .same("/duration_minutes", json!(75))
+}
+
+/// With no app open, the server adds 15 minutes at a time to a session
+/// with auto-extend on whose time ran out, and stretches its task's block;
+/// an app sending the same extension late adds nothing. A session without
+/// auto-extend keeps its time.
+fn focus_extend_closed(env: &Env) -> Outcome {
+    let started = (chrono::Utc::now() - chrono::TimeDelta::minutes(40))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let ws = env.workspace()?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Draft", "scheduled_at": started, "duration_minutes": 25 }),
+    )?;
+    let created = ws.post(
+        "/focus_sessions",
+        json!({ "task_id": task, "planned_minutes": 25, "started_at": started }),
+    )?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let path = format!("/focus_sessions/{id}");
+    ws.patch(&path, json!({ "auto_extend": true }))?.ok()?;
+    let plain = env.workspace()?;
+    let other = plain.post(
+        "/focus_sessions",
+        json!({ "planned_minutes": 25, "started_at": started }),
+    )?;
+    let other = format!(
+        "/focus_sessions/{}",
+        aquamarine_contract::id_of(&other.body)?
+    );
+
+    run_job(env, "FocusExtendDueJob", json!({}))?;
+    ws.get(&path)?.same("/planned_minutes", json!(55))?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/duration_minutes", json!(55))?;
+    plain.get(&other)?.same("/planned_minutes", json!(25))?;
+    ws.patch(&path, json!({ "delta": 15, "if_planned_minutes": 25 }))?
+        .same("/planned_minutes", json!(55))
 }
 
 fn focus_offline(env: &Env) -> Outcome {

@@ -5,7 +5,7 @@ use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case};
+use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("ai/settings", settings),
@@ -7933,36 +7933,6 @@ fn workflow_due(env: &Env) -> Outcome {
 /// Runs the job that runs each minute and waits until it has ended.
 fn workflows_job(env: &Env) -> Outcome {
     run_job(env, "WorkflowsDueJob", json!({}))
-}
-
-/// Queues one job of `kind` and waits until it has ended.
-fn run_job(env: &Env, kind: &str, args: Value) -> Outcome {
-    let job: i64 = env.scalar(
-        sqlx::query_scalar(
-            "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
-             VALUES ($1, $2, now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC') RETURNING id",
-        )
-        .bind(kind.to_string())
-        .bind(args),
-    )?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        // The queue deletes a job that succeeded.
-        let failed: Option<bool> = env.scalar(
-            sqlx::query_scalar(
-                "SELECT (SELECT failed_at IS NOT NULL FROM queue_jobs WHERE id = $1)",
-            )
-            .bind(job),
-        )?;
-        match failed {
-            None => return Ok(()),
-            Some(true) => return Err(format!("the job {kind} failed")),
-            Some(false) if std::time::Instant::now() > deadline => {
-                return Err(format!("the job {kind} did not end"));
-            }
-            Some(false) => std::thread::sleep(std::time::Duration::from_millis(100)),
-        }
-    }
 }
 
 /// Makes every run of a workflow six minutes older, so that the wait
