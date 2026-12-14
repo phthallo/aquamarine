@@ -896,23 +896,28 @@ describe("page", () => {
     return { server, screen };
   }
 
-  it("on Auto makes a task of every checklist item under a lead-in, each linked by the words as typed", async () => {
-    const list = "Written before today.\nrelease checklist:\n- [ ] merge the lazy chunk\n- [ ] check the bundle\n- [ ] ask Sam to try sign in\n";
-    const { server, screen } = await writeLeadInList("auto", list, { "- [ ] merge the lazy chunk": ["Merge the lazy chunk", ""] });
+  it("on Auto makes a task of every checklist item under a lead-in, titled and linked by the words as typed", async () => {
+    const list = "Written before today.\nrelease checklist:\n- [ ] merge the lazy chunk\n- [ ] check the bundle stays under 650kb\n- [ ] ask Sam to try sign in\n";
+    // The model capitalises: one title copies the line, one rewords it.
+    const { server, screen } = await writeLeadInList("auto", list, {
+      "- [ ] merge the lazy chunk": ["Merge the lazy chunk", ""],
+      "- [ ] check the bundle stays under 650kb": ["Check the bundle stays under 650 kB", ""]
+    });
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(3), { timeout: 6000 });
     const body = await vi.waitFor(() => {
       const text = source(screen.el).state.doc.toString();
       expect(text.match(/\]\(aquamarine:aquamarine\/task-/g)).toHaveLength(3);
       return text;
     });
-    for (const words of ["merge the lazy chunk", "check the bundle", "ask Sam to try sign in"]) expect(body).toContain(`- [ ] [${words}](aquamarine:aquamarine/task-`);
+    for (const words of ["merge the lazy chunk", "check the bundle stays under 650kb", "ask Sam to try sign in"]) expect(body).toContain(`- [ ] [${words}](aquamarine:aquamarine/task-`);
+    expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(["ask Sam to try sign in", "check the bundle stays under 650 kB", "merge the lazy chunk"]);
     screen.dispose!();
     localStorage.clear();
   }, 15000);
 
   it("adds each task under one lead-in on Auto, with one Undo line for them all", async () => {
     const { server, screen } = await writeLeadInList("auto");
-    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string; due_on: string }) => [t.title, t.due_on]).sort()).toEqual([["Book flights", "2026-11-23"], ["Call the landlord", "2026-11-27"], ["Pay rent", "2026-11-23"]]), { timeout: 6000 });
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string; due_on: string }) => [t.title, t.due_on]).sort()).toEqual([["book flights", "2026-11-23"], ["call the landlord", "2026-11-27"], ["pay rent", "2026-11-23"]]), { timeout: 6000 });
     const line = await vi.waitFor(() => {
       const l = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")];
       expect(l.map((x) => x.textContent)).toEqual(["Added 3 tasks · Undo"]);
@@ -939,12 +944,12 @@ describe("page", () => {
     marks[0].click();
     const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
     const rows = [...card.querySelectorAll("li")];
-    expect(rows.map((r) => q(r, "span[title]").textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
+    expect(rows.map((r) => q(r, "span[title]").textContent)).toEqual(["pay rent", "call the landlord", "book flights"]);
     q<HTMLInputElement>(rows[2], "input").click();
     expect(shownButtons()).toContain("Add 2");
     choose("Add 2");
     const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/tasks") as { body: { title: string; due_on?: string } }[];
-    await vi.waitFor(() => expect(created().map((r) => [r.body.title, r.body.due_on])).toEqual([["Pay rent", "2026-11-23"], ["Call the landlord", "2026-11-27"]]));
+    await vi.waitFor(() => expect(created().map((r) => [r.body.title, r.body.due_on])).toEqual([["pay rent", "2026-11-23"], ["call the landlord", "2026-11-27"]]));
     await vi.waitFor(() => expect(screen.el.querySelectorAll(".source-host .suggest-ai")).toHaveLength(1));
     screen.dispose!();
     localStorage.clear();
@@ -1045,7 +1050,7 @@ describe("page", () => {
       return l!;
     });
     const task = server.state.tasks[0] as { id: string; title: string; due_on: string };
-    expect(task.title).toBe("Call the landlord");
+    expect(task.title).toBe("call the landlord");
     expect(new Date(`${task.due_on}T12:00`).getDay()).toBe(5);
     await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[call the landlord on friday](aquamarine:aquamarine/task-${task.id})\n`));
     q<HTMLButtonElement>(line, ".suggest-line-action").click();
