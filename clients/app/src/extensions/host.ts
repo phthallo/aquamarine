@@ -230,6 +230,9 @@ export class ExtensionHost extends EventTarget {
   // offered this session, so a failure is not retried on every change.
   private busy = new Set<string>();
   private autoTried = new Set<string>();
+  // `<account>:<id>` installed here this session while already approved:
+  // the person chose it here, so it turning on by itself needs no note.
+  private installedApproved = new Set<string>();
   // `<account>:<id>` of extensions stopped here because the server refused
   // their token.
   private ended = new Set<string>();
@@ -545,6 +548,7 @@ export class ExtensionHost extends EventTarget {
     const noted = this.key("ext_auto_noted", id);
     if (this.store.read(noted)) return;
     this.store.write(noted, "1");
+    if (this.installedApproved.has(`${account}:${id}`)) return;
     this.announce({ id, name: this.installed.get(id)?.manifest.name ?? id, enabled: true });
   }
 
@@ -686,6 +690,7 @@ export class ExtensionHost extends EventTarget {
     this.store.write(this.key("ext", manifest.id), JSON.stringify({ manifest, code, official }));
     this.setList(this.installedKey, [...new Set([...this.list(this.installedKey), manifest.id])]);
     this.installed.set(manifest.id, { manifest, code, source: "index", official });
+    if (this.approvals()?.[manifest.id]) this.installedApproved.add(`${this.store.accountId}:${manifest.id}`);
     this.store.write(this.key("ext_origin", manifest.id), official ? null : this.indexUrl);
     this.errors.delete(manifest.id);
     if (current && this.running.has(manifest.id)) { this.stop(manifest.id); this.start(manifest.id); }
