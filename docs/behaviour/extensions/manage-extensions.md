@@ -36,7 +36,7 @@ stateDiagram-v2
 
 The index is `<server>/extensions/index.json` unless the person set another in the "Sources" group of the "Extensions" tab (Index, Change). The form takes an `https://` address, or an `http://` one on this computer or the local network. An empty address goes back to the server's index. Anything else is refused with "The index address must start with https:// (http:// only on this computer or the local network)". The server serves the community index from its `community/` folder.
 
-Install reads the entry's `manifest.json` and script, checks the manifest and saves both on this device. It is refused when the manifest's `id` differs from the entry's, when the manifest breaks a rule (an id of 2 to 64 lowercase letters, digits and dashes, "aquamarine" reserved, a `major.minor.patch` version, `minAppVersion` not newer than the app, only scopes the API lists, at most one `scopeChoices` question with 2 to 5 options whose default is one of them, collection names of lowercase letters, digits and underscores, at most 10 `links`), when the extension is already loaded from the workspace folder, or when the code is over 512 KB.
+Install reads the entry's `manifest.json` and script, checks the manifest and saves both on this device. It is refused when the manifest's `id` differs from the entry's, when the manifest breaks a rule (an id of 2 to 64 lowercase letters, digits and dashes, "aquamarine" reserved, a `major.minor.patch` version, `minAppVersion` not newer than the app, only scopes the API lists, at most one `scopeChoices` question with 2 to 5 options whose default is one of them, collection names of lowercase letters, digits and underscores, at most 10 `links`), when the extension is already loaded from the workspace folder, when the code is over 512 KB, or when the entry gives a `sha256` that the code doesn't match ("<name>'s code doesn't match the index").
 
 ### Ending at once
 
@@ -103,7 +103,7 @@ The person is left with the extension in its last settled state: installed or no
 
 **Offline and sync.** Install, Refresh, turning on and Update need the server. Nothing is queued ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** The installed list and the tokens are per workspace on each device; the index address is per device. The list of turned-on extensions is kept on this device for each workspace. Other members and other devices do not see it.
+**Other devices and members.** The installed list and the tokens are per workspace on each device; the index address is per device. Turning an extension on saves an approval (its scopes, source and scope option) that syncs to the person's other devices; other members do not see it. A device with the same code asking for no more turns it on by itself. A device without the code installs it by itself only when all of these hold: the approval came from the server's own index, the device reads that index too, the version there asks for no more scopes than were approved, and its code matches the entry's `sha256`. Otherwise (another index, more scopes, or an index that can't be read) nothing is installed, and the extension's tab says "This tab's extension isn't installed on this device. Install it". Uninstalling on a device keeps it from being installed there by itself again until it is installed there by hand.
 
 **History and undo.** None. Uninstalling keeps the records.
 
