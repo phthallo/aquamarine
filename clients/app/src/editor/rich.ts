@@ -9,6 +9,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { schema, wikiLabel, wikiTarget } from "./markdown_doc";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
+import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, type CellAt } from "./tables";
 import { pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
@@ -263,7 +264,7 @@ function selectWhole(dir: -1 | 1): Command {
       const pos = dir < 0 ? $cursor.before(d + 1) : $cursor.after(d + 1);
       const $pos = state.doc.resolve(pos);
       const next = dir < 0 ? $pos.nodeBefore : $pos.nodeAfter;
-      if (!next || !((next.isBlock && next.isAtom) || next.type === n.columns)) return false;
+      if (!next || !((next.isBlock && next.isAtom) || next.type === n.columns || next.type === n.table)) return false;
       if (dispatch) dispatch(state.tr.setSelection(NodeSelection.create(state.doc, dir < 0 ? pos - next.nodeSize : pos)).scrollIntoView());
       return true;
     }
@@ -284,6 +285,9 @@ export interface RichOptions {
   referenceLabel?: (href: string, saved: string) => Promise<Pill | null>;
   // The pill shown from the saved label until referenceLabel answers.
   referenceSaved?: (href: string, saved: string) => Pill;
+  // A right click in a table cell: where, and what can be done to its row
+  // and column.
+  onTableMenu?: (at: { left: number; top: number }, actions: TableAction[]) => void;
   // Files pasted or dropped in; `at` is where a drop landed.
   onFiles?: ((files: File[], at: number | null) => void) | undefined;
   // Where an embedded image's bytes are, or null when there is no such file.
@@ -570,13 +574,13 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
         "Mod-Shift-z": redo,
         Backspace: chainCommands(undoInputRule, selectWhole(-1)),
         Delete: selectWhole(1),
-        Enter: chainCommands(enterAfterSelectedNode, splitListItem(n.list_item)),
+        Enter: chainCommands(enterInCell, enterAfterSelectedNode, splitListItem(n.list_item)),
         "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;
         }),
-        Tab: sinkListItem(n.list_item),
-        "Shift-Tab": liftListItem(n.list_item),
+        Tab: chainCommands(goToCell(1), sinkListItem(n.list_item)),
+        "Shift-Tab": chainCommands(goToCell(-1), liftListItem(n.list_item)),
         "Alt-ArrowUp": growSelection,
         "Alt-ArrowDown": shrinkSelection
       }),
@@ -616,6 +620,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     nodeViews: {
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
+      table: (_node, v, getPos) => new TableView(v, getPos),
       callout: (node, v, getPos) => new CalloutView(node, v, getPos),
       reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved),
       ...(options.imageUrl ? {
@@ -649,6 +654,19 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       }
       return false;
     },
+    handleDOMEvents: {
+      contextmenu(v, event) {
+        if (!options.onTableMenu || !(event.target as HTMLElement).closest?.("td, th")) return false;
+        const hit = v.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (!hit) return false;
+        v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, hit.pos)));
+        const at = cellAt(v.state);
+        if (!at) return false;
+        event.preventDefault();
+        options.onTableMenu({ left: event.clientX, top: event.clientY }, tableActions(at).filter((a) => a.run(v.state)));
+        return true;
+      }
+    },
     handleClickOn(_v, _pos, _node, _nodePos, event) {
       if (!(event.ctrlKey || event.metaKey)) return false;
       const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], [data-ref], a[href]");
@@ -667,6 +685,41 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     }
   });
   return view;
+}
+
+// The blocks the insert menu adds at the caret.
+export type InsertBlock = "table" | "divider" | "code";
+
+// Puts a new block in place of the caret's empty paragraph, or after its
+// block when that has text, with the caret inside it (or after a divider).
+export function insertBlock(kind: InsertBlock): Command {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    if (!$from.parent.isTextblock || $from.parent.type.spec.code || cellAt(state)) return false;
+    const node = kind === "table" ? newTable() : kind === "divider" ? n.horizontal_rule.create() : n.code_block.create({ params: "" });
+    if (dispatch) {
+      // A list item keeps its first paragraph, so the block goes after it.
+      const firstInItem = $from.depth > 1 && $from.node(-1).type === n.list_item && $from.index(-1) === 0;
+      const empty = $from.parent.content.size === 0 && !firstInItem;
+      const from = empty ? $from.before() : $from.after();
+      const tr = state.tr.replaceWith(from, empty ? $from.after() : from, kind === "divider" ? [node, n.paragraph.create()] : node);
+      // Inside a table, the first cell; inside a code block, its start; after
+      // a divider, the paragraph that follows it.
+      const caret = kind === "table" ? from + 3 : from + 1 + (kind === "divider" ? node.nodeSize : 0);
+      tr.setSelection(TextSelection.create(tr.doc, caret));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
+export interface TableAction { label: string; run: Command }
+
+export function tableActions(at: CellAt): TableAction[] {
+  return [
+    { label: "Delete row", run: deleteRow(at) },
+    { label: "Delete column", run: deleteColumn(at) }
+  ];
 }
 
 export function runFormat(view: EditorView, format: Format) {

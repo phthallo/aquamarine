@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use axum::Router;
 use axum::extract::Path;
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use comrak::html::format_node_default;
@@ -218,23 +218,51 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
             )
         })
         .collect();
-    let outline = if doc.outline.is_empty() {
-        String::new()
+    let outline_links: String = doc
+        .outline
+        .iter()
+        .map(|(id, text)| format!("\n          <a href=\"#{}\">{}</a>", esc(id), esc(text)))
+        .collect();
+    let (outline, phone_outline) = if doc.outline.is_empty() {
+        (String::new(), String::new())
     } else {
-        let links: String = doc
-            .outline
-            .iter()
-            .map(|(id, text)| format!("\n          <a href=\"#{}\">{}</a>", esc(id), esc(text)))
-            .collect();
-        format!(
-            r#"
+        (
+            format!(
+                r#"
     <nav class="docs-outline" aria-label="On this page">
-        <p>On this page</p>{links}
+        <p>On this page</p>{outline_links}
       </nav>"#
+            ),
+            format!(
+                r#"
+      <details class="docs-pick">
+        <summary>On this page</summary>
+        <nav aria-label="On this page">{outline_links}
+        </nav>
+      </details>"#
+            ),
         )
     };
+    // Phones show the nav and the outline as two closed pickers above the
+    // page, so the page opens on its title; wider windows show the columns.
+    let current = match page {
+        None => "Overview",
+        Some(slug) => PAGES
+            .iter()
+            .find(|p| p.slug == slug)
+            .map_or(title, |p| p.title),
+    };
+    let current = esc(current);
     let body = format!(
         r#"<div class="docs">
+    <div class="docs-phone">
+      <details class="docs-pick">
+        <summary>Docs · {current}</summary>
+        <nav aria-label="Docs">
+          <a{overview} href="/docs">Overview</a>{links}
+        </nav>
+      </details>{phone_outline}
+    </div>
     <nav class="docs-nav" aria-label="Docs">
       <a{overview} href="/docs">Overview</a>{links}
     </nav>
@@ -244,7 +272,8 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
   </div>"#,
         doc.body
     );
-    let head = page.map_or_else(String::new, |slug| {
+    let known = page.filter(|slug| PAGES.iter().any(|p| p.slug == *slug));
+    let head = known.map_or_else(String::new, |slug| {
         format!(r#"<link rel="alternate" type="text/markdown" href="/docs/{slug}.md">"#)
     });
     let nonce = nonce();
@@ -295,7 +324,7 @@ async fn show(mut b: Browser, Path(page): Path<String>) -> Response {
             .unwrap_or_else(|| ApiError::not_found().into_response());
     }
     let Some(found) = PAGES.iter().find(|p| p.slug == page) else {
-        return ApiError::not_found().into_response();
+        return missing(&mut b, &page);
     };
     let doc = if let Some(source) = built_in(found.slug) {
         built_in_html(source, &base_url)
@@ -306,10 +335,29 @@ async fn show(mut b: Browser, Path(page): Path<String>) -> Response {
             .map(|(_, doc)| doc);
         return match rendered {
             Some(doc) => respond(&mut b, Some(found.slug), found.title, doc),
-            None => ApiError::not_found().into_response(),
+            None => missing(&mut b, &page),
         };
     };
     respond(&mut b, Some(found.slug), found.title, &doc)
+}
+
+/// 404 for an unknown docs address: the docs layout in a browser, JSON for
+/// a client that asked for it.
+fn missing(b: &mut Browser, page: &str) -> Response {
+    if b.wants_json() {
+        return ApiError::not_found().into_response();
+    }
+    let doc = Doc {
+        body:
+            "<h1>No docs page at this address</h1>\n<p><a href=\"/docs\">See all docs pages</a></p>"
+                .to_string(),
+        outline: Vec::new(),
+    };
+    (
+        StatusCode::NOT_FOUND,
+        respond(b, Some(page), "Not found", &doc),
+    )
+        .into_response()
 }
 
 fn built_in(slug: &str) -> Option<&'static str> {

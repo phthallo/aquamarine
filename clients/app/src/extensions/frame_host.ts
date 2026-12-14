@@ -196,6 +196,8 @@ export interface FrameHandlers {
   // "<collection>/<id>", or null when there is none.
   point?(ref: string | null, label: string): void;
   ask?(ref: string, label: string): void;
+  // A right-click on one of the frame's records, at a point in the frame.
+  menu?(ref: string, label: string, x: number, y: number): void;
 }
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
@@ -270,6 +272,11 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "ask": {
         const ref = str(m.ref, 100) ?? "";
         if (OWN_RECORD.test(ref) && activated()) handlers.ask?.(ref, str(m.label, 200) ?? "");
+        break;
+      }
+      case "menu": {
+        const ref = str(m.ref, 100) ?? "";
+        if (OWN_RECORD.test(ref) && Number.isFinite(m.x) && Number.isFinite(m.y) && activated()) handlers.menu?.(ref, str(m.label, 200) ?? "", m.x, m.y);
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;

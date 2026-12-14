@@ -40,6 +40,7 @@ import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
 import { convertRecord, convertible, eventCopy, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
+import { ALL, FOLLOWING, ONE, changedOccurrences, deleteEvent } from "./event_series";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -641,7 +642,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} title={event.title + feedTitle(event)} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-starts={event.starts_at} title={event.title + feedTitle(event)} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
                     <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
                   </button>
                 )}</For>
@@ -732,6 +733,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                     style={style(block)}
                     title={`${block.item.kind === "event" ? block.item.event.title + feedTitle(block.item.event) : block.item.task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
+                    data-starts={block.item.kind === "event" ? block.item.event.starts_at : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title)
                       : block.item.kind === "event" && movable(block.item.event) ? eventDrag(block.item.event) : {})}
@@ -782,28 +784,11 @@ export interface EventEditorOptions {
   signal?: AbortSignal;
 }
 
-// Which occurrences of a repeating event a change applies to.
-const ONE = ["one", "This event"] as const;
-const FOLLOWING = ["following", "This and following events"] as const;
-const ALL = ["all", "All events"] as const;
-
 // Answers the id of the event the writes made, if any.
 function applySeries(store: Store, id: string, writes: SeriesWrites) {
   if (writes.update) store.updateEvent(id, writes.update);
   if (writes.remove) store.deleteEvent(id);
   return writes.create ? store.createEvent(writes.create) : undefined;
-}
-
-// The events that replace single occurrences of the repeating event `id`:
-// the server's list, without waiting long when it is slow to answer, and
-// each event as this device has opened it when it has.
-async function changedOccurrences(store: Store, id: string): Promise<CalendarEvent[]> {
-  const known = store.cachedEvents().filter((e) => e.series_id === id);
-  const listed = await Promise.race([
-    store.api.changedOccurrences(id).catch(() => null),
-    new Promise<null>((done) => setTimeout(() => done(null), 1500))
-  ]);
-  return (listed ?? known).map((e) => known.find((k) => k.id === e.id) ?? e);
 }
 
 type EventExtra = "location" | "record_refs" | "meeting_url" | "description" | "tags";
@@ -1011,53 +996,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     return true;
   }
 
-  // Undo makes the event again, under a new id. A locked or extension event
-  // cannot be made again from this device, so it asks first instead.
   async function remove() {
-    const event = existing!;
-    const remakeable = !event.locked && !event.extension_id;
-    let changed: CalendarEvent[] = [];
-    // An event whose text this device does not have cannot be made again.
-    const readable = (e: CalendarEvent) => !e.locked && !!e.title;
-    if (wasRepeating) {
-      // Deleting every event also deletes the ones changed on their own
-      // (the server does it), unless they are kept as plain events first.
-      changed = await changedOccurrences(props.store, event.id);
-      const n = changed.length;
-      const all: (readonly ["all" | "keep", string])[] = n
-        ? [["all", `All events, including ${n} changed ${n === 1 ? "one" : "ones"}`], ["keep", `All events, but keep ${n} changed ${n === 1 ? "one" : "ones"}`]]
-        : [ALL];
-      const picked = await choose(`Delete “${event.title || "event"}”`, [ONE, FOLLOWING, ...all], { action: "Delete", danger: true });
-      if (!picked || moved()) return;
-      const scope = picked === "keep" ? "all" : picked;
-      if (picked === "keep") {
-        for (const one of changed) props.store.updateEvent(one.id, { series_id: null, original_date: null });
-        changed = [];
-      }
-      const writes = seriesDelete(event, scope);
-      if (writes.update) {
-        // The following events include the changed ones from this day on.
-        const later = scope === "following" ? changed.filter((e) => (e.original_date || "") >= occurrenceDate(event)) : [];
-        // Undo puts back what the write replaced.
-        const before = "recurrence" in writes.update ? { ...(event.recurrence !== undefined && { recurrence: event.recurrence }) } : { excluded_dates: event.excluded_dates || [] };
-        props.store.updateEvent(event.id, writes.update);
-        for (const one of later) props.store.deleteEvent(one.id);
-        props.onClose(true);
-        undoNote(scope === "one" ? "Deleted this event" : "Deleted this and following events", () => {
-          props.store.updateEvent(event.id, before);
-          for (const one of later.filter(readable)) props.store.createEvent(eventCopy(one));
-        });
-        return;
-      }
-    } else if (!remakeable && !(await confirm(`Delete “${event.title}”?`, { action: "Delete", danger: true }))) return;
-    if (moved()) return;
-    if (!(await attempt(() => props.store.deleteEvent(event.id)))) return;
-    props.onClose(true);
-    if (!remakeable) return;
-    undoNote(`Deleted ${event.title || "event"}`, () => {
-      const id = props.store.createEvent(eventCopy(event));
-      for (const one of changed.filter(readable)) props.store.createEvent({ ...eventCopy(one), series_id: id });
-    });
+    if (await deleteEvent(props.store, existing!, moved)) props.onClose(true);
   }
 
   // Saves edits made in the sheet first so they carry over, except on a
