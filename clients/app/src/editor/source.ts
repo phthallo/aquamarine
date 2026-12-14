@@ -52,9 +52,12 @@ const markerField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field)
 });
 
-// The first line of each quote on screen that is a callout's title. The
-// quotes come from the editor's own reading of the Markdown, so a later
-// line of a quote that looks like a title is not one.
+const tableLine = Decoration.line({ class: "cm-table-line" });
+
+// The first line of each quote on screen that is a callout's title, and
+// each line of a table, which is drawn in the monospace font so its columns
+// line up. The quotes come from the editor's own reading of the Markdown,
+// so a later line of a quote that looks like a title is not one.
 function calloutTitles(view: EditorView) {
   const { doc } = view.state;
   const found = new RangeSetBuilder<Decoration>();
@@ -63,6 +66,15 @@ function calloutTitles(view: EditorView) {
     syntaxTree(view.state).iterate({
       from, to,
       enter(node) {
+        if (node.name === "Table") {
+          for (let n = doc.lineAt(node.from).number; n <= doc.lineAt(node.to).number; n++) {
+            const line = doc.line(n);
+            if (line.from <= last) continue;
+            last = line.from;
+            found.add(line.from, line.from, tableLine);
+          }
+          return false;
+        }
         if (node.name !== "Blockquote") return;
         const line = doc.lineAt(node.from);
         const head = line.from > last && calloutHeader(doc.sliceString(node.from, line.to).replace(/^> ?/, ""));

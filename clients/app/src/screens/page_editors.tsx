@@ -4,7 +4,7 @@ import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, Lis
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions } from "../editor/rich";
+import { active, createState, createView, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { createSource, syncSource } from "../editor/source";
 import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
@@ -327,6 +327,34 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     view.focus();
   }
 
+  // The right-click menu of a table cell.
+  const [tableMenu, setTableMenu] = createSignal<{ at: { top: number; left: number }; actions: TableAction[]; index: number } | null>(null);
+  function runTableAction(i: number) {
+    const action = tableMenu()?.actions[i];
+    setTableMenu(null);
+    if (view && action) {
+      action.run(view.state, view.dispatch);
+      view.focus();
+    }
+  }
+  function tableMenuKey(e: KeyboardEvent) {
+    const m = tableMenu();
+    if (!m) return false;
+    const step = stepIndex(e.key, m.index, m.actions.length);
+    if (e.key === "Escape") setTableMenu(null);
+    else if (step != null) setTableMenu({ ...m, index: step });
+    else if (e.key === "Enter") runTableAction(m.index);
+    else { setTableMenu(null); return false; }
+    e.preventDefault();
+    return true;
+  }
+  const closeTableMenu = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest?.(".table-menu")) setTableMenu(null); };
+  createEffect(() => {
+    if (!tableMenu()) return;
+    window.addEventListener("pointerdown", closeTableMenu, true);
+    onCleanup(() => window.removeEventListener("pointerdown", closeTableMenu, true));
+  });
+
   onMount(() => {
     parsed = fromMarkdown(rest);
     view = createView(host, createState(parsed.doc, options), {
@@ -340,10 +368,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         rest = toMarkdown(doc, parsed);
         props.onBody(front + rest);
       },
-      onSelection: place,
+      onSelection: (v) => { setTableMenu(null); place(v); },
       onLinkKey: openLink,
       onOpen: props.onOpen,
-      onKey: (e) => picker.key(e) || suggestions.key(e),
+      onKey: (e) => tableMenuKey(e) || picker.key(e) || suggestions.key(e),
+      onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ at: { top: at.top + 4, left: Math.max(8, Math.min(window.innerWidth - 288, at.left)) }, actions, index: 0 }); },
       referenceLabel: (href, saved) => {
         const ref = parseReference(href);
         return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve({ text: saved, icon: null });
@@ -514,6 +543,13 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     <>
       <div class="rich-host" classList={{ docked: docked() }} ref={host} />
       {picker.view}
+      <Show when={tableMenu()}>{(m) => (
+        <Portal>
+          <div class="table-menu">
+            <CaretMenu label="Table" items={m().actions} index={m().index} onHover={(i) => setTableMenu({ ...m(), index: i })} onPick={runTableAction} at={m().at} row={(a) => <span class="ref-title">{a.label}</span>} />
+          </div>
+        </Portal>
+      )}</Show>
       {suggestions.view}
       <Show when={coarse()} fallback={<Show when={menu()}>{(at) => toolbar(at)}</Show>}>
         <Show when={focused()}>{toolbar(() => null)}</Show>

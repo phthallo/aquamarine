@@ -1436,6 +1436,14 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    whitespace between table cells. */
 .doc .rich .raw-block { cursor: default; border-radius: var(--radius); margin: 0 0 12px; white-space: normal; }
 .doc .rich .raw-block > :last-child { margin-bottom: 0; }
+.doc .rich .table-block { position: relative; margin: 0 0 12px; padding: 0 28px 0 0; }
+.doc .rich .table-scroll { overflow-x: auto; }
+.doc .rich .table-block table { display: table; margin: 0; }
+.doc .rich .table-add-row, .doc .rich .table-add-col { opacity: 0; border: 1px dashed var(--line); background: transparent; color: var(--ink-3); font: inherit; font-size: var(--text-sm); border-radius: var(--radius-sm); cursor: pointer; }
+.doc .rich .table-add-row { display: block; margin-top: 4px; padding: 2px 10px; min-height: 28px; }
+.doc .rich .table-add-col { position: absolute; top: 0; right: 0; width: 22px; height: calc(100% - 36px); }
+.doc .rich .table-block:hover :is(.table-add-row, .table-add-col) { opacity: 1; }
+@media (pointer: coarse) { .doc .rich .table-add-row { opacity: 1; min-height: 44px; width: 100%; } .doc .rich .table-add-col { display: none; } }
 .doc .rich .ProseMirror-selectednode { outline: 2px solid var(--select-tint); outline-offset: 2px; }
 /* Text the editor changed for the user (src/editor/pulse.ts); PULSE_MS
    matches the animation. */
@@ -1450,6 +1458,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .doc .source-host .cm-placeholder { color: var(--ink-3); }
 .doc .source-host .cm-column-marker { color: var(--ink-3); }
 .doc .source-host .cm-callout-line { font-weight: 600; color: var(--accent-text); }
+.doc .source-host .cm-table-line { font-family: var(--font-mono); font-size: var(--text-sm); }
 .doc .source-host .cm-callout-line:is([data-callout="warning"], [data-callout="caution"], [data-callout="attention"], [data-callout="question"], [data-callout="help"], [data-callout="faq"]) { color: var(--warn); }
 .doc .source-host .cm-callout-line:is([data-callout="danger"], [data-callout="error"], [data-callout="bug"], [data-callout="failure"], [data-callout="fail"], [data-callout="missing"]) { color: var(--danger); }
 .doc .source-host .cm-callout-line:is([data-callout="success"], [data-callout="check"], [data-callout="done"]) { color: var(--ok); }
