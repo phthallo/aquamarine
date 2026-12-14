@@ -1636,7 +1636,8 @@ describe("extension tabs", () => {
       note(uuid(2), "Sleep", "theme", "---\ntags: [personal]\ncategory: theme\n---\n## Now\n\n```\nnot this\n```\n\n- Bed by *eleven*, see [[Run log|runs]] #sleep\n"),
       note(uuid(3), "health", "Theme", "Doctor in March."),
       note(work, "Work", "theme", "Shipping."),
-      note(uuid(5), "2024", "year", "Moved."),
+      // Daily note links: one after its day in words adds nothing, an alias (escaped as in a table) is its words, code stays.
+      note(uuid(5), "2024", "year", "Moved on 21 November [[2024-11-21]] and [[2024-11-30\\|unpacked]], typed `[[2024-11-21]]`."),
       note(uuid(6), "2025", "year", "Stayed."),
       note(uuid(7), "Aquamarine", "project", "Notes app."),
       note(uuid(8), "No category", null, "Left out."),
@@ -1659,7 +1660,7 @@ describe("extension tabs", () => {
     expect(first.querySelector(".personal-memory")!.textContent).toBe("I climb with Anna and write code at night.");
     expect(rows(first)).toEqual([
       ["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", null]]],
-      ["Years 2", [["2025", "Stayed."], ["2024", "Moved."]]],
+      ["Years 2", [["2025", "Stayed."], ["2024", "Moved on 21 November and unpacked, typed [[2024-11-21]]."]]],
       ["Projects 1", [["Aquamarine", "Notes app."]]]
     ]);
     expect([...first.querySelectorAll(".personal-people [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["close_people"]);

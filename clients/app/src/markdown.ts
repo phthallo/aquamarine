@@ -4,6 +4,7 @@ import { parser, GFM } from "@lezer/markdown";
 import { parseReference } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
 import { calloutType } from "./callout";
+import { linkText, mergeDateWords, notePathTitle } from "./note_links";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
@@ -108,9 +109,10 @@ export interface WikiMatch {
   alias: string | undefined;
 }
 
-// What a reader sees: the alias, or the title when there is none.
+// What a reader sees: the alias, or the title when there is none, a daily
+// note's as a date.
 function wikiText(link: WikiMatch) {
-  return stripEdges(link.alias ?? "") || link.title;
+  return linkText(link.title, stripEdges(link.alias ?? ""));
 }
 
 // Wikilinks outside `hidden`. A link that ends inside hidden text is text.
@@ -123,8 +125,10 @@ function wikilinksOutside(text: string, hidden: Range[]): WikiMatch[] {
     const end = at + m[0].length;
     if (hidden.some(([from, to]) => from < end && end <= to)) return null;
     const start = at + m[1].length + 2;
-    const lead = m[2].length - m[2].replace(/^[ \t\n\v\f\r\0]+/, "").length;
-    const title = stripEdges(m[2]);
+    // In a table cell the alias's bar is escaped: `[[Title\|alias]]`.
+    const typed = m[3] != null && m[2].length > 1 && m[2].endsWith("\\") ? m[2].slice(0, -1) : m[2];
+    const lead = typed.length - typed.replace(/^[ \t\n\v\f\r\0]+/, "").length;
+    const title = stripEdges(typed);
     out.push({ from: at, to: end, embed: !!m[1], title, titleFrom: start + lead, titleTo: start + lead + title.length, alias: m[3] });
     return m[0].length;
   });
@@ -370,6 +374,12 @@ function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: 
       a.className = exists(l.title) ? "wikilink" : "wikilink missing";
       a.dataset.wiki = l.title;
       a.textContent = wikiText(l);
+      const before = parts[parts.length - 1];
+      const merged = l.alias == null && typeof before === "string" ? mergeDateWords(before, l.title) : null;
+      if (merged) {
+        parts[parts.length - 1] = merged.before;
+        a.textContent = merged.words;
+      }
       parts.push(a);
     }
     parts.push(text.data.slice(at));
@@ -470,6 +480,8 @@ marked.use({
     link({ href, text, tokens }: Tokens.Link) {
       const ref = parseReference(href);
       if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
+      const note = notePathTitle(href);
+      if (note) return `<a href="#" class="wikilink" data-wiki="${escapeAttr(note)}">${this.parser.parseInline(tokens)}</a>`;
       const label = isRawLabel(text, href) && urlLabel(href);
       return label ? `<a href="${escapeAttr(href)}" title="${escapeAttr(href)}">${escapeAttr(label)}</a>` : false;
     },
@@ -525,6 +537,8 @@ export function render(source: string, { exists = () => true, remoteImages = "li
   const fragment = DOMPurify.sanitize(out.html, {
     ADD_ATTR: ["data-wiki", "data-callout", "data-ref", "data-width"], FORBID_TAGS, FORBID_ATTR, RETURN_DOM_FRAGMENT: true
   });
+  // Markdown links to notes' files; wikilinks are marked as they are placed.
+  for (const a of fragment.querySelectorAll<HTMLAnchorElement>("a.wikilink")) if (!exists(a.dataset.wiki!)) a.classList.add("missing");
   placeLinks(fragment, out.links, exists, attachment);
   // The task list checkbox is the only input a note has.
   for (const input of fragment.querySelectorAll("input")) {

@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
 import { desktopKeys } from "../platform";
-import { ChevronDown, LayoutGrid, Maximize2, Minimize2, Plus, X } from "lucide-solid";
+import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { keyLabel } from "./palette";
 import { NARROW } from "~/ui/responsive";
@@ -371,6 +371,28 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
+  // A widget's header buttons. In a narrow tile they fold into one ···
+  // button (`.leaf-head` container rule in app.css), so the title keeps
+  // the row; the same buttons then open under it.
+  function LeafActions(props: { children: JSX.Element }) {
+    const [open, setOpen] = createSignal(false);
+    let box!: HTMLDivElement;
+    const away = (e: Event) => { if (!box.contains(e.target as Node)) setOpen(false); };
+    createEffect(() => {
+      if (!open()) return;
+      document.addEventListener("pointerdown", away, true);
+      onCleanup(() => document.removeEventListener("pointerdown", away, true));
+    });
+    return (
+      <div class="leaf-actions" classList={{ open: open() }} ref={box}
+        onKeyDown={(e) => { if (e.key === "Escape" && open()) { e.stopPropagation(); setOpen(false); box.querySelector<HTMLElement>(".leaf-more")?.focus(); } }}
+        onClick={(e) => { if (open() && e.target !== box && !(e.target as Element).closest(".leaf-more")) setOpen(false); }}>
+        <IconButton size="sm" class="leaf-more" label="Widget actions" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MoreHorizontal size={14} /></IconButton>
+        <div class="leaf-actions-list">{props.children}</div>
+      </div>
+    );
+  }
+
   function Tabs(props: { node: LayoutNode }) {
     const s = useStore(store);
     return (
@@ -567,8 +589,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               );
             }}</For>
           </div>
-          <div class="leaf-tools" ref={setHead} />
-          <FullToggle node={leaf} />
+          <LeafActions>
+            <div class="leaf-tools" ref={setHead} />
+            <FullToggle node={leaf} />
+          </LeafActions>
         </header>
         <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
           {/* Part of the JSX: Solid replaces the body's first child when the

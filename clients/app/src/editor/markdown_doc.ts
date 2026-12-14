@@ -5,6 +5,7 @@ import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base, type MarkdownSerializerState } from "prosemirror-markdown";
 import { parseReference } from "../references";
+import { linkText } from "../note_links";
 import { BREAK, END, FENCE, START, marker, regions, type Marker } from "../columns";
 import { calloutHeader, calloutType, isCalloutKind } from "../callout";
 
@@ -35,8 +36,12 @@ const nodes = base.spec.nodes
   .addToEnd("wikilink", {
     inline: true, group: "inline", atom: true, selectable: true,
     attrs: { raw: {} },
-    toDOM: (node) => ["span", { class: "wikilink", "data-wiki": wikiTarget(node.attrs.raw), ...(String(node.attrs.raw).startsWith("!") ? { "data-embed": "" } : {}) }, wikiLabel(node.attrs.raw)],
-    parseDOM: [{ tag: "span[data-wiki]", getAttrs: (dom) => ({ raw: `[[${(dom as HTMLElement).dataset.wiki}]]` }) }]
+    toDOM: (node) => ["span", { class: "wikilink", "data-wiki": wikiTarget(node.attrs.raw), "data-raw": node.attrs.raw, ...(String(node.attrs.raw).startsWith("!") ? { "data-embed": "" } : {}) }, wikiLabel(node.attrs.raw)],
+    // A copied link keeps its alias.
+    parseDOM: [{ tag: "span[data-wiki]", getAttrs: (dom) => {
+      const { raw, wiki } = (dom as HTMLElement).dataset;
+      return { raw: raw && /^!?\[\[[^\]\n]+\]\]$/.test(raw) ? raw : `[[${wiki}]]` };
+    } }]
   })
   // A reference to an extension's record, kept as the Markdown it came from;
   // the editor shows the record's current name in its place.
@@ -164,13 +169,20 @@ const marks = base.spec.marks
 export const schema = new Schema({ nodes, marks });
 
 export function wikiTarget(raw: string) {
-  return raw.replace(/^!?\[\[/, "").replace(/\]\]$/, "").split("|")[0].split("#")[0].trim();
+  const inner = raw.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
+  const bar = inner.indexOf("|");
+  // In a table cell the alias's bar is escaped: `[[Title\|alias]]`.
+  const title = bar > 0 && inner[bar - 1] === "\\" ? inner.slice(0, bar - 1) : inner.split("|")[0];
+  return title.split("#")[0].trim();
 }
 
 export function wikiLabel(raw: string) {
   const inner = raw.replace(/^!?\[\[/, "").replace(/\]\]$/, "");
   const bar = inner.indexOf("|");
-  return (bar >= 0 ? inner.slice(bar + 1) : inner).trim() || wikiTarget(raw);
+  const alias = bar >= 0 ? inner.slice(bar + 1).trim() : "";
+  if (alias) return alias;
+  const heading = (bar >= 0 ? inner.slice(0, bar) : inner).split("#").slice(1).join("#").trim();
+  return heading ? `${linkText(wikiTarget(raw))}#${heading}` : linkText(wikiTarget(raw));
 }
 
 function wikilinks(md: MarkdownIt) {

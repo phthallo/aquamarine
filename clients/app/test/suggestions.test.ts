@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { contextText, findSuggestions, noteDay, noteStructure, planText, sourceBlocks, SuggestionTracker, Vocabulary, HOLD, MAX_VISIBLE, type Known } from "../src/suggestions";
 import { sentenceTitle } from "../src/suggest_card";
+import { richBlocks } from "../src/editor/suggest";
+import { fromMarkdown } from "../src/editor/markdown_doc";
 
 const TUESDAY = "2026-11-03";
 const KNOWN: Known = {
@@ -35,6 +37,20 @@ describe("finding suggestions", () => {
 
   it("leaves out code, links, wikilinks still being typed, addresses and written tags", () => {
     expect(found("`Ada` [[Ada Lovelace]] [Ada](https://x.test/Ada) https://ada.test/Grace%20Hopper ada@x.test #groceries [[Grace Hop")).toEqual([]);
+  });
+
+  // (line, the date underlined) in the source and the rich editor.
+  it.each([
+    ["Moved on 21 November [[2026-11-21]].", null],
+    ["Moved on November 21 [[2026-11-21]].", null],
+    ["Moved on [[2026-11-21|21 November]].", null],
+    ["Moved on 21 November.", "21 November"],
+    ["Moved on 20 November [[2026-11-21]].", "20 November"]
+  ])("underlines a day in words only when no daily-note link names it: %s", (line, date) => {
+    const dates = (blocks: { text: string }[]) => blocks.flatMap((b) => findSuggestions(b.text, vocab, TUESDAY)).filter((s) => s.kind === "date").map((s) => s.text);
+    const want = date ? [date] : [];
+    expect(dates(sourceBlocks(line))).toEqual(want);
+    expect(dates(richBlocks(fromMarkdown(line).doc))).toEqual(want);
   });
 
   it("reads Markdown source by line without its frontmatter or fenced code", () => {

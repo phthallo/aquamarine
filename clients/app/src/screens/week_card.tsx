@@ -44,13 +44,15 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
   return (
     <>
       <div class="week-nav">
-        <span class="muted">{data() ? `Week of ${fmtDayMonth(localDate(data()!.week.start))}` : ""}</span>
+        {/* The one header: the week shown, which goes back to this week when it is another. */}
         <Stepper unit="week" disabled={!data()} onStep={(d) => setAnchor(d < 0 ? data()!.week.previous : data()!.week.next)}>
-          <Button size="sm" variant="ghost" disabled={anchor() === undefined} onClick={() => setAnchor(undefined)}>This week</Button>
+          <Button size="sm" variant="ghost" disabled={anchor() === undefined} title={anchor() === undefined ? undefined : "Back to this week"} onClick={() => setAnchor(undefined)}>
+            {anchor() === undefined || !data() ? "This week" : `Week of ${fmtDayMonth(localDate(data()!.week.start))}`}
+          </Button>
         </Stepper>
       </div>
       <Show when={data()} fallback={<LoadState error={error()} retry={load} />}>{(r) => (
-        <Show when={!r().empty} fallback={<WidgetEmpty text="Nothing recorded this week" />}>
+        <Show when={!r().empty} fallback={<WidgetEmpty text="Nothing recorded. Finished tasks and focus sessions show here." />}>
           <dl class="week-figures">
             <div><dt>Time in focus sessions</dt><dd>{fmtMinutes(r().focus_minutes) || "0 min"}</dd></div>
             <div><dt>Sessions of 25 min or more</dt><dd>{r().flow_sessions}</dd></div>

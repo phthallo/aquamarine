@@ -158,8 +158,9 @@ async function sweep(args) {
   if (shots) mkdirSync(shots, { recursive: true });
 
   const { createServer } = await import("vite");
-  // Vite reads port 0 as its default; strictPort off moves on when another checkout holds it.
-  const vite = await createServer({ root: app, logLevel: "error", server: { port: 0, strictPort: false, host: "127.0.0.1" } });
+  // Vite reads port 0 as its default (5173); strictPort off moves on when
+  // another checkout holds it. SWEEP_VITE_PORT picks another start.
+  const vite = await createServer({ root: app, logLevel: "error", server: { port: Number(process.env.SWEEP_VITE_PORT) || 0, strictPort: false, host: "127.0.0.1" } });
   await vite.listen();
   const url = vite.resolvedUrls.local[0];
   const { chromium } = await import("playwright-core");
