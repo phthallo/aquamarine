@@ -483,7 +483,9 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard.dragging { opacity: 0.4; }
 .vcard .check-btn { margin-top: 2px; }
 .vcard .vbody { min-width: 0; flex: 1; }
-.vcard .vtitle { font-size: var(--text-base); line-height: 1.35; display: flex; gap: 6px; align-items: baseline; }
+/* anywhere, not break-word: it lets a title with no spaces shrink, so it wraps
+   instead of running under the chips beside it. */
+.vcard .vtitle { font-size: var(--text-base); line-height: 1.35; display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
 .vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
 .vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
 /* A long project name is cut to the card; the chip's title has it whole. */
@@ -501,7 +503,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .view-list .vlist .vcard { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 7px 2px; align-items: baseline; }
 .view-list .vlist .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
 .view-list .vlist .vcard .vtitle { flex: 1 1 16em; min-width: 0; }
-.view-list .vlist .vcard .vmeta { margin: 0 0 0 auto; justify-content: flex-end; }
+.view-list .vlist .vcard .vmeta { margin: 0 0 0 auto; justify-content: flex-end; min-width: 0; }
 @media (hover: hover) and (pointer: fine) { .view-list .vlist .vcard:hover { border-color: var(--line); background: var(--state-hover); } }
 .view-list .vlist .vmore { align-self: flex-start; margin: -12px 0 20px; }
 .vlist .vgroup > h2, .vcol > h2 { font-size: var(--text-sm); color: var(--ink-2); font-weight: 500; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }

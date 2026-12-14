@@ -141,6 +141,7 @@ After any of these the user is left on the same note in the same mode, or on the
 ## Edge cases
 
 - **Leaving a note with both title and body unchanged** sends nothing.
+- **Arabic or Hebrew** in the title or a paragraph lines up on the right, with its punctuation at its end; each paragraph takes its direction from its first letter.
 - **An empty title** is saved as "Untitled", so the note is then a link target for `[[Untitled]]` and gets that title on disk and in an export.
 - **Titles over 200 characters** are refused by the server after the save; the field does not limit them.
 - **Pasting** keeps plain text and links; other formatting is dropped. Not confirmed for all content.

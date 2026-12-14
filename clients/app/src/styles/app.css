@@ -9,6 +9,17 @@
 html, body { height: 100%; overflow: clip !important; }
 body { user-select: none; -webkit-user-select: none; }
 input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-user-select: text; }
+/* Text people write takes its direction from its first letter, so an Arabic
+   or Hebrew title keeps its punctuation at its end, and a long one is cut at
+   its end rather than its start. Names and titles stay on the row's side;
+   paragraphs of a note line up on their own side. */
+:where(.title, .name, .label, .snippet, .vtitle, .tl-pick > span, .block .n, .ctx, .ext-person-text strong) {
+  unicode-bidi: plaintext;
+  text-align: match-parent;
+  /* Chromium computes the unprefixed value as start, which puts the text on its own side. */
+  text-align: -webkit-match-parent;
+}
+:is(.ProseMirror, .prose) :is(p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th) { unicode-bidi: plaintext; }
 
 #app { height: 100%; }
 .app-loading { height: 100%; background: var(--bg); }

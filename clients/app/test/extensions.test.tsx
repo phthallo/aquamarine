@@ -2627,6 +2627,18 @@ describe("extension tabs", () => {
     expect(adaData().close).toBeUndefined();
   });
 
+  it("names a person saved with only spaces for a name in the list and on their page", async () => {
+    const { host, server } = await community("people");
+    const id = (await host.viewAction("people", "people", "save", { full_name: "Ada" }, "new")).path;
+    server.state.records.find((r: any) => r.id === id)!.data.name = "   ";
+    const list = document.createElement("div");
+    list.innerHTML = sanitizeView(await host.renderView("people", "people", ""));
+    expect(list.querySelector(`[data-go="${id}"] strong`)!.textContent).toBe("No name");
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeView(await host.renderView("people", "people", id));
+    expect(page.querySelector(".ext-profile h1")!.textContent).toBe("No name");
+  });
+
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {
     const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: {
       name: { type: "string", maxLength: 300 }, pages: { type: "integer", minimum: 1 }, read: { type: "boolean" },

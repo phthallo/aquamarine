@@ -3,7 +3,8 @@
 // anything runs past its right edge. Runs against script/drive-server.
 //
 //   node script/widget-sweep.mjs seed
-//   node script/widget-sweep.mjs fill
+//   node script/widget-sweep.mjs fill [--worst]
+//   node script/widget-sweep.mjs screens
 //   node script/widget-sweep.mjs [--themes a,b] [--kinds a,b] [--sizes a,b] [--shots dir]
 //
 // seed makes a workspace of its own through `drive.mjs seed`, kept apart
@@ -85,6 +86,103 @@ async function fill() {
       .map(([name, estimated_seconds], position) => ({ name, estimated_seconds, position }))
   });
   console.log("filled the workspace");
+}
+
+// Records at the limits the server allows: titles with no spaces, one letter,
+// Arabic, Hebrew, Japanese, Chinese and emoji, 40 tasks and 15 overlapping
+// events today, a 40-character tag (the longest a tag can be) and a 3,000-word
+// note. People is not installed here, so its blank name is tested in vitest.
+const LONG = "Supercalifragilisticexpialidocious".repeat(6).slice(0, 200);
+const RTL_NOTE = "ملاحظات السباك";
+async function fillWorst() {
+  const today = new Date().toISOString().slice(0, 10);
+  const tag = "a-very-long-tag-name-that-keeps-going-an";
+  const project = await post("/projects", { name: LONG.slice(0, 80) });
+  const titles = [LONG, "x", "اتصل بالسباك بخصوص عرض السعر قبل يوم الخميس", "להתקשר לאינסטלטור לגבי הצעת המחיר לפני יום חמישי", "水道屋さんに見積もりの件で木曜日までに電話する", "给水管工打电话询问周四之前的报价", "🔧🚰📞💸🗓️✅🎉🔥🙃👩‍👩‍👧‍👦"];
+  for (let i = 0; i < 40; i++) await post("/tasks", { title: titles[i] ?? `Due today ${i + 1}`, due_on: today, ...(i === 0 ? { project_id: project.id } : {}), ...(i % 7 === 0 ? { tags: [tag] } : {}) });
+  const events = [LONG, "اجتماع الفريق الأسبوعي", "ישיבת צוות שבועית", "週次チームミーティング", "🎉"];
+  for (let i = 0; i < 15; i++) {
+    const at = (h, m) => `${today}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00Z`;
+    await post("/calendar_events", { title: events[i] ?? `Overlap ${i + 1}`, starts_at: at(9 + Math.floor(i / 3), (i % 3) * 20), ends_at: at(11 + Math.floor(i / 3), 0) });
+  }
+  const words = Array.from({ length: 3000 }, (_, i) => ["plumber", "quote", "tiles", "kitchen", "bench", "island", "measurement", "budget", "timeline", "electrician"][i % 10]);
+  const paragraphs = Array.from({ length: 25 }, (_, i) => `${words.slice(i * 120, i * 120 + 120).join(" ")}.`);
+  for (const [title, body] of [[LONG, `Body #${tag}`], ["z", "One letter."], [RTL_NOTE, "جاء عرض السعر مرتفعًا."], ["הערות על השיפוץ", "הצעת המחיר הגיעה גבוהה."], ["📝🏠🔨", "Emoji title."], ["Three thousand words", paragraphs.join("\n\n")]]) {
+    await post("/pages", { title, body, kind: "page" });
+  }
+  console.log("filled the workspace with worst-case records");
+}
+
+// Runs in the page: text that runs out of its box, controls cut off, a page
+// that scrolls sideways, Arabic or Hebrew text cut at its start, and a note
+// paragraph in Arabic or Hebrew that isn't on the right.
+function screenFaults() {
+  const RTL = /^[^\p{L}]*[֐-ࣿ]/u;
+  const out = new Set();
+  const where = (el) => { const p = []; for (let e = el; e && e !== document.body && p.length < 3; e = e.parentElement) p.unshift(e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.trim().split(/\s+/)[0] : "")); return p.join(" > "); };
+  const clipper = (el) => { for (let e = el.parentElement; e; e = e.parentElement) if (/(hidden|clip|auto|scroll)/.test(getComputedStyle(e).overflowX)) return e; return null; };
+  if (document.documentElement.scrollWidth > innerWidth + 1) out.add(`page scrolls sideways by ${document.documentElement.scrollWidth - innerWidth}px`);
+  for (const el of document.querySelectorAll("body *")) {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    if (!r.width || !r.height || s.visibility === "hidden" || el.closest("[aria-hidden='true'], .sr-only")) continue;
+    const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+    const box = clipper(el);
+    const scrolls = box && /(auto|scroll)/.test(getComputedStyle(box).overflowX);
+    // Inside a box that ends in an ellipsis, running on past it is the point.
+    if (text && box && !scrolls && s.overflowX === "visible" && getComputedStyle(box).textOverflow !== "ellipsis") {
+      const b = box.getBoundingClientRect();
+      if (r.right > b.right + 2 || r.left < b.left - 2) out.add(`text runs out of its box: ${where(el)} "${text.slice(0, 24)}"`);
+    }
+    // A word too long to wrap spills over whatever sits beside its box.
+    if (text && s.overflowX === "visible" && el.scrollWidth > el.clientWidth + 2 && el.clientWidth) out.add(`text wider than its box: ${where(el)} "${text.slice(0, 24)}"`);
+    if (el.matches("button, a[href], input") && box && !scrolls) {
+      const b = box.getBoundingClientRect();
+      if (r.right > Math.min(b.right, innerWidth) + 1) out.add(`control cut off: ${where(el)} "${(el.getAttribute("aria-label") || el.textContent).trim().slice(0, 24)}"`);
+    }
+    if (RTL.test(text) && el.scrollWidth > el.clientWidth + 1 && s.unicodeBidi !== "plaintext" && s.direction !== "rtl") out.add(`Arabic or Hebrew cut at its start: ${where(el)} "${text.slice(0, 24)}"`);
+  }
+  for (const p of document.querySelectorAll(".ProseMirror > p")) {
+    if (!RTL.test(p.textContent)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    if (p.getBoundingClientRect().right - range.getBoundingClientRect().right > 2) out.add(`Arabic or Hebrew paragraph not on the right: "${p.textContent.slice(0, 24)}"`);
+  }
+  return [...out];
+}
+
+// Each screen at a desktop and a phone size, after `fill --worst`. Prints
+// every fault, and exits 1 when there is one.
+async function screens() {
+  const { createServer } = await import("vite");
+  const vite = await createServer({ root: app, logLevel: "error", server: { port: Number(process.env.SWEEP_VITE_PORT) || 0, strictPort: false, host: "127.0.0.1" } });
+  await vite.listen();
+  const url = vite.resolvedUrls.local[0];
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ headless: true });
+  const pages = await get("/pages");
+  const note = (title) => pages.find((p) => p.title === title)?.id;
+  const routes = ["today", "tasks", "calendar", `search/${encodeURIComponent("e")}`, `page/${note(RTL_NOTE)}`, `page/${note("Three thousand words")}`, `page/${note(LONG)}`];
+  let faults = 0;
+  try {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      for (const route of routes) {
+        const page = await browser.newPage({ viewport });
+        await page.addInitScript((s) => { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); }, session);
+        await page.goto(`${url}#/${route}`, { timeout: 120000 });
+        await page.waitForLoadState("networkidle");
+        await page.waitForTimeout(1500);
+        const found = await page.evaluate(screenFaults);
+        faults += found.length;
+        console.log(`${viewport.width}x${viewport.height} ${route.slice(0, 24)}: ${found.length ? found.join("\n  ") : "ok"}`);
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+    await vite.close();
+  }
+  if (faults) process.exit(1);
 }
 
 function setPrefs(prefs) {
@@ -206,5 +304,6 @@ async function sweep(args) {
   }
 }
 
-if (args[0] === "fill") await fill();
+if (args[0] === "fill") await (args[1] === "--worst" ? fillWorst() : fill());
+else if (args[0] === "screens") await screens();
 else await sweep(args);
