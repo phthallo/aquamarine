@@ -333,7 +333,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .link-graph-canvas a.gnode:focus-visible .glabel { color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .link-graph-canvas a.gnode:hover .glabel { color: var(--ink); } }
 .link-graph-sheet { gap: 8px; }
-.link-graph-sheet.phone { top: auto; bottom: 0; left: 0; translate: none; max-width: none; max-height: 85vh; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0; border-width: 1px 0 0; }
+.link-graph-sheet.phone { top: auto; bottom: 0; left: 0; translate: none; width: 100%; max-width: none; max-height: 85vh; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0; border-width: 1px 0 0; }
 .link-graph-sheet .link-graph-folded a { display: block; padding: 6px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-graph-back { font: inherit; font-size: var(--text-xs); padding: 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .link-graph-back:hover { color: var(--ink); } }
@@ -606,7 +606,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 
 /* The More sheet: what the desktop status bar holds, along the bottom edge.
    :root outranks the kit's utilities, which load after this sheet. */
-:root .more-sheet { top: auto; bottom: 0; left: 0; translate: none; max-width: none; max-height: 85dvh; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--radius-lg) var(--radius-lg) 0 0; border-width: 1px 0 0; }
+:root :is(.more-sheet, .workspace-sheet) { top: auto; bottom: 0; left: 0; translate: none; width: 100%; max-width: none; max-height: 85dvh; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--radius-lg) var(--radius-lg) 0 0; border-width: 1px 0 0; }
 .more-list { display: flex; flex-direction: column; }
 .more-note { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .more-note > .mode { align-self: stretch; }

@@ -13,7 +13,7 @@ import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
 import { blockMinutes, SWITCHED } from "../store";
-import { attempt, finishTask, undoNote } from "../notify";
+import { attempt, finishTask, note, undoNote } from "../notify";
 import { CheckButton } from "~/ui/check-button";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
@@ -35,7 +35,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type Timed } from "../calendar";
-import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
+import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
 import { WhenRange } from "./when_field";
@@ -348,7 +348,20 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   const editEvent = (options: EventEditorOptions) => {
     const locations = (data()?.days || []).flatMap((d) => d.events.map((e) => e.location || ""));
-    eventEditor(props.store, { ...options, locations, zone: zone() }).then((changed) => { if (changed) reload(); });
+    let saved: Partial<CalendarEvent> | undefined;
+    void eventEditor(props.store, { ...options, locations, zone: zone(), onSaved: (a) => { saved = a; } }).then((changed) => {
+      if (!changed) return;
+      reload();
+      if (saved) showSavedDay(saved, !options.event);
+    });
+  };
+  // An event saved to a day out of view would seem to vanish.
+  const showSavedDay = (a: Partial<CalendarEvent>, made: boolean) => {
+    const start = parseTime(a.starts_at);
+    if (!start) return;
+    const day = dayIn(start, a.all_day ? a.timezone || zone() : zone());
+    if (day >= range().from && day <= range().to) return;
+    note(`${made ? "Added to" : "Moved to"} ${fmtDate(localDate(day))}`, "", { label: "Show", run: () => setAnchor(day) });
   };
   const open = (item: Item) => {
     if (item.kind === "proposed") toggleDrop(item.placement.id);
@@ -803,6 +816,8 @@ export interface EventEditorOptions {
   parseTitle?: boolean;
   // Called with the new event's id, or the task's when it was made a task.
   onCreated?: ((kind: "task" | "event", id: string) => void) | undefined;
+  // Called with what a Save wrote, before the sheet closes.
+  onSaved?: ((attrs: Partial<CalendarEvent>) => void) | undefined;
   // Locations of the events on screen, offered as suggestions.
   locations?: string[];
   // The zone the calendar is shown in: a new event's zone.
@@ -862,9 +877,14 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // picking another zone keeps the clock times and moves the event.
   const [eventZone, setEventZone] = createSignal(validTimezone(existing?.timezone) || validTimezone(props.options.zone) || deviceZone());
   const [starts, setStarts] = createSignal(toInput(existing ? parseTime(existing.starts_at) : props.options.start, eventZone()));
-  const [ends, setEnds] = createSignal(toInput(existing ? parseTime(existing.ends_at) : props.options.end, eventZone()));
+  // An all-day event's end shows as its last day, not the midnight after.
+  const endInput = toInput(existing ? parseTime(existing.ends_at) : props.options.end, eventZone());
+  const [ends, setEnds] = createSignal(existing?.all_day && existing.starts_at
+    ? `${allDayDays(existing.starts_at, existing.ends_at, eventZone()).last}T${endInput.slice(11) || "00:00"}`
+    : endInput);
   const at = (value: string) => fromInput(value, eventZone());
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
+  const allDayTimes = () => allDayRange(starts().slice(0, 10), ends().slice(0, 10), eventZone());
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
   const [description, setDescription] = createSignal(existing?.description || "");
@@ -965,8 +985,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (external) return { record_refs: refs(), tags: splitTags(tags()) };
     return {
       title: savedTitle(),
-      starts_at: at(starts()).toISOString(),
-      ends_at: at(ends()).toISOString(),
+      ...(allDay() ? allDayTimes() : { starts_at: at(starts()).toISOString(), ends_at: at(ends()).toISOString() }),
       timezone: eventZone(),
       all_day: allDay(),
       location: location().trim() || null,
@@ -990,7 +1009,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       if (!title().trim()) { titleInput.focus(); return false; }
       if (!starts() || !ends()) { setStatus("Set a start and an end"); return false; }
       // Checked here because the write may be queued offline.
-      if (at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
+      if (allDay() ? ends().slice(0, 10) < starts().slice(0, 10) : at(ends()) <= at(starts())) { setStatus("Set the end after the start"); return false; }
     }
     clearTimeout(parseTimer);
     setStatus("Saving");
@@ -1022,6 +1041,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const id = props.store.createEvent(withRule(a, repeat()));
       props.options.onCreated?.("event", id);
     }
+    props.options.onSaved?.(a);
     props.onClose(true);
     return true;
   }

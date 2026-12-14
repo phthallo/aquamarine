@@ -549,9 +549,19 @@ fn onboarding_member_finish(env: &Env) -> Outcome {
     // Finishing again, even with answers sent, writes nothing more.
     ws.patch("/onboarding", answers.clone())?
         .same("/member", cleared.clone())?;
-    ws.patch("/onboarding", finish)?.ok()?;
+    ws.patch("/onboarding", finish.clone())?.ok()?;
     ws.get(&format!("/pages/{memory}"))?
         .same("/body", json!(body))?;
+
+    // Alone with no memory note: one is made, titled "Memory". The note
+    // above, titled "memory" by an older version, was still found.
+    let ws = env.workspace()?;
+    not_onboarded(&ws)?;
+    ws.patch("/onboarding", answers.clone())?.ok()?;
+    ws.patch("/onboarding", finish)?.ok()?;
+    if ws.get("/pages")?.pluck("", "title") != vec![json!("Memory")] {
+        return Err("finishing with no memory note did not make one titled Memory".into());
+    }
 
     // Shared: appended to the finishing member's About me, cut to 2,000
     // characters; the owner's answers are untouched.

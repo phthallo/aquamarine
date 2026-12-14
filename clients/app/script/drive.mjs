@@ -19,6 +19,7 @@
 //   click <name>            click the button, link, tab, menu item or checkbox with this accessible name
 //   fill <label> <text>     type into the field with this label or placeholder
 //   press <key>             press a key, e.g. Enter, Control+k
+//   type <text>             type at the focus, key by key; \n is Enter
 //   wait <ms>
 //   snapshot                print the accessibility tree of the page
 //   screenshot <path>       save a PNG
@@ -193,6 +194,7 @@ async function drive(args) {
     click: async (name) => target(name).click({ timeout: 5000 }),
     fill: async (label, text) => page.getByLabel(label, { exact: true }).or(page.getByPlaceholder(label, { exact: true })).first().fill(text, { timeout: 5000 }),
     press: async (key) => page.keyboard.press(key),
+    type: async (text) => page.keyboard.type(text.replaceAll("\\n", "\n"), { delay: 5 }),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
     snapshot: async () => console.log(await page.locator("body").ariaSnapshot()),
     screenshot: async (path) => { await page.screenshot({ path }); console.log(`saved ${path}`); },

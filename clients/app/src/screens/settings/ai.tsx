@@ -72,9 +72,10 @@ export function AiSettingsPanel(props: { store: Store }) {
     if (await attempt(async () => setState(await api().updateAiSettings({ ai_about_me: text })))) note("About me saved");
   }
   const live = useStore(props.store);
-  // The client finds the note by this title when it sends a request.
+  // Every reader finds the note by this title, in any case: notes made
+  // before it was capitalised are titled "memory".
   function openMemory() {
-    const page = props.store.pageByTitle("memory") ?? props.store.createPage("memory", "");
+    const page = props.store.pageByTitle("Memory") ?? props.store.createPage("Memory", "");
     location.hash = `#/page/${page.id}`;
   }
 
@@ -94,9 +95,9 @@ export function AiSettingsPanel(props: { store: Store }) {
             <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} ref={(el) => queueMicrotask(() => fitText(el))}
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
-          <Row label="About me" hint="Sent with every request, followed by your note titled “memory”." block>
+          <Row label="About me" hint="Sent with every request, followed by your note titled “Memory”." block>
             <textarea rows={3} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
-            <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("memory") ?"Open the memory note" : "Make the memory note"}</Button>
+            <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
           </Row>
         </div>
         <div class="group">
@@ -301,7 +302,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
   return (
     <div class="group">
       <h2>Models</h2>
-      <For each={props.providers} fallback={<div class="row empty">No models yet. Add one to use AI.</div>}>{(p) => (
+      <For each={props.providers} fallback={<div class="row empty">No models added. AI features need one.</div>}>{(p) => (
         <Row label={p.name} hint={hint(p)}>
           <div class="row">
             <Show when={p.selected} fallback={<Button size="sm" variant="outline" onClick={() => select(p)}>Use</Button>}>

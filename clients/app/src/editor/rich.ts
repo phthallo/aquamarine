@@ -265,6 +265,11 @@ function rules() {
         return range ? tr.wrap(range, [{ type: n.footnote_def, attrs: { label: ref.attrs.label } }]) : null;
       }),
       textblockTypeInputRule(/^```([\w-]*)\s$/, n.code_block, (match) => ({ params: match[1] || "" })),
+      // `![alt](src)` is an image, so a `!` before the bracket is not a link.
+      new InputRule(/(^|[^!\\])\[([^[\]\n]+)\]\(([^()\s]+)\)$/, (state, match, start, end) => {
+        const from = start + match[1].length;
+        return state.tr.replaceWith(from, end, schema.text(match[2], [m.link.create({ href: match[3] })])).removeStoredMark(m.link);
+      }, { inCodeMark: false }),
       markRule(/(^|[^*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, m.strong),
       markRule(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*$/, m.em),
       markRule(/(^|[^_\w])_([^_\s](?:[^_]*[^_\s])?)_$/, m.em),
@@ -403,6 +408,20 @@ const enterAfterSelectedNode: Command = (state, dispatch) => {
   if (dispatch) {
     const tr = state.tr.setSelection(TextSelection.create(state.doc, sel.to));
     dispatch(tr.split(sel.to).scrollIntoView());
+  }
+  return true;
+};
+
+// Enter at the end of a line that holds only a code fence, such as "```js",
+// starts a code block, as a space after it does.
+const enterAfterFence: Command = (state, dispatch) => {
+  const { $cursor } = state.selection as TextSelection;
+  if (!$cursor || $cursor.parent.type !== n.paragraph || $cursor.parentOffset !== $cursor.parent.content.size) return false;
+  const fence = /^```([\w-]*)$/.exec($cursor.parent.textContent);
+  if (!fence) return false;
+  if (dispatch) {
+    const start = $cursor.start();
+    dispatch(state.tr.delete(start, $cursor.pos).setBlockType(start, start, n.code_block, { params: fence[1] }).scrollIntoView());
   }
   return true;
 };
@@ -612,7 +631,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
         "Mod-Shift-z": redo,
         Backspace: chainCommands(undoInputRule, selectWhole(-1)),
         Delete: selectWhole(1),
-        Enter: chainCommands(enterInCell, enterAfterSelectedNode, splitListItem(n.list_item)),
+        Enter: chainCommands(enterInCell, enterAfterSelectedNode, enterAfterFence, splitListItem(n.list_item)),
         "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;

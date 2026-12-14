@@ -114,6 +114,12 @@ describe("command palette", () => {
     }
   });
 
+  it.each([["export"], ["Import"], ["backup"]])("opens Settings › Data for %s", async (query) => {
+    await boot();
+    await run(query);
+    await waitFor(() => expect(location.hash).toBe("#/settings/data"), { timeout: SLOW });
+  });
+
   it("asks before archiving a published page and archives once confirmed", async () => {
     const { store } = await boot({
       pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/home", live: true, stale: false, published_at: "2026-11-02T10:00:00Z" } }]

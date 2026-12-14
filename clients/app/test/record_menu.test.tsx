@@ -5,6 +5,9 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { runFrame } from "../src/extensions/frame.js";
+// Loaded with the file, while the window exists: the Focus route imports it
+// lazily, and a load that finished after teardown would throw.
+import "../src/screens/focus";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rightClick = (el: Element) => {
@@ -110,6 +113,16 @@ describe("right-clicking in the shell", () => {
     dispose();
   });
 
+  it("opens a note row's menu from its ⋯ button without opening the note", async () => {
+    const { root, dispose } = await shell("#/today");
+    const button = root.querySelector<HTMLElement>('.page-tree [aria-label="Plans actions"]')!;
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    await wait(400);
+    expect(location.hash).toBe("#/today");
+    expect(items().some((t) => t?.startsWith("Rename"))).toBe(true);
+    dispose();
+  });
+
   it.each([
     ["a text field", () => { const el = document.createElement("input"); el.dataset.ref = "task:a"; return el; }],
     ["a link to another site", () => { const el = document.createElement("a"); el.href = "https://example.com"; el.dataset.date = "2026-12-14"; return el; }]
@@ -135,6 +148,9 @@ describe("right-clicking in the shell", () => {
       await vi.waitFor(() => expect(store.runningFocus).not.toBeNull());
       await store.flush();
       expect(server.state.focusSessions[0].planned_minutes).toBe(6);
+      // Starting focus opens the lazily loaded Focus screen; it must finish
+      // loading before teardown removes the window it registers events on.
+      await vi.waitFor(() => expect(document.querySelector(".focus-screen")).not.toBeNull());
       dispose();
     } finally {
       vi.useRealTimers();

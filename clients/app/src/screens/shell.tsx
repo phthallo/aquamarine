@@ -524,6 +524,10 @@ export function Shell(props: { store: Store }) {
   function linkClick(e: MouseEvent) {
     const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href^="#/"]') : null;
     if (!link || e.defaultPrevented) return;
+    // This runs before a button inside the link, such as a row's ⋯, can
+    // take the click itself.
+    const button = (e.target as Element).closest("button");
+    if (button && link.contains(button)) return;
     if (opener.open({ path: link.getAttribute("href")!.slice(2) }, () => {})) e.preventDefault();
   }
 
@@ -623,6 +627,7 @@ export function Shell(props: { store: Store }) {
   onCleanup(() => document.removeEventListener("visibilitychange", checkVersion));
 
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
+  const SETTINGS_ALIASES: Record<string, string[]> = { Data: ["export", "import", "backup", "download"] };
   const desktop = (keys: string) => (desktopKeys() ? keys : undefined);
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
@@ -639,7 +644,7 @@ export function Shell(props: { store: Store }) {
       ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
       ...[...NAV, ...MORE].map(([key, label, glyph]) => go(label, glyph, key, navKeys(key))),
       go("Settings", Settings, "settings"),
-      ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
+      ...SETTINGS_TABS.map((tab) => ({ ...go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`), aliases: SETTINGS_ALIASES[tab] })),
       go("Search", Search, "search"),
       ...(st.operator ? [{ ...go("Server stats", ChartColumn, "server-stats"), aliases: ["admin", "analytics", "crash reports"] }] : []),
       { label: "Unscheduled", kind: "Go", glyph: Inbox, aliases: ["inbox"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
@@ -764,7 +769,8 @@ export function Shell(props: { store: Store }) {
         <Show when={store().manager && !store().offline}>
           <button type="button" onClick={() => { setMenuOpen(false); renameWorkspace(s); }}><Pencil size={14} aria-hidden="true" />Rename workspace…</button>
         </Show>
-        <Show when={store().me?.account?.role === "owner" && !store().offline}>
+        {/* Deleting the only workspace leaves nothing to switch to; Settings still offers it. */}
+        <Show when={store().me?.account?.role === "owner" && !store().offline && store().accounts.length > 1}>
           <button type="button" class="danger" onClick={() => { setMenuOpen(false); void deleteWorkspace(s); }}><Trash2 size={14} aria-hidden="true" />Delete workspace…</button>
         </Show>
       </div>
@@ -974,6 +980,7 @@ export function Shell(props: { store: Store }) {
             </p>
             <Button size="sm" variant="link" onClick={() => s.refresh()}>Sync now</Button>
           </section>
+          <button type="button" class="more-row" onClick={() => { setMoreOpen(false); void confirmSignOut(s); }}><LogOut size={18} aria-hidden="true" /><span class="label">Sign out</span></button>
         </DialogContent>
       </Dialog>
 
@@ -990,7 +997,7 @@ export function Shell(props: { store: Store }) {
         </PopoverContent>
       </Popover>
       <Dialog open={narrow() && menuOpen()} onOpenChange={setMenuOpen}>
-        <DialogContent>
+        <DialogContent class="workspace-sheet" sheet={false}>
           <DialogTitle>Workspaces</DialogTitle>
           {workspaceMenu()}
         </DialogContent>

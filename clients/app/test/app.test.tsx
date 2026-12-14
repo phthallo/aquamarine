@@ -186,6 +186,8 @@ describe("app", () => {
     expect([...container.querySelectorAll(".person-picture .pp-bar")].map((b) => b.textContent)).toEqual(["Study"]);
     expect(server.state.onboardingStep).toBe("first");
     expect(store.needsOnboarding).toBe(true);
+    // Back sits beside the step's main button, not down in the footer.
+    expect([...container.querySelectorAll(".gate-actions button")].map((b) => b.textContent?.trim())).toEqual(["Back", "Open Today"]);
     // Projects, Appearance, the first question, the model, Welcome.
     fireEvent.click(button(container, "Back"));
     fireEvent.click(button(container, "Back"));
@@ -225,8 +227,8 @@ describe("app", () => {
     expect(workday.preferences.time_format).toBe("12h");
     // Left alone, the time zone is this device's.
     expect(workday.preferences.timezone).toBe("Australia/Sydney");
-    expect(heading(container)).toBe("Connect your model");
-    await vi.waitFor(() => expect(focusedHeading()).toBe("Connect your model"));
+    expect(heading(container)).toBe("AI model (optional)");
+    await vi.waitFor(() => expect(focusedHeading()).toBe("AI model (optional)"));
     fireEvent.click(button(container, "Next"));
     expect(heading(container)).toBe("What are you working on right now?");
     await vi.waitFor(() => expect(focusedHeading()).toBe("What are you working on right now?"));
@@ -273,8 +275,8 @@ describe("app", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
-    await vi.waitFor(() => expect(focusedHeading()).toBe("Connect your model"));
+    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("AI model (optional)"));
     expect(container.querySelector(".app")).toBeNull();
     expect(() => button(container, "Back")).toThrow();
     fireEvent.click(button(container, "Next"));
@@ -348,11 +350,11 @@ describe("app", () => {
     server.me.account = { ...server.me.account, id: "a2", name: "Lab", role: "member", setup_pending: true };
     hold = new Promise((r) => (release = r));
     void store.acceptInvitation("i1");
-    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
     expect(container.querySelector(".app")).toBeNull();
     release();
     await wait();
-    expect(heading(container)).toBe("Connect your model");
+    expect(heading(container)).toBe("AI model (optional)");
     store.stop();
   });
 
@@ -361,7 +363,7 @@ describe("app", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
     fireEvent.click(button(container, "Skip setup and go to Today"));
     await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
     expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body)).toEqual([{ step: "first", skip: true }]);
@@ -506,7 +508,7 @@ describe("app", () => {
     await store.refresh();
     await wait();
     fireEvent.click(button(container, "Next"));
-    expect(heading(container)).toBe("Connect your model");
+    expect(heading(container)).toBe("AI model (optional)");
     await wait();
     expect(heading(container)).toBe("Welcome, Ada");
     expect(container.querySelector(".onboarding [role=alert]")?.textContent).toBe("Work end must be after work start");
@@ -521,7 +523,7 @@ describe("app", () => {
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await wait();
-    expect(heading(container)).toBe("Connect your model");
+    expect(heading(container)).toBe("AI model (optional)");
     expect(container.querySelector<HTMLInputElement>("input[name=onb-model]")!.checked).toBe(true);
 
     fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
@@ -531,7 +533,7 @@ describe("app", () => {
     await wait();
     expect(ai.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual(["PATCH /ai/settings", "POST /ai/providers", "POST /ai/providers/ap1/test"]);
     expect(store.aiEnabled).toBe(true);
-    expect(heading(container)).not.toBe("Connect your model");
+    expect(heading(container)).not.toBe("AI model (optional)");
 
     fireEvent.click(button(container, "Back"));
     fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Skip for now"))!.querySelector("input")!);
@@ -616,7 +618,7 @@ describe("app", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("Connect your model"));
+    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
     fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
     type(container, "Model", "claude-sonnet-5-5");
     type(container, "API key", "sk-test");
@@ -693,7 +695,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences).toMatchObject({ work_start: "07:00", work_end: "15:00", timezone: "Australia/Sydney" });
-    expect(heading(container)).toBe("Connect your model");
+    expect(heading(container)).toBe("AI model (optional)");
     fireEvent.click(button(container, "Next"));
     for (const q of ["What are you working on right now?", "What does a usual day hold?", "What do you keep losing track of?", "Who do you deal with most?"]) {
       expect(heading(container)).toBe(q);
@@ -789,6 +791,26 @@ describe("app", () => {
       history.replaceState(null, "", "/");
       sessionStorage.clear();
     }
+  });
+
+  it("shows the first-run steps on sign-in only until a workspace has been set up on this device", async () => {
+    const steps = (el: HTMLElement) => el.querySelector(".setup-steps") != null;
+    // The gate's own heading, not the app preview's.
+    const title = (el: HTMLElement) => [...el.querySelectorAll("h1")].find((h) => !h.closest(".app-preview"))?.textContent;
+    const fresh = render(() => <App store={new Store(memoryStorage({ server: "https://s", signin_github: "true" }))} />);
+    expect(title(fresh.container)).toBe("Sign in");
+    expect(steps(fresh.container)).toBe(true);
+    fresh.unmount();
+
+    // Signed out after using a set-up workspace: back at sign-in, no steps.
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: fakeServer({}).fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    await store.signOut();
+    await vi.waitFor(() => expect(title(container)).toBe("Sign in"));
+    expect(steps(container)).toBe(false);
+    store.stop();
   });
 
   it("keeps the server's page address when it sets the route, so a reload finds the page", async () => {

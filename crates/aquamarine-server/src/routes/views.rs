@@ -401,8 +401,9 @@ async fn today(
 }
 
 const SEARCH_LIMIT: i64 = 20;
-/// Characters a search snippet keeps before and after the match.
-const SNIPPET_BEFORE: usize = 40;
+/// Characters a search snippet keeps before and after the match. A phone
+/// shows about 40 characters of the line, so the match starts near its front.
+const SNIPPET_BEFORE: usize = 20;
 const SNIPPET_AFTER: usize = 80;
 
 /// Markdown as one line of its words: without frontmatter, heading and quote
@@ -436,7 +437,16 @@ fn snippet(text: &str, query: &str) -> Option<String> {
     let at = chars
         .windows(needle.len())
         .position(|w| w.iter().map(|c| fold(*c)).eq(needle.iter().copied()))?;
-    let start = at.saturating_sub(SNIPPET_BEFORE);
+    // From the first whole word in reach.
+    let reach = at.saturating_sub(SNIPPET_BEFORE);
+    let start = if reach == 0 || chars[reach - 1] == ' ' {
+        reach
+    } else {
+        chars[reach..at]
+            .iter()
+            .position(|c| *c == ' ')
+            .map_or(reach, |space| reach + space + 1)
+    };
     let end = (at + needle.len() + SNIPPET_AFTER).min(chars.len());
     let mut out: String = chars[start..end].iter().collect();
     if start > 0 {
@@ -1006,6 +1016,12 @@ mod tests {
         let line = snippet(&long, "café").unwrap();
         assert!(line.starts_with('…') && line.ends_with('…'), "{line}");
         assert!(line.contains("Café booking"), "{line}");
+        // A phone shows the front of the line: a few whole words, then the match.
+        let walk = "My memory: working on Finishing my thesis draft and moving flats in January";
+        assert_eq!(
+            snippet(walk, "flats").as_deref(),
+            Some("…draft and moving flats in January")
+        );
         assert_eq!(snippet("Only the title matched", "venue"), None);
         assert_eq!(
             snippet(
