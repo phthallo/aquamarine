@@ -135,6 +135,9 @@ describe("right-clicking in the shell", () => {
       await vi.waitFor(() => expect(store.runningFocus).not.toBeNull());
       await store.flush();
       expect(server.state.focusSessions[0].planned_minutes).toBe(6);
+      // Starting focus opens the lazily loaded Focus screen; it must finish
+      // loading before teardown removes the window it registers events on.
+      await vi.waitFor(() => expect(document.querySelector(".focus-screen")).not.toBeNull());
       dispose();
     } finally {
       vi.useRealTimers();
