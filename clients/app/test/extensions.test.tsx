@@ -1734,30 +1734,32 @@ describe("extension tabs", () => {
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
-    expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: false, enabled: true, extension: { id: "personal", key: "daily" } });
+    expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: true, enabled: true, extension: { id: "personal", key: "daily" } });
     expect(await status()).toEqual(["Updates once a day. Update now", ["update_now"]]);
 
     const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();
-    const states: [Record<string, unknown>, string | RegExp, string][] = [
+    // No Update now while a run is due or running, so two runs never write the same pages.
+    const states: [Record<string, unknown>, string | RegExp, string[]][] = [
       // "yesterday" when the test runs in the first five minutes of the day.
-      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\. Update now$/, "update_now"],
-      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401. Update now", "update_now"],
-      [{ due: true }, "Runs the next time the app is open. Update now", "update_now"],
-      [{ enabled: false }, "Paused. Resume", "turn_on"]
+      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\. Update now$/, ["update_now"]],
+      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401. Update now", ["update_now"]],
+      [{ due: true }, "Runs the next time the app is open.", []],
+      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", []],
+      [{ enabled: false }, "Paused. Resume", ["turn_on"]]
     ];
-    for (const [fields, text, action] of states) {
+    for (const [fields, text, actions] of states) {
       Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
-      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), [action]]);
+      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), actions]);
     }
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect([ensures(), workflow.enabled]).toEqual([2, true]);
 
-    // Changes the run proposed and the member has not yet decided.
+    // Changes the run proposed and the member has not yet decided, which a new run would propose again.
     const opened: string[] = [];
     host.open = (route) => opened.push(route);
     for (const [waiting, text] of [[1, "1 change waiting"], [1200, "1,200 changes waiting"]] as const) {
       Object.assign(workflow, { waiting });
-      expect(await status()).toEqual([`Updates once a day. Update now ${text}`, ["update_now", "review_changes"]]);
+      expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"]]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
     expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);

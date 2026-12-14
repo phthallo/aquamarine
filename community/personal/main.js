@@ -141,16 +141,20 @@ function statusLine(status) {
   const waiting = count
     ? html` <button type="button" class="ext-link" data-action="review_changes">${count === 1 ? "1 change waiting" : `${count.toLocaleString()} changes waiting`}</button>`
     : "";
-  const line = (text, action, label) => html`<p class="personal-hint personal-status">${text} <button type="button" class="ext-link" data-action="${action}">${label}</button>${waiting}</p>`;
-  if (status === null) return line("Keep these pages updated from your notes.", "turn_on", "Turn on");
-  if (!status.enabled) return line("Paused.", "turn_on", "Resume");
+  const button = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
+  const line = (text, action) => html`<p class="personal-hint personal-status">${text}${action}${waiting}</p>`;
+  if (status === null) return line("Keep these pages updated from your notes.", button("turn_on", "Turn on"));
+  if (!status.enabled) return line("Paused.", button("turn_on", "Resume"));
   const last = status.last_run;
-  if (last?.status === "running") return html`<p class="personal-hint personal-status">Updating now.${waiting}</p>`;
-  if (status.due && status.runs_on === "device") return line("Runs the next time the app is open.", "update_now", "Update now");
-  if (last?.status === "failed") return line(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`, "update_now", "Update now");
-  if (last?.status === "cancelled") return line("The last update was stopped.", "update_now", "Update now");
-  if (last?.status === "done") return line(html`Updated ${ui.date(last.at, { relative: true })}.`, "update_now", "Update now");
-  return line("Updates once a day.", "update_now", "Update now");
+  // A second run started while one is due, running or has changes waiting
+  // would write the same pages again.
+  const update = status.due || last?.status === "running" || count > 0 ? "" : button("update_now", "Update now");
+  if (last?.status === "running") return line("Updating now.", "");
+  if (status.due && status.runs_on === "device") return line("Runs the next time the app is open.", update);
+  if (last?.status === "failed") return line(`Last update failed: ${String(last.error || "no reason given").replace(/\.$/, "")}.`, update);
+  if (last?.status === "cancelled") return line("The last update was stopped.", update);
+  if (last?.status === "done") return line(html`Updated ${ui.date(last.at, { relative: true })}.`, update);
+  return line("Updates once a day.", update);
 }
 
 function moveLines(old) {

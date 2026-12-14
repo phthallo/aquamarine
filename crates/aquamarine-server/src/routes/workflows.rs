@@ -5936,7 +5936,7 @@ mod tests {
                 workflow.saves,
                 workflow.starts[0].run_at.as_deref()
             ),
-            ("daily", Some(RunsOn::Device), false, Some("07:00"))
+            ("daily", Some(RunsOn::Device), true, Some("07:00"))
         );
     }
 

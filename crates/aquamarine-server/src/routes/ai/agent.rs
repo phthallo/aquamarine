@@ -1864,6 +1864,12 @@ async fn handle(
     if writes_memory(conn, run, tool, &args).await? {
         return Ok(result(&call.id, toolbox::device::MEMORY_REFUSED, true));
     }
+    let unattended = mode(&run.context).unattended;
+    if let Some(refused) =
+        toolbox::duplicate_note(conn, run.account_id, tool, unattended, &args).await?
+    {
+        return Ok(result(&call.id, refused, true));
+    }
     if on_device
         && let (Some(record), Some(read)) = (
             args.get("id")
