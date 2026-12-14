@@ -30,18 +30,6 @@ export function iconElement(name: string | null, size = 14): HTMLElement | null 
   return el;
 }
 
-// A reference pill's text: the record's icon and name when its claim has an
-// icon, else the label as saved, prefix and all. Null shows that the record
-// cannot be read (deleted, or its extension is off): the saved label stays,
-// muted, since the note's own text already holds it.
-export function fillPill(el: HTMLElement, pill: { text: string; icon: string | null } | null, saved: string) {
-  el.classList.toggle("missing", pill == null);
-  el.title = pill == null ? `${saved} cannot be read right now` : "";
-  const icon = pill && iconElement(pill.icon);
-  if (icon) el.replaceChildren(icon, pill!.text);
-  else el.textContent = pill?.text ?? saved;
-}
-
 export function drawIcons(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>("[data-icon]").forEach((el) => {
     const name = el.dataset.icon || "";

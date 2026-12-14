@@ -14,7 +14,7 @@ import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newT
 import { pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
-import { fillPill } from "../extensions/icons";
+import { fillPill } from "../ui/record_card";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile, namesImage } from "../markdown";
