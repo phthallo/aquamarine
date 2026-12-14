@@ -3,6 +3,7 @@ import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { Segmented } from "~/ui/segmented";
 import { IconButton } from "~/ui/icon-button";
 import { attempt, note } from "../../notify";
 import { saveFile } from "../../platform";
@@ -197,11 +198,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
       <Show when={props.part === "colours"}>
         <div class="row block tokens">
           <div class="token-scheme">
-            <div class="segmented" role="group" aria-label="Scheme">
-              <For each={["light", "dark"] as Scheme[]}>{(s) => (
-                <Button size="sm" variant="ghost" aria-pressed={editing() === s} onClick={() => setPicked(s)}>{s === "light" ? "Light" : "Dark"}</Button>
-              )}</For>
-            </div>
+            <Segmented<Scheme> label="Scheme" options={[["light", "Light"], ["dark", "Dark"]]} value={editing()} onChange={setPicked} />
             <span class="hint">A blank field keeps the theme's own value.</span>
           </div>
           <div class="token-grid">
