@@ -5,11 +5,12 @@
 // it as is.
 //
 // Messages to the host: { t: "call", id, method, args }, { t: "register",
-// what: "widget" | "command" | "view", def }, { t: "result", id, value | error },
-// { t: "ready" }, { t: "error", message }.
+// what: "widget" | "command" | "view" | "tray", def }, { t: "result", id,
+// value | error }, { t: "ready" }, { t: "error", message }.
 // Messages from the host: { t: "result", id, value | error }, { t: "render",
 // id, kind, ctx }, { t: "view", id, view, ctx }, { t: "action", id, view,
-// name, data, ctx }, { t: "command", id, command }, { t: "event", name, data }.
+// name, data, ctx }, { t: "command", id, command }, { t: "tray", id, row,
+// text }, { t: "event", name, data }.
 //
 // This object is a convenience, not the security boundary: the host checks
 // every message it receives, whatever code sent it.
@@ -22,6 +23,7 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
   const commands = new Map();
   const views = new Map();
   const listeners = new Map();
+  let tray = null;
 
   const call = (method, args) => new Promise((resolve, reject) => {
     const id = ++seq;
@@ -58,6 +60,8 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       });
     } else if (m.t === "command") {
       answer(m.id, () => { const c = commands.get(m.command); if (c) return c.run(); });
+    } else if (m.t === "tray") {
+      answer(m.id, () => { if (tray && tray.id === m.row) return tray.answer(m.text); });
     } else if (m.t === "event") {
       for (const fn of listeners.get(m.name) || []) {
         try { fn(m.data); } catch (e) { port.post({ t: "error", message: String((e && e.message) || e) }); }
@@ -98,6 +102,17 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       const id = text(def.id, "command id");
       commands.set(id, def);
       port.post({ t: "register", what: "command", def: { id, name: text(def.name, "command name") } });
+    }
+  };
+  namespaces.tray = {
+    offer(def) {
+      if (!def || typeof def.answer !== "function") throw new Error("a tray row needs an answer function");
+      tray = def;
+      port.post({ t: "register", what: "tray", def: { id: text(def.id, "tray row id"), text: text(def.text, "tray row text"), placeholder: typeof def.placeholder === "string" ? def.placeholder : "", solo: def.solo === true } });
+    },
+    withdraw() {
+      tray = null;
+      port.post({ t: "register", what: "tray", def: null });
     }
   };
   namespaces.events = {

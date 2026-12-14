@@ -295,6 +295,76 @@ async function saveSettings(changes) {
   return aquamarine.settings.set({ ...(await aquamarine.settings.get()), ...changes });
 }
 
+// Questions asked later, one at a time, as a row in Today's tray. Each
+// answer is appended to the memory note under the question's heading, where
+// the assistant and the daily workflow read it. Edit freely: an id that was
+// answered is not asked again, and a new id is asked in its turn.
+const QUESTIONS = [
+  { id: "people", heading: "People who matter", text: "Who are the people you see or talk to most?", placeholder: "Sam, my sister; Ana from work" },
+  { id: "home", heading: "Where I live", text: "What city or town do you live in?", placeholder: "Leeds, in a flat near the canal" },
+  { id: "work", heading: "Work or study", text: "What do you do for work or study?", placeholder: "Nursing degree, second year" },
+  { id: "health", heading: "Health and exercise", text: "How do you usually stay active?", placeholder: "Swim twice a week, walk to work" },
+  { id: "hobbies", heading: "Hobbies", text: "What do you do in your free time?", placeholder: "Climbing, baking, old sci-fi films" },
+  { id: "places", heading: "Places I go", text: "Which places do you go to most often?", placeholder: "Climbing gym, the library on Elm St" },
+  { id: "goals", heading: "Goals this year", text: "What is one thing you want to finish this year?", placeholder: "Run a half marathon in October" },
+  { id: "dislikes", heading: "Things I avoid", text: "What do you try to avoid or dislike?", placeholder: "Early meetings, loud restaurants" },
+  { id: "planning", heading: "How I plan", text: "How do you like to plan your day?", placeholder: "Three tasks each morning, on paper" },
+  { id: "food", heading: "Food", text: "What do you usually eat, or not eat?", placeholder: "Vegetarian, no coriander" },
+  { id: "upcoming", heading: "Coming up", text: "What date or event is coming up for you?", placeholder: "Sister's wedding, 14 March" },
+  { id: "learning", heading: "Learning now", text: "What are you learning at the moment?", placeholder: "Spanish, about 20 minutes a day" }
+];
+// One question a day for the first week after the first one, then one a week.
+const DAILY_DAYS = 7;
+const WEEK = 7;
+
+function localDate(at = new Date()) {
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+}
+
+function daysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000);
+}
+
+// The question to show today, or null. `asked` is { first, shown, answered,
+// answeredOn }: the day the first one was shown, the day the last one was,
+// the ids answered and the day of the last answer. A question shown today
+// stays until it is answered; one answer a day at most.
+function questionFor(asked, today) {
+  const next = QUESTIONS.find((q) => !(asked.answered || []).includes(q.id));
+  if (!next || asked.answeredOn === today) return null;
+  if (!asked.first || asked.shown === today) return next;
+  const due = daysBetween(asked.first, today) < DAILY_DAYS || daysBetween(asked.shown, today) >= WEEK;
+  return due ? next : null;
+}
+
+async function offerQuestion() {
+  const asked = (await aquamarine.settings.get()).questions || {};
+  const today = localDate();
+  const question = questionFor(asked, today);
+  if (!question) return;
+  if (asked.shown !== today) await saveSettings({ questions: { ...asked, first: asked.first || today, shown: today } });
+  aquamarine.tray.offer({
+    id: question.id, text: question.text, placeholder: question.placeholder, solo: true,
+    answer: (text) => answerQuestion(question, text)
+  });
+}
+
+async function answerQuestion(question, text) {
+  const answer = String(text || "").trim();
+  if (!answer) throw new Error("Write an answer first");
+  const section = `## ${question.heading}\n\n${answer}\n`;
+  const memory = memoryNote(await aquamarine.notes.list());
+  if (!memory) await aquamarine.notes.create({ title: MEMORY, body: section });
+  else {
+    const current = await aquamarine.notes.get(memory.id);
+    if (current.body == null) throw new Error("The memory note is locked on this device. Unlock it and try again.");
+    await aquamarine.notes.update(memory.id, { body: `${current.body.trimEnd()}\n\n${section}` });
+  }
+  const asked = (await aquamarine.settings.get()).questions || {};
+  await saveSettings({ questions: { ...asked, answered: [...(asked.answered || []), question.id], answeredOn: localDate() } });
+  aquamarine.tray.withdraw();
+}
+
 // "ok", "removed" when it was deleted or archived, or "unknown" offline.
 async function folderState(id) {
   try {
@@ -526,3 +596,6 @@ aquamarine.views.register({
     }
   }
 });
+
+// An app from before tray.offer has no tray, and asks nothing.
+if (aquamarine.tray) offerQuestion().catch(() => {});

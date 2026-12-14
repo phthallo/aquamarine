@@ -9,6 +9,7 @@ The extension's code runs in a Web Worker inside a hidden sandboxed frame. It re
 - **Widget:** added from the widget tray (the "Widgets" button on the tab strip) to any pane. It shows the open note when the extension has `read:notes`, and the open route when it has `read:workspace`. It cannot use forms or inputs.
 - **Tab:** a sidebar entry under the heading "Extensions", with an icon from a fixed set. Its route is `ext/<extension>/<view>/<path>`. It can use forms, tables and inputs.
 - **Command:** listed in the palette as "<extension name>: <command name>", kind "Extension".
+- **Tray question:** one row per extension in Today's tray, under the note's entries. The row shows the question with "Answer", "Not now" and a "…" menu ("<extension name> questions") holding "Stop asking". "Answer" opens a text box with the extension's example as its placeholder, plus "Save" and "Cancel". Enter saves, Shift+Enter starts a new line and Escape closes the box. "Save" hands the text to the extension and the row goes. "Not now" hides the row until the next day. Two "Not now" in a row, or "Stop asking", end that extension's rows in this workspace for good. These limits are kept by the app per workspace on the device, so the extension cannot get past them. A row marked for one-member workspaces does not show in a workspace with more members. The row shows only on Today, not in capture docked on other pages.
 
 Right-clicking an extension's tab, widget or sidebar entry offers "Extension settings", which opens its row in Settings.
 
