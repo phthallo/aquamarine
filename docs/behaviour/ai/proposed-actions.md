@@ -29,7 +29,7 @@ The assistant can edit a note three ways: replace the whole body (`notes_update`
 
 When the assistant proposes again a change to the same record, or a new page, task or event with the same title, while the earlier one in the conversation still waits, the earlier one becomes "Replaced" and only the new one can be accepted.
 
-Two or more changes of one run share a card headed by what they do ("Add 2 tasks", or "3 changes" when they differ) with "Add all" (or the shared verb, or "Accept all" when the verbs differ) and "Dismiss all". The card folds to its heading when the screen already shows every waiting change in place, and the heading then ends "shown in <screen title>". Changes in a remote server get their own card. With the "In place" layout, one bar on the status line holds "Accept all" and "Dismiss all" for every change waiting on any screen.
+Two or more changes of one run share a card headed by what they do ("Add 2 tasks", or "3 changes" when they differ) with "Add all" (or the shared verb, or "Accept all" when the verbs differ) and "Dismiss all". The card folds to its heading when the screen already shows every waiting change in place, and the heading then ends "shown in <screen title>". Changes in a remote server get their own card. With the "Status bar" layout, one bar on the status line holds "Accept all" and "Dismiss all" for every change waiting on any screen.
 
 ### Ending at once
 

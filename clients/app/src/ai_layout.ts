@@ -9,7 +9,7 @@ export type AiLayout = "anchored" | "inplace" | "command" | "docked";
 
 export const AI_LAYOUTS: [AiLayout, string][] = [
   ["anchored", "Beside changes"],
-  ["inplace", "In place"],
+  ["inplace", "Status bar"],
   ["command", "Command box"],
   ["docked", "Docked panel"]
 ];
