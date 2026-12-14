@@ -780,6 +780,23 @@ describe("held deletes", () => {
     expect(() => second.undo()).toThrow("already deleted");
   });
 
+  it("brings back a project whose delete was still held when the app stopped, with its tasks as they are now", async () => {
+    const { store, server, session } = make({
+      projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }],
+      tasks: [{ id: "a", title: "Report", status: "inbox", position: 1, project_id: "pr1", tags: [] }]
+    }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    store.holdDelete("project", "pr1", new Promise(() => {}));
+    await store.completeTask("a");
+    await store.saveNow();
+    store.stop();
+
+    const reopened = await Store.open(store.storage, { fetch: server.fetch, session });
+    expect(reopened.projects.get("pr1")).toMatchObject({ name: "Work" });
+    expect(reopened.tasks.get("a")).toMatchObject({ project_id: "pr1", status: "done" });
+    reopened.stop();
+  });
+
   it("deleting a held task again keeps the first hold, so its Undo still brings the task back", async () => {
     const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

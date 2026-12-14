@@ -1,4 +1,4 @@
-import { derivedFields } from "./markdown";
+import { fieldsWithoutLinks } from "./markdown";
 import { ERRAND } from "./suggestions";
 import { datePhrases } from "./date_phrases";
 
@@ -234,7 +234,7 @@ function upcoming(text: string, today: string) {
 }
 
 export function noteContext(input: { title: string; body: string; people?: string[]; today?: string }): NoteContext {
-  const fields = derivedFields(input.body);
+  const fields = fieldsWithoutLinks(input.body);
   const people = new Set((input.people ?? []).flatMap((n) => n.toLowerCase().split(/\s+/)));
   const lines: Line[] = [];
   const sections: { heading: string | null; lines: Line[] }[] = [{ heading: null, lines: [] }];

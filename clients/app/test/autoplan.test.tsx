@@ -8,6 +8,14 @@ import type { Nav, Screen } from "../src/screens/shell";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+async function pickMore(root: ParentNode, label: string) {
+  const trigger = root.querySelector<HTMLElement>("[aria-label='More actions']")!;
+  trigger.focus();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === label) ?? Promise.reject(new Error(`no ${label}`)));
+  item.focus();
+  item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+}
 const TASKS = [
   { id: "a", title: "Call the bank", status: "inbox", priority: 2, position: 1, tags: [] },
   { id: "b", title: "Book the dentist", status: "inbox", priority: 1, position: 2, tags: [] },
@@ -39,9 +47,9 @@ describe("autoplan preview", () => {
     document.body.append(screen.el);
     await wait();
 
-    button(screen.el, "Autoplan")!.click();
-    await wait();
+    await pickMore(screen.el, "Autoplan");
     const proposed = () => [...screen!.el.querySelectorAll<HTMLButtonElement>(".block.proposed")];
+    await vi.waitFor(() => expect(proposed().length).toBeGreaterThan(0));
     expect(proposed().map((b) => b.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
     expect(screen.el.querySelector(".plan-count")!.textContent!.trim()).toBe("2 blocks · 1 left for later");
     button(screen.el, "1 left for later")!.click();

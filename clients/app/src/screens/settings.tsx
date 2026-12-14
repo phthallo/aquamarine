@@ -36,7 +36,6 @@ import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 import { LauncherKey } from "./settings/shortcuts";
-import { holdBodyClass } from "~/ui/body-class";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
 import { DeleteAccount } from "./settings/delete_account";
@@ -44,26 +43,27 @@ import { Progress } from "~/ui/progress";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
-  { name: "AI", tabs: ["Behaviour", "Models and tools"] },
+  { name: "AI", tabs: ["Behaviour", "Models and tools", "History"] },
   { name: "Workspace", tabs: ["Members and folder", "Tags", "Integrations", "Extensions", "Data"] },
-  { name: "Account", tabs: ["Sign-in and devices", "Encryption", "Developer", "About"] }
+  { name: "Account", tabs: ["Sign-in and devices", "Encryption", "About"] }
 ] as const;
 export type SettingsTab = (typeof SETTINGS_GROUPS)[number]["tabs"][number];
 export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
 // The tab's name in a route and in an element id.
 export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
+// Only the desktop app has a workspace folder.
+const tabLabel = (tab: SettingsTab) => (tab === "Members and folder" && !inTauri() ? "Members" : tab);
 
 // Panels too long or busy for one page open from a row on their tab, as a
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
 export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string }[]>> = {
   Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
-  Behaviour: [{ id: "history", label: "History" }],
   "Models and tools": [
     { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" }, { id: "workflows", label: "Workflows" },
     { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
   ],
   "Sign-in and devices": [{ id: "mcp-clients", label: "MCP clients" }],
-  Developer: [{ id: "webhooks", label: "Webhooks" }, { id: "diagnostics", label: "Diagnostics" }]
+  About: [{ id: "webhooks", label: "Webhooks" }, { id: "diagnostics", label: "Diagnostics" }]
 };
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
@@ -362,7 +362,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
             <For each={group.tabs}>{(name) => (
               <li>
                 <a class="settings-list-row" href={`#/settings/${settingsTabSlug(name)}`} ref={(el) => rows.set(name, el)} onClick={(e) => props.pick(e, name)}>
-                  <span class="label">{name}</span>
+                  <span class="label">{tabLabel(name)}</span>
                   <ChevronRight size={18} aria-hidden="true" />
                 </a>
               </li>
@@ -377,8 +377,6 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
 export function Settings(props: { store: Store; extension?: string | undefined; workflow?: string | undefined; section?: boolean }) {
-  // The capture button would cover the last field or button of a form.
-  holdBodyClass("capture-hidden");
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
   const tile = useTileSize(() => head);
@@ -446,9 +444,9 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
       <header ref={head} classList={{ "settings-section-head": listed() && open() }}>
         <Show when={listed() && open()} fallback={<h1>Settings</h1>}>
           <a class="settings-back" href={sub() ? `#/settings/${settingsTabSlug(tab())}` : "#/settings"} ref={backRef} onClick={back}>
-            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tab() : "Settings"}
+            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tabLabel(tab()) : "Settings"}
           </a>
-          <h1>{subLabel() ?? tab()}</h1>
+          <h1>{subLabel() ?? tabLabel(tab())}</h1>
         </Show>
       </header>
       <Show when={listed()} fallback={
@@ -465,7 +463,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                       // At narrow widths the tabs scroll sideways; keep the chosen one in view.
                       if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
                     })}
-                  >{name}</button>
+                  >{tabLabel(name)}</button>
                 )}</For>
               </div>
             )}</For>
@@ -473,9 +471,9 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
           <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}
             ref={(el) => el.addEventListener("keydown", panelKey)}>
             <h2 class="settings-title">
-              <Show when={subLabel()} fallback={tab()}>{(label) => (
+              <Show when={subLabel()} fallback={tabLabel(tab())}>{(label) => (
                 <>
-                  <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tab()}</button>
+                  <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tabLabel(tab())}</button>
                   <ChevronRight size={18} aria-hidden="true" class="settings-crumb-sep" />
                   <span>{label()}</span>
                 </>
@@ -509,7 +507,6 @@ function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
             <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
           </div>
         </Match>
-        <Match when={sub() === "history"}><AiHistory store={props.store} /></Match>
         <Match when={sub() === "models" || sub() === "workflows" || sub() === "web-search" || sub() === "mcp-servers"}>
           <ModelsPanel store={props.store} part={sub() as ModelsPart} workflow={props.workflow} />
         </Match>
@@ -552,9 +549,9 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
       </Match>
       <Match when={tab() === "Behaviour"}>
         <AiSettingsPanel store={props.store} />
-        <SubpageLinks />
       </Match>
       <Match when={tab() === "Models and tools"}><SubpageLinks /></Match>
+      <Match when={tab() === "History"}><AiHistory store={props.store} /></Match>
       <Match when={tab() === "Members and folder"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
@@ -588,8 +585,10 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
         <DeleteAccount store={props.store} />
       </Match>
       <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
-      <Match when={tab() === "Developer"}><SubpageLinks /></Match>
-      <Match when={tab() === "About"}><About store={props.store} /></Match>
+      <Match when={tab() === "About"}>
+        <About store={props.store} />
+        <SubpageLinks title="Developer" />
+      </Match>
     </Switch>
   );
 }

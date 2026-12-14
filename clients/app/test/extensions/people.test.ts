@@ -9,6 +9,9 @@ import { Store } from "../../src/store";
 import { fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
+import { connectFrame, inlineFrame } from "../../src/extensions/frame_host";
+import { fillHostParts, prepareHtml } from "../../src/extensions/enhance";
+import { sanitizeView } from "../../src/extensions/view";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
@@ -26,16 +29,22 @@ function communityFetch(url: string) {
 
 afterEach(() => vi.useRealTimers());
 
-async function people(list: Record<string, unknown>[]) {
+async function running(list: Record<string, unknown>[], ai = false) {
   const server = fakeServer({});
   for (const data of list) server.state.records.push({ id: crypto.randomUUID(), extension_id: "people", collection: "people", data, tags: [] });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  server.me.user.ai_enabled = ai;
   await store.refresh();
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
   await host.load();
   await host.install((await host.index()).find((e) => e.id === "people")!);
   await host.enable("people");
   await settle();
+  return { store, host, ids: server.state.records.map((r: { id: string }) => r.id) as string[] };
+}
+
+async function people(list: Record<string, unknown>[]) {
+  const { host } = await running(list);
   const el = document.createElement("div");
   el.innerHTML = await host.renderView("people", "people", "");
   return el;
@@ -53,5 +62,39 @@ describe("People list", () => {
 
     const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}` })));
     expect(many.querySelector('[placeholder="Search people"]')).not.toBeNull();
+  });
+});
+
+describe("asking the AI about a person", () => {
+  const shown = async (store: Store, host: ExtensionHost, path: string) =>
+    fillHostParts(prepareHtml(sanitizeView(await host.renderView("people", "people", path)), store), store, "people");
+
+  it("tells the app which person is under the pointer, and the profile's menu asks about that person only while the AI is on", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana", job: "Nurse" }], true);
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const pointed: (string | null)[][] = [];
+    const asked: string[][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], point: (ref, label) => pointed.push([ref, label]), ask: (ref, label) => asked.push([ref, label]) });
+
+    frame.post({ t: "render", html: await shown(store, host, "") });
+    await settle();
+    await settle();
+    const row = frame.el.querySelector(".ext-person")!;
+    row.dispatchEvent(new Event("pointerover", { bubbles: true }));
+    row.querySelector("strong")!.dispatchEvent(new Event("pointerover", { bubbles: true }));
+    await settle();
+    expect(pointed).toEqual([[`people/${ana}`, "Ana"]]);
+
+    frame.post({ t: "render", html: await shown(store, host, ana) });
+    await settle();
+    await settle();
+    frame.el.querySelector<HTMLElement>("[data-ask]")!.click();
+    await settle();
+    expect(asked).toEqual([[`people/${ana}`, "Ana"]]);
+    frame.destroy();
+
+    const off = await running([{ name: "Ana" }]);
+    expect(await shown(off.store, off.host, off.ids[0])).not.toContain("data-ask");
   });
 });

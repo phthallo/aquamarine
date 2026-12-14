@@ -1,3 +1,4 @@
+import { createSignal, getListener } from "solid-js";
 import { wallClock } from "./zone";
 
 // Time and duration formatting, following the workspace's time format.
@@ -113,7 +114,21 @@ export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date()), form
 // has only updated_at.
 export const editedAt = (page: { edited_at?: string; updated_at?: string }) => page.edited_at ?? page.updated_at;
 
+// Read by fmtRelative, so a relative time shown in a reactive scope
+// redraws as the minutes pass. The timer starts with the first such read.
+const [clock, setClock] = createSignal(0);
+let ticking = false;
+function trackClock() {
+  if (!getListener()) return;
+  if (!ticking) {
+    ticking = true;
+    setInterval(() => setClock((n) => n + 1), 30_000);
+  }
+  clock();
+}
+
 export function fmtRelative(iso: string | null | undefined) {
+  trackClock();
   const d = parseTime(iso);
   if (!d) return "";
   const minutes = Math.round((Date.now() - d.getTime()) / 60000);

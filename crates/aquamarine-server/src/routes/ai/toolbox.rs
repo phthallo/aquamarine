@@ -10,8 +10,11 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::blocks::{self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS};
+use super::blocks::{
+    self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, SUGGEST_ACTIONS, SUGGEST_FILING,
+};
 use super::extension_tools::{self, Declared};
+use super::history;
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_fetch, web_search};
 use crate::auth::Session;
@@ -38,6 +41,7 @@ const RESERVED: &[&str] = &[
     SUGGEST_ACTIONS,
     JOURNAL_NOTE,
     NOT_JOURNAL,
+    SUGGEST_FILING,
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -403,6 +407,8 @@ pub(super) struct Toolbox {
     bare: bool,
     /// With `journal_note`, for a capture run.
     journal: bool,
+    /// With `suggest_filing`, for a capture run whose filing is not off.
+    files: bool,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
     /// Set once a read of this run opened a key copy, or from the run's row
@@ -577,6 +583,7 @@ impl Toolbox {
             author,
             bare: false,
             journal: false,
+            files: false,
             reads: None,
             read: AtomicBool::new(false),
             read_kinds: Vec::new(),
@@ -743,6 +750,9 @@ impl Toolbox {
                 out.push(blocks::journal_definition());
                 out.push(blocks::not_journal_definition());
             }
+            if self.files {
+                out.push(blocks::filing_definition());
+            }
         }
         out.extend(
             self.tools
@@ -881,8 +891,13 @@ impl Toolbox {
             .filter_map(|name| self.remote.iter().find(|t| &t.name == name))
     }
 
-    pub(super) fn capture(&mut self) {
+    pub(super) fn capture(&mut self, files: bool) {
         self.journal = true;
+        self.files = files;
+    }
+
+    pub(super) fn files(&self) -> bool {
+        self.files && !self.bare
     }
 
     /// For a run of a workflow an extension's manifest declares: only the
@@ -975,6 +990,8 @@ impl Toolbox {
     /// dropped, loaded or not.
     pub(super) fn unattended(&mut self, servers: &[Uuid]) {
         self.bare = true;
+        // A workflow names no reads it may use, so none asks for history.
+        self.tools.retain(|t| t.name != history::RECORDS_HISTORY);
         self.remote
             .retain(|t| t.server.as_ref().is_some_and(|s| servers.contains(&s.id)));
         let remote = &self.remote;

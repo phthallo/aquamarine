@@ -25,13 +25,13 @@ import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, MessageSquare, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { atMost, useTileSize, WIDE_WIDTH, type TileSize } from "~/ui/responsive";
+import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type Timed } from "../calendar";
 import { dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
@@ -118,9 +118,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
-  // Below this the header has no room for Autoplan and Focus beside the
-  // dates and would wrap, so they move into the More menu.
-  const secondary = (): TileSize => (width() && width() < WIDE_WIDTH ? "full" : "medium");
   const workspaceZone = () => validTimezone(store().pref("timezone")) || deviceZone();
   const [pickedZone, setPickedZone] = createSignal(storedZone());
   const zone = () => pickedZone() || workspaceZone();
@@ -355,7 +352,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     return `${timeOf(start)} – ${timeOf(end)}`;
   };
   const onColumnDown = (e: PointerEvent, ymd: string) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".block")) return;
+    // Shift+click picks records for the AI; it never starts a new event.
+    if (e.button !== 0 || e.shiftKey || (e.target as HTMLElement).closest(".block")) return;
     e.preventDefault();
     const col = e.currentTarget as HTMLElement;
     const offset = (ev: PointerEvent) =>
@@ -535,8 +533,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             </DropdownMenuContent>
           </DropdownMenu>
           <OverflowMenu actions={[
-            { label: "Autoplan", icon: CalendarClock, collapse: secondary(), title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
-            { label: "Focus", icon: Timer, collapse: secondary(), title: "Focus on the task scheduled now", run: focusNow },
+            { label: "Autoplan", icon: CalendarClock, collapse: "full", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
+            { label: "Focus", icon: Timer, collapse: "full", title: "Focus on the task scheduled now", run: focusNow },
             { label: "Weekly note", icon: CalendarRange, collapse: "full", title: `Open the note for ${weekTitle(shownWeek())}`, run: openWeekly },
             { label: "Calendars", icon: CalendarCog, collapse: "full", title: "Connected calendars", run: () => setSourcesOpen(true) },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
@@ -605,7 +603,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           >
             <div class="head" />
             <For each={dates()}>{(date) => (
-              <div class={`head${date === today() ? " today" : ""}`}>
+              <div class={`head${date === today() ? " today" : ""}`} data-ref={`day:${date}`}>
                 {fmtWeekday(localDate(date))}<small>{Number(date.slice(8))}</small>
                 <Show when={notes().get(date)}>{(p) => (
                   <button type="button" class="day-note" aria-label={`Daily note for ${fmtFullDate(localDate(date))}`} title="Open the daily note" onClick={() => props.nav.page(p().id)}>
@@ -1194,6 +1192,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           <DropdownMenu>
             <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent>
+              <Show when={props.store.aiEnabled}>
+                <DropdownMenuItem onSelect={() => { props.onClose(false); nextTask(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={14} /> Ask about this</DropdownMenuItem>
+              </Show>
               <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
             </DropdownMenuContent>
           </DropdownMenu>
