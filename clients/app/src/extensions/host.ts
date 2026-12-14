@@ -523,6 +523,17 @@ export class ExtensionHost extends EventTarget {
     return !!ext && approval.source === this.sourceOf(id) && effectiveScopes(ext.manifest, approval.choice).every((s) => approval.scopes.includes(s));
   }
 
+  // The member's approval of the extension, with its scope option, when it
+  // covers `manifest` from where it is installed, or would be from the
+  // current index; else null, and the person is asked.
+  approvalFor(manifest: Manifest): { choice?: string } | null {
+    const approval = this.approvals()?.[manifest.id];
+    if (!approval) return null;
+    const source = this.installed.has(manifest.id) ? this.sourceOf(manifest.id) : this.indexIsOfficial ? "official" : `index ${this.indexUrl}`;
+    if (approval.source !== source || !effectiveScopes(manifest, approval.choice).every((s) => approval.scopes.includes(s))) return null;
+    return approval.choice ? { choice: approval.choice } : {};
+  }
+
   // The scope option `choice` picks for the extension, or null for its default.
   // This device's own token says what it was minted with; before it has
   // one, the synced approval does.

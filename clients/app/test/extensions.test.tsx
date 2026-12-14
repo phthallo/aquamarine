@@ -27,6 +27,7 @@ import type { AiSuggestionRequest, CalendarEvent } from "../src/types";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
+import { installAndEnable } from "../src/screens/settings/extensions";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
@@ -613,9 +614,14 @@ describe("install, enable, disable, uninstall", () => {
     await again.load();
     for (let i = 0; i < 4; i++) await settle();
     expect(again.states()).toEqual([]);
+
+    // Installing it again by hand asks nothing the approval already covers.
+    await installAndEnable(again, (await again.index()).find((e) => e.id === "word-count")!);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(again.states()).toMatchObject([{ id: "word-count", enabled: true }]);
   });
 
-  const tamper = (url: string) => url.endsWith("/main.js")
+  const tamper =(url: string) => url.endsWith("/main.js")
     ? Promise.resolve(new Response('aquamarine.widgets.register({ kind: "count", name: "Word count", render: () => "" });'))
     : communityFetch(url);
   const wider = (url: string) => url.endsWith("/manifest.json")

@@ -94,8 +94,9 @@ async function approve(host: ExtensionHost, manifest: Manifest, title: string, a
   return await confirm(title, { body: asks(host, manifest.scopes), action }) ? {} : null;
 }
 
+// What the member already approved, such as on another device, isn't asked again.
 export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
-  const approved = await approve(host, manifest, `Enable ${manifest.name}?`, "Enable");
+  const approved = host.approvalFor(manifest) ?? await approve(host, manifest, `Enable ${manifest.name}?`, "Enable");
   if (approved) await attempt(() => host.enable(manifest.id, false, approved.choice));
 }
 
@@ -103,7 +104,7 @@ export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
 export async function installAndEnable(host: ExtensionHost, entry: IndexEntry) {
   let manifest: Manifest | undefined;
   if (!await attempt(async () => { manifest = await host.preview(entry); })) return;
-  const approved = await approve(host, manifest!, `Install ${manifest!.name}?`, "Install");
+  const approved = host.approvalFor(manifest!) ?? await approve(host, manifest!, `Install ${manifest!.name}?`, "Install");
   if (!approved) return;
   if (!await attempt(() => host.install(entry, manifest))) return;
   await attempt(() => host.enable(manifest!.id, false, approved.choice));
