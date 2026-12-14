@@ -291,7 +291,48 @@ function evenly(n: number, span: number, most: number) {
 // Places `graph` in a `width` × `height` box: the centre note in the middle,
 // first-step nodes on an arc on their side, second-step nodes on an outer
 // arc beside their parent. No two nodes or labels overlap.
+// With links on one side only, that side may take the room the other side
+// would have had. Either way, what is drawn is centred in the box.
 export function layoutLocal(graph: LocalGraph, width: number, height: number, orientation: Orientation = "across"): LocalLayout {
+  const across = orientation === "across";
+  const oneSided = new Set(graph.nodes.slice(1).map((n) => n.side)).size === 1;
+  for (const stretch of oneSided ? [2, 1.6, 1.3] : []) {
+    const layout = place(graph, across ? width * stretch : width, across ? height : height * stretch, orientation);
+    const box = drawnBox(layout.nodes);
+    if (box.right - box.left <= width && box.bottom - box.top <= height) return centred(layout, box, width, height);
+  }
+  const layout = place(graph, width, height, orientation);
+  return centred(layout, drawnBox(layout.nodes), width, height);
+}
+
+function drawnBox(nodes: PlacedNode[]) {
+  const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  for (const p of nodes) {
+    const parts = [{ left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r }, ...(p.label ? [labelBox(p.label)] : [])];
+    for (const b of parts) {
+      box.left = Math.min(box.left, b.left);
+      box.right = Math.max(box.right, b.right);
+      box.top = Math.min(box.top, b.top);
+      box.bottom = Math.max(box.bottom, b.bottom);
+    }
+  }
+  return box;
+}
+
+// Moves every node and label so `box` sits in the middle of the
+// `width` × `height` box. Edges hold the same node objects, so they follow.
+function centred(layout: LocalLayout, box: ReturnType<typeof drawnBox>, width: number, height: number): LocalLayout {
+  const dx = width / 2 - (box.left + box.right) / 2;
+  const dy = height / 2 - (box.top + box.bottom) / 2;
+  for (const p of layout.nodes) {
+    p.x += dx;
+    p.y += dy;
+    if (p.label) p.label = { ...p.label, x: p.label.x + dx, y: p.label.y + dy };
+  }
+  return { ...layout, width, height };
+}
+
+function place(graph: LocalGraph, width: number, height: number, orientation: Orientation): LocalLayout {
   const across = orientation === "across";
   // `u` runs from the centre out to one side, `v` along the arc.
   const uMax = (across ? width : height) / 2 - PAD;
