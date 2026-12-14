@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-The screen opens when the desktop app has a signed-in, chosen workspace and no saved folder path for it on this device: after sign-in, after creating a workspace, or after switching to one. It comes before onboarding, and the stage row at the top shows "Workspace". Buttons: "New folder", "Use existing folder", "Sign out". "New folder" is disabled until the workspace name is known.
+The screen opens when the desktop app has a signed-in, chosen workspace and no saved folder path for it on this device: after sign-in, after creating a workspace, or after switching to one. It comes before onboarding, and the stage row at the top shows "Workspace". Buttons: "New folder", "Use existing folder", "Sign out". After a switch from another workspace in the same session, the stage row is left out and "Back to <workspace>" replaces "Sign out". "New folder" is disabled until the workspace name is known.
 
 ### Ending at once
 
