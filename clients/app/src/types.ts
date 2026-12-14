@@ -402,13 +402,52 @@ export interface Account {
 }
 
 export interface Me {
-  user: { id: string; name: string; ai_enabled?: boolean };
+  user: {
+    id: string;
+    name: string;
+    ai_enabled?: boolean;
+    // Null until the person has answered the crash report question.
+    diagnostics_consent?: "granted" | "declined" | null;
+    // Only the app's own sessions are told; it opens Server stats.
+    operator?: boolean;
+  };
   account: Account;
   accounts: Account[];
   invitations?: { id: string; account_name: string }[];
   cursor: number;
   // Tag name to colour, for the tags not left gray.
   tag_colors?: Record<string, string>;
+}
+
+// GET /admin/stats. A breakdown count under `small_count` is null.
+export interface AdminStats {
+  small_count: number;
+  days: {
+    day: string;
+    signups: number;
+    workspaces: number;
+    onboarded: number;
+    daily_active: number;
+    active_by_platform: Record<string, number | null>;
+  }[];
+  signups: number;
+  weekly_active: number;
+  monthly_active: number;
+  retention_week_1: { cohort: number; retained: number } | null;
+  retention_week_4: { cohort: number; retained: number } | null;
+  sealed_workspaces: number;
+  consent: { granted: number; declined: number; unasked: number };
+}
+
+// An entry of GET /admin/crashes.
+export interface CrashGroup {
+  fingerprint: string;
+  error_name: string;
+  top_frame: { function: string; file: string; line: number; column: number } | null;
+  reports: number;
+  last_seen: string;
+  versions: string[];
+  platforms: string[];
 }
 
 // Onboarding state: the step last reached on any device, the preferences its

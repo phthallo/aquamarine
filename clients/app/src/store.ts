@@ -367,6 +367,15 @@ export class Store extends EventTarget {
     if (on) void this.ai.loadProposals();
     this.changed();
   }
+  // Per person: null until they answer the crash report question.
+  get diagnosticsConsent() { return this._me?.user?.diagnostics_consent ?? null; }
+  // True for the people who run this server, who may open Server stats.
+  get operator() { return !!this._me?.user?.operator; }
+  async setDiagnosticsConsent(consent: "granted" | "declined") {
+    const me = await this.api.setDiagnosticsConsent(consent);
+    if (this._me) this._me = { ...this._me, user: { ...this._me.user, diagnostics_consent: me.user.diagnostics_consent ?? consent } };
+    this.changed();
+  }
   ai = new AiSession(this);
   captureChat = new CaptureChat(this);
   attachments = new Attachments({
@@ -1559,6 +1568,12 @@ export class Store extends EventTarget {
     }
     // Not awaited: applying one may itself wait for a refresh.
     if (!this.error) void this.ai.applyWaiting();
+  }
+
+  // Whether this workspace's notes are end-to-end encrypted, as far as the
+  // keys loaded so far tell.
+  get pagesSealed() {
+    return !!loadedKeys(this)?.encrypted(CORE, "pages");
   }
 
   // Whether this device can encrypt a note right now, from the keys already

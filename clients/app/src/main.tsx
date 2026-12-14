@@ -14,7 +14,7 @@ import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
-import { watchErrors } from "./diagnostics";
+import { onError, watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchTrayStatus } from "./tray_status";
 import { watchMissingChunks } from "./chunks";
@@ -30,6 +30,33 @@ const launcher = inTauri() && (await import("@tauri-apps/api/window")).getCurren
 const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount(), ownOutbox: launcher });
 if (launcher) await bootLauncher(store);
 else await bootApp(store);
+
+// Crash reports, for a person who agreed: what earlier runs kept is sent
+// once the person is known, then this run's panics and errors are kept for
+// the next start. Loaded apart so the app does not wait for its WebAssembly.
+async function startCrashReports(store: Store) {
+  const [crashes, queue] = await Promise.all([import("./crash_report"), import("./crash_queue")]);
+  const earlier = new Set(queue.crashReports().waiting.map((r) => r.id));
+  crashes.watchCrashes({ consent: () => store.diagnosticsConsent, pagesSealed: () => store.pagesSealed });
+  onError(crashes.capture);
+  const panics = await crashes.pendingPanics();
+  const ready = () => store.signedIn && store.hasWorkspace && store.me != null;
+  if (!ready()) await new Promise<void>((resolve) => { const stop = store.subscribe(() => { if (ready()) { stop(); resolve(); } }); });
+  // Turned off on another device: nothing kept here is sent.
+  if (store.diagnosticsConsent !== "granted") queue.clearWaiting();
+  // Someone who never saw onboarding (invited to a workspace, or skipped
+  // it) is asked once on this device, at the edge of the screen.
+  const asked = `aquamarine.crash-question-shown.${store.me?.user.id}`;
+  if (store.diagnosticsConsent == null && !store.needsOnboarding && !localStorage.getItem(asked)) {
+    localStorage.setItem(asked, "1");
+    note(`${queue.CRASH_QUESTION}? It's off until you turn it on.`, "", {
+      label: "Open settings",
+      run: () => { window.location.hash = "#/settings/about/diagnostics"; }
+    });
+  }
+  await crashes.sendWaiting((report) => store.api.sendCrashReport(report), earlier);
+  crashes.keepPanics(panics);
+}
 
 async function bootLauncher(store: Store) {
   const { Launcher, launcherTab, tauriBridge } = await import("./screens/launcher");
@@ -76,6 +103,7 @@ async function bootApp(store: Store) {
   watchReminders(store);
   if (store.signedIn && store.hasWorkspace) extensions.load();
   watchTrayStatus(store);
+  void startCrashReports(store);
 
   if (!inTauri()) adoptPathRoute();
   render(() => <App store={store} />, document.getElementById("app")!);

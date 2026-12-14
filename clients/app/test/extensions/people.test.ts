@@ -13,7 +13,7 @@ import { connectFrame, inlineFrame } from "../../src/extensions/frame_host";
 import { fillHostParts, prepareHtml } from "../../src/extensions/enhance";
 import { sanitizeView } from "../../src/extensions/view";
 
-vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));

@@ -2374,6 +2374,22 @@ Unit tests in `routes/rates.rs` read the ECB file.
 
 - [x] GET /api/v1/rates (`{ base: "EUR", date, rates }`: units of each currency per euro, `EUR` at 1, on `date`; `date` null and `rates` empty when the ECB was never reached; scoped tokens get 403)
 
+### Unit 30: Server stats and crash reports (new in Rust)
+
+Cases: `diagnostics/admin-hidden-from-other-people`,
+`diagnostics/consent-set-by-the-app-only`,
+`diagnostics/crash-reports-need-consent`,
+`diagnostics/crash-reports-are-scrubbed`. The contract server has no
+operators, so the operator answers are covered by unit tests in
+`routes/admin.rs` only. `PATCH /me` takes `diagnostics_consent`
+(`granted` or `declined`) from an app session only, and `GET /me` answers it
+with `operator`. See `docs/privacy-model.md`, section 5.
+
+- [x] GET /api/v1/admin/stats?days= (operators only, 404 otherwise; scoped tokens get 403; `no-store`)
+- [x] GET /api/v1/admin/crashes (crash groups of the last 30 days, by fingerprint)
+- [x] GET /api/v1/admin/crashes/:fingerprint (the newest report of a group)
+- [x] POST /api/v1/diagnostics/crash_reports (app session with consent `granted`; at most 16 KB and 20 an hour per session; 204)
+
 ## Not yet covered by contract cases
 
 ### Crypto

@@ -10,6 +10,10 @@ import {
   type Failure, type ServerVersion
 } from "../../diagnostics";
 import { Row } from "./row";
+import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
+import {
+  clearWaiting, CRASH_HINT, CRASH_QUESTION, crashReports, deleteWaiting, onCrashReports, type CrashReport
+} from "../../crash_queue";
 import { unencrypted, UNENCRYPTED } from "../../api";
 
 export function reportFor(store: Store, server: ServerVersion | null) {
@@ -99,6 +103,11 @@ export function About(props: { store: Store }) {
         <Row label="Server">
           <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
         </Row>
+        <Show when={store().operator}>
+          <Row label="Server stats" hint="Sign-ups, active people and crash reports for this server.">
+            <Button size="sm" variant="outline" onClick={() => { window.location.hash = "#/server-stats"; }}>Open</Button>
+          </Row>
+        </Show>
         <Row label="Bugs" hint={bugHint()}>
           <Button size="sm" variant="outline" onClick={reportBug}>Report a bug</Button>
         </Row>
@@ -121,6 +130,54 @@ export function About(props: { store: Store }) {
   );
 }
 
+function ReportLine(props: { report: CrashReport; onDelete?: () => void }) {
+  const top = () => props.report.frames[0];
+  return (
+    <li>
+      <details>
+        <summary>{props.report.error_name}<Show when={top()}><span class="id"> {top()!.file}:{top()!.line}</span></Show></summary>
+        <pre>{JSON.stringify(props.report, null, 2)}</pre>
+      </details>
+      <Show when={props.onDelete}>
+        <Button size="sm" variant="ghost" onClick={props.onDelete}>Delete</Button>
+      </Show>
+    </li>
+  );
+}
+
+// The crash report setting, and every report kept on this device exactly
+// as it will be or was sent.
+function CrashReports(props: { store: Store }) {
+  const store = useStore(props.store);
+  const [kept, setKept] = createSignal(crashReports());
+  onCleanup(onCrashReports(() => setKept(crashReports())));
+  async function toggle(on: boolean) {
+    if (!on) clearWaiting();
+    await attempt(() => props.store.setDiagnosticsConsent(on ? "granted" : "declined"));
+  }
+  return (
+    <>
+      <Row label={CRASH_QUESTION} hint={CRASH_HINT}>
+        <Switch checked={store().diagnosticsConsent === "granted"} onChange={toggle}>
+          <SwitchControl size="sm" label={CRASH_QUESTION}><SwitchThumb /></SwitchControl>
+        </Switch>
+      </Row>
+      <Show when={kept().waiting.length}>
+        <Row label="Waiting to send" hint="Sent the next time the app starts." />
+        <ol class="failure-log">
+          <For each={kept().waiting}>{(r) => <ReportLine report={r} onDelete={() => deleteWaiting(r.id)} />}</For>
+        </ol>
+      </Show>
+      <Show when={kept().sent.length}>
+        <Row label="Sent reports" />
+        <ol class="failure-log">
+          <For each={[...kept().sent].reverse()}>{(r) => <ReportLine report={r} />}</For>
+        </ol>
+      </Show>
+    </>
+  );
+}
+
 // What to send with a bug report, on the Developer tab.
 export function Diagnostics(props: { store: Store }) {
   const [failures, setFailures] = createSignal(recentFailures());
@@ -128,6 +185,7 @@ export function Diagnostics(props: { store: Store }) {
   return (
     <div class="group about">
       <h2>Diagnostics</h2>
+      <CrashReports store={props.store} />
       <Row label="Copy diagnostics" hint="Versions, workspace id, connection and recent failures. No tokens, emails or note text.">
         <Button size="sm" variant="outline" onClick={() => copyDiagnostics(props.store, serverVersion() ?? undefined)}>Copy</Button>
       </Row>
