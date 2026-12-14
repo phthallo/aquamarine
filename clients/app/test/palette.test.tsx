@@ -4,6 +4,7 @@ import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
+import { finishTask } from "../src/notify";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const palette = () => document.querySelector<HTMLElement>(".palette");
@@ -134,6 +135,46 @@ describe("command palette", () => {
     expect(store.pages.get("p1")!.archived_at).toBeTruthy();
     expect(location.hash).toBe("#/pages");
   });
+
+  it("closes a tab, reopens the closed one, and splits the open note into a pane on the right", async () => {
+    await boot({ pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    await openPage("p1");
+    const tabs = () => [...document.querySelectorAll(".tab-list [role=tab]")].map((t) => t.textContent?.trim());
+    await run("new tab");
+    await run("close tab");
+    await run("close tab");
+    expect(tabs()).toEqual(["Today"]);
+
+    await run("reopen closed tab");
+    expect(tabs()).toEqual(["Today", "Home"]);
+    await waitFor(() => expect(location.hash).toBe("#/page/p1"));
+    await run("reopen closed tab");
+    expect(tabs()).toEqual(["Today", "Home", "Today"]);
+    await run("reopen closed tab");
+    expect(document.getElementById("note")!.textContent).toContain("No closed tab to reopen");
+
+    await run("close tab");
+    await waitFor(() => expect(location.hash).toBe("#/page/p1"));
+    await run("split right");
+    await waitFor(() => expect(document.querySelector(".workspace .leaf:not(.main-leaf)")?.textContent).toContain("Home"));
+    expect(tabs()).toEqual(["Today"]);
+  });
+
+  it("undoes and redoes the last change", async () => {
+    const { store } = await boot({ tasks: [{ id: "t1", title: "Water the plants", status: "inbox", position: 1, tags: [] }] });
+    await finishTask(store, "t1");
+    expect(store.tasks.get("t1")!.status).toBe("done");
+    await run("undo");
+    await waitFor(() => expect(store.tasks.get("t1")!.status).not.toBe("done"));
+    await run("redo");
+    await waitFor(() => expect(store.tasks.get("t1")!.status).toBe("done"));
+  });
+
+  it("puts focus in a note's body when the note is opened from it", async () => {
+    await boot({ pages: [{ id: "p1", title: "Home", body: "Hello", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    await run("Home");
+    await waitFor(() => expect(document.activeElement?.closest(".rich-host .ProseMirror")).not.toBeNull(), { timeout: SLOW });
+  }, SLOW * 2);
 
   it("starts focus on the task under way until the end time set for it", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

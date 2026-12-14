@@ -43,7 +43,7 @@ act
   ask one question.
 
 memory
-- <memory> is the note titled "memory": your long-term memory across chats.
+- <memory> is the note titled "Memory": your long-term memory across chats.
 - when i state a lasting preference, fact or decision, propose one
   notes_update to it. rewrite the matching line, don't append. keep it under
   40 lines.

@@ -216,6 +216,30 @@ describe("AI layouts", () => {
     store.stop();
   });
 
+  it("beside changes: a card folds to its head on another screen, so it covers nothing there, and opens again back on its own screen or on Show", async () => {
+    const { store } = await open("anchored", "inbox", { pages: [{ id: "p1", title: "Plans", body: "Hello", updated_at: "2026-11-01T10:00:00Z" }] });
+    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "what's on this week?");
+    await wait(400);
+    const card = () => document.querySelector<HTMLElement>(".ai-card")!;
+    expect(card().hasAttribute("data-folded")).toBe(false);
+
+    location.hash = "#/page/p1";
+    await wait(50);
+    expect(card().hasAttribute("data-folded")).toBe(true);
+    expect(card().querySelector(".ai-card-head .ctx")!.textContent).toBe("what's on this week?");
+
+    location.hash = "#/inbox";
+    await wait(50);
+    expect(card().hasAttribute("data-folded")).toBe(false);
+
+    location.hash = "#/page/p1";
+    await wait(50);
+    button(card(), "Show the conversation").click();
+    await wait();
+    expect(card().hasAttribute("data-folded")).toBe(false);
+    store.stop();
+  });
+
   it("beside changes: dragging + onto a calendar day starts a thread about that day, a click or a wobble does not, an untouched card survives the next one, and a card's + branches from it", async () => {
     const { store, runs } = await open("anchored", "calendar");
     const day = content().querySelector<HTMLElement>("[data-date]")!;

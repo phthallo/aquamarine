@@ -158,6 +158,44 @@ describe("right-clicking in the shell", () => {
   });
 });
 
+const key = (el: Element, k: string) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+const check = (root: ParentNode, id: string) => root.querySelector<HTMLButtonElement>(`[data-task-id="${id}"] .check-btn`);
+
+describe("keyboard focus in the shell", () => {
+  it("goes back to the row after its menu, opened from the keyboard, closes with Escape", async () => {
+    const { root, dispose } = await shell("#/tasks/list");
+    const title = () => root.querySelector<HTMLElement>('[data-task-id="a"] .open-task')!;
+    title().focus();
+    // The menu key sends a contextmenu event with no pointer position.
+    title().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.activeElement?.closest("[role=menu]")).not.toBeNull());
+    key(document.activeElement!, "Escape");
+    await vi.waitFor(() => expect(document.querySelector("[role=menu]")).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(title()));
+    dispose();
+  });
+
+  it("keeps focus in the list after a tick from the keyboard and its Undo, and says the undo", async () => {
+    const { store, root, dispose } = await shell("#/tasks/list");
+    check(root, "a")!.focus();
+    // A click with no pointer, as Space or Enter gives.
+    check(root, "a")!.click();
+    await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("done"));
+    // The row is drawn again in the Done group; focus stays on its tick.
+    await vi.waitFor(() => expect(document.activeElement).toBe(check(root, "a")));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Reopen ‘Water the plants’");
+
+    const undo = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!;
+    undo.focus();
+    undo.click();
+    await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("inbox"));
+    await vi.waitFor(() => expect(document.getElementById("note-live")?.textContent).toBe("Undone: Task done"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(check(root, "a")));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Mark ‘Water the plants’ done");
+    dispose();
+  });
+});
+
 describe("right-clicking in an extension view", () => {
   it("hands the app the record under the pointer, and nothing elsewhere", () => {
     const root = document.createElement("div");

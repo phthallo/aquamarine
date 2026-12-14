@@ -98,7 +98,7 @@ struct Person {
 const MEMORY_TITLE: &str = "memory";
 
 pub(crate) const MEMORY_REFUSED: &str =
-    "The note titled \"memory\" is the owner's own: this workflow never changes it.";
+    "The note titled \"Memory\" is the owner's own: this workflow never changes it.";
 
 /// Whether `title` names the memory note, as the Personal extension finds it.
 pub(crate) fn is_memory(title: &str) -> bool {

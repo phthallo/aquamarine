@@ -245,6 +245,7 @@ function SuggestionKinds(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Suggestion kinds</h2>
+      <p class="group-hint">Set per device.</p>
       <For each={POLICY_KINDS}>{(kind) => (
         <Row label={KIND_LABEL[kind]}>
           <Segmented label={`${KIND_LABEL[kind]} suggestions`} options={AUTONOMY} value={autonomy()[kind]} onChange={(value) => choose(kind, value)} />

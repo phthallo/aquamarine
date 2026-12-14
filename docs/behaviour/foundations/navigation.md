@@ -58,7 +58,7 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Settings | `settings`, `settings/<tab>` | Sidebar, palette |
 | An extension view | `ext/...` | Sidebar, palette |
 
-Older routes still open the screen that replaced them: `inbox` opens Lists filtered to the status "Unscheduled", `projects` opens Lists, `project/<id>` opens Lists filtered to that project, `report` and `notifications` open Today. There is no separate Unscheduled or Projects screen; they are part of Lists, where projects are listed and edited ([projects](../tasks/projects.md)). An unknown route opens Today. The sidebar's "Unscheduled" link, when shown, opens Lists filtered to unscheduled tasks.
+Older routes still open the screen that replaced them: `inbox` opens Lists filtered to the status "Unscheduled", `projects` opens Lists, `project/<id>` opens Lists filtered to that project, `report` and `notifications` open Today. There is no separate Unscheduled or Projects screen; they are part of Lists, where projects are listed and edited ([projects](../tasks/projects.md)). An unknown route, such as `lists`, opens Today, and the address and the tab change to Today too. The sidebar's "Unscheduled" link, when shown, opens Lists filtered to unscheduled tasks.
 
 In the web app the route shows in the address bar after `#/`, so a route can be bookmarked and the browser's Back and Forward move between routes in the current tab. The desktop app has no address bar.
 

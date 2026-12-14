@@ -6,7 +6,7 @@ The "Tags" tab of Settings, in the "Workspace" group, lists every tag in the wor
 
 Tag changes made here go straight to the server and wait for its answer; they are not queued. The colour shows on tag chips everywhere once the server accepts.
 
-Each row has a name field (at most 40 characters), a line "N uses" or "1 use", seven colour swatches ("Gray", "Blue", "Teal", "Green", "Amber", "Rose", "Violet") and a "Delete" button. With no tags the tab says "No tags yet. Type #name in a task or page to add one."
+Each row has a name field (at most 40 characters), a line "N uses" or "1 use", seven colour swatches ("Gray", "Blue", "Teal", "Green", "Amber", "Rose", "Violet") and a "Delete" button. With no tags the tab says "No tags yet. Type #name in a task or note to add one."
 
 ## The simple case
 
