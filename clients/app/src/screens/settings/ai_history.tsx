@@ -95,7 +95,7 @@ export function AiHistory(props: { store: Store }) {
         )}</For>
         {paging.pager("Conversations")}
       </Show>
-      <p class="hint">Workflow runs are listed under each workflow, in <a href="#/settings/models-and-tools/workflows">Workflows</a>.</p>
+      <p class="hint">Workflow runs are listed under each workflow, in <a href="#/settings/workflows">Workflows</a>.</p>
     </div>
   );
 }

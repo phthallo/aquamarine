@@ -272,12 +272,17 @@ describe("AI", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     const assistant = await openTab(store, "behaviour");
+    // The journal sweep runs the model, so it waits for "Use AI".
+    const sweep = () => assistant.querySelector("#pref-journal_sweep")!;
+    expect(sweep().matches(":disabled")).toBe(true);
     fireEvent.change(assistant.querySelector<HTMLInputElement>('[aria-label="Use AI"]')!, { target: { checked: true } });
     await wait();
     expect(store.aiEnabled).toBe(true);
+    expect(sweep().matches(":disabled")).toBe(false);
     assistant.remove();
 
     const el = await openTab(store, "models-and-tools/mcp-servers");
+    expect([...el.querySelectorAll("a")].find((a) => a.textContent === "MCP clients")?.getAttribute("href")).toBe("#/settings/sign-in-and-devices/mcp-clients");
     fireEvent.click(button(el, "Add MCP server"));
     const form = el.querySelector<HTMLFormElement>("form:has(#ai-server-name)")!;
     fireEvent.input(form.querySelector("#ai-server-name")!, { target: { value: "Notion" } });

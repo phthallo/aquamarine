@@ -76,8 +76,8 @@ While the window runs, a second click on the same note opens it in a new tab and
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Ctrl, Cmd, Shift or Alt on a note click | Opens at once in the current tab. | No effect. |
-| Double click on a note, preference on (default) | Opens in a new tab. | No effect. |
-| Double click on a note, preference off | The first click opens it; the second starts a rename. | No effect. |
+| Double click on a note, preference on | Opens in a new tab. | No effect. |
+| Double click on a note, preference off (default) | The first click opens it; the second starts a rename. | No effect. |
 | Double click on a folder or section | Opens and closes it again, then starts a rename. | No effect. |
 | Middle click on a note | Follows the system default for a link. Not confirmed. | No effect. |
 | Right click | Opens the menu. Never starts a drag. | No effect. |

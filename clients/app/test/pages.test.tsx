@@ -1218,19 +1218,21 @@ describe("pages tree", () => {
     const row = () => q<HTMLElement>(screen.el, ".tree-row.note");
     const editing = () => screen.el.querySelector(".page-tree input");
 
+    // Off by default, so a double click renames.
+    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    expect(editing()).not.toBeNull();
+    editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(editing()).toBeNull();
+
+    await store.updatePreferences({ double_click_new_tab: true });
     row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     expect(editing()).toBeNull();
     row().dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
     expect(editing()).not.toBeNull();
     editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(editing()).toBeNull();
-
-    await store.updatePreferences({ double_click_new_tab: false });
-    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
-    expect(editing()).not.toBeNull();
-    editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
     // A locked note's title can't be sealed without its body.
+    await store.updatePreferences({ double_click_new_tab: false });
     store.pages.set("n2", { ...store.pages.get("n2")!, locked: true });
     store.changed();
     await wait(0);

@@ -2215,7 +2215,7 @@ describe("extension tabs", () => {
       expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"], false]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
-    expect(opened).toEqual([`settings/models-and-tools?workflow=${workflow.id}`]);
+    expect(opened).toEqual([`settings/workflows?workflow=${workflow.id}`]);
     Object.assign(workflow, { waiting: 0 });
 
     // A device workflow's run is driven here and reads the notes changed since its last successful run.

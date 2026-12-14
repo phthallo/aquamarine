@@ -699,7 +699,7 @@ export class Vault extends EventTarget {
   private alert(index: Index) {
     if (this.alerted || !index.notices?.length) return;
     this.alerted = true;
-    note("Some files in the workspace folder weren't synced.", "warning", { label: "Show", run: () => { location.hash = "#/settings/members-and-folder"; } });
+    note("Some files in the workspace folder weren't synced.", "warning", { label: "Show", run: () => { location.hash = "#/settings/workspace"; } });
   }
 
   async act(kind: NoticeKind) {

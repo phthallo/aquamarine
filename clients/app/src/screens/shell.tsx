@@ -765,7 +765,7 @@ export function Shell(props: { store: Store }) {
       )}</For>
       <div class="workspace-actions">
         <button type="button" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}><Plus size={14} aria-hidden="true" />New workspace…</button>
-        <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Members and folder")}`); }}><Settings size={14} aria-hidden="true" />Workspace settings</button>
+        <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Workspace")}`); }}><Settings size={14} aria-hidden="true" />Workspace settings</button>
         <Show when={store().manager && !store().offline}>
           <button type="button" onClick={() => { setMenuOpen(false); renameWorkspace(s); }}><Pencil size={14} aria-hidden="true" />Rename workspace…</button>
         </Show>

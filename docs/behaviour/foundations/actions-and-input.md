@@ -31,7 +31,7 @@ stateDiagram-v2
 
 **Clicks that open.** A click on something that opens a screen (a note in the tree, a task list entry in the sidebar, a search result) is one of three things:
 
-- With "Double-click opens in a new tab" on (the default), a plain left click waits for the double-click window, 225 ms by default, and then opens the target in the current tab. A second click on the same target inside the window opens it in a new tab instead, and the current tab does not change.
+- With "Double-click opens in a new tab" on (off by default), a plain left click waits for the double-click window, 225 ms by default, and then opens the target in the current tab. A second click on the same target inside the window opens it in a new tab instead, and the current tab does not change.
 - With that preference off, a click opens at once in the current tab, and a double click is free for the feature's own use (for example renaming a page).
 - These clicks open at once, with no wait: a click with Ctrl, Cmd, Shift or Alt held; a click made by the keyboard (Enter or Space on a focused link or button); a click inside a menu, dialog, list box or editable text.
 

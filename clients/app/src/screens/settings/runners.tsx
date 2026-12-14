@@ -123,7 +123,7 @@ export function Runners(props: { store: Store }) {
         </Row>
       )}</SettingsList>
       <Show when={whole()} fallback={
-        <Show when={!whole.loading}><p class="muted">Add a runner from the desktop app on a computer that holds your whole account key.</p></Show>
+        <Show when={!whole.loading}><p class="hint">Add a runner from the desktop app on a computer that holds your whole account key.</p></Show>
       }>
         <div class="row add"><Button size="sm" variant="outline" onClick={() => setOpen(true)}>Add a runner</Button></div>
       </Show>

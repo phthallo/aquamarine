@@ -257,6 +257,7 @@ export function McpAccess(props: { store: Store }) {
     <>
       <div class="group">
         <h2>MCP clients</h2>
+        <p class="group-hint">Apps that reach this workspace. The servers your AI calls are under <a href="#/settings/models-and-tools/mcp-servers">MCP servers</a>.</p>
         <Row label="Server address" hint="Give an MCP client this address and a device token." block>
           <Secret value={address()} />
         </Row>
