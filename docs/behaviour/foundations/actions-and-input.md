@@ -132,7 +132,7 @@ The user is left with the screen as it was before the action, except for whateve
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** "Double-click opens in a new tab" (default on) and "Double-click speed" (default 225 ms, 150 to 800 ms) change click behaviour as above.
+**Preferences.** "Double-click opens in a new tab" (default on) and "Double-click speed" (default 225 ms, 150 to 800 ms) change click behaviour as above. On a phone (a touch screen at most 720 px wide) both are hidden in Settings and a tap opens at once.
 
 ## Edge cases
 

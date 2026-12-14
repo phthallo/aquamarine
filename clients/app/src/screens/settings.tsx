@@ -1,7 +1,7 @@
 import { createEffect, createResource, createSignal, For, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
-import { useTileSize } from "~/ui/responsive";
+import { TOUCH_PHONE, useMedia, useTileSize } from "~/ui/responsive";
 import { NARROW } from "./workspace";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -134,6 +134,7 @@ export async function confirmSignOut(store: Store) {
 
 function General(props: { store: Store }) {
   const store = useStore(props.store);
+  const touchPhone = useMedia(TOUCH_PHONE);
   return (
     <div class="group">
       <PrefRow store={props.store} name="start_page" />
@@ -148,14 +149,16 @@ function General(props: { store: Store }) {
         </Row>
         <PrefRow store={props.store} name="week_start" />
       </ManagersOnly>
-      <Row label="Double-click opens in a new tab" for="pref-double_click_new_tab" hint="A single click then waits a moment before it opens.">
-        <div class="row">
-          <Show when={store().preferences.double_click_new_tab === true}>
-            <Pref store={props.store} name="double_click_ms" label="Double-click speed" />
-          </Show>
-          <Pref store={props.store} name="double_click_new_tab" />
-        </div>
-      </Row>
+      <Show when={!touchPhone()}>
+        <Row label="Double-click opens in a new tab" for="pref-double_click_new_tab" hint="A single click then waits a moment before it opens.">
+          <div class="row">
+            <Show when={store().preferences.double_click_new_tab === true}>
+              <Pref store={props.store} name="double_click_ms" label="Double-click speed" />
+            </Show>
+            <Pref store={props.store} name="double_click_new_tab" />
+          </div>
+        </Row>
+      </Show>
       <StartOnLogin />
       <LauncherKey />
     </div>
@@ -530,6 +533,7 @@ function SectionPanel(props: { store: Store; extension?: string | undefined; wor
 
 function SectionBody(props: { store: Store; extension?: string | undefined }) {
   const store = useStore(props.store);
+  const touchPhone = useMedia(TOUCH_PHONE);
   return (
     <Switch>
       <Match when={tab() === "General"}><General store={props.store} /></Match>
@@ -537,8 +541,10 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
         <div class="group">
           <PrefRow store={props.store} name="font" />
           <PrefRow store={props.store} name="density" />
-          <PrefRow store={props.store} name="panels" />
-          <PrefRow store={props.store} name="widget_placement" />
+          <Show when={!touchPhone()}>
+            <PrefRow store={props.store} name="panels" />
+            <PrefRow store={props.store} name="widget_placement" />
+          </Show>
         </div>
         <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} part="presets" /></div>
         <SubpageLinks title="Customise" />
