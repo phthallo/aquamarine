@@ -176,7 +176,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   });
 
   props.suggestRef?.(suggestions.openAtCaret);
-  const options = { placeholder: "Start writing", plugins: [richSuggestions(suggestions.hooks), slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } })] };
+  const options = { placeholder: "Start writing", exists: (title: string) => props.exists(title), plugins: [richSuggestions(suggestions.hooks), slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } })] };
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;

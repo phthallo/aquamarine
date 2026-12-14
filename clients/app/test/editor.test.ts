@@ -170,6 +170,34 @@ describe("rich editor Markdown", () => {
     view.destroy();
   });
 
+  it.each([
+    // [case, link, label shown, missing]
+    ["a daily note by its title", "[2026-11-30](2026-11-30.md)", "30 Nov", false],
+    ["a daily note in a folder", "[2026-11-30](Daily/2026-11-30.md)", "30 Nov", false],
+    ["a daily note with its own words", "[the move](2026-11-30.md)", null, false],
+    ["a missing daily note", "[2026-12-01](2026-12-01.md)", "1 Dec", true],
+    ["a missing note", "[someday](Someday%20maybe.md)", null, true],
+    ["an existing note", "[kit](Lists/Packing%20list.md)", null, false],
+    ["a web page", "[2026-11-30](https://x.test/2026-11-30.md)", null, false]
+  ])("shows a Markdown link to %s as a wikilink would, until the cursor enters it", (_, link, label, missing) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 12));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const notes = new Set(["2026-11-30", "packing list"]);
+    const source = `See ${link} and [[Gone]] here\n`;
+    const parsed = fromMarkdown(source);
+    const exists = (t: string) => notes.has(t.toLowerCase());
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "", exists }) });
+    const shown = view.dom.querySelector("a .url-label");
+    expect(shown?.textContent ?? null).toBe(label);
+    expect(view.dom.querySelectorAll(".note-link.missing").length > 0).toBe(missing);
+    expect(view.dom.querySelector(".wikilink.missing")?.textContent).toBe("Gone");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "See").to + 2)));
+    expect(view.dom.querySelector(".url-label")).toBeNull();
+    expect(toMarkdown(view.state.doc, parsed)).toBe(source);
+    view.destroy();
+  });
+
   it("does not escape callout or wikilink brackets in edited text", () => {
     const out = format("[!note] tip and [[Page]]\n", "tip", "bold");
     expect(out).toBe("[!note] **tip** and [[Page]]\n");
