@@ -110,6 +110,16 @@ describe("right-clicking in the shell", () => {
     dispose();
   });
 
+  it("opens a note row's menu from its ⋯ button without opening the note", async () => {
+    const { root, dispose } = await shell("#/today");
+    const button = root.querySelector<HTMLElement>('.page-tree [aria-label="Plans actions"]')!;
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    await wait(400);
+    expect(location.hash).toBe("#/today");
+    expect(items().some((t) => t?.startsWith("Rename"))).toBe(true);
+    dispose();
+  });
+
   it.each([
     ["a text field", () => { const el = document.createElement("input"); el.dataset.ref = "task:a"; return el; }],
     ["a link to another site", () => { const el = document.createElement("a"); el.href = "https://example.com"; el.dataset.date = "2026-12-14"; return el; }]
