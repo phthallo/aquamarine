@@ -16,7 +16,7 @@ import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type Decid
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { note as notify } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
-import { todoLines } from "../todo_lines";
+import { checklistOf, todoLines } from "../todo_lines";
 import { derivedFields, properties } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
@@ -480,11 +480,11 @@ type Placed =
 // person did it. `kind` is counted as kept or undone; null when the person
 // did it and it was counted then. `linked` is the record a link went to and
 // the entries it then linked, which undo takes back. Records Auto made share
-// one line: those under one lead-in or heading (`lead`), else those made in
-// one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; pass?: number }
+// one line: those under one lead-in or heading (`lead`), else those from one
+// checklist (`list`, its first line), else those made in one frame (`pass`).
+interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; list?: number; pass?: number }
 type Undoable = Pick<Auto, "link" | "linked">;
-const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.pass != null ? `pass|${a.pass}` : null);
+const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
 const MADE_PLACE: Record<Made["type"], string> = { task: "Lists", event: "Calendar", note: "Notes", person: "People" };
 
 // "Added 3 tasks", "Added 2 tasks and 1 event".
@@ -595,7 +595,7 @@ function localKind(s: Shown, block: Block | undefined, blocks: Block[], places: 
 
 // A task Auto makes from a day the device found, the words its link
 // replaces, the people it is with and the lead-in it sits under.
-interface LocalAuto { id: string; v: Shown; block: Block; title: string; fields: Fields; words: { from: number; to: number; text: string }; who: string[]; lead: number | null }
+interface LocalAuto { id: string; v: Shown; block: Block; title: string; fields: Fields; words: { from: number; to: number; text: string }; who: string[]; lead: number | null; list: number | null }
 
 // What the server's label calls a blank field ("due ___"), as the device's
 // plan says it.
@@ -1367,7 +1367,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // in; an earlier Auto in that frame may change the note before it runs.
   function autoPlan(item: AiShown) {
     const record = item.suggestion.kind === "task" || item.suggestion.kind === "event";
-    return { fields: taskFields(item), who: record ? whoNear(item.from).map((w) => w.ref) : [], lead: record ? leadOf(blocks.indexOf(item.block)) : null };
+    const i = blocks.indexOf(item.block);
+    return { fields: taskFields(item), who: record ? whoNear(item.from).map((w) => w.ref) : [], lead: record ? leadOf(i) : null, list: record ? checklistOf(blocks, i) : null };
   }
 
   async function applyAuto(item: AiShown, block: number, same: SameTarget | null, plan: ReturnType<typeof autoPlan>, pass: number) {
@@ -1398,8 +1399,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (made.type === "note") link = linkOver(item, linkFor({ kind: "note", id: made.id, title: sug.fields.title }, item.text));
     }
     const lead = same ? null : plan.lead;
+    const list = same ? null : plan.list;
     const record = made?.type === "task" || made?.type === "event";
-    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : record ? { pass } : {}) };
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : list != null ? { list } : record ? { pass } : {}) };
     autos.push(entry);
     edit.refresh();
     if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
@@ -1420,7 +1422,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (same && linkWins("task", p, same.p)) return null;
     const [start, end] = titleBounds(block.text, v.from - block.from, v.to - block.from);
     const fields: Fields = { title, due_on: when.date, ...(when.time ? { scheduled_at: `${when.date}T${when.time}` } : {}) };
-    return { id, v, block, title, fields, words: { from: block.from + start, to: block.from + end, text: block.text.slice(start, end) }, who: whoNear(v.from).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)) };
+    return { id, v, block, title, fields, words: { from: block.from + start, to: block.from + end, text: block.text.slice(start, end) }, who: whoNear(v.from).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)), list: checklistOf(blocks, blocks.indexOf(block)) };
   }
 
   async function applyLocal(a: LocalAuto, block: number, pass: number) {
@@ -1428,7 +1430,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!s) return;
     const made = await s.make("task", a.fields, a.who).catch(() => null);
     if (!made) return;
-    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : { pass }) };
+    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : a.list != null ? { list: a.list } : { pass }) };
     autos.push(entry);
     edit.refresh();
     await linkMade(s, made, a.title, a.words, entry);
