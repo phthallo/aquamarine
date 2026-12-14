@@ -103,7 +103,14 @@ describe("settings sections", () => {
     // The menu's item runs once the menu has closed, which jsdom never
     // reports, so after the 400 ms fallback in ui/menu-defer. An earlier
     // menu stays in the document for the same reason; the open one is last.
+    // Run now and Stop are buttons on the row; the rest are in its menu.
     const pick = async (name: string, item: string) => {
+      const onRow = [...rowOf(el, name).querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === item);
+      if (onRow) {
+        onRow.click();
+        await wait(450);
+        return;
+      }
       const trigger = el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!;
       trigger.focus();
       trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -1012,7 +1019,7 @@ describe("settings sections", () => {
       await answer("Keep running");
       expect(patches()).toEqual([]);
       // The menu just used stays in the document under jsdom.
-      expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Run now", "Edit", "Pause"]);
+      expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Edit", "Pause"]);
       await answer("Pause");
       expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ enabled: false }]);
     } finally {
@@ -1095,10 +1102,10 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const running = { id: "r1", status: "running", at: new Date().toISOString(), error: null, waiting: 0 };
-      const { server, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", last_run: running }] });
+      const { server, el, pick, hint } = await workflows({ workflows: [{ ...saved, id: "s1", name: "Long", last_run: running }] });
       const sent = (path: string) => server.state.requests.filter((r) => r.method === "POST" && r.path === path);
 
-      await pick("Long", "Run now");
+      expect([...rowOf(el, "Long").querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Run now");
       expect(sent("/workflows/s1/run")).toEqual([]);
 
       await pick("Long", "Stop");
@@ -1107,6 +1114,24 @@ describe("settings sections", () => {
 
       await pick("Long", "Run now");
       expect(sent("/workflows/s1/run")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers examples while there are no workflows, and fills the form from the one picked", async () => {
+    vi.useFakeTimers();
+    try {
+      const { el, wait, form, field, inCard } = await workflows({ workflows: [] });
+      const examples = () => [...el.querySelectorAll<HTMLButtonElement>(".workflow-examples button")];
+      expect(examples().map((b) => b.textContent)).toEqual(["Morning list", "Friday review", "Sort new tasks"]);
+      examples()[0].click();
+      await wait();
+      expect(field("Name").value).toBe("Morning list");
+      expect(field<HTMLTextAreaElement>("Instructions").value).toBe("List today's tasks and events in today's daily note.");
+      expect(inCard("Start 1", "Start").value).toBe("schedule");
+      expect(form().querySelector<HTMLInputElement>("input[type=time]")!.value).toBe("07:00");
+      expect(examples()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
