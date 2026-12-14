@@ -109,7 +109,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 36] {
+fn defaults() -> [(&'static str, Value); 37] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -123,6 +123,9 @@ fn defaults() -> [(&'static str, Value); 36] {
         ("week_start", json!("monday")),
         ("time_format", json!("24h")),
         ("date_format", json!("day_month")),
+        // How the editor and the AI write links to notes: "[[Note]]", or
+        // "[text](Note.md)" for "markdown".
+        ("link_style", json!("wikilink")),
         ("work_start", json!("09:00")),
         ("work_end", json!("17:00")),
         (
@@ -269,7 +272,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     let mut add = |key: &str, message: &str| {
         errors.push(format!("{} {message}", humanize(key)));
     };
-    let inclusions: [(&str, &[&str]); 12] = [
+    let inclusions: [(&str, &[&str]); 13] = [
         ("theme", &["system", "light", "dark"]),
         (
             "accent",
@@ -298,6 +301,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
             "date_format",
             &["day_month", "month_day", "dmy", "mdy", "iso"],
         ),
+        ("link_style", &["wikilink", "markdown"]),
         ("journal_sweep", JOURNAL_SWEEP),
     ];
     for (key, allowed) in inclusions {
@@ -448,7 +452,8 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 36);
+        assert_eq!(prefs.len(), 37);
+        assert_eq!(prefs["link_style"], "wikilink");
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);

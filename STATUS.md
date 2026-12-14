@@ -341,7 +341,7 @@ Out of scope (reason):
 
 ## Not done
 
-- Dictation is not built.
+- Dictation is not built (keyboard dictation works).
 - Calendar events have no reminders; only tasks do.
 - Nothing in this update was built or run. The last recorded check of the
   Rust side of the desktop app is `cargo check` on 2026-11-04. It has not

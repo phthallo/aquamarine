@@ -38,6 +38,7 @@
     { "name": "tags.list", "scope": "read:tags", "args": "", "returns": "{ name, count }[]", "description": "Tags in use on pages, tasks, events and extension records, most used first." },
     { "name": "workspace.info", "scope": "read:workspace", "args": "", "returns": "{ name, user, timezone }", "description": "The workspace's name, the signed-in person's name and the workspace timezone." },
     { "name": "workspace.layout", "scope": "read:workspace", "args": "", "returns": "Layout", "description": "The saved pane layout (the `layout` preference)." },
+    { "name": "workspace.dateFormat", "scope": null, "args": "", "returns": "string", "description": "How the workspace writes dates: `day_month` (4 Nov 2026), `month_day` (Nov 4 2026), `dmy` (04/11/2026), `mdy` (11/04/2026) or `iso` (2026-11-04)." },
     { "name": "workspace.view", "scope": "read:workspace", "args": "", "returns": "{ route, pageId }", "description": "What the active tab shows." },
     { "name": "workspace.open", "scope": null, "args": "route", "returns": "", "description": "Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands runs, so the person started it." },
     { "name": "workflows.ensure", "scope": null, "args": "id", "returns": "WorkflowStatus", "description": "Sets up the workflow with this id from the manifest's `workflows` for the person, or resumes it when paused. Only works while one of the extension's commands or a view's `action` runs, so the person started it. Needs Use AI on." },

@@ -118,6 +118,7 @@ server refuses the same writes to a plain collection.
 | --- | --- | --- | --- |
 | `workspace.info()` | `read:workspace` | { name, user, timezone, currency } | The workspace's name, the signed-in person's name, the workspace timezone, and its currency as an ISO code ("AUD"): the one of the time zone's region, else of this device's region, else "USD". |
 | `workspace.layout()` | `read:workspace` | Layout | The saved pane layout (the `layout` preference). |
+| `workspace.dateFormat()` | none | string | How the workspace writes dates: `day_month` (4 Nov 2026), `month_day` (Nov 4 2026), `dmy` (04/11/2026), `mdy` (11/04/2026) or `iso` (2026-11-04). |
 | `workspace.view()` | `read:workspace` | { route, pageId } | What the active tab shows. |
 | `workspace.open(route)` | none |  | Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands or a view's `action` runs, so the person started it. |
 

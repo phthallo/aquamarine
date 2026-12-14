@@ -2,7 +2,7 @@
 
 ## Summary
 
-Extensions are installed, turned on, updated and removed in Settings, on the "Extensions" tab (under the "Workspace" heading). The tab has two groups: "Installed" and "Available". An extension is a manifest plus a script. It is installed on this device, then turned on for one workspace. Turning it on mints an extension-kind token that holds only the scopes the manifest asks for. See the [extensions guide](../../extensions/guide.md) for the API; this document covers what the user sees.
+Extensions are installed, turned on, updated and removed in Settings, on the "Extensions" tab (under the "Workspace" heading). The tab has two groups: "Installed" and "Available". An extension is a manifest plus a script. It is installed for one workspace on this device, then turned on there. Turning it on mints an extension-kind token that holds only the scopes the manifest asks for. See the [extensions guide](../../extensions/guide.md) for the API; this document covers what the user sees.
 
 The tab is the same in the desktop app and the web app. Only the workspace folder source needs the desktop app. Where extensions come from (the index address and the workspace folder) is set at the end of the "Extensions" tab, in the "Sources" group.
 
@@ -70,7 +70,7 @@ An extension whose code throws while it loads, or whose registration is invalid,
 |---|---|---|
 | Server index | "Official" badge. | Changing the index removes the badge from new installs. |
 | Custom index | Source reads "From <host>". Updates come only from that index. | Emptying the address restores the server's index. |
-| Workspace | Turned-on state and tokens are per workspace on this device. | Switching stops the extensions and loads the other workspace's. |
+| Workspace | Installs, turned-on state and tokens are per workspace on this device. A new workspace starts with none installed. | Switching stops the extensions and loads the other workspace's. |
 | Owner or admin | Can install, turn on and uninstall. | Same. |
 | Member | Sees "Only the workspace owner and admins can change these." Install, Uninstall and turning on are disabled. | Turning off still works. |
 | Workspace folder | Extensions in `<workspace folder>/.aquamarine/extensions/<name>/` are listed as "From the workspace folder". Desktop only. | Rescan (Folder) in the "Sources" group of the "Extensions" tab reads the folder again. |
@@ -103,7 +103,7 @@ The person is left with the extension in its last settled state: installed or no
 
 **Offline and sync.** Install, Refresh, turning on and Update need the server. Nothing is queued ([records and sync](../foundations/records-and-sync.md)).
 
-**Other devices and members.** The installed list, the tokens and the index address are per device. The list of turned-on extensions is kept on this device for each workspace. Other members and other devices do not see it.
+**Other devices and members.** The installed list and the tokens are per workspace on each device; the index address is per device. The list of turned-on extensions is kept on this device for each workspace. Other members and other devices do not see it.
 
 **History and undo.** None. Uninstalling keeps the records.
 

@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Task } from "../types";
+import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -51,8 +51,9 @@ const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "w
 // `action` is one the AI proposes.
 type Item = { kind: "event"; event: CalendarEvent; action?: AiAction | undefined } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
 
-// A block takes the colour of its first coloured tag, and right-clicking it
-// opens that tag's menu (or the first tag's, when none is coloured).
+// An event block is filled and a task block outlined with a tick, both in
+// their colour. Right-clicking one opens its first coloured tag's menu (or
+// the first tag's, when none is coloured).
 function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
   const color = (tags || []).map((t) => colors[t]).find(Boolean);
   return color ? ` tagged c-${color}` : "";
@@ -62,8 +63,11 @@ const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : ite
 function eventClass(event: CalendarEvent, colors: Record<string, string>) {
   return event.feed ? ` tagged c-${event.feed.colour} from-feed` : tagClass(event.tags, colors);
 }
-const blockClass = (item: Item, colors: Record<string, string>) =>
-  item.kind === "event" ? eventClass(item.event, colors) : tagClass(blockTags(item), colors);
+// A task takes its project's colour, else its first coloured tag's.
+function taskClass(task: Task, colors: Record<string, string>, projects: Map<string, Project>) {
+  const color = task.project_id ? projects.get(task.project_id)?.color : null;
+  return color ? ` tagged c-${color}` : tagClass(task.tags, colors);
+}
 const feedTitle = (event: CalendarEvent) => (event.feed ? ` (from ${event.feed.name})` : "");
 function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
   return (tags || []).find((t) => colors[t]) || tags?.[0];
@@ -654,7 +658,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   </div>
                 )}</For>
                 <For each={list.due}>{(task) => (
-                  <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => { setMoreOpen(false); props.nav.task(task.id); }} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
+                  <div class={`block task${task.status === "done" ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} {...draggable({ type: "task", task_id: task.id }, task.title)}>
+                    <CheckButton done={task.status === "done"} label={task.title} onCheck={(e) => { e.stopPropagation(); void (task.status === "done" ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
+                    <button type="button" class="open" onClick={() => { setMoreOpen(false); props.nav.task(task.id); }}><span class="n">{task.title}</span></button>
+                  </div>
                 )}</For>
               </>);
               return (
@@ -728,7 +735,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   const done = task.status === "done";
                   return (
                     <div
-                      class={`block task${done ? " done" : ""}${blockClass(block.item, store().tagColors)}${isShort(block, hourHeight()) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
+                      class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${isShort(block, hourHeight()) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                       style={style(block)}
                       title={`${task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
@@ -746,7 +753,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   return (
                     <button
                       type="button"
-                      class={`block event${blockClass(block.item, store().tagColors)}${isShort(block, hourHeight()) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}`}
+                      class={`block event${eventClass(event, store().tagColors)}${isShort(block, hourHeight()) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                       style={style(block)}
                       title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}`}

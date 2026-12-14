@@ -66,7 +66,7 @@ pub fn merge_date_words_except(source: &str, kept: impl Fn(&str) -> bool) -> Str
 }
 
 /// The year, month (1 to 12) and day a `YYYY-MM-DD` title names.
-fn iso_day(title: &str) -> Option<(u32, u32, u32)> {
+pub(crate) fn iso_day(title: &str) -> Option<(u32, u32, u32)> {
     let b = title.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return None;

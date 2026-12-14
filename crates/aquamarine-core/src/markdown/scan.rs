@@ -84,7 +84,7 @@ pub(crate) fn wikilink_at(text: &str) -> Option<RawWikiLink> {
 }
 
 /// Where the label of a reference that opens at `b[0]` stops being read.
-fn label_end(b: &[u8]) -> usize {
+pub(crate) fn label_end(b: &[u8]) -> usize {
     let mut i = 1;
     loop {
         match b.get(i) {
@@ -107,6 +107,8 @@ pub(crate) struct Misses {
     /// The first `]` at or after the last title start looked at.
     close: usize,
     reference: usize,
+    /// Markdown links to notes' files whose label opens before this fail.
+    note_link: usize,
 }
 
 impl Misses {
@@ -147,6 +149,26 @@ impl Misses {
         let found = reference_at(s);
         if found.is_none() {
             self.reference = at + label_end(s.as_bytes());
+        }
+        found
+    }
+
+    /// `find` for the Markdown link to a note's file that may open at the
+    /// start of `s` (at `at`), with or without the `!` of an image. A label
+    /// that fails reads to the same end as every label opened inside it.
+    pub(crate) fn note_link<T>(
+        &mut self,
+        s: &str,
+        at: usize,
+        find: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        let open = usize::from(s.starts_with('!'));
+        if !s[open..].starts_with('[') || at + open < self.note_link {
+            return None;
+        }
+        let found = find();
+        if found.is_none() {
+            self.note_link = at + open + label_end(&s.as_bytes()[open..]);
         }
         found
     }

@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::pages::link;
 use super::sessions::accounts_of;
 use crate::auth::{Controller, Rule, Signed};
+use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, preferences, time, zones};
 
@@ -49,7 +50,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/profile", post(create_profile).delete(destroy_profile))
         .route("/accounts", post(create))
-        .route("/accounts/{id}", delete(destroy))
+        .route("/accounts/{id}", delete(destroy).patch(update))
         .route("/invitations/{id}", delete(decline_invitation))
         .route("/invitations/{id}/accept", post(accept_invitation))
 }
@@ -330,6 +331,56 @@ async fn add_member(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// `PATCH /accounts/:id`: the owner or an admin renames a workspace.
+async fn update(
+    ctx: Signed<AccountsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<AccountRef>, ApiError> {
+    ctx.session.require_unrestricted()?;
+    let user = ctx
+        .user
+        .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
+    let account = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Rename {
+        name: Option<String>,
+    }
+    let p: Rename = params.parse()?;
+    let mut tx = state.pool.begin().await?;
+    match super::role(&mut tx, user.id, account).await? {
+        None => return Err(ApiError::not_found()),
+        Some(super::ADMIN | OWNER) => {}
+        Some(_) => return Err(super::managers_only()),
+    }
+    let name = p.name.unwrap_or_default().trim().to_string();
+    let errors = account_errors(&name);
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let onboarded: bool = sqlx::query_scalar(
+        "UPDATE accounts SET name = $2, updated_at = $3 WHERE id = $1 \
+         RETURNING onboarded_at IS NOT NULL",
+    )
+    .bind(account)
+    .bind(&name)
+    .bind(time::now())
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(account);
+    changes.updated("Account", account);
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(AccountRef {
+        id: account.to_string(),
+        name,
+        onboarded,
+    }))
 }
 
 /// `DELETE /accounts/:id`: the owner deletes a workspace and everything in

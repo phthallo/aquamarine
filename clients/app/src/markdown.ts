@@ -4,7 +4,7 @@ import { parser, GFM } from "@lezer/markdown";
 import { parseReference } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
 import { calloutType } from "./callout";
-import { linkText, mergeDateWords, notePathTitle } from "./note_links";
+import { linkText, mergeDateWords, notePathTitle, proseDatesIn } from "./note_links";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
@@ -139,11 +139,73 @@ function wikilinksOutside(text: string, hidden: Range[]): WikiMatch[] {
 // outside code and comments, frontmatter included. `%%` in frontmatter
 // opens no comment.
 export function noteWikilinks(source: string): WikiMatch[] {
+  return wikilinksOutside(source, hiddenRanges(source));
+}
+
+// Code, comments and the frontmatter's code, where no link is read.
+function hiddenRanges(source: string): Range[] {
   const fmLength = splitFrontmatter(source)[0].length;
   const code = codeRanges(source.slice(fmLength), fmLength);
   const notComment = merge(fmLength ? [...code, [0, fmLength]] : code);
-  const hidden = merge([...code, ...commentsOutside(source, notComment)]);
-  return wikilinksOutside(source, hidden);
+  return merge([...code, ...commentsOutside(source, notComment)]);
+}
+
+// A note's wikilinks and its Markdown links to notes' files, read in one
+// pass over its code and comments.
+export function noteLinks(source: string) {
+  const hidden = hiddenRanges(source);
+  const wikilinks = wikilinksOutside(source, hidden);
+  const markdown = noteLinksOutside(source, merge([...hidden, ...wikilinks.map((l): Range => [l.from, l.to])]));
+  return { wikilinks, markdown };
+}
+
+// A Markdown link (or image, which embeds) whose address names a note's
+// file, `[text](Folder/Note%20name.md)`.
+export interface NoteLinkMatch {
+  from: number;
+  to: number;
+  embed: boolean;
+  // The note's name as its file is named, and where that is written in the
+  // address, percent-encoded.
+  title: string;
+  nameFrom: number;
+  nameTo: number;
+  text: string;
+}
+
+// `[label](address "title")` with one level of parentheses in the address,
+// as Obsidian writes "Report%20(2).md". The address and title are capped,
+// as in the Rust reader, so unclosed ones are not read to the end each time.
+// As in CommonMark, `<address>` holds no `<`, and an address without the
+// angle brackets cannot start with one.
+const MD_LINK_AT = /(!?)\[((?:[^\]\\\n]|\\.)*)\]\( *(?:<([^<>\n]{0,4096})>|(?!<)((?:[^\s()]|\([^\s()]*\)){1,4096})) *(?:"[^"\n]{0,4096}" *)?\)/y;
+
+function noteLinksOutside(text: string, hidden: Range[]): NoteLinkMatch[] {
+  const out: NoteLinkMatch[] = [];
+  // A label that fails reads to the same end as every label opened inside
+  // it, so text full of unclosed brackets is read once.
+  let missed = 0;
+  scan(text, hidden, (at) => {
+    const open = at + (text[at] === "!" ? 1 : 0);
+    if (text[open] !== "[" || open < missed) return null;
+    MD_LINK_AT.lastIndex = at;
+    const m = MD_LINK_AT.exec(text);
+    const href = m && (m[3] ?? m[4]);
+    const title = href != null ? notePathTitle(href) : null;
+    if (!m || title == null || !stripEdges(title)) {
+      let end = open + 1;
+      while (end < text.length && text[end] !== "]" && text[end] !== "\n") end += text[end] === "\\" && text[end + 1] !== "\n" ? 2 : 1;
+      missed = end;
+      return null;
+    }
+    const addressAt = m[1].length + m[2].length + 3;
+    const hrefFrom = at + addressAt + m[0].slice(addressAt).indexOf(href!);
+    const path = href!.replace(/[?#].*$/, "");
+    const nameFrom = hrefFrom + path.lastIndexOf("/") + 1;
+    out.push({ from: at, to: at + m[0].length, embed: !!m[1], title: stripEdges(title), nameFrom, nameTo: hrefFrom + path.length - 3, text: m[2].replace(/\\(.)/g, "$1") });
+    return m[0].length;
+  });
+  return out;
 }
 
 // Whether a link title names a file other than a note, as `photo.png` does.
@@ -481,7 +543,9 @@ marked.use({
       const ref = parseReference(href);
       if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
       const note = notePathTitle(href);
-      if (note) return `<a href="#" class="wikilink" data-wiki="${escapeAttr(note)}">${this.parser.parseInline(tokens)}</a>`;
+      // A link to a daily note whose words are its title reads as the day.
+      const words = text.trim() === note?.trim() ? escapeAttr(linkText(note)) : this.parser.parseInline(tokens);
+      if (note) return `<a href="#" class="wikilink" data-wiki="${escapeAttr(note)}">${words}</a>`;
       const label = isRawLabel(text, href) && urlLabel(href);
       return label ? `<a href="${escapeAttr(href)}" title="${escapeAttr(href)}">${escapeAttr(label)}</a>` : false;
     },
@@ -525,7 +589,9 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
-export function render(source: string, { exists = () => true, remoteImages = "link", attachment }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined } = {}) {
+// `dates`: show bare ISO days in the text in the workspace's date format,
+// for prose the AI wrote.
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
   const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text) as string, links: s.links }; };
@@ -557,6 +623,7 @@ export function render(source: string, { exists = () => true, remoteImages = "li
       img.replaceWith(link);
     }
   }
+  if (dates) proseDatesIn(fragment);
   const holder = document.createElement("div");
   holder.append(fragment);
   return holder.innerHTML;
@@ -572,8 +639,7 @@ function list(value: string | undefined) {
 // What the server parses from a body (Page#apply_frontmatter), for a body
 // it cannot read because the device encrypted it.
 export function derivedFields(source: string) {
-  const links = [...new Set(noteWikilinks(source).map((l) => l.title).filter(Boolean))];
-  return { links, ...fieldsWithoutLinks(source) };
+  return { links: [...linkNames(source)], ...fieldsWithoutLinks(source) };
 }
 
 // derivedFields without the links, which take most of its time.
@@ -595,11 +661,17 @@ function fieldsOf(props: Record<string, string>) {
   return { aliases: [...new Set(list(props.aliases ?? props.alias))], date: props.date?.replace(/^["']|["']$/g, "") || null };
 }
 
-// Titles this page links to, without headings and aliases.
+// The names a note links to, by wikilink or by Markdown link to a note's
+// file, in the order written.
+function linkNames(source: string) {
+  const { wikilinks, markdown } = noteLinks(source);
+  const found = [...wikilinks, ...markdown].sort((a, b) => a.from - b.from);
+  return new Set(found.map((l) => l.title).filter(Boolean));
+}
+
+// Titles this page links to, without headings and aliases, lowercased.
 export function linkTargets(source: string) {
-  const out = new Set<string>();
-  for (const l of noteWikilinks(withoutFrontmatter(source))) out.add(l.title.toLowerCase());
-  return out;
+  return new Set([...linkNames(withoutFrontmatter(source))].map((t) => t.toLowerCase()));
 }
 
 // Words as a reader sees them: a link counts by its label, an embedded file

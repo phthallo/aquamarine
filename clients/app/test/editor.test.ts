@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { NodeSelection, TextSelection, type EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
-import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
+import { fromMarkdown, noteLinkNode, toMarkdown, schema } from "../src/editor/markdown_doc";
+import { setLinkStyle } from "../src/note_links";
 import { createState, createView, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
 import { slashHint } from "../src/editor/slash";
 import { cellAt } from "../src/editor/tables";
@@ -164,6 +165,34 @@ describe("rich editor Markdown", () => {
     expect(view.dom.querySelector(".url-raw")!.textContent).toBe("https://x.edu/files/Study%20plan.pdf");
     const { from } = find(view.state, "files");
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from)));
+    expect(view.dom.querySelector(".url-label")).toBeNull();
+    expect(toMarkdown(view.state.doc, parsed)).toBe(source);
+    view.destroy();
+  });
+
+  it.each([
+    // [case, link, label shown, missing]
+    ["a daily note by its title", "[2026-11-30](2026-11-30.md)", "30 Nov", false],
+    ["a daily note in a folder", "[2026-11-30](Daily/2026-11-30.md)", "30 Nov", false],
+    ["a daily note with its own words", "[the move](2026-11-30.md)", null, false],
+    ["a missing daily note", "[2026-12-01](2026-12-01.md)", "1 Dec", true],
+    ["a missing note", "[someday](Someday%20maybe.md)", null, true],
+    ["an existing note", "[kit](Lists/Packing%20list.md)", null, false],
+    ["a web page", "[2026-11-30](https://x.test/2026-11-30.md)", null, false]
+  ])("shows a Markdown link to %s as a wikilink would, until the cursor enters it", (_, link, label, missing) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 14, 12));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const notes = new Set(["2026-11-30", "packing list"]);
+    const source = `See ${link} and [[Gone]] here\n`;
+    const parsed = fromMarkdown(source);
+    const exists = (t: string) => notes.has(t.toLowerCase());
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "", exists }) });
+    const shown = view.dom.querySelector("a .url-label");
+    expect(shown?.textContent ?? null).toBe(label);
+    expect(view.dom.querySelectorAll(".note-link.missing").length > 0).toBe(missing);
+    expect(view.dom.querySelector(".wikilink.missing")?.textContent).toBe("Gone");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "See").to + 2)));
     expect(view.dom.querySelector(".url-label")).toBeNull();
     expect(toMarkdown(view.state.doc, parsed)).toBe(source);
     view.destroy();
@@ -688,5 +717,97 @@ describe("source formatting", () => {
   it("links the selection with the url selected", () => {
     expect(run("see docs", "docs", insertLink)).toEqual({ text: "see [docs](url)", selected: "url" });
     expect(run("see https://x.test", "https://x.test", insertLink).text).toBe("see [](https://x.test)");
+  });
+});
+
+describe("a link to a note inserted in the rich editor", () => {
+  afterEach(() => setLinkStyle("wikilink", () => []));
+
+  // Puts the link to `title` with `words` in place of "X" in `source`.
+  function insert(source: string, title: string, words?: string) {
+    const parsed = fromMarkdown(source);
+    let state = createState(parsed.doc, { placeholder: "" });
+    const { from, to } = find(state, "X");
+    state = state.apply(state.tr.replaceWith(from, to, noteLinkNode(title, words)));
+    return toMarkdown(state.doc, parsed);
+  }
+
+  it("is a wikilink by default and a Markdown link to the note's file where the workspace writes those", () => {
+    // [source, title, words, as a wikilink, as a Markdown link]
+    const cases: [string, string, string | undefined, string, string][] = [
+      ["See X.\n", "Trip plan", undefined, "See [[Trip plan]].\n", "See [Trip plan](Projects/Trip%20plan.md).\n"],
+      ["See X.\n", "Trip plan", "the plan", "See [[Trip plan|the plan]].\n", "See [the plan](Projects/Trip%20plan.md).\n"],
+      ["See X.\n", "Report (2)", undefined, "See [[Report (2)]].\n", "See [Report (2)](Report%20%282%29.md).\n"],
+      ["| a |\n| --- |\n| X |\n", "Trip plan", undefined, "| a |\n| --- |\n| [[Trip plan]] |\n", "| a |\n| --- |\n| [Trip plan](Projects/Trip%20plan.md) |\n"]
+    ];
+    const folders = (t: string) => (t === "Trip plan" ? ["Projects"] : []);
+    // An edited table is written back with its columns padded.
+    const unpadded = (s: string) => s.replace(/ {2,}/g, " ").replace(/-{3,}/g, "---");
+    for (const [source, title, words, wiki, markdown] of cases) {
+      setLinkStyle("wikilink", folders);
+      expect(unpadded(insert(source, title, words)), title).toBe(wiki);
+      setLinkStyle("markdown", folders);
+      expect(unpadded(insert(source, title, words)), title).toBe(markdown);
+    }
+  });
+});
+
+describe("typing Markdown in the rich editor", () => {
+  // Types `keys` at the end of `source` as the keyboard would: "\n" is
+  // Enter, "\t" Tab, anything else goes through the input rules.
+  function typed(keys: string, source = "") {
+    const parsed = fromMarkdown(source);
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "" }) });
+    view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+    const press = (key: string) => view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key })));
+    for (const ch of keys) {
+      if (ch === "\n") press("Enter");
+      else if (ch === "\t") press("Tab");
+      else type(view, ch);
+    }
+    const out = { markdown: toMarkdown(view.state.doc, parsed), doc: view.state.doc };
+    view.destroy();
+    return out;
+  }
+
+  it.each([
+    ["task after task", "- [ ] a\n- [ ] b", "- [ ] a\n- [ ] b\n"],
+    ["bullet after bullet", "- a\n- b", "- a\n- b\n"],
+    ["star after star", "* a\n* b", "* a\n* b\n"],
+    ["number after number", "1. a\n2. b", "1. a\n2. b\n"],
+    ["task after bullet", "- a\n- [ ] b", "- a\n- [ ] b\n"],
+    ["bullet after task", "- [ ] a\n- b", "- [ ] a\n- b\n"],
+    ["Tab to nest", "- a\n\t- b", "- a\n  - b\n"]
+  ])("takes a marker typed on a continued list item as that item's: %s", (_name, keys, markdown) => {
+    expect(typed(keys).markdown).toBe(markdown);
+  });
+
+  it.each([
+    ["tasks", "- [ ] a\n- [ ] b\n\nafter", "- [ ] a\n- [ ] b\n\nafter\n"],
+    ["a nested list, one level", "- a\n\t- b\n\nc", "- a\n  - b\n- c\n"]
+  ])("ends a list on Enter in an empty item after typed markers: %s", (_name, keys, markdown) => {
+    expect(typed(keys).markdown).toBe(markdown);
+  });
+
+  it("keeps a list loose when its source had blank lines between items", () => {
+    expect(typed("\nc", "- a\n\n- b\n").markdown).toBe("- a\n\n- b\n\n- c\n");
+  });
+
+  it.each([
+    ["a note", "See [[Daily notes]] now", "[[Daily notes]]"],
+    ["a label", "See [[Plan|the plan]] now", "[[Plan|the plan]]"],
+    ["a heading", "See [[Plan#Goals]] now", "[[Plan#Goals]]"],
+    ["an embed", "![[photo.png]] now", "![[photo.png]]"]
+  ])("makes a typed [[link]] a link: %s", (_name, keys, raw) => {
+    const { markdown, doc } = typed(keys);
+    const links: string[] = [];
+    doc.descendants((node) => { if (node.type === schema.nodes.wikilink) links.push(node.attrs.raw); });
+    expect(links).toEqual([raw]);
+    expect(markdown).toBe(`${keys}\n`);
+  });
+
+  it("writes the release checklist as typed", () => {
+    const keys = "Before shipping v0.2 on Friday 19 Dec:\n- [ ] merge the onboarding lazy chunk\n- [ ] check the bundle stays under 650 kB\n- [ ] ask Sam to try sign in on his phone\n\nSee [[Daily notes]] and the deploy check.";
+    expect(typed(keys).markdown).toBe("Before shipping v0.2 on Friday 19 Dec:\n\n- [ ] merge the onboarding lazy chunk\n- [ ] check the bundle stays under 650 kB\n- [ ] ask Sam to try sign in on his phone\n\nSee [[Daily notes]] and the deploy check.\n");
   });
 });

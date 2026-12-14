@@ -18,6 +18,7 @@ pub const CASES: &[Case] = &[
     case("published/password-tries-are-limited", tries_limited),
     case("published/body-is-escaped", escaped),
     case("published/wikilink", wikilink),
+    case("published/markdown-links", markdown_links),
     case("published/addresses", addresses),
     case("published/deleted-page", deleted_page),
     case("published/custom-domain", custom_domain),
@@ -485,6 +486,48 @@ fn wikilink(env: &Env) -> Outcome {
             r#"<p>See <a href="/p/{target}">the beans</a> and <span class="link-off">Peas</span>.</p>"#
         ),
     )
+}
+
+/// A Markdown link to a note's file is a link like a wikilink: to the
+/// published note, else its words alone, never the file's address. Daily
+/// notes read as the owner writes dates.
+fn markdown_links(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "date_format": "month_day" } }),
+    )?
+    .status(200)?;
+    let (_, target) = publish(&ws, "Q4: plan", "Plan", json!({ "confirm": true }))?;
+    let (_, day) = publish(&ws, "2026-11-21", "Moved", json!({ "confirm": true }))?;
+    ws.create(
+        "/pages",
+        json!({ "title": "Secret plan", "body": "private" }),
+    )?;
+    let (id, slug) = publish(
+        &ws,
+        "Garden",
+        "See [the plan](Work/Q4-%20plan.md), [hidden](Secret%20plan.md), \
+         [[2026-11-21]] and [2026-11-21](Daily/2026-11-21.md).",
+        json!({ "confirm": true }),
+    )?;
+    let page = ws.get(&format!("/pages/{id}"))?;
+    page.status(200)?;
+    let links = &page.body["links"];
+    if *links != json!(["Q4- plan", "Secret plan", "2026-11-21"]) {
+        return Err(format!("links: {links}"));
+    }
+    let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    has(
+        &resp,
+        &format!(
+            r#"<p>See <a href="/p/{target}">the plan</a>, <span class="link-off">hidden</span>, <a href="/p/{day}">Nov 21 2026</a> and <a href="/p/{day}">Nov 21 2026</a>.</p>"#
+        ),
+    )?;
+    lacks(&resp, "Secret")?;
+    let daily = Visitor::new(env).get(&format!("/p/{day}"))?;
+    has(&daily, "<title>Nov 21 2026</title>")?;
+    has(&daily, r#"<h1 class="published-title">Nov 21 2026</h1>"#)
 }
 
 fn password(env: &Env) -> Outcome {

@@ -596,6 +596,37 @@ export function NewWorkspaceDialog(props: { store: Store; open: boolean; onOpenC
 }
 
 
+// Renames the open workspace.
+export function renameWorkspace(store: Store) {
+  void openDialog((close) => {
+    const [open, setOpen] = createSignal(true);
+    const [name, setName] = createSignal(store.workspaceName);
+    const [busy, setBusy] = createSignal(false);
+    const done = () => { setOpen(false); close(); };
+    async function save() {
+      const value = name().trim();
+      if (!value || value === store.workspaceName) return done();
+      setBusy(true);
+      if (await attempt(() => store.renameWorkspace(value))) done();
+      setBusy(false);
+    }
+    return (
+      <Dialog open={open()} onOpenChange={(next) => { if (!next) done(); }}>
+        <DialogContent>
+          <DialogTitle>Rename workspace</DialogTitle>
+          <div class="stack tight">
+            <TextField class="field" value={name()} onChange={setName}>
+              <TextFieldLabel>Workspace name</TextFieldLabel>
+              <TextFieldInput type="text" maxLength={100} ref={focusOnMount} onKeyDown={onEnter(() => void save())} />
+            </TextField>
+            <Button onClick={() => void save()} disabled={busy()}>Rename</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+}
+
 // For screens not yet in Solid: opens the dialog on its own and unmounts it
 // once closed.
 export function newWorkspace(store: Store) {

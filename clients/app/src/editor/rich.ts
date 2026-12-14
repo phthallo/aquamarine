@@ -18,7 +18,7 @@ import { fillPill } from "../extensions/icons";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile, namesImage } from "../markdown";
-import { notePathTitle } from "../note_links";
+import { linkText, notePathTitle } from "../note_links";
 import { calloutType } from "../callout";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
@@ -209,13 +209,36 @@ function markRule(pattern: RegExp, type: MarkType) {
   });
 }
 
+// A list marker typed at the start of an empty list item, as when the
+// writer types "- " on the line Enter continued, is taken as the marker of
+// that item rather than a list inside it: the text goes, and a bullet
+// marker makes the item a plain one, a number makes the list numbered.
+// Tab nests an item.
+function itemMarker() {
+  return new InputRule(/^([-+*]|\d+[.)])\s$/, (state, match, start, end) => {
+    const $from = state.selection.$from;
+    const item = $from.depth >= 2 ? $from.node($from.depth - 1) : null;
+    if (item?.type !== n.list_item || $from.index($from.depth - 1) !== 0 || $from.parent.content.size !== match[0].length - 1) return null;
+    const tr = state.tr.delete(start, end);
+    const list = $from.node($from.depth - 2);
+    const type = /\d/.test(match[1]) ? n.ordered_list : n.bullet_list;
+    if (type === n.bullet_list && item.attrs.checked != null) tr.setNodeMarkup($from.before($from.depth - 1), undefined, { ...item.attrs, checked: null });
+    if (list.type !== type) tr.setNodeMarkup($from.before($from.depth - 2), type, type === n.bullet_list ? { tight: list.attrs.tight, bullet: match[1] } : { order: 1, tight: list.attrs.tight, delim: match[1].slice(-1) });
+    return tr;
+  });
+}
+
 function rules() {
   return inputRules({
     rules: [
       textblockTypeInputRule(/^(#{1,6})\s$/, n.heading, (match) => ({ level: match[1].length })),
       wrappingInputRule(/^\s*>\s$/, n.blockquote),
-      wrappingInputRule(/^\s*([-+*])\s$/, n.bullet_list, (match) => ({ bullet: match[1] })),
-      wrappingInputRule(/^(\d+)\.\s$/, n.ordered_list, (match) => ({ order: +match[1] }), (match, node) => node.childCount + node.attrs.order === +match[1]),
+      itemMarker(),
+      // A list typed one item per line is tight: no blank lines between items.
+      wrappingInputRule(/^\s*([-+*])\s$/, n.bullet_list, (match) => ({ bullet: match[1], tight: true })),
+      wrappingInputRule(/^(\d+)\.\s$/, n.ordered_list, (match) => ({ order: +match[1], tight: true }), (match, node) => node.childCount + node.attrs.order === +match[1]),
+      // A typed `[[Target]]` or `[[Target|label]]` becomes a link.
+      new InputRule(/!?\[\[[^[\]\n]+\]\]$/, (state, match, start, end) => state.tr.replaceWith(start, end, n.wikilink.create({ raw: match[0] })), { inCodeMark: false }),
       new InputRule(/^\[([ xX])\]\s$/, (state, match, start, end) => {
         const item = ancestor(state, (x) => x.type === n.list_item);
         if (!item || state.selection.$from.parentOffset !== match[0].length - 1) return null;
@@ -523,30 +546,42 @@ class RawView implements NodeView {
 }
 
 // A link labelled with its own address shows a readable label instead,
-// until the cursor enters it; the text in the page stays as written.
-function urlLabels() {
+// until the cursor enters it; the text in the page stays as written. So
+// does a Markdown link to a daily note named by its title, which shows the
+// day as a wikilink does. Links to notes that do not exist look missing.
+function urlLabels(exists?: (title: string) => boolean) {
   return new Plugin({
     props: {
       decorations(state) {
         const { from: at, to: end } = state.selection;
         const found: Decoration[] = [];
         state.doc.descendants((node, pos) => {
+          if (exists && node.type === schema.nodes.wikilink) {
+            const raw = String(node.attrs.raw);
+            const target = wikiTarget(raw);
+            if (!raw.startsWith("!") && !namesFile(target) && !exists(target)) found.push(Decoration.node(pos, pos + node.nodeSize, { class: "missing" }));
+            return;
+          }
           if (!node.isText) return;
           const link = m.link.isInSet(node.marks);
           if (!link) return;
           const href = String(link.attrs.href);
           const to = pos + node.nodeSize;
+          const note = notePathTitle(href);
+          const missing = !!note && !!exists && !exists(note);
+          if (note) found.push(Decoration.inline(pos, to, { class: missing ? "note-link missing" : "note-link" }));
           if (end >= pos && at <= to) return;
-          const label = isRawLabel(node.text!, href) && urlLabel(href);
+          const day = note && node.text!.trim() === note ? linkText(note) : null;
+          const label = day && day !== note ? day : !note && isRawLabel(node.text!, href) && urlLabel(href);
           if (!label) return;
           found.push(Decoration.inline(pos, to, { class: "url-raw" }));
           found.push(Decoration.widget(pos, () => {
             const span = document.createElement("span");
-            span.className = "url-label";
+            span.className = note ? (missing ? "url-label note-link missing" : "url-label note-link") : "url-label";
             span.title = href;
             span.textContent = label;
             return span;
-          }, { marks: [link], key: `${href}\n${label}` }));
+          }, { marks: [link], key: `${href}\n${label}\n${missing}` }));
         });
         return found.length ? DecorationSet.create(state.doc, found) : null;
       }
@@ -554,14 +589,14 @@ function urlLabels() {
   });
 }
 
-export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[] }) {
+export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[]; exists?: (title: string) => boolean }) {
   const keys: Record<string, Command> = {};
   for (const [key, format] of Object.entries(KEYS)) keys[key] = command(format);
   return EditorState.create({
     doc,
     plugins: [
       ...(options.plugins ?? []),
-      urlLabels(),
+      urlLabels(options.exists),
       dateWords(),
       footnotes(),
       columnWidths(),

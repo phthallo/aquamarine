@@ -6,6 +6,7 @@ import type { Component } from "solid-js";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import type { Store } from "../store";
+import { noteTitle } from "../format";
 import type { Page } from "../types";
 import type { Nav } from "./shell";
 import type { Widget } from "../layout";
@@ -224,14 +225,14 @@ export function LinkList(props: { store: Store; nav: Nav; page: Page }) {
   const back = () => store().backlinksOf(props.page);
   const target = createMemo(() => store().linkResolver());
   const Link = (p: { label: string; target: Page | null }) => (
-    <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }} {...(p.target ? draggable({ type: "page", page_id: p.target.id }, p.target.title) : {})}>{p.target?.title || p.label}</a>
+    <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }} {...(p.target ? draggable({ type: "page", page_id: p.target.id }, noteTitle(p.target)) : {})}>{p.target ? noteTitle(p.target) : p.label}</a>
   );
   return (
     <>
       <WidgetHeading>Links out {out().length}</WidgetHeading>
       <For each={out()} fallback={<WidgetEmpty text="None" />}>{(t) => <Link label={t} target={target()(t)} />}</For>
       <WidgetHeading>Linked from {back().length}</WidgetHeading>
-      <For each={back()} fallback={<WidgetEmpty text="None" />}>{(p) => <Link label={p.title} target={p} />}</For>
+      <For each={back()} fallback={<WidgetEmpty text="None" />}>{(p) => <Link label={noteTitle(p)} target={p} />}</For>
     </>
   );
 }
@@ -253,7 +254,7 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class={phone ? "link-graph-sheet phone" : "link-graph-sheet"} sheet={false}>
-          <DialogTitle>{page.title || "Untitled"}</DialogTitle>
+          <DialogTitle>{noteTitle(page)}</DialogTitle>
           <Show when={graph && graph.nodes.length > 1} fallback={<p class="empty">{NO_LINKS}</p>}>
             <span class="link-graph-count">{linkCounts(graph!.out, graph!.in)}</span>
             <LinkGraph store={store} nav={nav} pageId={pageId} depth={1} width={width} height={height}

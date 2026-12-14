@@ -5,7 +5,8 @@ import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
-import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
+import { proseDates } from "../note_links";
+import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
 import { allVerb, countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
@@ -88,7 +89,7 @@ function partLabel(part: ContextPart, context: AiContext, store: Store): string 
       const lines = context.selection?.split("\n").filter((l) => l.trim()).length ?? 0;
       return !lines ? null : lines > 1 ? `Selection: ${lines} lines` : `Selection: “${context.selection!.trim()}”`;
     }
-    case "page_id": return context.page_id ? `Note: ${store.pages.get(context.page_id)?.title || "Untitled"}` : null;
+    case "page_id": return context.page_id ? `Note: ${noteTitle(store.pages.get(context.page_id))}` : null;
     default: return count(context[part]?.length, LIST_NAMES.find(([key]) => key === part)![1]);
   }
 }
@@ -148,7 +149,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       <Show when={!props.bare}>
         <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
       </Show>
-      <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop" })} />}</Show>
+      <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop", dates: true })} />}</Show>
       {props.detail}
       <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
       <Show when={props.run.status === "cancelled" && !props.bare}><p class="muted">Stopped</p></Show>
@@ -403,7 +404,7 @@ function Reply(props: { text: string; brief?: boolean }) {
   const shown = () => (all() || !long() || props.brief ? props.text.trim() : lines().slice(0, REPLY_LINES).join("\n").slice(0, 280) + "…");
   return (
     <div class="ai-reply" classList={{ brief: props.brief && long() && !all(), prose: !props.brief }}>
-      <Show when={props.brief} fallback={<div innerHTML={render(lineBreaks(shown()), { remoteImages: "drop" })} />}><span class="text">{plain(shown())}</span></Show>
+      <Show when={props.brief} fallback={<div innerHTML={render(lineBreaks(shown()), { remoteImages: "drop", dates: true })} />}><span class="text">{plain(proseDates(shown()))}</span></Show>
       <Show when={long()}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
     </div>
   );
@@ -430,8 +431,8 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
   const store = useStore(props.store);
   const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note");
   const titleOf = (item: AiRecordItem) =>
-    (item.kind === "task" ? store().tasks.get(item.id)?.title : item.kind === "note" ? store().pages.get(item.id)?.title : null)
-    || item.title || "Untitled";
+    item.kind === "note" ? noteTitle({ title: store().pages.get(item.id)?.title || item.title })
+      : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || "Untitled";
   const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
   const open = (item: AiRecordItem) => {
     if (item.kind === "task") props.nav.task(item.id);
