@@ -166,7 +166,7 @@ Dismiss hides a proposal, and the dismissal is stored on the server for that not
 
 ## Autonomy
 
-Settings, Behaviour, the group "Suggestion kinds" has one row for each kind: Links, Tasks, Events, Notes and People. Each row is a segmented control of Off, Suggest and Auto. Auto's tooltip reads "Applies these without asking". The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
+Settings, Behaviour, the group "Suggestion kinds" (line "Set per device.", as the choices are kept on this device) has one row for each kind: Links, Tasks, Events, Notes and People. Each row is a segmented control of Off, Suggest and Auto. Auto's tooltip reads "Applies these without asking". The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
 
 A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind move the likelihood; the counts are read from the server once per session, so they follow the user across devices.
 
